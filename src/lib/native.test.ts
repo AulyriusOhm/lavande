@@ -28,4 +28,25 @@ describe("coquille affichée", () => {
   it("?desktop force la vue PC même dans la coquille Android", () => {
     expect(resolveShell({ search: "?desktop", tauri: true, userAgent: ANDROID_UA })).toBe("desktop");
   });
+
+  it("webmail sur navigateur de bureau : vue PC, pas la maquette", () => {
+    expect(resolveShell({ search: "", tauri: false, userAgent: DESKTOP_UA, webmail: true })).toBe("desktop");
+  });
+
+  it("webmail sur mobile : plein écran sans cadre", () => {
+    expect(resolveShell({ search: "", tauri: false, userAgent: ANDROID_UA, webmail: true })).toBe("native");
+    expect(
+      resolveShell({
+        search: "",
+        tauri: false,
+        userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148",
+        webmail: true,
+      }),
+    ).toBe("native");
+  });
+
+  it("webmail : ?app et ?desktop restent prioritaires", () => {
+    expect(resolveShell({ search: "?app", tauri: false, userAgent: DESKTOP_UA, webmail: true })).toBe("native");
+    expect(resolveShell({ search: "?desktop", tauri: false, userAgent: ANDROID_UA, webmail: true })).toBe("desktop");
+  });
 });
