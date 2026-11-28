@@ -199,7 +199,7 @@ Dans `LAVANDE_SERVER_DATA_DIR` (ex. `/var/lib/lavande-server`) :
 - `npm run dev:server -- --port 1430` : Vite ailleurs (1420 est souvent pris ; `strictPort` impose un port libre).
 - `npm run dev:server -- --fresh` : serveur vierge, aucune copie (ajouter un compte dans l'interface).
 - `npm run dev:server -- --no-vite` : l'API seule, au curl (`curl -H "Authorization: Bearer $(cat <dir>/daemon-token)" http://127.0.0.1:8795/api/accounts`).
-- `npm run dev:server -- --remote https://lavande.int.lanro.eu --port 1430` : serveur déjà déployé (CT 150), Vite seul en local — ni seed, ni build, ni spawn ; le jeton du CT doit être dans `LAVANDE_MAIL_DATA_DIR` (voir `deploy/lavande-server/README.md`).
+- `npm run dev:server -- --remote https://lavande.int.lanro.eu --port 1430` : serveur déjà déployé (CT 150), Vite seul en local — ni seed, ni build, ni spawn ; le jeton du CT est lu par défaut dans `~/.local/share/lavande-remote/daemon-token` (`LAVANDE_MAIL_DATA_DIR` explicite prime ; voir `deploy/lavande-server/README.md`).
 
 Variables honorées : `LAVANDE_SERVER_DATA_DIR` (défaut `~/.local/share/lavande-server`), `LAVANDE_SERVER_BIND` (défaut `127.0.0.1:8795`), `LAVANDE_MAIL_DATA_DIR` (données classiques, défaut `~/.local/share/lavande`).
 

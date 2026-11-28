@@ -16,7 +16,8 @@
  *   npm run dev:server -- --remote https://lavande.int.lanro.eu --port 1430
  *                                      # serveur déjà déployé : Vite seul ici, ni
  *                                      # build ni spawn ; le jeton du serveur
- *                                      # distant doit être dans LAVANDE_MAIL_DATA_DIR
+ *                                      # distant est lu dans ~/.local/share/lavande-remote
+ *                                      # (ou LAVANDE_MAIL_DATA_DIR s'il est défini)
  */
 
 import { spawn, spawnSync } from "node:child_process";
@@ -394,17 +395,22 @@ async function run(opts) {
  * classique — le navigateur ne porte donc jamais de secret.
  */
 async function runRemote(opts) {
-  const classicDir = resolveClassicDir();
+  // Le jeton distant vit par défaut dans lavande-remote (copie du daemon-token
+  // du CT, distincte du démon local) ; LAVANDE_MAIL_DATA_DIR explicite prime.
+  const dedicated = path.join(os.homedir(), ".local/share/lavande-remote");
+  const tokenDir =
+    envValue("LAVANDE_MAIL_DATA_DIR") ??
+    (existsSync(path.join(dedicated, "daemon-token")) ? dedicated : resolveClassicDir());
   const apiUrl = opts.remote;
   const vitePort = opts.port ?? DEFAULT_VITE_PORT;
 
   // Rien à lancer en ignorant Vite : mieux vaut le dire que sortir en silence.
   if (!opts.vite) abort("--no-vite n'a rien à lancer avec --remote : retire l'un des deux");
 
-  const tokenFile = path.join(classicDir, "daemon-token");
+  const tokenFile = path.join(tokenDir, "daemon-token");
   if (!existsSync(tokenFile)) {
     abort(
-      `daemon-token absent de « ${classicDir} » : sans lui le proxy ne peut pas ` +
+      `daemon-token absent de « ${tokenDir} » : sans lui le proxy ne peut pas ` +
         `s'authentifier auprès de ${apiUrl}. Copie celui du serveur distant dans ${tokenFile} ` +
         "(ex. Nihyl sftp_download /var/lib/lavande-server/daemon-token, puis 0600). Voir " +
         "deploy/lavande-server/README.md",
@@ -414,12 +420,12 @@ async function runRemote(opts) {
   if (!(await probePort(vitePort))) {
     abort(`le port ${vitePort} est occupé (Vite ou un autre service) : relance avec --port <autre>`);
   }
-  state.vite = spawnVite(vitePort, apiUrl, classicDir, opts.port !== null);
+  state.vite = spawnVite(vitePort, apiUrl, tokenDir, opts.port !== null);
   trackChild("vite", state.vite);
 
   console.log(
     `\nLavande client–serveur (Phase 1) — interface http://localhost:${vitePort} · ` +
-      `serveur distant ${apiUrl} · jeton : ${classicDir}\n`,
+      `serveur distant ${apiUrl} · jeton : ${tokenDir}\n`,
   );
 }
 

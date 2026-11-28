@@ -33,7 +33,7 @@ nginx -t && systemctl reload nginx
 
 ## Auth provisoire (Phase 1) et vérifications
 
-Le jeton `daemon-token` du CT est la seule authentification ; l'OIDC arrive en Phase 2. Depuis le PC, jeton copié dans le répertoire pointé par `LAVANDE_MAIL_DATA_DIR` :
+Le jeton `daemon-token` du CT est la seule authentification ; l'OIDC arrive en Phase 2. Depuis le PC, jeton du CT copié dans `~/.local/share/lavande-remote/daemon-token` (0600) — lu par défaut en mode `--remote` ; `LAVANDE_MAIL_DATA_DIR` explicite prime :
 
 ```bash
 npm run dev:server -- --remote https://lavande.int.lanro.eu --port 1430
