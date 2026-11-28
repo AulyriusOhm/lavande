@@ -50,6 +50,10 @@ const alias =
 
 export default defineConfig({
   base: process.env.VITE_BASE ?? "/",
+  // Le cache de deps par défaut peut appartenir à root (build en conteneur) :
+  // Vite ne peut alors plus le purger. Le harness dev:server pointe un cache à
+  // lui via VITE_CACHE_DIR ; sans la variable, comportement inchangé.
+  cacheDir: process.env.VITE_CACHE_DIR ?? "node_modules/.vite",
   publicDir: process.env.VITE_DISTRIBUTION === "1" ? false : "public",
   plugins: [react(), tailwindcss()],
   resolve: {

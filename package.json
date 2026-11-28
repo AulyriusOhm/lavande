@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "dev:portal": "VITE_BASE=/lavande/ vite --host 0.0.0.0",
+    "dev:server": "node scripts/dev-server.mjs",
     "build": "tsc --noEmit && vite build",
     "build:distribution": "tsc --noEmit && VITE_DISTRIBUTION=1 vite build",
     "typecheck:tests": "tsc -p tsconfig.test.json --noEmit",

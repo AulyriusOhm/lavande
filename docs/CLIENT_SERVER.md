@@ -188,3 +188,18 @@ Dans `LAVANDE_SERVER_DATA_DIR` (ex. `/var/lib/lavande-server`) :
 5. **Phase 5 — Adaptation Clients & Webmail** : `connection.ts`, adaptateurs front, Tauri conditionnel, Android UnifiedPush + `sync_bridge` remote, build Webmail + PWA.
 6. **Phase 6 — Déploiement sur CT 150 & Transition** : systemd, nginx `lavande.int.lanro.eu`, DNS, Authentik OIDC, tests prod, puis arrêt `lavande-sync` + PostgreSQL.
 7. **Phase 7 — Cache local optimiste & mode hors-ligne (v2)** : cache léger IndexedDB/SQLite + outbox optimiste avec retry exponentiel (sans rollback UI).
+
+---
+
+## 11. Tester la Phase 1 en local
+
+`npm run dev:server` lance le serveur headless `lavande-server` derrière l'interface React **inchangée** : le proxy Vite reçoit `MAIL_API=http://127.0.0.1:8795` et `LAVANDE_MAIL_DATA_DIR` = répertoire de données du serveur, dont il lit le `daemon-token` pour l'injecter.
+
+- `npm run dev:server` : copie les données classiques (`accounts.json`, `mail.db`, `secrets.*`, `calendars.json`, `decision.json` — jamais `daemon-token`) si le démon local est arrêté, build, démarre le serveur sur `127.0.0.1:8795` puis Vite sur 1420.
+- `npm run dev:server -- --port 1430` : Vite ailleurs (1420 est souvent pris ; `strictPort` impose un port libre).
+- `npm run dev:server -- --fresh` : serveur vierge, aucune copie (ajouter un compte dans l'interface).
+- `npm run dev:server -- --no-vite` : l'API seule, au curl (`curl -H "Authorization: Bearer $(cat <dir>/daemon-token)" http://127.0.0.1:8795/api/accounts`).
+
+Variables honorées : `LAVANDE_SERVER_DATA_DIR` (défaut `~/.local/share/lavande-server`), `LAVANDE_SERVER_BIND` (défaut `127.0.0.1:8795`), `LAVANDE_MAIL_DATA_DIR` (données classiques, défaut `~/.local/share/lavande`).
+
+Limite assumée : l'authentification reste le jeton provisoire `daemon-token`, injecté par le proxy ; l'OIDC Authentik et les jetons d'appareil arrivent en Phase 2 (§5).
