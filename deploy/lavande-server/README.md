@@ -1,0 +1,43 @@
+# lavande-server — installation sur le CT 150 (Alma 10)
+
+## Build (jamais sur l'hôte : glibc 2.43 ≠ 2.39)
+
+L'image `lavande-rpm-builder:latest` est une Debian 12 : son glibc 2.36 reste
+compatible avec Alma 10 (2.39), alors qu'un binaire compilé avec le toolchain
+hôte réclame une glibc plus récente et refuse de démarrer sur le CT.
+
+```bash
+docker run --rm -v "$PWD":/src -v "$HOME/.cargo/registry":/root/.cargo/registry \
+  -e CARGO_TARGET_DIR=/work/target -w /src lavande-rpm-builder:latest \
+  bash -lc 'cargo build --release -p lavande-server && cp /work/target/release/lavande-server /src/artifacts/lavande-server-alma && chown 1000:1000 /src/artifacts/lavande-server-alma'
+```
+
+## Transfert et installation
+
+Nihyl (`sftp_upload` vers le CT) ou `pct push 150 artifacts/lavande-server-alma /usr/local/bin/lavande-server` via gammaWTR.
+
+- `/usr/local/bin/lavande-server` — 0755 root.
+- `/etc/lavande/secrets.key` — 0400 root (clé maître, lue seulement via `LoadCredential`).
+- `/var/lib/lavande-server` — 0750 `lavande:lavande` ; `accounts.json`, `secrets.enc`, `mail.db`, `daemon-token` en 0600 `lavande`.
+- `/etc/systemd/system/lavande-server.service` + `lavande-server.service.d/zzzz-credentials.conf` (rétablit le credential que le drop-in LXC de Proxmox vide).
+- `/etc/nginx/conf.d/lavande.conf`.
+
+```bash
+systemctl daemon-reload && systemctl enable --now lavande-server
+nginx -t && systemctl reload nginx
+```
+
+## DNS, certificat, cohabitation
+
+`lavande.int.lanro.eu` → `192.168.5.180` : dnsmasq OPNsense (Grenoble) et Cloudflare via `/usr/local/sbin/cf-internal-dns.py` sur VPSionos. Le wildcard `*.int.lanro.eu` déjà en place couvre le nom, et son hook de renouvellement pousse déjà vers `/etc/nginx/tls`. `lavande-sync` (8787, `synchrolavande.int.lanro.eu`) reste intact : `lavande-server` n'écoute que sur 8795 loopback, seul nginx 443 est exposé, en LAN `192.168.5.0/24` uniquement (rich rule firewalld existante).
+
+## Auth provisoire (Phase 1) et vérifications
+
+Le jeton `daemon-token` du CT est la seule authentification ; l'OIDC arrive en Phase 2. Depuis le PC, jeton copié dans le répertoire pointé par `LAVANDE_MAIL_DATA_DIR` :
+
+```bash
+npm run dev:server -- --remote https://lavande.int.lanro.eu --port 1430
+systemctl status lavande-server
+curl -k https://lavande.int.lanro.eu/api/health   # depuis le LAN
+journalctl -u lavande-server -n 50
+```

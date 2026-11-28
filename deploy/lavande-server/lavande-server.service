@@ -1,0 +1,31 @@
+# Lavande headless — Phase 1 du mode client–serveur (docs/CLIENT_SERVER.md §9).
+#
+# Authentification PROVISOIRE : le jeton `daemon-token` (Bearer), exactement le
+# mécanisme du démon local. La Phase 2 apportera l'OIDC Authentik (OWNER_SUB) et
+# les jetons d'appareil ; d'ici là, toute personne qui lit ce fichier jeton parle
+# à l'API avec les pleins droits du propriétaire.
+#
+# La clé maître n'est jamais lue depuis un chemin directement accessible : elle
+# entre par LoadCredential, donc l'unité tourne en `lavande` alors que le fichier
+# reste 0400 root. Dans le service, %d est le répertoire des credentials systemd
+# (mode 0500, propre au service), et c'est là que LAVANDE_SECRETS_KEY_FILE pointe.
+[Unit]
+Description=Lavande headless mail server (mode client–serveur, Phase 1)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=lavande
+Group=lavande
+Environment=LAVANDE_SERVER_BIND=127.0.0.1:8795
+Environment=LAVANDE_SERVER_DATA_DIR=/var/lib/lavande-server
+Environment=LAVANDE_MAIL_PUBLIC_URL=https://lavande.int.lanro.eu
+Environment=LAVANDE_MAIL_SECRETS=file
+Environment=LAVANDE_SECRETS_KEY_FILE=%d/secrets_key
+LoadCredential=secrets_key:/etc/lavande/secrets.key
+ExecStart=/usr/local/bin/lavande-server
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

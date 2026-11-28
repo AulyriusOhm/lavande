@@ -13,6 +13,10 @@
  *   npm run dev:server -- --fresh      # serveur vierge, données classiques ignorées
  *   npm run dev:server -- --port 1430  # Vite sur 1430 (1420 est souvent pris)
  *   npm run dev:server -- --no-vite    # l'API seule, pour la tester au curl
+ *   npm run dev:server -- --remote https://lavande.int.lanro.eu --port 1430
+ *                                      # serveur déjà déployé : Vite seul ici, ni
+ *                                      # build ni spawn ; le jeton du serveur
+ *                                      # distant doit être dans LAVANDE_MAIL_DATA_DIR
  */
 
 import { spawn, spawnSync } from "node:child_process";
@@ -107,9 +111,21 @@ function parseArgs(argv) {
         abort(`--port attend un numéro de port entre 1 et 65535 (reçu : ${raw ?? "rien"})`);
       }
       opts.port = port;
+    } else if (arg === "--remote" || arg.startsWith("--remote=")) {
+      const raw = arg === "--remote" ? argv[(i += 1)] : arg.slice("--remote=".length);
+      if (!raw?.trim()) abort("--remote attend une URL (http://… ou https://…)");
+      if (!/^https?:\/\//i.test(raw.trim())) {
+        abort(`--remote attend une URL http:// ou https:// (reçu : ${raw})`);
+      }
+      // Sans la barre finale : les URLs sont concaténées avec « /api/… ».
+      opts.remote = raw.trim().replace(/\/+$/, "");
     } else {
-      abort(`option inconnue « ${arg} » (attendu : --fresh, --no-vite, --port N)`);
+      abort(`option inconnue « ${arg} » (attendu : --fresh, --no-vite, --port N, --remote URL)`);
     }
+  }
+  // Le serveur distant a ses propres données : un seed local n'aurait aucun sens.
+  if (opts.remote && opts.fresh) {
+    abort("--remote est incompatible avec --fresh : le serveur distant a déjà ses données");
   }
   return opts;
 }
@@ -324,18 +340,20 @@ function trackChild(label, child) {
 }
 
 async function run(opts) {
-  const serverDir = resolveServerDir();
-  const classicDir = resolveClassicDir();
-  const bind = envValue("LAVANDE_SERVER_BIND") ?? "127.0.0.1:8795";
-  const apiUrl = `http://${bind}`;
-  const vitePort = opts.port ?? DEFAULT_VITE_PORT;
-
   for (const signal of ["SIGINT", "SIGTERM"]) {
     process.on(signal, () => {
       console.log(`\n${signal} : arrêt des processus`);
       void shutdown(0);
     });
   }
+
+  if (opts.remote) return runRemote(opts);
+
+  const serverDir = resolveServerDir();
+  const classicDir = resolveClassicDir();
+  const bind = envValue("LAVANDE_SERVER_BIND") ?? "127.0.0.1:8795";
+  const apiUrl = `http://${bind}`;
+  const vitePort = opts.port ?? DEFAULT_VITE_PORT;
 
   await seed(serverDir, classicDir, opts.fresh);
   build();
@@ -369,7 +387,47 @@ async function run(opts) {
   );
 }
 
-run(parseArgs(process.argv.slice(2))).catch((error) => {
-  console.error(`dev:server — ${error instanceof ExecError ? error.message : (error.stack ?? error)}`);
-  void shutdown(error.code ?? 1);
-});
+/**
+ * Mode distant : le serveur headless tourne déjà (CT 150), rien à builder ni à
+ * lancer ici. Seul Vite démarre, avec `MAIL_API` sur l'URL publique ; le proxy
+ * y ajoute le jeton du serveur distant, lu dans le répertoire de données
+ * classique — le navigateur ne porte donc jamais de secret.
+ */
+async function runRemote(opts) {
+  const classicDir = resolveClassicDir();
+  const apiUrl = opts.remote;
+  const vitePort = opts.port ?? DEFAULT_VITE_PORT;
+
+  // Rien à lancer en ignorant Vite : mieux vaut le dire que sortir en silence.
+  if (!opts.vite) abort("--no-vite n'a rien à lancer avec --remote : retire l'un des deux");
+
+  const tokenFile = path.join(classicDir, "daemon-token");
+  if (!existsSync(tokenFile)) {
+    abort(
+      `daemon-token absent de « ${classicDir} » : sans lui le proxy ne peut pas ` +
+        `s'authentifier auprès de ${apiUrl}. Copie celui du serveur distant dans ${tokenFile} ` +
+        "(ex. Nihyl sftp_download /var/lib/lavande-server/daemon-token, puis 0600). Voir " +
+        "deploy/lavande-server/README.md",
+    );
+  }
+
+  if (!(await probePort(vitePort))) {
+    abort(`le port ${vitePort} est occupé (Vite ou un autre service) : relance avec --port <autre>`);
+  }
+  state.vite = spawnVite(vitePort, apiUrl, classicDir, opts.port !== null);
+  trackChild("vite", state.vite);
+
+  console.log(
+    `\nLavande client–serveur (Phase 1) — interface http://localhost:${vitePort} · ` +
+      `serveur distant ${apiUrl} · jeton : ${classicDir}\n`,
+  );
+}
+
+// parseArgs abandonne aussi : passé dans une promesse pour que ces messages
+// sortent comme les autres, sans trace de pile.
+void Promise.resolve()
+  .then(() => run(parseArgs(process.argv.slice(2))))
+  .catch((error) => {
+    console.error(`dev:server — ${error instanceof ExecError ? error.message : (error.stack ?? error)}`);
+    void shutdown(error.code ?? 1);
+  });

@@ -32,6 +32,9 @@ if (!token) {
 }
 const apiProxy = {
   target: MAIL_API,
+  // Le vhost distant route par Host/SNI : sans changeOrigin, le Host resterait
+  // localhost:1420 et nginx servirait le mauvais vhost (404, voire autre site).
+  changeOrigin: MAIL_API.startsWith("https://"),
   ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
 };
 
