@@ -20,6 +20,22 @@ pub struct Config {
     pub data_dir: PathBuf,
     pub webmail_dir: PathBuf,
     pub tls: TlsOptions,
+    /// `None` = mode Phase 1 exact : seul le jeton du démon ouvre l'API.
+    pub oidc: Option<OidcConfig>,
+}
+
+/// Client OIDC confidentiel d'Authentik, plus le verrou mono-utilisateur
+/// (plan §5). `Debug` est volontairement absent : il recopierait
+/// `client_secret` dans le premier journal venu.
+#[derive(Clone)]
+pub struct OidcConfig {
+    /// Issuer du fournisseur, normalisé avec son `/` final.
+    pub issuer: String,
+    pub client_id: String,
+    pub client_secret: String,
+    /// Identité admise : l'e-mail vérifié du propriétaire, ou son `sub`.
+    pub owner_email: Option<String>,
+    pub owner_sub: Option<String>,
 }
 
 impl Config {
@@ -33,6 +49,13 @@ impl Config {
             bind: env_value("LAVANDE_SERVER_BIND").unwrap_or_else(|| DEFAULT_BIND.to_string()),
             webmail_dir: resolve_webmail_dir(env_value("LAVANDE_SERVER_WEBMAIL_DIR"), &data_dir),
             tls: tls_options()?,
+            oidc: resolve_oidc(
+                env_value("LAVANDE_OIDC_ISSUER"),
+                env_value("LAVANDE_OIDC_CLIENT_ID"),
+                env_value("LAVANDE_OIDC_CLIENT_SECRET"),
+                env_value("LAVANDE_OWNER_EMAIL"),
+                env_value("LAVANDE_OWNER_SUB"),
+            )?,
             data_dir,
         })
     }
@@ -81,6 +104,77 @@ fn resolve_webmail_dir(webmail: Option<String>, data_dir: &Path) -> PathBuf {
     }
 }
 
+/// OIDC ne s'active que complet : l'exploitant qui n'a posé aucune variable
+/// garde exactement le comportement de la Phase 1 (jeton du démon seul), celui
+/// qui en a posé une partie a fait une faute de frappe, et un OIDC sans
+/// propriétaire ouvrirait le Webmail à tout compte Authentik.
+fn resolve_oidc(
+    issuer: Option<String>,
+    client_id: Option<String>,
+    client_secret: Option<String>,
+    owner_email: Option<String>,
+    owner_sub: Option<String>,
+) -> Result<Option<OidcConfig>, String> {
+    match (issuer, client_id, client_secret) {
+        (None, None, None) => {
+            if owner_email.is_some() || owner_sub.is_some() {
+                tracing::warn!(
+                    "LAVANDE_OWNER_EMAIL/LAVANDE_OWNER_SUB sans LAVANDE_OIDC_* : OIDC reste désactivé"
+                );
+            }
+            Ok(None)
+        }
+        (Some(issuer), Some(client_id), Some(client_secret)) => {
+            if owner_email.is_none() && owner_sub.is_none() {
+                return Err(
+                    "LAVANDE_OWNER_EMAIL ou LAVANDE_OWNER_SUB est requis quand OIDC est activé : \
+                     sans l'un des deux, tout compte Authentik ouvrirait le Webmail"
+                        .to_string(),
+                );
+            }
+            Ok(Some(OidcConfig {
+                issuer: normalize_issuer(&issuer)?,
+                client_id,
+                client_secret,
+                owner_email,
+                owner_sub,
+            }))
+        }
+        (issuer, client_id, client_secret) => {
+            let mut missing = Vec::new();
+            if issuer.is_none() {
+                missing.push("LAVANDE_OIDC_ISSUER");
+            }
+            if client_id.is_none() {
+                missing.push("LAVANDE_OIDC_CLIENT_ID");
+            }
+            if client_secret.is_none() {
+                missing.push("LAVANDE_OIDC_CLIENT_SECRET");
+            }
+            Err(format!(
+                "configuration OIDC incomplète : {} manquante(s) (ou retirez les variables \
+                 LAVANDE_OIDC_* pour revenir au jeton du démon seul)",
+                missing.join(", ")
+            ))
+        }
+    }
+}
+
+/// Authentik publie un issuer par fournisseur terminé par `/`, que l'opérateur
+/// écrit souvent sans. On le normalise une fois ici pour que la découverte
+/// (`{issuer}.well-known/openid-configuration`) et la comparaison du claim `iss`
+/// n'aient qu'une forme à connaître. HTTPS est exigé : l'issuer porte le code
+/// d'autorisation et le `client_secret` sur le réseau.
+fn normalize_issuer(issuer: &str) -> Result<String, String> {
+    let trimmed = issuer.trim().trim_end_matches('/');
+    if !trimmed.starts_with("https://") {
+        return Err(format!(
+            "LAVANDE_OIDC_ISSUER doit être une URL https (reçu « {issuer} »)"
+        ));
+    }
+    Ok(format!("{trimmed}/"))
+}
+
 /// Miroir de `tls_options` du démon local : un hôte auto-hébergé peut faire
 /// confiance à une autorité privée pour joindre son propre IMAP.
 fn tls_options() -> Result<TlsOptions, String> {
@@ -97,7 +191,7 @@ fn tls_options() -> Result<TlsOptions, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{resolve_data_dir, resolve_webmail_dir};
+    use super::{resolve_data_dir, resolve_oidc, resolve_webmail_dir};
     use std::path::Path;
 
     fn text(value: &str) -> Option<String> {
@@ -139,5 +233,88 @@ mod tests {
             resolve_webmail_dir(text("/opt/webmail"), Path::new("/srv/lavande")),
             Path::new("/opt/webmail")
         );
+    }
+
+    #[test]
+    fn sans_variable_oidc_le_mode_phase_1_reste_intact() {
+        let oidc = resolve_oidc(None, None, None, None, None).expect("résolution");
+        assert!(oidc.is_none());
+    }
+
+    #[test]
+    fn des_variables_oidc_partielles_sont_une_erreur() {
+        let error = resolve_oidc(
+            text("https://auth.exemple.fr/application/o/lavande/"),
+            text("client"),
+            None,
+            text("roman@mail.lanro.eu"),
+            None,
+        )
+        .err()
+        .expect("erreur attendue");
+        assert!(error.contains("LAVANDE_OIDC_CLIENT_SECRET"), "{error}");
+    }
+
+    #[test]
+    fn oidc_actif_exige_un_proprietaire() {
+        let error = resolve_oidc(
+            text("https://auth.exemple.fr/application/o/lavande/"),
+            text("client"),
+            text("secret"),
+            None,
+            None,
+        )
+        .err()
+        .expect("erreur attendue");
+        assert!(
+            error.contains("LAVANDE_OWNER_EMAIL ou LAVANDE_OWNER_SUB"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn un_issuer_doit_etre_https_et_garde_son_slash() {
+        let oidc = resolve_oidc(
+            text("https://auth.exemple.fr/application/o/lavande"),
+            text("client"),
+            text("secret"),
+            text("roman@mail.lanro.eu"),
+            None,
+        )
+        .expect("résolution")
+        .expect("oidc actif");
+        assert_eq!(
+            oidc.issuer,
+            "https://auth.exemple.fr/application/o/lavande/"
+        );
+        assert_eq!(oidc.client_id, "client");
+        assert_eq!(oidc.owner_email.as_deref(), Some("roman@mail.lanro.eu"));
+        assert!(oidc.owner_sub.is_none());
+
+        let error = resolve_oidc(
+            text("http://auth.exemple.fr/"),
+            text("client"),
+            text("secret"),
+            text("roman@mail.lanro.eu"),
+            None,
+        )
+        .err()
+        .expect("erreur attendue");
+        assert!(error.contains("https"), "{error}");
+    }
+
+    #[test]
+    fn un_proprietaire_par_sub_suffit() {
+        let oidc = resolve_oidc(
+            text("https://auth.exemple.fr/application/o/lavande/"),
+            text("client"),
+            text("secret"),
+            None,
+            text("abc123"),
+        )
+        .expect("résolution")
+        .expect("oidc actif");
+        assert_eq!(oidc.owner_sub.as_deref(), Some("abc123"));
+        assert!(oidc.owner_email.is_none());
     }
 }

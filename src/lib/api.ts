@@ -745,6 +745,28 @@ const inShell = typeof window !== "undefined" && ("isTauri" in window || "__TAUR
 
 /** Dans la coquille Tauri (desktop/mobile) le démon est embarqué sur la boucle locale. */
 const BASE = inShell ? "http://127.0.0.1:8790/api" : `${import.meta.env.BASE_URL}api`;
+
+/**
+ * Webmail servi par lavande-server : la session vit dans un cookie OIDC posé
+ * par le serveur, le front ne porte aucun jeton. Jamais dans la coquille Tauri.
+ */
+const webmail = !inShell && import.meta.env.VITE_WEBMAIL === "1";
+/**
+ * Une seule redirection par fenêtre : si /auth/login échoue aussi (OIDC non
+ * configuré côté serveur), l'erreur reste affichée au lieu de boucler.
+ */
+const LOGIN_REDIRECT_WINDOW = 10_000;
+let lastLoginRedirect = 0;
+
+/** Un 401 en webmail = session absente ou expirée : le serveur lance le flux OIDC. */
+function loginRedirect(error: ApiError): ApiError {
+  if (!webmail || error.status !== 401 || error.kind !== "auth") return error;
+  const now = Date.now();
+  if (now - lastLoginRedirect < LOGIN_REDIRECT_WINDOW) return error;
+  lastLoginRedirect = now;
+  window.location.assign(`${import.meta.env.BASE_URL}auth/login`);
+  return error;
+}
 const SHORT_TIMEOUT = 15_000;
 const LONG_TIMEOUT = 180_000;
 /** Le démon borne un appel Copilot à 60 s : la marge laisse la réponse arriver. */
@@ -838,7 +860,7 @@ async function daemonFetch(
     if (!response.ok) throw await envelope(response);
     return response;
   } catch (error) {
-    throw transport(error);
+    throw loginRedirect(transport(error));
   } finally {
     window.clearTimeout(timer);
     options.signal?.removeEventListener("abort", relay);

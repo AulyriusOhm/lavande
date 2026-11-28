@@ -9,6 +9,7 @@
     "dev:server": "node scripts/dev-server.mjs",
     "build": "tsc --noEmit && vite build",
     "build:distribution": "tsc --noEmit && VITE_DISTRIBUTION=1 vite build",
+    "build:webmail": "tsc --noEmit && VITE_DISTRIBUTION=1 VITE_WEBMAIL=1 vite build",
     "typecheck:tests": "tsc -p tsconfig.test.json --noEmit",
     "test": "vitest run",
     "e2e": "node scripts/e2e-sync.mjs",

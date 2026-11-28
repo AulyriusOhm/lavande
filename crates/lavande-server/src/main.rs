@@ -2,19 +2,21 @@
 //! clients PC/Android et le Webmail « fins » — une seule connexion IDLE, un
 //! seul index FTS5, aucune donnée de compte chez le client (plan §1).
 //!
-//! La Phase 1 ne livre que le socle : le routeur de `mail-api` derrière une
-//! authentification provisoire, `server.db` migrée, et le bundle Webmail en
-//! repli. Aucun worker (calendriers, IA) : ce sont les phases 3 et 4.
+//! La Phase 2a livre l'authentification : OIDC Authentik + cookie de session
+//! pour le Webmail, jeton du démon conservé pour les clients, `/api/health`
+//! enrichi. Les workers (calendriers, IA) restent des phases 3 et 4.
 
+mod auth;
 mod config;
 mod db;
+mod health;
+mod state;
 mod webmail;
 
 use std::process;
 use std::sync::Arc;
 
 use lavande_mail_api::api_routes;
-use lavande_mail_api::auth::require_token;
 use lavande_mail_api::cors;
 use lavande_mail_api::events;
 use lavande_mail_api::shutdown_signal;
@@ -22,8 +24,10 @@ use lavande_mail_api::state::AppState;
 use lavande_mail_api::token::TOKEN_FILE;
 use tokio::net::TcpListener;
 
+use crate::auth::require_session_or_token;
 use crate::config::Config;
 use crate::db::{ServerDb, SERVER_DB_FILE};
+use crate::state::ServerState;
 
 #[tokio::main]
 async fn main() {
@@ -39,7 +43,7 @@ async fn main() {
 
 async fn run() -> Result<(), String> {
     let config = Config::from_env()?;
-    let state = Arc::new(
+    let mail = Arc::new(
         AppState::open(&config.data_dir, config.tls)
             .await
             .map_err(|error| format!("ouverture de {} : {error}", config.data_dir.display()))?,
@@ -49,22 +53,44 @@ async fn run() -> Result<(), String> {
     // et `daemon-token` vivent dans le répertoire de données, dont la clé
     // maître vient de systemd (LAVANDE_SECRETS_KEY_FILE).
     let db_path = config.data_dir.join(SERVER_DB_FILE);
-    // La poignée reste ouverte : les routes des phases 2–4 (sessions, appareils,
-    // planification, caches IA) s'y brancheront depuis ce même `run`.
     let server_db = ServerDb::open(&db_path)?;
     server_db.migrate()?;
 
-    // Auth provisoire : le jeton `daemon-token` du démon local protège l'API
-    // tant que la Phase 2 n'a pas apporté OIDC (Webmail) et jetons d'appareil
-    // révocables (PC/Android). Le CORS est conservé pour la coquille Tauri qui
-    // interrogera ce serveur en mode `remote`.
-    let mut router = api_routes(Arc::clone(&state))
-        .layer(axum::middleware::from_fn_with_state(
-            Arc::clone(&state),
-            require_token,
-        ))
-        .layer(cors());
-    if let Some(webmail) = webmail::fallback(&config.webmail_dir) {
+    let oidc = auth::open(config.oidc.clone())?;
+    // Le `redirect_uri` d'Authentik et le cookie `Secure` dérivent de la base
+    // publique : laissée au défaut du démon local, l'authentification tournerait
+    // en boucle sans que rien ne le dise.
+    let public_url = mail.public_url().to_string();
+    if oidc.is_some() && !public_url.starts_with("https://") {
+        tracing::warn!(
+            %public_url,
+            "OIDC actif avec une base publique non https : le cookie de session sera refusé par le \
+             navigateur, renseignez LAVANDE_MAIL_PUBLIC_URL"
+        );
+    }
+    // Le bundle est résolu avant l'état : `/api/health` annonce la capacité
+    // `webmail`, qui est exactement « un index.html est installé ».
+    let webmail = webmail::fallback(&config.webmail_dir);
+    let server = Arc::new(ServerState {
+        public_url,
+        mail: Arc::clone(&mail),
+        db: Arc::new(server_db),
+        webmail: webmail.is_some(),
+        oidc,
+    });
+
+    // Deux étages : `/auth/*` hors authentification (c'est le point d'entrée),
+    // puis l'API de `mail-api` derrière la session du Webmail ou le jeton du
+    // démon, avec le CORS que la coquille Tauri en mode `remote` exige.
+    let mut router = auth::router().with_state(Arc::clone(&server)).merge(
+        api_routes(Arc::clone(&mail))
+            .layer(axum::middleware::from_fn_with_state(
+                Arc::clone(&server),
+                require_session_or_token,
+            ))
+            .layer(cors()),
+    );
+    if let Some(webmail) = webmail {
         tracing::info!(dir = %config.webmail_dir.display(), "webmail servi en repli SPA");
         router = router.fallback_service(webmail);
     }
@@ -80,10 +106,13 @@ async fn run() -> Result<(), String> {
         data = %config.data_dir.display(),
         token_file = %config.data_dir.join(TOKEN_FILE).display(),
         server_db = %db_path.display(),
+        public_url = %server.public_url,
+        oidc = server.oidc.is_some(),
+        webmail = server.webmail,
         "lavande-server écoute"
     );
 
-    events::watch_all(&state).await;
+    events::watch_all(&mail).await;
     axum::serve(listener, router)
         .with_graceful_shutdown(shutdown_signal())
         .await

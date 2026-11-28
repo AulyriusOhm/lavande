@@ -40,16 +40,16 @@ const apiProxy = {
 
 const srcDir = path.resolve(import.meta.dirname, "./src");
 
-// Sur Android, le code MCP n'est pas masqué : les modules sont remplacés à la
-// résolution par des stubs vides, donc absents du bundle.
-const alias =
-  process.env.VITE_PLATFORM === "android"
-    ? [
-        { find: "@/lib/mcp", replacement: path.join(srcDir, "lib/mcp.android.ts") },
-        { find: "@/screens/mcp-screen", replacement: path.join(srcDir, "screens/mcp-screen.android.tsx") },
-        { find: "@", replacement: srcDir },
-      ]
-    : { "@": srcDir };
+// Android et le webmail n'embarquent pas le MCP : les modules sont remplacés à
+// la résolution par des stubs vides (aucune dépendance Tauri/Android), donc
+// absents du bundle. Une seule liste pour les deux builds (plan §8).
+const MCP_STUBS: { find: string; replacement: string }[] = [
+  { find: "@/lib/mcp", replacement: path.join(srcDir, "lib/mcp.android.ts") },
+  { find: "@/screens/mcp-screen", replacement: path.join(srcDir, "screens/mcp-screen.android.tsx") },
+];
+
+const withoutMcp = process.env.VITE_PLATFORM === "android" || process.env.VITE_WEBMAIL === "1";
+const alias = withoutMcp ? [...MCP_STUBS, { find: "@", replacement: srcDir }] : { "@": srcDir };
 
 export default defineConfig({
   base: process.env.VITE_BASE ?? "/",

@@ -17,6 +17,9 @@ Wants=network-online.target
 [Service]
 User=lavande
 Group=lavande
+# OIDC (Phase 2) : issuer, client_id/secret, LAVANDE_OWNER_EMAIL — 0640 root:lavande,
+# jamais dans le wiki ni le dépôt.
+EnvironmentFile=/etc/lavande-server.env
 Environment=LAVANDE_SERVER_BIND=127.0.0.1:8795
 Environment=LAVANDE_SERVER_DATA_DIR=/var/lib/lavande-server
 Environment=LAVANDE_MAIL_PUBLIC_URL=https://lavande.int.lanro.eu
