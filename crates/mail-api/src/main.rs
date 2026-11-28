@@ -10,9 +10,9 @@ use std::sync::Arc;
 use lavande_mail::tls::TlsOptions;
 use lavande_mail_api::app;
 use lavande_mail_api::events;
+use lavande_mail_api::shutdown_signal;
 use lavande_mail_api::state::AppState;
 use tokio::net::TcpListener;
-use tokio::signal;
 
 /// Loopback by default: the daemon is reached through the front's `/api` proxy.
 const DEFAULT_BIND: &str = "127.0.0.1:8790";
@@ -48,7 +48,7 @@ async fn run() -> Result<(), String> {
 
     events::watch_all(&state).await;
     axum::serve(listener, app(state))
-        .with_graceful_shutdown(shutdown())
+        .with_graceful_shutdown(shutdown_signal())
         .await
         .map_err(|error| format!("serveur arrêté : {error}"))
 }
@@ -76,27 +76,4 @@ fn tls_options() -> Result<TlsOptions, String> {
         }
         Err(_) => Ok(TlsOptions::default()),
     }
-}
-
-async fn shutdown() {
-    let interrupt = async {
-        let _ = signal::ctrl_c().await;
-    };
-    #[cfg(unix)]
-    let terminate = async {
-        match signal::unix::signal(signal::unix::SignalKind::terminate()) {
-            Ok(mut stream) => {
-                stream.recv().await;
-            }
-            Err(error) => tracing::warn!(error = %error, "signal SIGTERM indisponible"),
-        }
-    };
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
-
-    tokio::select! {
-        _ = interrupt => {}
-        _ = terminate => {}
-    }
-    tracing::info!("arrêt demandé");
 }

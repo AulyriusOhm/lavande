@@ -30,6 +30,7 @@ use axum::extract::State;
 use axum::http::{header, HeaderValue, Method};
 use axum::routing::get;
 use axum::{Json, Router};
+use tokio::signal;
 use tower_http::cors::CorsLayer;
 
 use crate::dto::Health;
@@ -64,7 +65,7 @@ const ALLOWED_ORIGINS: [&str; 5] = [
 /// routeur accepts it explicitly; the daemon only ever listens on loopback.
 /// Une origine absente de la liste ne reçoit aucun en-tête CORS : le navigateur
 /// refuse de lire la réponse, la requête elle-même n'est pas coupée.
-fn cors() -> CorsLayer {
+pub fn cors() -> CorsLayer {
     CorsLayer::new()
         .allow_origin(ALLOWED_ORIGINS.map(HeaderValue::from_static))
         .allow_methods([
@@ -78,7 +79,10 @@ fn cors() -> CorsLayer {
         .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
 }
 
-pub fn app(state: Arc<AppState>) -> Router {
+/// Les routes de l'API, sans authentification ni CORS : le démon les sert
+/// derrière `app`, et un hôte serveur peut les composer librement (session
+/// Webmail, jetons d'appareil) sans hériter du jeton local du démon.
+pub fn api_routes(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/api/health", get(health))
         .merge(routes::accounts::router())
@@ -95,12 +99,45 @@ pub fn app(state: Arc<AppState>) -> Router {
         .merge(routes::sync::router())
         .merge(routes::events::router())
         .merge(routes::zimbra::router())
+        .with_state(state)
+}
+
+/// Le routeur du démon local : le jeton du fichier `daemon-token` sur toutes les
+/// routes, plus le CORS exigé par la webview Tauri. Comportement inchangé pour
+/// `lavande-maild` et la coquille Tauri.
+pub fn app(state: Arc<AppState>) -> Router {
+    api_routes(Arc::clone(&state))
         .layer(axum::middleware::from_fn_with_state(
-            state.clone(),
+            state,
             auth::require_token,
         ))
         .layer(cors())
-        .with_state(state)
+}
+
+/// Résout à la demande d'arrêt du superviseur (Ctrl-C, ou SIGTERM de systemd) :
+/// partagé par le démon et l'hôte serveur pour que les deux s'arrêtent de la
+/// même façon.
+pub async fn shutdown_signal() {
+    let interrupt = async {
+        let _ = signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        match signal::unix::signal(signal::unix::SignalKind::terminate()) {
+            Ok(mut stream) => {
+                stream.recv().await;
+            }
+            Err(error) => tracing::warn!(error = %error, "signal SIGTERM indisponible"),
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = interrupt => {}
+        _ = terminate => {}
+    }
+    tracing::info!("arrêt demandé");
 }
 
 /// Binds `bind` and serves the API until the process ends. Used by the daemon

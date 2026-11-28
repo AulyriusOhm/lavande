@@ -110,6 +110,8 @@ async fn remove(
     if !known && deleted == 0 {
         return Err(ApiError::not_found(format!("compte « {id} » inconnu")));
     }
+    // Le compte est bien parti : son veilleur IDLE n'a plus rien à surveiller.
+    crate::events::unwatch(&state, &id);
     tracing::info!(account = %id, rows = deleted, "compte supprimé");
     Ok(StatusCode::NO_CONTENT)
 }

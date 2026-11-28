@@ -1,0 +1,24 @@
+[package]
+name = "lavande-server"
+version = "0.5.12"
+edition = "2021"
+description = "Headless single-user host for the Lavande mail client and webmail"
+
+[[bin]]
+name = "lavande-server"
+path = "src/main.rs"
+
+[dependencies]
+lavande-mail-api = { path = "../mail-api" }
+lavande-mail = { path = "../mail-core" }
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal"] }
+tracing = "0.1"
+tracing-subscriber = "0.3"
+rusqlite = { version = "0.42", features = ["bundled"] }
+tower-http = { version = "0.6", features = ["fs"] }
+
+[dev-dependencies]
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }
+tokio = { version = "1", features = ["full"] }

@@ -9,6 +9,12 @@
 //!
 //! Le choix est journalisé au démarrage ; `LAVANDE_MAIL_SECRETS=keychain|file`
 //! le force (`keychain` échoue si le trousseau est injoignable).
+//!
+//! `LAVANDE_SECRETS_KEY_FILE` désigne une clé maître fournie par l'exploitant
+//! (systemd `LoadCredential=secrets_key:/etc/lavande/secrets.key`, `0400 root`) :
+//! elle interdit le trousseau, qui a sa propre clé, et le démon ne la crée
+//! jamais — un chemin externe absent est une erreur de configuration, pas une
+//! invitation à générer une clé qui rendrait les secrets illisibles.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -104,9 +110,21 @@ pub enum Secrets {
 
 impl Secrets {
     pub async fn open(backend: SecretBackend, data_dir: &Path) -> Result<Self, ApiError> {
+        let external_key = external_key_path();
         match backend {
             SecretBackend::File => Ok(Self::File(FileSecrets::open(data_dir)?)),
             SecretBackend::Keychain => {
+                if let Some(path) = &external_key {
+                    return Err(ApiError::bad_request(
+                        "config",
+                        format!(
+                            "LAVANDE_MAIL_SECRETS=keychain est incompatible avec \
+                             LAVANDE_SECRETS_KEY_FILE ({}) : le trousseau système garde ses clés \
+                             lui-même, retirez l'un des deux réglages",
+                            path.display()
+                        ),
+                    ));
+                }
                 #[cfg(target_os = "linux")]
                 {
                     keychain::probe().await?;
@@ -120,6 +138,14 @@ impl Secrets {
                 ))
             }
             SecretBackend::Auto => {
+                if let Some(path) = &external_key {
+                    tracing::info!(
+                        key = %path.display(),
+                        file = %data_dir.join(SECRETS_FILE).display(),
+                        "secrets des comptes : fichier chiffré, clé maître externe"
+                    );
+                    return Ok(Self::File(FileSecrets::open(data_dir)?));
+                }
                 #[cfg(target_os = "linux")]
                 match keychain::probe().await {
                     Ok(()) => {
@@ -204,17 +230,34 @@ fn join_error(error: tokio::task::JoinError) -> ApiError {
     ApiError::internal("config", format!("tâche de secrets interrompue : {error}"))
 }
 
+/// Chemin de la clé maître fournie par le superviseur : vide ou absent, le
+/// coffre garde sa clé dans le répertoire de données.
+fn external_key_path() -> Option<PathBuf> {
+    let value = std::env::var("LAVANDE_SECRETS_KEY_FILE").ok()?;
+    let value = value.trim();
+    if value.is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(value))
+}
+
 #[derive(Clone)]
 pub struct FileSecrets {
     key_path: PathBuf,
     secrets_path: PathBuf,
+    external_key: bool,
     lock: Arc<Mutex<()>>,
 }
 
 impl FileSecrets {
     fn open(data_dir: &Path) -> Result<Self, ApiError> {
+        Self::open_with_key(data_dir, external_key_path())
+    }
+
+    fn open_with_key(data_dir: &Path, key_file: Option<PathBuf>) -> Result<Self, ApiError> {
         let file = Self {
-            key_path: data_dir.join(KEY_FILE),
+            external_key: key_file.is_some(),
+            key_path: key_file.unwrap_or_else(|| data_dir.join(KEY_FILE)),
             secrets_path: data_dir.join(SECRETS_FILE),
             lock: Arc::new(Mutex::new(())),
         };
@@ -244,6 +287,19 @@ impl FileSecrets {
                 ),
             )),
             Err(error) if error.kind() == ErrorKind::NotFound => {
+                // Une clé externe absente vient du déploiement, pas du coffre :
+                // la générer ici donnerait un coffre neuf et des secrets
+                // existants indéchiffrables.
+                if self.external_key {
+                    return Err(ApiError::internal(
+                        "config",
+                        format!(
+                            "clé maître absente : {} (LAVANDE_SECRETS_KEY_FILE) ; elle est \
+                             fournie par l'exploitant et n'est jamais créée par le démon",
+                            self.key_path.display()
+                        ),
+                    ));
+                }
                 let mut key = [0u8; KEY_LEN];
                 rand::rngs::OsRng.fill_bytes(&mut key);
                 private_file::write_private(&self.key_path, &key)?;
@@ -391,6 +447,52 @@ mod keychain {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Une clé fournie par l'exploitant est utilisée telle quelle : le coffre
+    /// n'a pas son mot à dire sur son origine.
+    #[test]
+    fn an_external_key_is_used_verbatim() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let key_path = dir.path().join("secrets.key.externe");
+        let expected = [7u8; KEY_LEN];
+        fs::write(&key_path, expected).expect("écriture de la clé");
+
+        let secrets = FileSecrets::open_with_key(dir.path(), Some(key_path)).expect("ouverture");
+        assert_eq!(secrets.key().expect("clé"), expected);
+    }
+
+    /// Un chemin externe absent est une erreur de déploiement : générer la clé
+    /// ici rendrait indéchiffrables les secrets déjà écrits avec la vraie.
+    #[test]
+    fn a_missing_external_key_is_never_created() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let key_path = dir.path().join("secrets.key.externe");
+        let missing = key_path.clone();
+
+        let error = match FileSecrets::open_with_key(dir.path(), Some(key_path)) {
+            Ok(_) => panic!("une clé externe absente doit être refusée"),
+            Err(error) => error,
+        };
+        assert!(!missing.exists(), "aucune clé ne doit être écrite");
+        assert!(
+            error.message().contains(&missing.display().to_string()),
+            "le message doit nommer le chemin : {}",
+            error.message()
+        );
+    }
+
+    /// Sans clé externe, rien ne change : la clé naît dans le répertoire de
+    /// données et se retrouve à la réouverture.
+    #[test]
+    fn without_external_key_the_key_is_created_in_the_data_dir() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let secrets = FileSecrets::open_with_key(dir.path(), None).expect("ouverture");
+        let created = secrets.key().expect("clé");
+        assert_eq!(created.len(), KEY_LEN);
+
+        let reopened = FileSecrets::open_with_key(dir.path(), None).expect("réouverture");
+        assert_eq!(reopened.key().expect("clé"), created);
+    }
 
     #[tokio::test]
     async fn file_secrets_serializes_concurrent_puts() {

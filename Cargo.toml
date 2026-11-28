@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/mail-core", "crates/mail-api"]
+members = ["crates/mail-core", "crates/mail-api", "crates/lavande-server"]
 exclude = ["src-tauri", "server"]
 resolver = "2"
 

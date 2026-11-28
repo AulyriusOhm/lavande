@@ -1,6 +1,6 @@
 //! Veille IDLE et diffusion des changements au front (SSE).
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -13,6 +13,7 @@ use lavande_mail::model::{Folder, FolderRole};
 use lavande_mail::store::Store;
 use serde::Serialize;
 use tokio::sync::broadcast;
+use tokio::task::JoinHandle;
 
 use crate::decision::{self, DecisionConfig};
 use crate::dto::FolderReport;
@@ -218,7 +219,10 @@ pub async fn triage_selection_uids(
 
 pub struct Events {
     sender: broadcast::Sender<Event>,
-    watched: Mutex<HashSet<String>>,
+    /// Une veille par compte, avec son handle : c'est lui qui permet d'arrêter
+    /// le veilleur d'un compte supprimé, au lieu de le laisser reconnecter à
+    /// vie sur des identifiants disparus.
+    watched: Mutex<HashMap<String, JoinHandle<()>>>,
 }
 
 impl Default for Events {
@@ -226,7 +230,7 @@ impl Default for Events {
         let (sender, _) = broadcast::channel(64);
         Self {
             sender,
-            watched: Mutex::new(HashSet::new()),
+            watched: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -240,12 +244,30 @@ impl Events {
         let _ = self.sender.send(event);
     }
 
-    fn claim(&self, account_id: &str) -> bool {
+    /// Réserve la veille d'un compte et démarre sa tâche sous le même verrou :
+    /// deux ajouts simultanés du même compte ne peuvent pas lancer deux
+    /// veilleurs concurrents sur la même boîte.
+    fn claim(&self, account_id: &str, start: impl FnOnce() -> JoinHandle<()>) -> bool {
         let mut watched = self
             .watched
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        watched.insert(account_id.to_string())
+        if watched.contains_key(account_id) {
+            return false;
+        }
+        watched.insert(account_id.to_string(), start());
+        true
+    }
+
+    /// Retire la veille d'un compte et rend son handle : l'abort se fait hors du
+    /// verrou, aucun autre appelant n'attend après une tâche qu'il ne contrôle
+    /// pas.
+    fn leave(&self, account_id: &str) -> Option<JoinHandle<()>> {
+        let mut watched = self
+            .watched
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        watched.remove(account_id)
     }
 }
 
@@ -261,29 +283,46 @@ pub async fn watch_all(state: &Arc<AppState>) {
 }
 
 pub fn watch_account(state: &Arc<AppState>, config: AccountConfig) {
-    if !state.events().claim(&config.id) {
-        return;
-    }
-    let state = Arc::clone(state);
-    tokio::spawn(async move {
-        tracing::info!(account = %config.id, "veille IDLE démarrée");
-        let mut reconnect_delay = RECONNECT_DELAY;
-        loop {
-            match watch_once(&state, &config, &mut reconnect_delay).await {
-                Ok(()) => reconnect_delay = RECONNECT_DELAY,
-                Err(error) => {
-                    tracing::debug!(
-                        account = %config.id,
-                        error = %error,
-                        delay_s = reconnect_delay.as_secs(),
-                        "veille interrompue"
-                    );
-                    tokio::time::sleep(reconnect_delay).await;
-                    reconnect_delay = next_reconnect_delay(reconnect_delay);
+    let account = config.id.clone();
+    let running = Arc::clone(state);
+    let started = state.events().claim(&account, move || {
+        tokio::spawn(async move {
+            tracing::info!(account = %config.id, "veille IDLE démarrée");
+            let mut reconnect_delay = RECONNECT_DELAY;
+            loop {
+                match watch_once(&running, &config, &mut reconnect_delay).await {
+                    Ok(()) => reconnect_delay = RECONNECT_DELAY,
+                    Err(error) => {
+                        tracing::debug!(
+                            account = %config.id,
+                            error = %error,
+                            delay_s = reconnect_delay.as_secs(),
+                            "veille interrompue"
+                        );
+                        tokio::time::sleep(reconnect_delay).await;
+                        reconnect_delay = next_reconnect_delay(reconnect_delay);
+                    }
                 }
             }
-        }
+        })
     });
+    if !started {
+        tracing::debug!(account = %account, "veille IDLE déjà en place");
+    }
+}
+
+/// Arrête la veille d'un compte supprimé : sans cela son veilleur IDLE
+/// reconnecterait indéfiniment sur des identifiants qui n'existent plus.
+///
+/// `abort` ne coupe qu'aux points d'await : les accès rusqlite sont synchrones
+/// et un `spawn_blocking` déjà lancé va à son terme, donc aucune écriture n'est
+/// interrompue au milieu.
+pub fn unwatch(state: &Arc<AppState>, account_id: &str) {
+    let Some(handle) = state.events().leave(account_id) else {
+        return;
+    };
+    handle.abort();
+    tracing::info!(account = %account_id, "veille IDLE arrêtée");
 }
 
 async fn watch_once(
@@ -865,5 +904,32 @@ mod tests {
             .get_decision("perso", "INBOX", 1)
             .expect("query")
             .is_none());
+    }
+
+    /// Une seule veille par compte, et son arrêt la termine vraiment : c'est ce
+    /// qui empêche un compte supprimé de reconnecter indéfiniment.
+    #[tokio::test]
+    async fn a_watch_is_claimed_once_and_stopped_on_removal() {
+        let events = Events::default();
+
+        assert!(events.claim("perso", || tokio::spawn(std::future::pending::<()>())));
+        assert!(
+            !events.claim("perso", || tokio::spawn(std::future::pending::<()>())),
+            "un second veilleur doit être refusé"
+        );
+
+        let handle = events.leave("perso").expect("veilleur enregistré");
+        handle.abort();
+        assert!(
+            handle.await.expect_err("tâche annulée").is_cancelled(),
+            "l'arrêt doit terminer la tâche"
+        );
+        assert!(events.leave("perso").is_none(), "plus rien à arrêter");
+
+        assert!(
+            events.claim("perso", || tokio::spawn(std::future::pending::<()>())),
+            "un compte réajouté repart avec une veille"
+        );
+        events.leave("perso").expect("veilleur").abort();
     }
 }
