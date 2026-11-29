@@ -110,10 +110,11 @@ async fn idle_pushes_new_mail_without_a_manual_sync() {
         .await
         .expect("envoi smtp");
 
-    let event = tokio::time::timeout(Duration::from_secs(60), receiver.recv())
+    let (seq, event) = tokio::time::timeout(Duration::from_secs(60), receiver.recv())
         .await
         .expect("événement IDLE attendu dans la minute")
         .expect("canal ouvert");
+    assert!(seq >= 1, "chaque événement porte son numéro de séquence");
     assert_eq!(event.kind, "folder-updated");
     assert_eq!(event.folder_path, "INBOX");
     assert!(

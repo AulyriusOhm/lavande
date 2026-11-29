@@ -19,6 +19,15 @@ pub fn random_token(bytes: usize) -> String {
     URL_SAFE_NO_PAD.encode(buffer)
 }
 
+/// Même source d'aléa que `random_token`, alphabet hexadécimal : les jetons
+/// `lvd_…` et les identifiants d'appareil se recopient à la main ou dans un QR
+/// sans ambiguïté, et un condensat hexadécimal se relit tel quel.
+pub fn random_hex(bytes: usize) -> String {
+    let mut buffer = vec![0u8; bytes];
+    rand::thread_rng().fill_bytes(&mut buffer);
+    buffer.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// Défi PKCE S256 (RFC 7636 §4.2) : `base64url(sha256(verifier))` sans `=`.
 pub fn challenge_s256(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))

@@ -1,6 +1,13 @@
 //! Veille IDLE et diffusion des changements au front (SSE).
+//!
+//! Chaque événement reçoit un numéro de séquence monotone et reste un moment
+//! dans un anneau borné : un client qui se reconnecte avec `Last-Event-ID`
+//! rejoue ce qu'il a manqué sans rouvrir de session, et l'anneau ne grandit
+//! jamais (plan §7). Les flux sont aussi étiquetables : c'est par cette
+//! étiquette qu'une révocation d'appareil ferme le sien (plan §5).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -12,7 +19,7 @@ use lavande_mail::imap::{self, ImapSession, SyncReport};
 use lavande_mail::model::{Folder, FolderRole};
 use lavande_mail::store::Store;
 use serde::Serialize;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
 
 use crate::decision::{self, DecisionConfig};
@@ -51,6 +58,17 @@ pub struct Event {
     pub report: Option<FolderReport>,
     pub new_mails: Vec<WidgetMail>,
 }
+
+/// Étiquette d'un flux SSE : présente dans les extensions de requête, elle
+/// vaut l'identifiant de l'appareil qui ouvre le flux. Un flux sans étiquette
+/// (Webmail, démon local) n'est fermable que par le client lui-même.
+#[derive(Clone, Debug)]
+pub struct StreamTag(pub String);
+
+/// Combien d'événements restent disponibles au rejeu. 256 couvre largement une
+/// coupure réseau de quelques minutes sans que l'anneau pèse autre chose que
+/// des références à des `String` déjà en mémoire.
+const RING_CAPACITY: usize = 256;
 
 /// Les mails à notifier parmi les uid qui viennent d'arriver, du plus récent au
 /// plus ancien. Un uid absent de la base est ignoré : l'aperçu d'un message
@@ -218,7 +236,17 @@ pub async fn triage_selection_uids(
 }
 
 pub struct Events {
-    sender: broadcast::Sender<Event>,
+    /// Le numéro de séquence voyage avec l'événement : le client le renvoie en
+    /// `Last-Event-ID` et n'a jamais à compter lui-même.
+    sender: broadcast::Sender<(u64, Event)>,
+    /// Dernier numéro attribué. Atomique plutôt que sous verrou : `publish`
+    /// reste appelable depuis n'importe quel worker.
+    seq: AtomicU64,
+    /// Journal glissant des derniers événements, pour le rejeu.
+    ring: Mutex<VecDeque<(u64, Event)>>,
+    /// Un canal de fermeture par étiquette de flux : `close_tag` y écrit `true`
+    /// et le flux se termine de lui-même.
+    tags: Mutex<HashMap<String, watch::Sender<bool>>>,
     /// Une veille par compte, avec son handle : c'est lui qui permet d'arrêter
     /// le veilleur d'un compte supprimé, au lieu de le laisser reconnecter à
     /// vie sur des identifiants disparus.
@@ -230,18 +258,74 @@ impl Default for Events {
         let (sender, _) = broadcast::channel(64);
         Self {
             sender,
+            seq: AtomicU64::new(0),
+            ring: Mutex::new(VecDeque::with_capacity(RING_CAPACITY)),
+            tags: Mutex::new(HashMap::new()),
             watched: Mutex::new(HashMap::new()),
         }
     }
 }
 
 impl Events {
-    pub fn subscribe(&self) -> broadcast::Receiver<Event> {
+    pub fn subscribe(&self) -> broadcast::Receiver<(u64, Event)> {
         self.sender.subscribe()
     }
 
+    /// Abonnement étiqueté : rend aussi le canal de fermeture, que l'appelant
+    /// surveille en parallèle du flux. Deux flux de la même étiquette partagent
+    /// le même canal — révoquer un appareil doit tous les fermer.
+    pub fn subscribe_tagged(
+        &self,
+        tag: &str,
+    ) -> (broadcast::Receiver<(u64, Event)>, watch::Receiver<bool>) {
+        let mut tags = self.tags.lock().unwrap_or_else(|error| error.into_inner());
+        let cancel = tags
+            .entry(tag.to_string())
+            .or_insert_with(|| watch::channel(false).0)
+            .subscribe();
+        (self.sender.subscribe(), cancel)
+    }
+
+    /// Ferme les flux de cette étiquette **et** ceux qui viendraient après : le
+    /// canal reste en place avec la valeur `true`. Le retirer laisserait une
+    /// fenêtre — la garde valide le jeton, puis la révocation tombe, puis le
+    /// flux s'abonne — où un appareil révoqué recréerait un canal neuf et
+    /// garderait son flux ouvert jusqu'au redémarrage.
+    pub fn close_tag(&self, tag: &str) {
+        let tags = self.tags.lock().unwrap_or_else(|error| error.into_inner());
+        if let Some(sender) = tags.get(tag) {
+            // `send_replace` et non `send` : sans abonné vivant, `send` échoue
+            // et laisserait la valeur à `false` — un flux qui s'abonne après
+            // la révocation la verrait encore ouverte.
+            sender.send_replace(true);
+        }
+    }
+
+    /// Événements postérieurs à `last_id`, du plus ancien au plus récent. Vide
+    /// quand le client est à jour, ou quand sa coupure dépasse l'anneau : un
+    /// rejeu partiel serait pire qu'aucun, le client resynchronise alors par
+    /// l'API.
+    pub fn replay_after(&self, last_id: u64) -> Vec<(u64, Event)> {
+        let ring = self.ring.lock().unwrap_or_else(|error| error.into_inner());
+        if ring.front().is_some_and(|(seq, _)| *seq > last_id + 1) {
+            return Vec::new();
+        }
+        ring.iter()
+            .filter(|(seq, _)| *seq > last_id)
+            .cloned()
+            .collect()
+    }
+
     pub fn publish(&self, event: Event) {
-        let _ = self.sender.send(event);
+        let seq = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
+        {
+            let mut ring = self.ring.lock().unwrap_or_else(|error| error.into_inner());
+            if ring.len() == RING_CAPACITY {
+                ring.pop_front();
+            }
+            ring.push_back((seq, event.clone()));
+        }
+        let _ = self.sender.send((seq, event));
     }
 
     /// Réserve la veille d'un compte et démarre sa tâche sous le même verrou :
@@ -904,6 +988,128 @@ mod tests {
             .get_decision("perso", "INBOX", 1)
             .expect("query")
             .is_none());
+    }
+
+    fn published(kind: &'static str) -> Event {
+        Event {
+            kind,
+            account_id: "perso".to_string(),
+            folder_path: "INBOX".to_string(),
+            report: None,
+            new_mails: Vec::new(),
+        }
+    }
+
+    /// Le client renvoie `Last-Event-ID` : la séquence doit donc être strictement
+    /// croissante et commencer à 1.
+    #[tokio::test]
+    async fn events_carry_a_monotonic_sequence() {
+        let events = Events::default();
+        let mut receiver = events.subscribe();
+        events.publish(published("mail"));
+        events.publish(published("mail"));
+
+        assert_eq!(receiver.recv().await.expect("premier").0, 1);
+        assert_eq!(receiver.recv().await.expect("second").0, 2);
+    }
+
+    /// L'anneau est borné : un serveur qui tourne une semaine ne doit pas garder
+    /// une semaine d'événements en mémoire.
+    #[tokio::test]
+    async fn the_replay_ring_is_bounded_and_keeps_the_newest() {
+        let events = Events::default();
+        for _ in 0..(RING_CAPACITY + 10) {
+            events.publish(published("mail"));
+        }
+        let ring = events.ring.lock().expect("verrou");
+        assert_eq!(ring.len(), RING_CAPACITY);
+        assert_eq!(ring.front().expect("premier").0, 11);
+        assert_eq!(ring.back().expect("dernier").0, RING_CAPACITY as u64 + 10);
+    }
+
+    #[tokio::test]
+    async fn replay_after_returns_only_what_the_client_missed() {
+        let events = Events::default();
+        for _ in 0..5 {
+            events.publish(published("mail"));
+        }
+
+        let seqs: Vec<u64> = events.replay_after(2).iter().map(|(seq, _)| *seq).collect();
+        assert_eq!(seqs, vec![3, 4, 5]);
+        assert!(
+            events.replay_after(5).is_empty(),
+            "un client à jour ne rejoue rien"
+        );
+    }
+
+    /// La révocation passe par là : le flux doit se terminer de lui-même, sans
+    /// que le client ait à retenter quoi que ce soit.
+    #[tokio::test]
+    async fn closing_a_tag_ends_its_streams() {
+        let events = Events::default();
+        let (_, mut cancel) = events.subscribe_tagged("dev-1");
+        let (_, other) = events.subscribe_tagged("dev-2");
+        assert!(!*cancel.borrow_and_update());
+
+        events.close_tag("dev-1");
+
+        cancel.changed().await.expect("fermeture signalée");
+        assert!(*cancel.borrow_and_update());
+        assert!(!other.has_changed().expect("canal ouvert"));
+    }
+
+    /// Deux flux d'un même appareil partagent leur canal : révoquer ferme les
+    /// deux.
+    #[tokio::test]
+    async fn a_tag_is_shared_by_its_streams() {
+        let events = Events::default();
+        let (_, mut first) = events.subscribe_tagged("dev-1");
+        let (_, mut second) = events.subscribe_tagged("dev-1");
+        events.close_tag("dev-1");
+        first.changed().await.expect("premier flux");
+        second.changed().await.expect("second flux");
+    }
+
+    /// La course de la révocation : un flux qui s'abonne après `close_tag`
+    /// (jeton validé une microseconde trop tôt) doit se fermer lui aussi. Le
+    /// handler teste la valeur courante en tête de boucle : un abonné tardif
+    /// voit `true` sans attendre de changement — `changed()`, lui, ne verrait
+    /// jamais rien, la valeur étant déjà vue à la souscription.
+    #[test]
+    fn subscribing_after_close_ends_immediately() {
+        let events = Events::default();
+        events.subscribe_tagged("dev-1");
+        events.close_tag("dev-1");
+        let (_, late) = events.subscribe_tagged("dev-1");
+        assert!(
+            *late.borrow(),
+            "le canal est déjà clos pour le nouvel abonné"
+        );
+    }
+
+    /// Une coupure plus longue que l'anneau ne rend pas un rejeu partiel : le
+    /// client croirait être à jour alors qu'il a manqué des événements.
+    #[tokio::test]
+    async fn a_gap_longer_than_the_ring_replays_nothing() {
+        let events = Events::default();
+        for _ in 0..(RING_CAPACITY + 10) {
+            events.publish(published("mail"));
+        }
+        assert!(events.replay_after(1).is_empty(), "trou dans la séquence");
+        let seqs: Vec<u64> = events
+            .replay_after(200)
+            .iter()
+            .map(|(seq, _)| *seq)
+            .collect();
+        assert_eq!(seqs.first(), Some(&201));
+        assert_eq!(seqs.len(), RING_CAPACITY + 10 - 200);
+    }
+
+    #[test]
+    fn closing_an_unknown_tag_does_nothing() {
+        let events = Events::default();
+        events.close_tag("absent");
+        assert!(events.tags.lock().expect("verrou").is_empty());
     }
 
     /// Une seule veille par compte, et son arrêt la termine vraiment : c'est ce

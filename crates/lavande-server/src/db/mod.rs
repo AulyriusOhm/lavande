@@ -1,5 +1,5 @@
-//! `server.db` : l'état propre au serveur (événements, puis sessions,
-//! appareils, planification et caches IA des phases suivantes).
+//! `server.db` : l'état propre au serveur (événements, sessions, appareils et
+//! appairage, puis planification et caches IA des phases suivantes).
 //!
 //! Base séparée de `mail.db` parce que les deux n'ont ni la même durée de vie
 //! ni le même coût de reprise : `mail.db` se reconstruit en resynchronisant
@@ -19,6 +19,7 @@ pub const SERVER_DB_FILE: &str = "server.db";
 const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0001_events.sql"),
     include_str!("migrations/0002_auth.sql"),
+    include_str!("migrations/0003_devices.sql"),
 ];
 
 /// Horodatage des lignes `expires_at` : des secondes Unix, comparaison entière
@@ -44,6 +45,18 @@ pub struct PendingState {
 pub struct WebSession {
     pub sub: String,
     pub email: String,
+}
+
+/// Appareil appairé (plan §5). `revoked_at` est `None` tant que le jeton ouvre
+/// l'API : la ligne survit à la révocation pour que la liste des appareils dise
+/// ce qui a été appairé, et pas seulement ce qui marche encore.
+pub struct Device {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub created_at: i64,
+    pub last_seen_at: i64,
+    pub revoked_at: Option<i64>,
 }
 
 pub struct ServerDb {
@@ -208,6 +221,144 @@ impl ServerDb {
         Ok(())
     }
 
+    /// Enregistre un appareil appairé : seul le condensat du jeton `lvd_…` est
+    /// écrit, donc `server.db` ne permet jamais de rejouer un jeton.
+    pub fn insert_device(
+        &self,
+        id: &str,
+        name: &str,
+        kind: &str,
+        token_hash: &str,
+        created_at: i64,
+    ) -> Result<(), String> {
+        self.conn()?
+            .execute(
+                "INSERT INTO devices (id, name, kind, token_hash, created_at, last_seen_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+                rusqlite::params![id, name, kind, token_hash, created_at],
+            )
+            .map_err(|error| format!("appareil non enregistré : {error}"))?;
+        Ok(())
+    }
+
+    /// Appareil encore autorisé pour ce condensat, `None` quand il est inconnu
+    /// **ou** révoqué : l'appelant n'a pas à distinguer les deux cas, seule
+    /// compte la réponse « ce jeton ouvre-t-il l'API ».
+    pub fn device_by_token_hash(&self, token_hash: &str) -> Result<Option<Device>, String> {
+        self.conn()?
+            .query_row(
+                "SELECT id, name, kind, created_at, last_seen_at, revoked_at FROM devices \
+                 WHERE token_hash = ?1 AND revoked_at IS NULL",
+                [token_hash],
+                device_row,
+            )
+            .optional()
+            .map_err(|error| format!("appareil illisible : {error}"))
+    }
+
+    /// Appareil par identifiant, révoqué compris : c'est ce que la liste des
+    /// appareils et `/api/server/me` affichent.
+    pub fn device_by_id(&self, id: &str) -> Result<Option<Device>, String> {
+        self.conn()?
+            .query_row(
+                "SELECT id, name, kind, created_at, last_seen_at, revoked_at FROM devices \
+                 WHERE id = ?1",
+                [id],
+                device_row,
+            )
+            .optional()
+            .map_err(|error| format!("appareil illisible : {error}"))
+    }
+
+    /// Dernière activité d'un appareil. Appelée à la fréquence de la garde, pas
+    /// à celle de chaque requête (voir `auth::require_session_or_token`).
+    pub fn touch_device_last_seen(&self, id: &str, now: i64) -> Result<(), String> {
+        self.conn()?
+            .execute(
+                "UPDATE devices SET last_seen_at = ?2 WHERE id = ?1",
+                rusqlite::params![id, now],
+            )
+            .map_err(|error| format!("dernière activité non enregistrée : {error}"))?;
+        Ok(())
+    }
+
+    /// Tous les appareils, du plus récent au plus ancien.
+    pub fn list_devices(&self) -> Result<Vec<Device>, String> {
+        let conn = self.conn()?;
+        let mut statement = conn
+            .prepare(
+                "SELECT id, name, kind, created_at, last_seen_at, revoked_at FROM devices \
+                 ORDER BY created_at DESC, id DESC",
+            )
+            .map_err(|error| format!("appareils illisibles : {error}"))?;
+        let devices = statement
+            .query_map([], device_row)
+            .map_err(|error| format!("appareils illisibles : {error}"))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| format!("appareils illisibles : {error}"))?;
+        Ok(devices)
+    }
+
+    /// Révoque un appareil ; rend `false` quand l'identifiant est inconnu, ce qui
+    /// distingue le 404 du 204. Révoquer deux fois rend `true` les deux fois et
+    /// laisse la première date : la révocation est idempotente.
+    pub fn revoke_device(&self, id: &str, now: i64) -> Result<bool, String> {
+        let rows = self
+            .conn()?
+            .execute(
+                "UPDATE devices SET revoked_at = COALESCE(revoked_at, ?2) WHERE id = ?1",
+                rusqlite::params![id, now],
+            )
+            .map_err(|error| format!("appareil non révoqué : {error}"))?;
+        Ok(rows > 0)
+    }
+
+    /// Enregistre un code d'appairage, à nouveau sous forme de condensat.
+    pub fn insert_pairing_code(
+        &self,
+        code_hash: &str,
+        created_at: i64,
+        expires_at: i64,
+    ) -> Result<(), String> {
+        self.conn()?
+            .execute(
+                "INSERT INTO pairing_codes (code_hash, created_at, expires_at) \
+                 VALUES (?1, ?2, ?3)",
+                rusqlite::params![code_hash, created_at, expires_at],
+            )
+            .map_err(|error| format!("code d'appairage non enregistré : {error}"))?;
+        Ok(())
+    }
+
+    /// Lit **et** supprime le code en une transaction : deux échanges simultanés
+    /// du même code ne peuvent pas ouvrir deux appareils. Un code expiré est
+    /// traité comme inconnu, et sa ligne est laissée à la purge.
+    pub fn take_pairing_code(&self, code_hash: &str, now: i64) -> Result<bool, String> {
+        let mut conn = self.conn()?;
+        let tx = conn
+            .transaction()
+            .map_err(|error| format!("transaction du code d'appairage : {error}"))?;
+        let known = tx
+            .query_row(
+                "SELECT 1 FROM pairing_codes WHERE code_hash = ?1 AND expires_at > ?2",
+                rusqlite::params![code_hash, now],
+                |_| Ok(()),
+            )
+            .optional()
+            .map_err(|error| format!("code d'appairage illisible : {error}"))?
+            .is_some();
+        if known {
+            tx.execute(
+                "DELETE FROM pairing_codes WHERE code_hash = ?1",
+                [code_hash],
+            )
+            .map_err(|error| format!("code d'appairage non consommé : {error}"))?;
+        }
+        tx.commit()
+            .map_err(|error| format!("consommation du code d'appairage : {error}"))?;
+        Ok(known)
+    }
+
     /// Purge les états et sessions périmés ; rend le nombre de lignes effacées,
     /// utile aux journaux d'exploitation. Appelée à chaque tentative de
     /// connexion : la table ne grossit que si personne ne se connecte, et elle
@@ -223,9 +374,12 @@ impl ServerDb {
         let sessions = tx
             .execute("DELETE FROM web_sessions WHERE expires_at <= ?1", [now])
             .map_err(|error| format!("purge des sessions : {error}"))?;
+        let codes = tx
+            .execute("DELETE FROM pairing_codes WHERE expires_at <= ?1", [now])
+            .map_err(|error| format!("purge des codes d'appairage : {error}"))?;
         tx.commit()
             .map_err(|error| format!("purge de server.db : {error}"))?;
-        Ok(states + sessions)
+        Ok(states + sessions + codes)
     }
 
     fn conn(&self) -> Result<MutexGuard<'_, Connection>, String> {
@@ -233,6 +387,17 @@ impl ServerDb {
             .lock()
             .map_err(|_| "verrou de server.db empoisonné".to_string())
     }
+}
+
+fn device_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Device> {
+    Ok(Device {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        kind: row.get(2)?,
+        created_at: row.get(3)?,
+        last_seen_at: row.get(4)?,
+        revoked_at: row.get(5)?,
+    })
 }
 
 #[cfg(test)]
@@ -336,6 +501,129 @@ mod tests {
         assert_eq!(session.email, "roman@mail.lanro.eu");
         db.delete_session("hash").expect("suppression");
         assert!(db.session("hash", 1_999).expect("relecture").is_none());
+    }
+
+    fn appareil(db: &ServerDb, id: &str, name: &str, created_at: i64) {
+        db.insert_device(id, name, "pc", &format!("hash-{id}"), created_at)
+            .expect("appareil");
+    }
+
+    #[test]
+    fn la_base_des_appareils_arrive_avec_les_migrations() {
+        let db = ServerDb::open_in_memory().expect("base");
+        db.migrate().expect("migration");
+        assert!(has_table(&db, "devices"));
+        assert!(has_table(&db, "pairing_codes"));
+    }
+
+    /// Le jeton ouvre l'API tant que l'appareil n'est pas révoqué, et la ligne
+    /// reste lisible par identifiant après révocation.
+    #[test]
+    fn un_appareil_revoque_ferme_son_jeton() {
+        let db = ServerDb::open_in_memory().expect("base");
+        db.migrate().expect("migration");
+        appareil(&db, "dev-1", "PC de Roman", 1_000);
+
+        let device = db
+            .device_by_token_hash("hash-dev-1")
+            .expect("lecture")
+            .expect("appareil");
+        assert_eq!(device.id, "dev-1");
+        assert_eq!(device.kind, "pc");
+        assert_eq!(device.last_seen_at, 1_000);
+        assert!(device.revoked_at.is_none());
+
+        assert!(db.revoke_device("dev-1", 1_500).expect("révocation"));
+        assert!(db
+            .device_by_token_hash("hash-dev-1")
+            .expect("relecture")
+            .is_none());
+        let revoked = db
+            .device_by_id("dev-1")
+            .expect("lecture")
+            .expect("appareil conservé");
+        assert_eq!(revoked.revoked_at, Some(1_500));
+    }
+
+    #[test]
+    fn la_revocation_est_idempotente_et_un_inconnu_n_existe_pas() {
+        let db = ServerDb::open_in_memory().expect("base");
+        db.migrate().expect("migration");
+        appareil(&db, "dev-1", "PC de Roman", 1_000);
+        assert!(db.revoke_device("dev-1", 1_500).expect("révocation"));
+        assert!(db.revoke_device("dev-1", 1_900).expect("seconde"));
+        assert_eq!(
+            db.device_by_id("dev-1")
+                .expect("lecture")
+                .expect("appareil")
+                .revoked_at,
+            Some(1_500),
+            "la première date de révocation est conservée"
+        );
+        assert!(!db.revoke_device("inconnu", 1_500).expect("inconnu"));
+    }
+
+    #[test]
+    fn les_appareils_se_lisent_du_plus_recent_au_plus_ancien() {
+        let db = ServerDb::open_in_memory().expect("base");
+        db.migrate().expect("migration");
+        appareil(&db, "dev-1", "PC de Roman", 1_000);
+        appareil(&db, "dev-2", "Téléphone", 2_000);
+        let ids: Vec<String> = db
+            .list_devices()
+            .expect("liste")
+            .into_iter()
+            .map(|device| device.id)
+            .collect();
+        assert_eq!(ids, vec!["dev-2", "dev-1"]);
+    }
+
+    #[test]
+    fn la_derniere_activite_s_ecrit() {
+        let db = ServerDb::open_in_memory().expect("base");
+        db.migrate().expect("migration");
+        appareil(&db, "dev-1", "PC de Roman", 1_000);
+        db.touch_device_last_seen("dev-1", 1_700).expect("écriture");
+        assert_eq!(
+            db.device_by_id("dev-1")
+                .expect("lecture")
+                .expect("appareil")
+                .last_seen_at,
+            1_700
+        );
+    }
+
+    #[test]
+    fn un_code_d_appairage_ne_sert_qu_une_fois() {
+        let db = ServerDb::open_in_memory().expect("base");
+        db.migrate().expect("migration");
+        db.insert_pairing_code("hash-code", 1_000, 1_180)
+            .expect("code");
+        assert!(db.take_pairing_code("hash-code", 1_100).expect("échange"));
+        assert!(!db.take_pairing_code("hash-code", 1_101).expect("rééchange"));
+    }
+
+    #[test]
+    fn un_code_d_appairage_perime_est_inconnu() {
+        let db = ServerDb::open_in_memory().expect("base");
+        db.migrate().expect("migration");
+        db.insert_pairing_code("hash-code", 1_000, 1_180)
+            .expect("code");
+        assert!(!db.take_pairing_code("hash-code", 1_180).expect("échange"));
+        assert!(!db.take_pairing_code("hash-absent", 1_100).expect("échange"));
+    }
+
+    #[test]
+    fn la_purge_retire_les_codes_d_appairage_perimes() {
+        let db = ServerDb::open_in_memory().expect("base");
+        db.migrate().expect("migration");
+        db.insert_pairing_code("hash-vieux", 1_000, 1_100)
+            .expect("code périmé");
+        db.insert_pairing_code("hash-frais", 1_000, 9_000)
+            .expect("code valide");
+        assert_eq!(db.purge_expired(2_000).expect("purge"), 1);
+        assert!(db.take_pairing_code("hash-frais", 2_000).expect("échange"));
+        assert_eq!(db.purge_expired(2_000).expect("purge idempotente"), 0);
     }
 
     #[test]

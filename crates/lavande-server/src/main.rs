@@ -4,11 +4,14 @@
 //!
 //! La Phase 2a livre l'authentification : OIDC Authentik + cookie de session
 //! pour le Webmail, jeton du démon conservé pour les clients, `/api/health`
-//! enrichi. Les workers (calendriers, IA) restent des phases 3 et 4.
+//! enrichi. La Phase 2b y ajoute les jetons d'appareil (`lvd_…`), l'appairage par
+//! code court et leur révocation. Les workers (calendriers, IA) restent des
+//! phases 3 et 4.
 
 mod auth;
 mod config;
 mod db;
+mod devices;
 mod health;
 mod state;
 mod webmail;
@@ -80,10 +83,12 @@ async fn run() -> Result<(), String> {
     });
 
     // Deux étages : `/auth/*` hors authentification (c'est le point d'entrée),
-    // puis l'API de `mail-api` derrière la session du Webmail ou le jeton du
-    // démon, avec le CORS que la coquille Tauri en mode `remote` exige.
+    // puis l'API de `mail-api` et les routes d'appareils derrière la session du
+    // Webmail, un jeton d'appareil ou le jeton du démon, avec le CORS que la
+    // coquille Tauri en mode `remote` exige.
     let mut router = auth::router().with_state(Arc::clone(&server)).merge(
         api_routes(Arc::clone(&mail))
+            .merge(devices::router().with_state(Arc::clone(&server)))
             .layer(axum::middleware::from_fn_with_state(
                 Arc::clone(&server),
                 require_session_or_token,

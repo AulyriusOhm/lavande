@@ -19,6 +19,7 @@ import {
   Loader2,
   Lock,
   Mail,
+  MonitorSmartphone,
   Moon,
   Palette,
   PenLine,
@@ -39,7 +40,7 @@ import {
   Users,
   type LucideIcon,
 } from "lucide-react";
-import { errorText, mailApi } from "@/lib/api";
+import { errorText, isWebmail, mailApi } from "@/lib/api";
 import type { ApiAccount, ApiFolder, GoogleCalendar } from "@/lib/api";
 import type { Account } from "@/lib/accounts";
 import {
@@ -150,6 +151,7 @@ import { Avatar, Switch, ToggleRow } from "@/components/ui/primitives";
 import { FolderRow } from "@/components/folder-row";
 import { SignatureEditor } from "@/components/signature-editor";
 import { SyncSettings } from "@/components/sync-settings";
+import { DevicesSettings } from "@/components/devices-settings";
 import { ShortcutList } from "@/components/shortcut-list";
 import { BlurFade } from "@/components/ui/blur-fade";
 import { NumberTicker } from "@/components/ui/number-ticker";
@@ -172,6 +174,11 @@ const LOG_TONE = { succès: "green", échec: "rose", refusé: "amber" } as const
 
 const MCP_SECTIONS =
   import.meta.env.VITE_PLATFORM === "android" ? [] : ([{ id: "assistant", label: "Serveurs MCP" }] as const);
+
+/** Hors webmail il n'y a pas de session serveur : aucun appareil à appairer ni à révoquer. */
+const WEBMAIL_SECTIONS = isWebmail
+  ? ([{ id: "appareils", label: "Appareils connectés" }] as const)
+  : ([] as const);
 
 const SECTION_GROUPS = [
   {
@@ -208,7 +215,7 @@ const SECTION_GROUPS = [
   {
     id: "securite",
     label: "Sécurité",
-    sections: [{ id: "securite", label: "Sécurité & PGP" }],
+    sections: [{ id: "securite", label: "Sécurité & PGP" }, ...WEBMAIL_SECTIONS],
   },
   {
     id: "ia",
@@ -251,6 +258,7 @@ const SECTION_ICONS: Record<SectionId, LucideIcon> = {
   calendriers: CalendarDays,
   notifications: Bell,
   securite: ShieldCheck,
+  appareils: MonitorSmartphone,
   ia: Sparkles,
   resumes: FileText,
   "taches-ia": ListChecks,
@@ -271,6 +279,7 @@ const SECTION_KEYWORDS: Record<SectionId, string> = {
   calendriers: "caldav google ics agenda calendrier externe",
   notifications: "notification rappel son alerte",
   securite: "pgp cle chiffrement openpgp empreinte confiance images",
+  appareils: "appareil appairage qr code device jeton revoquer ordinateur telephone pc android",
   ia: "llm copilot openai modele decision triage providers",
   resumes: "resume digest matin midi soir",
   "taches-ia": "taches suggestions planif",
@@ -2555,6 +2564,12 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                   </div>
                 </Surface>
               </Block>
+
+              {isWebmail ? (
+                <Block id="appareils" label="Appareils connectés" hint="clients PC & Android">
+                  <DevicesSettings variant="desktop" />
+                </Block>
+              ) : null}
 
               <Block id="ia" label="Intelligence artificielle" hint="suggestions & réécriture">
                 <Surface className="space-y-3 p-4">

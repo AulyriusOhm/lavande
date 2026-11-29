@@ -261,3 +261,75 @@ describe("mailApi · carnet CardDAV", () => {
     await expect(mailApi.syncCarddav("perso")).rejects.toThrow("refusé");
   });
 });
+
+describe("mailApi · appareils du serveur", () => {
+  it("liste les appareils appairés", async () => {
+    const devices = [
+      {
+        id: "dev-1",
+        name: "Portable",
+        kind: "pc",
+        created_at: 1_760_000_000,
+        last_seen_at: 1_760_000_600,
+        revoked_at: null,
+      },
+    ];
+    const fetchMock = vi.fn(async () => response({ devices }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const answer = await mailApi.serverDevices();
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/server/devices");
+    expect(init.method).toBe("GET");
+    expect(answer.devices).toEqual(devices);
+  });
+
+  it("révoque un appareil en DELETE et accepte un 204 sans corps", async () => {
+    const fetchMock = vi.fn(async () => noContent());
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(mailApi.serverRevokeDevice("dev 1")).resolves.toBeUndefined();
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/server/devices/dev%201");
+    expect(init.method).toBe("DELETE");
+  });
+
+  it("remonte un appareil inconnu", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => response({ error: "appareil inconnu", kind: "config" }, 404)),
+    );
+
+    await expect(mailApi.serverRevokeDevice("dev-9")).rejects.toThrow("appareil inconnu");
+  });
+
+  it("crée un code d'appairage avec un corps vide", async () => {
+    const pairing = {
+      code: "ABC123",
+      expires_at: 1_760_000_180,
+      ttl_seconds: 180,
+      qr_payload: '{"code":"ABC123"}',
+    };
+    const fetchMock = vi.fn(async () => response(pairing));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(mailApi.serverPairingCreate()).resolves.toEqual(pairing);
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/server/pairing/create");
+    expect(init.method).toBe("POST");
+    expect(init.body).toBe(JSON.stringify({}));
+  });
+
+  it("lit le mode et l'authentification de la session", async () => {
+    const fetchMock = vi.fn(async () => response({ mode: "server", auth: "session" }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(mailApi.serverMe()).resolves.toEqual({ mode: "server", auth: "session" });
+
+    const [url] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/server/me");
+  });
+});

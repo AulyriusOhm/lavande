@@ -126,12 +126,15 @@ Dans `LAVANDE_SERVER_DATA_DIR` (ex. `/var/lib/lavande-server`) :
 
 - **Verrou mono-utilisateur strict** : `LAVANDE_OWNER_SUB` (et/ou `LAVANDE_OWNER_EMAIL` vérifié). Toute autre identité Authentik reçoit `403 Forbidden`.
 - **Webmail** : Authorization Code + PKCE vers Authentik → cookie `lavande_session` (`HttpOnly; Secure; SameSite=Lax`) + garde CSRF (`Origin`/`Sec-Fetch-Site`). Zéro secret dans `localStorage` ni en query string.
-- **Clients PC & Android** :
-  - Flux OIDC PKCE via navigateur système (`/auth/device/start` + `/auth/device/poll`), ou
-  - Appairage rapide QR / code 6 car. depuis le Webmail (`/api/server/pairing/create` → `/auth/pairing/redeem`, TTL 3 min, usage unique).
-  - Émet un `device_token` (`lvd_...`, stocké en SHA-256 côté serveur et dans le coffre natif côté client).
-- **SSE sécurisé** : cookie `HttpOnly` sur Webmail ; `fetch()` streaming avec `Authorization: Bearer lvd_...` + `Last-Event-ID` sur PC/Android (jamais `?token=`).
-- **Révocation instantanée** : `DELETE /api/server/devices/{id}` révoque le token et ferme le flux SSE actif de l'appareil.
+- **Clients PC & Android — appairage par code (flux livré, Phase 2b)** :
+  - Le Webmail (ou le jeton du démon) appelle `POST /api/server/pairing/create` → `{ code, expires_at, ttl_seconds, qr_payload }`.
+  - Code de **6 caractères** sur l'alphabet `ABCDEFGHJKMNPQRSTUVWXYZ23456789` (31 caractères : ni `I`, ni `L`, ni `O`, ni `0`, ni `1` — il se recopie à la main), **TTL 180 s**, **usage unique** (la ligne est supprimée à la consommation), stocké en SHA-256 ; la casse est normalisée à l'échange.
+  - `qr_payload` est la chaîne JSON exacte `{"server":"<public_url sans slash final>","code":"ABC234"}`, que le client affiche en QR ; le code seul suffit en saisie manuelle.
+  - `POST /auth/pairing/redeem` (sans authentification, c'est le code qui l'est) avec `{ code, name, kind }` — `name` non vide, ≤ 60 caractères ; `kind` ∈ `pc` | `android` → `{ device_id, device_token, name, kind }`. Code inconnu, expiré ou déjà consommé : `400` de nature `config`, avec un message qui ne dit jamais si un code a existé.
+  - Émet un `device_token` `lvd_` + 64 hexadécimaux (32 octets aléatoires), stocké en SHA-256 côté serveur et dans le coffre natif côté client. Identifiant d'appareil : 16 hexadécimaux.
+  - Le flux **OIDC natif** `/auth/device/{start,poll}` (navigateur système) est **différé à la Phase 5** avec les clients natifs : l'appairage QR/code est le flux livré.
+- **SSE sécurisé** : cookie `HttpOnly` sur Webmail ; `fetch()` streaming avec `Authorization: Bearer lvd_...` + `Last-Event-ID` sur PC/Android. Le jeton d'appareil est accepté **en en-tête uniquement** : jamais de `lvd_` en query string (`?token=` reste réservé au jeton du démon sur la boucle locale).
+- **Révocation instantanée** : `DELETE /api/server/devices/{id}` (Webmail ou démon) marque `revoked_at` **et** ferme les flux SSE actifs de l'appareil — un client déjà connecté cesse de recevoir le courrier dans la seconde, sans attendre sa prochaine requête. Un appareil révoqué reçoit `401` de nature `auth` (« jeton d'appareil révoqué ou inconnu »).
 - **Clé maître du coffre** : support de `LAVANDE_SECRETS_KEY_FILE` (systemd `LoadCredential=secrets_key:/etc/lavande/secrets.key`, `0400 root`).
 - **OAuth2 Google / Microsoft** : `LAVANDE_MAIL_PUBLIC_URL=https://lavande.int.lanro.eu` pointe le `redirect_uri` sur `/api/oauth/callback` (enregistrer l'URL dans les Redirect URIs autorisées du client OAuth).
 
@@ -150,11 +153,11 @@ Dans `LAVANDE_SERVER_DATA_DIR` (ex. `/var/lib/lavande-server`) :
 
 ## 7. Contrat API serveur & Flux SSE unifié
 
-- **Découverte** : `GET /api/health` expose `mode: "local" | "server"` et `capabilities: { webmail, oidc, server_planning, server_prefs, server_ai, server_calendar_cache, pgp }`.
-- **Auth & Appareils** : `/auth/{login,callback,logout}`, `/auth/device/{start,poll}`, `/auth/pairing/redeem`, `/api/server/{me,devices,devices/current/push,devices/{id},pairing/create}`.
+- **Découverte** : `GET /api/health` expose `mode: "local" | "server"` et `capabilities: { webmail, oidc, devices, server_planning, server_prefs, server_ai, server_calendar_cache, pgp }`. `devices: true` annonce les jetons d'appareil et l'appairage par code (Phase 2b).
+- **Auth & Appareils** : `/auth/{login,callback,logout}`, `/auth/pairing/redeem`, `/api/server/{me,devices,devices/current,devices/{id},pairing/create}` ; `/auth/device/{start,poll}` (OIDC natif) arrive en Phase 5.
 - **Planification & Agenda** : `/api/planning/{tasks,suggestions}`, `/api/calendar/{events,external}`, `/api/prefs`, `/api/widget/summary`.
 - **IA centralisée** : `/api/ai/llm/{config,probe,models}`, `/api/ai/chat` (tous providers), `/api/ai/{summary,analyse,assist,stats}`, `/api/ai/cleanup/{reviews,protected-senders}`.
-- **SSE unifié** (`GET /api/events`) : `id: <seq>` monotone + `Last-Event-ID`, types `mail`, `decision-updated`, `summary-updated`, `planning-updated`, `calendar-updated`, `prefs-updated`, `accounts-updated`.
+- **SSE unifié** (`GET /api/events`) : `id: <seq>` monotone (premier événement = 1) + `Last-Event-ID` — l'hôte garde les **256 derniers événements** en anneau et rejoue ceux qui suivent l'identifiant présenté, puis reprend le direct sans doublon. Types `mail`, `decision-updated`, `summary-updated`, `planning-updated`, `calendar-updated`, `prefs-updated`, `accounts-updated`.
 
 ---
 

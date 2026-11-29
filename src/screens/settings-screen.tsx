@@ -65,7 +65,7 @@ import { CategoryManagerSheet, categoryColorStyle } from "@/components/category-
 import { ContactsSyncRow } from "@/components/contacts-sync-row";
 import { TrustedWhitelistSection } from "@/components/trusted-whitelist";
 import { ImagesAllowedSection } from "@/components/images-allowed";
-import { mailApi } from "@/lib/api";
+import { isWebmail, mailApi } from "@/lib/api";
 import { DEFAULT_COPILOT_CLIENT_ID, copilotModels, useCopilotSession } from "@/lib/copilot";
 import { openExternal } from "@/lib/open-external";
 import { formatTokens, lastDays, resetAiStats, topModels } from "@/lib/ai-stats";
@@ -112,6 +112,7 @@ import { Avatar, Card, SectionTitle, ToggleRow } from "@/components/ui/primitive
 import { CaldavCollectionPicker } from "@/components/caldav-collection-picker";
 import { FolderRow } from "@/components/folder-row";
 import { SyncSettings } from "@/components/sync-settings";
+import { DevicesSettings } from "@/components/devices-settings";
 import { ZimbraFiltersPanel } from "@/components/zimbra-filters";
 import { ZimbraTagsPanel } from "@/components/zimbra-tags";
 import { AiFoldersPicker } from "@/components/ai-folders-picker";
@@ -1393,6 +1394,17 @@ export function SettingsScreen({
               </Row>
             </Card>
           </BlurFade>
+
+          {isWebmail ? (
+            <>
+              <SectionTitle hint="clients PC & Android">Appareils connectés</SectionTitle>
+              <BlurFade delay={0.1}>
+                <div className="mx-5">
+                  <DevicesSettings variant="mobile" />
+                </div>
+              </BlurFade>
+            </>
+          ) : null}
         </>
       ) : null}
 

@@ -65,6 +65,73 @@ async fn a_published_event_reaches_the_stream() {
     assert!(text.contains("\"account_id\":\"perso\""), "{text}");
 }
 
+/// Un client qui revient avec `Last-Event-ID` rejoue ce qu'il a manqué, dans
+/// l'ordre et une seule fois, puis reprend le direct : c'est ce qui remplace une
+/// resynchronisation complète après une coupure réseau.
+#[tokio::test]
+async fn a_reconnecting_client_replays_what_it_missed() {
+    let (_directory, state) = state().await;
+    for _ in 0..3 {
+        state.events().publish(event("mail"));
+    }
+
+    let request = Request::builder()
+        .uri(format!("/api/events?token={}", state.token()))
+        .header("last-event-id", "1")
+        .body(Body::empty())
+        .expect("requête");
+    let response = app(state.clone()).oneshot(request).await.expect("réponse");
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut body = response.into_body().into_data_stream();
+
+    let replayed = |text: &str, id: &str| {
+        assert!(text.contains(&format!("id: {id}")), "{text}");
+        assert!(text.contains("event: mail"), "{text}");
+    };
+    let first = String::from_utf8_lossy(
+        &tokio::time::timeout(Duration::from_secs(5), body.next())
+            .await
+            .expect("rejeu du premier événement")
+            .expect("chunk")
+            .expect("octets"),
+    )
+    .to_string();
+    replayed(&first, "2");
+    let second = String::from_utf8_lossy(
+        &tokio::time::timeout(Duration::from_secs(5), body.next())
+            .await
+            .expect("rejeu du second événement")
+            .expect("chunk")
+            .expect("octets"),
+    )
+    .to_string();
+    replayed(&second, "3");
+
+    // Le rejeu ne double pas le direct : le quatrième événement arrive seul.
+    state.events().publish(event("mail"));
+    let live = String::from_utf8_lossy(
+        &tokio::time::timeout(Duration::from_secs(5), body.next())
+            .await
+            .expect("événement direct")
+            .expect("chunk")
+            .expect("octets"),
+    )
+    .to_string();
+    replayed(&live, "4");
+    let duplicate = tokio::time::timeout(Duration::from_millis(300), body.next()).await;
+    assert!(duplicate.is_err(), "un événement rejoué est émis deux fois");
+}
+
+fn event(kind: &'static str) -> Event {
+    Event {
+        kind,
+        account_id: "perso".to_string(),
+        folder_path: "INBOX".to_string(),
+        report: Some(FolderReport::new("INBOX", Default::default())),
+        new_mails: Vec::new(),
+    }
+}
+
 /// Compte OAuth2 en base, avec ses serveurs : de quoi déclencher une
 /// reconnexion sans réseau.
 async fn oauth_account(state: &Arc<AppState>) -> String {

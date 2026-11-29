@@ -22,6 +22,10 @@ pub fn payload(state: &ServerState) -> Value {
         "capabilities": {
             "webmail": state.webmail,
             "oidc": state.oidc.is_some(),
+            // Les jetons d'appareil et l'appairage existent sur cet hôte : le
+            // client natif choisit l'appairage par code plutôt qu'OIDC sur cette
+            // seule réponse (plan §7).
+            "devices": true,
         },
     })
 }

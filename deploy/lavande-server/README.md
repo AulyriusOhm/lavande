@@ -31,9 +31,15 @@ nginx -t && systemctl reload nginx
 
 `lavande.int.lanro.eu` → `192.168.5.180` : dnsmasq OPNsense (Grenoble) et Cloudflare via `/usr/local/sbin/cf-internal-dns.py` sur VPSionos. Le wildcard `*.int.lanro.eu` déjà en place couvre le nom, et son hook de renouvellement pousse déjà vers `/etc/nginx/tls`. `lavande-sync` (8787, `synchrolavande.int.lanro.eu`) reste intact : `lavande-server` n'écoute que sur 8795 loopback, seul nginx 443 est exposé, en LAN `192.168.5.0/24` uniquement (rich rule firewalld existante).
 
-## Auth provisoire (Phase 1) et vérifications
+## Auth et vérifications
 
-Le jeton `daemon-token` du CT est la seule authentification ; l'OIDC arrive en Phase 2. Depuis le PC, jeton du CT copié dans `~/.local/share/lavande-remote/daemon-token` (0600) — lu par défaut en mode `--remote` ; `LAVANDE_MAIL_DATA_DIR` explicite prime :
+Trois portes derrière la même garde : session Webmail (cookie OIDC Authentik,
+Phase 2a), jeton d'appareil `lvd_…` (appairage par code QR/6 caractères depuis
+Réglages → Sécurité → Appareils connectés, Phase 2b), et le jeton `daemon-token`
+(Bearer, Phase 1) conservé pour le harness `--remote` et l'exploitation. Depuis
+le PC, jeton du CT copié dans `~/.local/share/lavande-remote/daemon-token`
+(0600) — lu par défaut en mode `--remote` ; `LAVANDE_MAIL_DATA_DIR` explicite
+prime :
 
 ```bash
 npm run dev:server -- --remote https://lavande.int.lanro.eu --port 1430

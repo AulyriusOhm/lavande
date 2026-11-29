@@ -7,7 +7,7 @@
 //! connaît que le condensat.
 
 mod oidc;
-mod pkce;
+pub(crate) mod pkce;
 
 use std::sync::Arc;
 
@@ -15,12 +15,13 @@ use axum::extract::{Query, Request, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 
 use lavande_mail_api::auth::require_token;
 use lavande_mail_api::error::ApiError;
+use lavande_mail_api::events::StreamTag;
 
 use crate::config::OidcConfig;
 use crate::db::now_seconds;
@@ -36,6 +37,26 @@ pub const SESSION_COOKIE: &str = "lavande_session";
 /// reconnexion SSO par semaine n'apporterait rien face au coût pour
 /// l'utilisateur, et la révocation reste possible par `/auth/logout`.
 const SESSION_TTL: i64 = 30 * 24 * 3600;
+
+/// Préfixe des jetons d'appareil (plan §5) : il les distingue du jeton du démon
+/// au premier octet venu, sans table ni devinette.
+pub const DEVICE_TOKEN_PREFIX: &str = "lvd_";
+
+/// Au-delà de ce délai, la dernière activité d'un appareil est réécrite. Une
+/// écriture par requête serait du gaspillage : un client qui interroge l'API
+/// toutes les deux secondes réécrirait la même colonne des dizaines de milliers
+/// de fois par jour.
+const DEVICE_TOUCH_INTERVAL: i64 = 60;
+
+/// Qui parle, posé par `require_session_or_token` dans les extensions de la
+/// requête : les routes de `crate::devices` y lisent leurs règles d'accès. Un
+/// jeton du démon n'est **pas** représenté — son absence vaut démon, ce qui
+/// évite d'insérer un contexte qui ne porte rien.
+#[derive(Clone, Debug)]
+pub(crate) enum AuthContext {
+    Session { sub: String, email: String },
+    Device { id: String },
+}
 
 /// Le temps d'un aller-retour navigateur vers Authentik, large pour un
 /// formulaire de mot de passe et deux facteurs, court pour un état volé.
@@ -60,14 +81,17 @@ pub fn open(config: Option<OidcConfig>) -> Result<Option<Oidc>, String> {
 }
 
 /// Routes montées **hors** du middleware d'authentification : `/auth/login` doit
-/// être joignable sans session, c'est le point d'entrée. Elles répondent un
-/// texte simple, jamais du HTML : elles ne servent qu'au diagnostic d'un flux
-/// qui a échoué dans un navigateur.
+/// être joignable sans session, c'est le point d'entrée ; `/auth/pairing/redeem`
+/// l'est aussi, puisque c'est le code d'appairage à usage unique qui l'autorise
+/// (celui qui n'a pas encore de jeton ne peut pas en présenter un). Elles
+/// répondent un texte simple, jamais du HTML : elles ne servent qu'au diagnostic
+/// d'un flux qui a échoué dans un navigateur.
 pub fn router() -> Router<Arc<ServerState>> {
     Router::new()
         .route("/auth/login", get(login))
         .route("/auth/callback", get(callback))
         .route("/auth/logout", get(logout))
+        .route("/auth/pairing/redeem", post(crate::devices::redeem))
 }
 
 async fn login(State(state): State<Arc<ServerState>>) -> Response {
@@ -271,6 +295,22 @@ fn session_cookie(token: &str, max_age: i64) -> String {
     format!("{SESSION_COOKIE}={token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age={max_age}")
 }
 
+/// Jeton présenté en `Authorization: Bearer`. Aucun repli sur la query string :
+/// un secret dans une URL finit dans les journaux du mandataire et dans
+/// l'historique du navigateur.
+fn bearer(headers: &HeaderMap) -> Option<String> {
+    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    let token = value
+        .strip_prefix("Bearer ")
+        .or_else(|| value.strip_prefix("bearer "))?
+        .trim();
+    if token.is_empty() {
+        None
+    } else {
+        Some(token.to_string())
+    }
+}
+
 fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
     headers
         .get(header::COOKIE)?
@@ -315,15 +355,19 @@ fn text(status: StatusCode, message: &str) -> Response {
         .into_response()
 }
 
-/// Garde de l'API : session du Webmail **ou** jeton du démon.
+/// Garde de l'API : session du Webmail, jeton d'appareil **ou** jeton du démon.
 ///
 /// `/api/health` est répondue ici même (voir `crate::health`) : `axum` refuse
 /// deux handlers pour le même couple chemin/méthode, et la sonde du serveur
 /// n'est pas celle de `mail-api`. `/api/oauth/callback` reste exempté comme dans
 /// `mail-api` (retour du navigateur, protégé par son propre `state`).
+///
+/// Le contexte d'authentification et l'étiquette de flux sont posés dans les
+/// extensions de la requête : les routes de `crate::devices` y lisent qui parle,
+/// et `/api/events` ferme le flux d'un appareil révoqué.
 pub async fn require_session_or_token(
     State(state): State<Arc<ServerState>>,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Response {
     let path = request.uri().path();
@@ -345,6 +389,10 @@ pub async fn require_session_or_token(
                     .into_response();
                 }
                 tracing::debug!(sub = %session.sub, email = %session.email, "requête Webmail");
+                request.extensions_mut().insert(AuthContext::Session {
+                    sub: session.sub,
+                    email: session.email,
+                });
                 return next.run(request).await;
             }
             // Cookie inconnu, expiré ou forgé : ce n'est pas une erreur, le
@@ -356,10 +404,59 @@ pub async fn require_session_or_token(
             }
         }
     }
+    if let Some(token) = bearer(request.headers()) {
+        if token.starts_with(DEVICE_TOKEN_PREFIX) {
+            return device_request(&state, request, next, &token).await;
+        }
+    }
     // Aucune logique de jeton n'est recopiée ici : `require_token` porte déjà le
     // Bearer et l'exception `?token=` de `/api/events` (SSE sans en-tête).
     match require_token(State(Arc::clone(&state.mail)), request, next).await {
         Ok(response) => response,
         Err(error) => error.into_response(),
     }
+}
+
+/// Jeton d'appareil `lvd_…` : opaque, cherché par son condensat, et refusé dès
+/// qu'il est révoqué. Un appareil révoqué n'obtient rien de plus qu'un jeton
+/// inconnu — le message ne dit jamais lequel des deux c'est.
+async fn device_request(
+    state: &Arc<ServerState>,
+    mut request: Request,
+    next: Next,
+    token: &str,
+) -> Response {
+    let device = match state.db.device_by_token_hash(&pkce::sha256_hex(token)) {
+        Ok(Some(device)) => device,
+        Ok(None) => {
+            return ApiError::new(
+                StatusCode::UNAUTHORIZED,
+                "auth",
+                "jeton d'appareil révoqué ou inconnu",
+            )
+            .into_response()
+        }
+        Err(error) => {
+            return ApiError::internal("auth", format!("appareil illisible : {error}"))
+                .into_response()
+        }
+    };
+    let now = now_seconds();
+    if now - device.last_seen_at > DEVICE_TOUCH_INTERVAL {
+        if let Err(error) = state.db.touch_device_last_seen(&device.id, now) {
+            // L'activité est une statistique : son écriture ne peut pas fermer
+            // l'API à un client par ailleurs authentifié.
+            tracing::warn!(error = %error, device = %device.id, "dernière activité non enregistrée");
+        }
+    }
+    tracing::debug!(device = %device.id, "requête d'appareil");
+    // L'étiquette du flux SSE **est** l'identifiant de l'appareil : révoquer
+    // l'appareil ferme donc ses flux actifs sans avoir à les retrouver.
+    request
+        .extensions_mut()
+        .insert(StreamTag(device.id.clone()));
+    request
+        .extensions_mut()
+        .insert(AuthContext::Device { id: device.id });
+    next.run(request).await
 }

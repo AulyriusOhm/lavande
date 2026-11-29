@@ -726,6 +726,30 @@ export type SendInput = {
   attachments?: { filename: string; mime: string; data_base64: string }[];
 };
 
+/** Appareil appairé au serveur : les dates sont des secondes Unix. */
+export type ServerDevice = {
+  id: string;
+  name: string;
+  kind: "pc" | "android";
+  created_at: number;
+  last_seen_at: number;
+  revoked_at: number | null;
+};
+
+/** Code d'appairage à usage unique ; `qr_payload` s'encode tel quel dans le QR. */
+export type ServerPairing = {
+  code: string;
+  expires_at: number;
+  ttl_seconds: number;
+  qr_payload: string;
+};
+
+/** Qui parle au serveur : une session OIDC, un appareil appairé ou le démon local. */
+export type ServerMe = {
+  mode: string;
+  auth: "session" | "device" | "daemon";
+};
+
 /** `kind` reprend les familles du serveur ; `network` et `timeout` viennent du client. */
 export type FailureKind = ApiErrorKind | "network" | "timeout";
 
@@ -750,7 +774,7 @@ const BASE = inShell ? "http://127.0.0.1:8790/api" : `${import.meta.env.BASE_URL
  * Webmail servi par lavande-server : la session vit dans un cookie OIDC posé
  * par le serveur, le front ne porte aucun jeton. Jamais dans la coquille Tauri.
  */
-const webmail = !inShell && import.meta.env.VITE_WEBMAIL === "1";
+export const isWebmail = !inShell && import.meta.env.VITE_WEBMAIL === "1";
 /**
  * Une seule redirection par fenêtre : si /auth/login échoue aussi (OIDC non
  * configuré côté serveur), l'erreur reste affichée au lieu de boucler.
@@ -760,7 +784,7 @@ let lastLoginRedirect = 0;
 
 /** Un 401 en webmail = session absente ou expirée : le serveur lance le flux OIDC. */
 function loginRedirect(error: ApiError): ApiError {
-  if (!webmail || error.status !== 401 || error.kind !== "auth") return error;
+  if (!isWebmail || error.status !== 401 || error.kind !== "auth") return error;
   const now = Date.now();
   if (now - lastLoginRedirect < LOGIN_REDIRECT_WINDOW) return error;
   lastLoginRedirect = now;
@@ -1338,6 +1362,20 @@ export const mailApi = {
       body: input,
       timeout: LONG_TIMEOUT,
     }),
+
+  /** Appareils appairés au serveur — la session webmail ne voit que les siens. */
+  serverDevices: () => request<{ devices: ServerDevice[] }>("/server/devices"),
+
+  /** Révoque l'appareil ; le serveur ferme aussi son flux SSE. */
+  serverRevokeDevice: (id: string) =>
+    request<void>(`/server/devices/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  /** Code à usage unique, valable trois minutes, à saisir sur PC ou Android. */
+  serverPairingCreate: () =>
+    request<ServerPairing>("/server/pairing/create", { method: "POST", body: {} }),
+
+  /** Mode et nature de l'authentification de la session courante. */
+  serverMe: () => request<ServerMe>("/server/me"),
 
   /** `EventSource` ne porte pas d'en-tête : dans la coquille, le jeton passe en query. */
   eventsUrl: async () => {
