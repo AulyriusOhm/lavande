@@ -38,6 +38,10 @@ jni = "0.21"
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = "4"
 
+[dev-dependencies]
+# Répertoires temporaires des tests de `connection.rs`.
+tempfile = "3"
+
 [profile.dev]
 strip = "debuginfo"
 

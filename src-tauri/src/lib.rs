@@ -1,6 +1,8 @@
+use serde::Serialize;
 use tauri::Manager;
 
 pub mod attachment;
+pub mod connection;
 pub mod open_external;
 
 #[cfg(target_os = "android")]
@@ -25,16 +27,68 @@ struct UiBarsPluginHandle(tauri::plugin::PluginHandle<tauri::Wry>);
 /// Boucle locale : la coquille Tauri embarque le routeur HTTP du démon mail.
 const BIND: &str = "127.0.0.1:8790";
 
+/// Répertoire de données partagé par la coquille et le démon (`connection.json`,
+/// `device-token`, `daemon-token`, base mail).
+fn app_data_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    Ok(dir)
+}
+
 /// Le front lit le jeton du démon via cette commande : le démon et la coquille
 /// partagent le même fichier `daemon-token` du répertoire de données.
 #[tauri::command]
 fn mail_daemon_token(app: tauri::AppHandle) -> Result<String, String> {
-    let data_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|error| error.to_string())?;
-    std::fs::create_dir_all(&data_dir).map_err(|error| error.to_string())?;
+    let data_dir = app_data_dir(&app)?;
     lavande_mail_api::token::load_or_create(&data_dir).map_err(|error| error.to_string())
+}
+
+/// État de connexion lu par le front au démarrage : en remote il n'y a ni démon
+/// local ni `daemon-token`, le front s'authentifie avec le jeton d'appareil.
+#[derive(Debug, Serialize)]
+struct ConnectionInfo {
+    mode: connection::Mode,
+    server_url: Option<String>,
+    has_token: bool,
+}
+
+#[tauri::command]
+fn get_connection(app: tauri::AppHandle) -> Result<ConnectionInfo, String> {
+    let data_dir = app_data_dir(&app)?;
+    let connection = connection::load(&data_dir)?;
+    Ok(ConnectionInfo {
+        mode: connection.mode,
+        server_url: connection.server_url,
+        has_token: connection::has_token(&data_dir),
+    })
+}
+
+/// Appairage : l'URL du serveur et le jeton rendu par `/auth/pairing/redeem`.
+#[tauri::command]
+fn store_connection(
+    app: tauri::AppHandle,
+    server_url: String,
+    device_token: String,
+) -> Result<(), String> {
+    let data_dir = app_data_dir(&app)?;
+    connection::store(&data_dir, &server_url, &device_token)
+}
+
+/// Retour au mode local ; le démon embarqué repart au prochain démarrage.
+#[tauri::command]
+fn disconnect_server(app: tauri::AppHandle) -> Result<(), String> {
+    let data_dir = app_data_dir(&app)?;
+    connection::disconnect(&data_dir)
+}
+
+/// Commande sœur de `mail_daemon_token` : jeton d'appareil en mode remote.
+#[tauri::command]
+fn device_token(app: tauri::AppHandle) -> Result<String, String> {
+    let data_dir = app_data_dir(&app)?;
+    connection::device_token(&data_dir)
 }
 
 /// Même vérification que tauri-plugin-updater (minisign + version dans le trusted
@@ -333,13 +387,30 @@ pub fn run() {
             open_external::open_external,
             attachment::save_attachment,
             mail_daemon_token,
+            get_connection,
+            store_connection,
+            disconnect_server,
+            device_token,
             verify_android_update,
             android_update_endpoint,
             update_host
         ])
         .setup(|app| {
-            let data_dir = app.path().app_data_dir()?;
-            std::fs::create_dir_all(&data_dir)?;
+            let to_boxed = |error: String| -> Box<dyn std::error::Error> { error.into() };
+            let data_dir = app_data_dir(app.handle()).map_err(to_boxed)?;
+            let connection = connection::load(&data_dir).map_err(to_boxed)?;
+            if !connection.uses_embedded_daemon(&data_dir) {
+                println!(
+                    "lavande : mode remote, démon embarqué désactivé (serveur {})",
+                    connection.server_url.as_deref().unwrap_or("inconnu")
+                );
+                return Ok(());
+            }
+            if connection.mode == connection::Mode::Remote {
+                eprintln!(
+                    "lavande : mode remote sans jeton d'appareil, démon embarqué relancé en secours"
+                );
+            }
             tauri::async_runtime::spawn(async move {
                 if let Err(error) = lavande_mail_api::serve(
                     BIND,
