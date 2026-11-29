@@ -1,0 +1,193 @@
+import { useCallback, useEffect, useState } from "react";
+import { AlertTriangle, Loader2, LogOut, Server, Unplug } from "lucide-react";
+import { errorText } from "@/lib/api";
+import {
+  CODE_LENGTH,
+  connectionReady,
+  disconnectFromServer,
+  inTauriShell,
+  pairWithServer,
+  readConnection,
+  type ConnectionState,
+} from "@/lib/connection";
+import { cn } from "@/lib/utils";
+import { Badge, DButton, SectionLabel, Surface, TextInput } from "@/desktop/ui";
+
+const LOCAL_STATE: ConnectionState = { mode: "local", serverUrl: null, hasToken: false };
+
+/**
+ * Le démon embarqué est décidé au démarrage, côté Rust : un changement de mode
+ * ne s'applique qu'au lancement suivant. Le plugin de processus relance l'app
+ * quand il est là (bureau, Android) ; sinon le message demande de le faire.
+ */
+async function restartApp(): Promise<boolean> {
+  try {
+    const { relaunch } = await import("@tauri-apps/plugin-process");
+    await relaunch();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function ServerConnection({ variant = "mobile" }: { variant?: "mobile" | "desktop" }) {
+  const [state, setState] = useState<ConnectionState | null>(null);
+  const [serverUrl, setServerUrl] = useState("");
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState<"connect" | "disconnect" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const mobile = variant === "mobile";
+
+  useEffect(() => {
+    let closed = false;
+    void connectionReady
+      .then(() => readConnection())
+      .then((current) => {
+        if (closed) return;
+        setState(current);
+        setServerUrl(current.serverUrl ?? "");
+      })
+      .catch((failure: unknown) => {
+        if (!closed) setError(errorText(failure));
+      });
+    return () => {
+      closed = true;
+    };
+  }, []);
+
+  const apply = useCallback(
+    async (key: "connect" | "disconnect", action: () => Promise<ConnectionState>) => {
+      setBusy(key);
+      setError(null);
+      setNotice(null);
+      try {
+        const next = await action();
+        setState(next);
+        setServerUrl(next.serverUrl ?? "");
+        setCode("");
+        const restarted = await restartApp();
+        setNotice(
+          restarted
+            ? "Lavande redémarre pour appliquer le nouveau mode."
+            : "Redémarre Lavande pour appliquer le nouveau mode.",
+        );
+      } catch (failure) {
+        setError(errorText(failure));
+      } finally {
+        setBusy(null);
+      }
+    },
+    [],
+  );
+
+  const connect = () =>
+    void apply("connect", () => pairWithServer(serverUrl, code));
+
+  const disconnect = () => void apply("disconnect", () => disconnectFromServer().then(() => LOCAL_STATE));
+
+  if (!inTauriShell()) return null;
+
+  const remote = state?.mode === "remote";
+  const ready = serverUrl.trim() !== "" && code.trim().length === CODE_LENGTH;
+  const field = mobile ? "min-h-11" : "";
+  const action = mobile ? "min-h-11 flex-1 rounded-full" : "";
+  const hint = "text-[12px] leading-relaxed font-medium text-ink-muted";
+
+  return (
+    <div className="space-y-3">
+      <Surface className="p-3.5">
+        <SectionLabel>Mode de connexion</SectionLabel>
+        <div className="mt-1.5 flex flex-wrap items-center gap-2">
+          <Badge tone={remote ? "green" : "neutral"}>
+            {state === null ? "lecture…" : remote ? "remote · serveur" : "local · démon embarqué"}
+          </Badge>
+          {state?.serverUrl ? (
+            <span className="min-w-0 truncate font-mono text-[11.5px] font-semibold text-ink-muted">
+              {state.serverUrl}
+            </span>
+          ) : null}
+        </div>
+        <p className={cn("mt-2", hint)}>
+          {remote
+            ? "Ce poste lit sa boîte sur lavande-server avec son jeton d'appareil ; le démon embarqué reste arrêté."
+            : "Ce poste relève sa boîte avec le démon embarqué, sur la boucle locale. Appaire-le à un serveur pour partager comptes, planning et préférences avec le webmail et les autres appareils."}
+        </p>
+        {remote ? (
+          <DButton
+            variant="danger"
+            className={cn("mt-2.5", action)}
+            disabled={busy !== null}
+            onClick={disconnect}
+          >
+            {busy === "disconnect" ? (
+              <Loader2 className="size-3.5 animate-spin" />
+            ) : (
+              <LogOut className="size-3.5" />
+            )}
+            Déconnecter du serveur
+          </DButton>
+        ) : null}
+      </Surface>
+
+      {remote ? null : (
+        <Surface className="p-3.5">
+          <div className="flex items-center gap-1.5">
+            <Server className="size-3.5 text-ink-muted" />
+            <SectionLabel>Appairer un serveur</SectionLabel>
+          </div>
+          <p className={cn("mt-1.5", hint)}>
+            Dans le webmail, ouvre Réglages → Appareils connectés → Ajouter un appareil, puis
+            recopie ici l'URL et le code à 6 caractères.
+          </p>
+          <div className="mt-2 space-y-2">
+            <TextInput
+              aria-label="URL du serveur"
+              className={field}
+              value={serverUrl}
+              placeholder="https://lavande.exemple"
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(event) => setServerUrl(event.target.value)}
+            />
+            <TextInput
+              aria-label="Code d'appairage"
+              className={cn(field, "font-mono tracking-[0.2em] uppercase")}
+              maxLength={CODE_LENGTH}
+              value={code}
+              placeholder="ABC123"
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(event) => setCode(event.target.value.toUpperCase())}
+            />
+            <DButton
+              variant="primary"
+              className={action}
+              disabled={busy !== null || !ready}
+              onClick={connect}
+            >
+              {busy === "connect" ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <Unplug className="size-3.5" />
+              )}
+              Connecter
+            </DButton>
+          </div>
+        </Surface>
+      )}
+
+      {error !== null ? (
+        <p className="flex items-start gap-1.5 rounded-xl bg-rose-500/10 px-2.5 py-2 text-[11.5px] font-semibold text-rose-700 dark:text-rose-300">
+          <AlertTriangle className="mt-px size-3.5 shrink-0" />
+          {error}
+        </p>
+      ) : null}
+      {notice !== null ? (
+        <p className="rounded-xl bg-accent-soft px-2.5 py-2 text-[11.5px] font-semibold text-accent-ink">
+          {notice}
+        </p>
+      ) : null}
+    </div>
+  );
+}

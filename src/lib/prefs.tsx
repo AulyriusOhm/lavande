@@ -55,6 +55,8 @@ export const MAIL_PREVIEW_STYLES: { id: MailPreviewStyle; label: string; hint: s
 const STORAGE_KEY = "lavande.prefs";
 
 import { errorText, mailApi } from "@/lib/api";
+import { connectionReady, isRemote } from "@/lib/connection";
+import { subscribeEvents } from "@/lib/sse";
 import { recordDecisionUsage, recordUsage } from "@/lib/ai-stats";
 import { refreshCopilotSession } from "@/lib/copilot";
 import {
@@ -767,9 +769,10 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
   /**
    * Remontée au serveur : seul un changement local la déclenche, et seulement
    * si la part serveur a bougé. Un document reçu par SSE ne repart donc jamais.
+   * Vrai en webmail et en remote (poste appairé) : le serveur tient les préfs.
    */
   useEffect(() => {
-    if (!mailApi.webmail) return;
+    if (!mailApi.webmail && !isRemote()) return;
     const document = serverSlice(prefs);
     const serialized = JSON.stringify(document);
     if (serverRef.current === null) {
@@ -786,10 +789,12 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
     return () => window.clearTimeout(timer);
   }, [prefs]);
 
-  /** Webmail : le serveur fait foi, un autre appareil peut avoir changé les réglages. */
+  /**
+   * Le serveur fait foi, un autre appareil peut avoir changé les réglages :
+   * vrai en webmail, et en remote pour un poste appairé.
+   */
   useEffect(() => {
-    if (!mailApi.webmail) return;
-    let source: EventSource | null = null;
+    let stream: { close: () => void } | null = null;
     let closed = false;
 
     const merge = (incoming: Record<string, unknown>) => {
@@ -810,17 +815,14 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
-    void reload();
-    if (typeof EventSource !== "undefined") {
-      void mailApi.eventsUrl().then((url) => {
-        if (closed) return;
-        source = new EventSource(url);
-        source.addEventListener("prefs-updated", () => void reload());
-      });
-    }
+    void connectionReady.then(() => {
+      if (closed || (!mailApi.webmail && !isRemote())) return;
+      void reload();
+      stream = subscribeEvents({ handlers: { "prefs-updated": () => void reload() } });
+    });
     return () => {
       closed = true;
-      source?.close();
+      stream?.close();
     };
   }, []);
 

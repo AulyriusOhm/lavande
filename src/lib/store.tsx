@@ -95,6 +95,7 @@ import {
 import { mailApi, errorText, waitForOAuthSession } from "@/lib/api";
 import type { LiveEvent } from "@/lib/api";
 import type { NewAccount } from "@/lib/api";
+import { subscribeEvents } from "@/lib/sse";
 import { haptic } from "@/lib/haptics";
 import { shellLayout } from "@/lib/native";
 import {
@@ -1029,95 +1030,90 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   );
 
   useEffect(() => {
-    if (mode !== "api" || !mailSyncOn || typeof EventSource === "undefined" || isComposeWindow()) return;
-    let source: EventSource | null = null;
-    let closed = false;
-    void mailApi.eventsUrl().then((url) => {
-      if (closed) return;
-      source = new EventSource(url);
-      source.addEventListener("mail", (event) => {
-        try {
-          const payload = JSON.parse((event as MessageEvent<string>).data) as LiveEvent;
-          if (payload.type === "account-reauth") {
-            const expiring = notifyAccounts.current.find(
-              (entry) => entry.id === payload.account_id,
-            );
-            setReauthAlert({
-              accountId: payload.account_id,
-              label: expiring?.label ?? payload.account_id,
-              email: expiring?.email ?? "",
-            });
-            void refreshAccounts();
-            return;
-          }
-          const inserted = payload.report?.inserted ?? 0;
-          const notices = payload.new_mails ?? [];
-          if (notices.length > 0 && decisionPrefsRef.current.totpPopup) {
-            const totpNotice = notices.find(
-              (entry) => typeof entry.totp_code === "string" && entry.totp_code.trim() !== "",
-            );
-            if (totpNotice?.totp_code) {
-              setTotpAlert({
-                code: totpNotice.totp_code,
-                service: totpNotice.totp_service || totpNotice.from || "Vérification",
-                mailId: totpNotice.id,
-                receivedAt: Date.now(),
-              });
-            }
-          }
-          if (
-            payload.folder_path.toUpperCase() === "INBOX" &&
-            notifyMailAccounts.current.some((entry) => entry.id === payload.account_id) &&
-            notificationsForAccount(notifyPrefs.current, payload.account_id)
-          ) {
-            for (const notice of notices) {
-              if (notice.should_notify === false) continue;
-              if (notice.totp_code && notice.totp_code.trim() !== "") {
-                void notifyTotpCode?.(
-                  notice.totp_service || notice.from || "Vérification",
-                  notice.totp_code.trim(),
-                );
-                continue;
-              }
-              void notifyNewMail(notice.from, notice.subject);
-            }
-            // Repli : un démon antérieur à la notification par mail ne pousse
-            // pas `new_mails`, et l'arrivée resterait muette.
-            if (notices.length === 0 && inserted > 0) {
-              const label = notifyAccounts.current.find(
+    if (mode !== "api" || !mailSyncOn || isComposeWindow()) return;
+    const stream = subscribeEvents({
+      handlers: {
+        mail: (data) => {
+          try {
+            const payload = JSON.parse(data) as LiveEvent;
+            if (payload.type === "account-reauth") {
+              const expiring = notifyAccounts.current.find(
                 (entry) => entry.id === payload.account_id,
-              )?.label;
-              void notifyNewMail(
-                label ? `Nouveau message · ${label}` : "Nouveau message",
-                inserted === 1
-                  ? "Vous avez reçu un nouveau message."
-                  : `${inserted} nouveaux messages dans la boîte de réception.`,
               );
+              setReauthAlert({
+                accountId: payload.account_id,
+                label: expiring?.label ?? payload.account_id,
+                email: expiring?.email ?? "",
+              });
+              void refreshAccounts();
+              return;
             }
-          }
-          if (inserted > 0 || notices.length > 0) {
-            void mailApi
-              .listDecisions({ accountId: payload.account_id, limit: 200 })
-              .then((items) => {
-                if (!Array.isArray(items) || items.length === 0) return;
-                const converted = items.map(fromApiDecision);
-                void decisionDb().putDecisions(converted).catch(() => {});
-                mergeDecisions(converted);
-              })
-              .catch(() => {});
-          }
-          if (account === ALL_ACCOUNTS || !account || payload.account_id === account) {
+            const inserted = payload.report?.inserted ?? 0;
+            const notices = payload.new_mails ?? [];
+            if (notices.length > 0 && decisionPrefsRef.current.totpPopup) {
+              const totpNotice = notices.find(
+                (entry) => typeof entry.totp_code === "string" && entry.totp_code.trim() !== "",
+              );
+              if (totpNotice?.totp_code) {
+                setTotpAlert({
+                  code: totpNotice.totp_code,
+                  service: totpNotice.totp_service || totpNotice.from || "Vérification",
+                  mailId: totpNotice.id,
+                  receivedAt: Date.now(),
+                });
+              }
+            }
+            if (
+              payload.folder_path.toUpperCase() === "INBOX" &&
+              notifyMailAccounts.current.some((entry) => entry.id === payload.account_id) &&
+              notificationsForAccount(notifyPrefs.current, payload.account_id)
+            ) {
+              for (const notice of notices) {
+                if (notice.should_notify === false) continue;
+                if (notice.totp_code && notice.totp_code.trim() !== "") {
+                  void notifyTotpCode?.(
+                    notice.totp_service || notice.from || "Vérification",
+                    notice.totp_code.trim(),
+                  );
+                  continue;
+                }
+                void notifyNewMail(notice.from, notice.subject);
+              }
+              // Repli : un démon antérieur à la notification par mail ne pousse
+              // pas `new_mails`, et l'arrivée resterait muette.
+              if (notices.length === 0 && inserted > 0) {
+                const label = notifyAccounts.current.find(
+                  (entry) => entry.id === payload.account_id,
+                )?.label;
+                void notifyNewMail(
+                  label ? `Nouveau message · ${label}` : "Nouveau message",
+                  inserted === 1
+                    ? "Vous avez reçu un nouveau message."
+                    : `${inserted} nouveaux messages dans la boîte de réception.`,
+                );
+              }
+            }
+            if (inserted > 0 || notices.length > 0) {
+              void mailApi
+                .listDecisions({ accountId: payload.account_id, limit: 200 })
+                .then((items) => {
+                  if (!Array.isArray(items) || items.length === 0) return;
+                  const converted = items.map(fromApiDecision);
+                  void decisionDb().putDecisions(converted).catch(() => {});
+                  mergeDecisions(converted);
+                })
+                .catch(() => {});
+            }
+            if (account === ALL_ACCOUNTS || !account || payload.account_id === account) {
+              setRevision((value) => value + 1);
+            }
+          } catch {
             setRevision((value) => value + 1);
           }
-        } catch {
-          setRevision((value) => value + 1);
-        }
-      });
+        },
+      },
     });
-    return () => {
-      closed = true;
-      source?.close();
-    };
+    return () => stream.close();
   }, [account, mailSyncOn, mergeDecisions, mode, refreshAccounts]);
 
   const retryBackend = useCallback(() => {

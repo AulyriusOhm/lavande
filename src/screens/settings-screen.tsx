@@ -115,6 +115,8 @@ import { CaldavCollectionPicker } from "@/components/caldav-collection-picker";
 import { FolderRow } from "@/components/folder-row";
 import { SyncSettings } from "@/components/sync-settings";
 import { DevicesSettings } from "@/components/devices-settings";
+import { ServerConnection } from "@/components/server-connection";
+import { inTauriShell } from "@/lib/connection";
 import { ZimbraFiltersPanel } from "@/components/zimbra-filters";
 import { ZimbraTagsPanel } from "@/components/zimbra-tags";
 import { AiFoldersPicker } from "@/components/ai-folders-picker";
@@ -2477,6 +2479,17 @@ export function SettingsScreen({
               </div>
             </Card>
           </BlurFade>
+
+          {inTauriShell() ? (
+            <>
+              <SectionTitle hint="mode remote">Serveur</SectionTitle>
+              <BlurFade delay={0.15}>
+                <div className="mx-5">
+                  <ServerConnection variant="mobile" />
+                </div>
+              </BlurFade>
+            </>
+          ) : null}
 
           <BlurFade delay={0.15}>
             <div className="mt-6 px-5 text-center">

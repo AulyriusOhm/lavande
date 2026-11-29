@@ -25,6 +25,7 @@ import type { CalendarEvent } from "@/lib/calendar";
 import { useCalendarReminders } from "@/lib/calendar-reminders";
 import { demoReadOnly } from "@/lib/mail-backend";
 import { PlanningContext, sortEvents, type PlanningValue } from "@/lib/planning-store";
+import { subscribeEvents } from "@/lib/sse";
 import type { SyncEngine, SyncStatus } from "@/lib/sync/engine";
 import { LOCAL_SCHEMA_VERSION, promotedTaskId } from "@/lib/sync/merge";
 import type { SyncState } from "@/lib/sync/storage";
@@ -181,24 +182,14 @@ export function ServerPlanningProvider({ children }: { children: ReactNode }) {
   // `planning-updated` ; la relecture ne réémet rien, donc pas de boucle.
   useEffect(() => {
     void reload();
-    if (typeof EventSource === "undefined") return;
-    let source: EventSource | null = null;
-    let closed = false;
-    void mailApi.eventsUrl().then((url) => {
-      if (closed) return;
-      source = new EventSource(url);
-      source.addEventListener("open", () =>
-        setStatus((current) => ({ ...current, connected: true, error: undefined })),
-      );
-      source.addEventListener("error", () =>
-        setStatus((current) => ({ ...current, connected: false })),
-      );
-      source.addEventListener("planning-updated", () => void reload());
+    const stream = subscribeEvents({
+      handlers: {
+        open: () => setStatus((current) => ({ ...current, connected: true, error: undefined })),
+        error: () => setStatus((current) => ({ ...current, connected: false })),
+        "planning-updated": () => void reload(),
+      },
     });
-    return () => {
-      closed = true;
-      source?.close();
-    };
+    return () => stream.close();
   }, [reload]);
 
   const suggestions = useMemo(() => rows.filter((row) => row.status === "pending"), [rows]);

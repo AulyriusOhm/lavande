@@ -28,6 +28,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Server,
   ShieldCheck,
   ShieldOff,
   SlidersHorizontal,
@@ -153,6 +154,8 @@ import { FolderRow } from "@/components/folder-row";
 import { SignatureEditor } from "@/components/signature-editor";
 import { SyncSettings } from "@/components/sync-settings";
 import { DevicesSettings } from "@/components/devices-settings";
+import { ServerConnection } from "@/components/server-connection";
+import { inTauriShell } from "@/lib/connection";
 import { ShortcutList } from "@/components/shortcut-list";
 import { BlurFade } from "@/components/ui/blur-fade";
 import { NumberTicker } from "@/components/ui/number-ticker";
@@ -179,6 +182,11 @@ const MCP_SECTIONS =
 /** Hors webmail il n'y a pas de session serveur : aucun appareil à appairer ni à révoquer. */
 const WEBMAIL_SECTIONS = isWebmail
   ? ([{ id: "appareils", label: "Appareils connectés" }] as const)
+  : ([] as const);
+
+/** Hors coquille le mode de connexion n'existe pas : le navigateur ne choisit rien. */
+const SERVER_SECTIONS = inTauriShell()
+  ? ([{ id: "serveur", label: "Serveur" }] as const)
   : ([] as const);
 
 const SECTION_GROUPS = [
@@ -234,6 +242,7 @@ const SECTION_GROUPS = [
     sections: [
       { id: "clavier", label: "Raccourcis clavier" },
       { id: "mise-a-jour", label: "Mise à jour" },
+      ...SERVER_SECTIONS,
       { id: "apropos", label: "À propos" },
     ],
   },
@@ -266,6 +275,7 @@ const SECTION_ICONS: Record<SectionId, LucideIcon> = {
   assistant: PlugZap,
   clavier: Keyboard,
   "mise-a-jour": Download,
+  serveur: Server,
   apropos: Info,
 };
 
@@ -287,6 +297,7 @@ const SECTION_KEYWORDS: Record<SectionId, string> = {
   assistant: "mcp serveurs outils droits journal",
   clavier: "raccourcis touches keyboard",
   "mise-a-jour": "update version installer mise a jour",
+  serveur: "serveur remote local appairer jeton appareil url connexion",
   apropos: "version a propos credits",
 };
 
@@ -3802,6 +3813,12 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                   </p>
                 </Surface>
               </Block>
+
+              {inTauriShell() ? (
+                <Block id="serveur" label="Serveur" hint="mode remote">
+                  <ServerConnection variant="desktop" />
+                </Block>
+              ) : null}
 
               <Block id="apropos" label="À propos">
                 <Surface className="flex flex-wrap items-center justify-between gap-3 p-4">

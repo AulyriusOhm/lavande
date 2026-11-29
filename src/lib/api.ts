@@ -1,3 +1,4 @@
+import { connectionReady, isRemote, remoteServerUrl } from "@/lib/connection";
 import { READ_ONLY_NOTICE, demoReadOnly } from "@/lib/demo-mode";
 import type { AnalyseResult } from "@/lib/analyse";
 import type { CalendarEvent } from "@/lib/calendar";
@@ -878,7 +879,24 @@ export class ApiError extends Error {
 const inShell = typeof window !== "undefined" && ("isTauri" in window || "__TAURI_INTERNALS__" in window);
 
 /** Dans la coquille Tauri (desktop/mobile) le démon est embarqué sur la boucle locale. */
-const BASE = inShell ? "http://127.0.0.1:8790/api" : `${import.meta.env.BASE_URL}api`;
+const LOCAL_BASE = "http://127.0.0.1:8790/api";
+
+/**
+ * Base des appels : le serveur appairé en mode remote, le démon embarqué dans la
+ * coquille locale, le proxy du site en webmail. Synchrone : l'appelant a déjà
+ * attendu `connectionReady`.
+ */
+function base(): string {
+  const remote = isRemote() ? remoteServerUrl() : null;
+  if (remote !== null) return `${remote}/api`;
+  return inShell ? LOCAL_BASE : `${import.meta.env.BASE_URL}api`;
+}
+
+/** Base de l'API une fois le mode connu, pour les flux qui n'utilisent pas `request`. */
+export async function apiBase(): Promise<string> {
+  await connectionReady;
+  return base();
+}
 
 /**
  * Webmail servi par lavande-server : la session vit dans un cookie OIDC posé
@@ -907,20 +925,30 @@ const LONG_TIMEOUT = 180_000;
 const AI_TIMEOUT = 90_000;
 
 /**
- * Jeton du démon. Dans la coquille, la commande Rust le lit dans le répertoire
- * de données ; sur le web, le proxy (Vite ou nginx) l'injecte et le front n'a
- * rien à porter.
+ * Jeton porté par les appels. En remote c'est le jeton d'appareil `lvd_` rendu
+ * par l'appairage ; dans la coquille locale, le jeton du démon que la commande
+ * Rust lit dans le répertoire de données ; en webmail, rien : le proxy (Vite ou
+ * nginx) s'en charge et la session vit dans un cookie.
  */
-let tokenPromise: Promise<string> | null = null;
-function daemonToken(): Promise<string> {
-  if (!inShell) return Promise.resolve("");
-  tokenPromise ??= import("@tauri-apps/api/core")
-    .then(({ invoke }) => invoke<string>("mail_daemon_token"))
-    .catch((error: unknown) => {
-      tokenPromise = null;
-      throw error;
-    });
-  return tokenPromise;
+let tokenCache: { command: string; token: Promise<string> } | null = null;
+export async function apiToken(): Promise<string> {
+  await connectionReady;
+  const remote = isRemote();
+  if (!remote && !inShell) return "";
+  const command = remote ? "device_token" : "mail_daemon_token";
+  if (tokenCache?.command !== command) {
+    // Le mode peut changer par appairage : le cache suit la commande, pas le mode.
+    tokenCache = {
+      command,
+      token: import("@tauri-apps/api/core")
+        .then(({ invoke }) => invoke<string>(command))
+        .catch((error: unknown) => {
+          tokenCache = null;
+          throw error;
+        }),
+    };
+  }
+  return tokenCache.token;
 }
 
 const KINDS: readonly ApiErrorKind[] = [
@@ -981,16 +1009,17 @@ async function daemonFetch(
   init: (headers: Record<string, string>) => RequestInit,
 ): Promise<Response> {
   if (demoReadOnly) throw new ApiError(READ_ONLY_NOTICE, "config", 0);
+  await connectionReady;
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), options.timeout ?? SHORT_TIMEOUT);
   const relay = () => controller.abort();
   options.signal?.addEventListener("abort", relay);
 
   try {
-    const token = await daemonToken();
+    const token = await apiToken();
     const headers: Record<string, string> = {};
     if (token) headers["authorization"] = `Bearer ${token}`;
-    const response = await fetch(`${BASE}${path}`, { ...init(headers), signal: controller.signal });
+    const response = await fetch(`${base()}${path}`, { ...init(headers), signal: controller.signal });
     if (!response.ok) throw await envelope(response);
     return response;
   } catch (error) {
@@ -1641,10 +1670,16 @@ export const mailApi = {
   planningDeleteEvent: (id: string) =>
     request<void>(`/planning/events/${encodeURIComponent(id)}`, { method: "DELETE" }),
 
-  /** `EventSource` ne porte pas d'en-tête : dans la coquille, le jeton passe en query. */
+  /**
+   * `EventSource` ne porte pas d'en-tête : dans la coquille locale, le jeton
+   * passe en query. En remote le flux passe par `subscribeEvents` (fetch
+   * streaming), le jeton reste dans `Authorization`.
+   */
   eventsUrl: async () => {
-    const token = await daemonToken();
-    return token ? `${BASE}/events?token=${encodeURIComponent(token)}` : `${BASE}/events`;
+    const baseUrl = await apiBase();
+    if (isRemote()) return `${baseUrl}/events`;
+    const token = await apiToken();
+    return token ? `${baseUrl}/events?token=${encodeURIComponent(token)}` : `${baseUrl}/events`;
   },
 
   send: (id: string, input: SendInput) =>
