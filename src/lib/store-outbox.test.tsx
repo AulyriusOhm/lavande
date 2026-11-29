@@ -1,0 +1,249 @@
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, renderHook, waitFor } from "@testing-library/react";
+
+import type { ApiAccount, ApiFolder, ApiFolderRole, ApiMessage, ApiThread } from "@/lib/api";
+import { mailApi } from "@/lib/api";
+import { discardOutbox, pendingCount } from "@/lib/outbox";
+import { PlanningProvider } from "@/lib/planning-store";
+import { PrefsProvider } from "@/lib/prefs";
+import { MailStoreProvider, useMailStore } from "@/lib/store";
+import { createMemoryStorage } from "@/lib/sync/storage";
+
+const ALPHA = "alpha";
+const INBOX = "INBOX";
+const ARCHIVE = "Archive";
+
+const apiAccount = (id: string): ApiAccount => ({
+  id,
+  label: id,
+  email: `${id}@test.fr`,
+  username: `${id}@test.fr`,
+  imap: { host: `imap.${id}.test`, port: 993, encryption: "tls" },
+  smtp: { host: `smtp.${id}.test`, port: 465, encryption: "tls" },
+  folders: 2,
+});
+
+const apiFolder = (path: string, role: ApiFolderRole): ApiFolder => ({
+  account_id: ALPHA,
+  path,
+  name: path,
+  role,
+  uidvalidity: 1,
+  uidnext: 2,
+  last_sync_at: null,
+});
+
+const apiMessage = (uid: number): ApiMessage => ({
+  account_id: ALPHA,
+  folder_path: INBOX,
+  uid,
+  uidvalidity: 1,
+  thread_id: `t-${uid}`,
+  message_id: `<${uid}@test.fr>`,
+  in_reply_to: null,
+  references: [],
+  from: { name: "Camille", email: "camille@test.fr" },
+  to: [{ name: null, email: `${ALPHA}@test.fr` }],
+  cc: [],
+  subject: `Sujet ${uid}`,
+  date: "2026-01-05T10:00:00Z",
+  flags: { unread: true, starred: false, answered: false },
+  size: 512,
+  pgp: "none",
+  preview: `Aperçu ${uid}`,
+  body_text: `Corps ${uid}`,
+  body_html: null,
+  attachments: [],
+});
+
+const apiThread = (message: ApiMessage): ApiThread => ({
+  id: message.thread_id,
+  account_id: message.account_id,
+  messages: [message],
+  primary: message,
+  count: 1,
+  unread: message.flags.unread ? 1 : 0,
+  starred: message.flags.starred,
+  encrypted: 0,
+  attachments: 0,
+  participants: [message.from.email],
+  subject: message.subject,
+  preview: message.preview,
+});
+
+const reply = (body: unknown, status = 200) =>
+  ({
+    ok: status < 400,
+    status,
+    statusText: "",
+    json: async () => body,
+  }) as unknown as Response;
+
+type Options = { folderRoles?: ApiFolderRole[]; failThreads?: boolean };
+
+function mockBackend(options: Options = {}) {
+  const roles = options.folderRoles ?? ["inbox", "archive"];
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+    const { pathname } = new URL(String(input), "http://localhost");
+    const path = decodeURIComponent(pathname);
+    if (path === "/api/accounts") return reply([apiAccount(ALPHA)]);
+    if (path.endsWith("/folder-counts")) return reply([{ path: INBOX, total: 2, unread: 2 }]);
+    if (path.endsWith("/sync")) return reply({ reports: [] });
+    if (path.endsWith("/search")) return reply([]);
+    const threads = /\/api\/accounts\/([^/]+)\/folders\/([^/]+)\/threads$/.exec(path);
+    if (threads) {
+      if (options.failThreads) return reply({ error: "réseau coupé", kind: "network" }, 503);
+      if (threads[2] !== INBOX) return reply([]);
+      return reply([apiThread(apiMessage(1)), apiThread(apiMessage(2))]);
+    }
+    const folders = /\/api\/accounts\/([^/]+)\/folders$/.exec(path);
+    if (folders) {
+      return reply(
+        roles.map((role) => apiFolder(role === "archive" ? ARCHIVE : INBOX, role)),
+      );
+    }
+    return reply([]);
+  });
+}
+
+function mount() {
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <PrefsProvider>
+      <PlanningProvider storage={createMemoryStorage()}>
+        <MailStoreProvider>{children}</MailStoreProvider>
+      </PlanningProvider>
+    </PrefsProvider>
+  );
+  return renderHook(() => useMailStore(), { wrapper });
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+  discardOutbox();
+  vi.stubEnv("VITE_MAIL_BACKEND", "api");
+  vi.stubGlobal("EventSource", undefined);
+});
+
+afterEach(() => {
+  discardOutbox();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("mutation optimiste · outbox", () => {
+  it("garde le mail déplacé quand le réseau refuse et laisse l'outbox le rejouer", async () => {
+    mockBackend();
+    const move = vi.spyOn(mailApi, "move").mockRejectedValue(new Error("réseau coupé"));
+    const { result } = mount();
+    await waitFor(() => expect(result.current.mails).toHaveLength(2));
+    expect(result.current.folderStats("inbox").total).toBe(2);
+
+    const mail = result.current.mails[0];
+    act(() => result.current.mailAction("archive", mail));
+
+    expect(result.current.mails.some((entry) => entry.id === mail.id)).toBe(false);
+    await waitFor(() => expect(result.current.notices.at(-1)?.message).toBe("En attente de synchronisation"));
+    expect(move).toHaveBeenCalledTimes(1);
+    expect(pendingCount()).toBe(1);
+    expect(result.current.mails).toHaveLength(1);
+    expect(result.current.folderStats("inbox").total).toBe(1);
+    expect(result.current.folderStats("archive").total).toBe(1);
+  });
+
+  it("applique le déplacement et prévient quand le serveur accepte", async () => {
+    mockBackend();
+    const move = vi.spyOn(mailApi, "move").mockResolvedValue(undefined);
+    const { result } = mount();
+    await waitFor(() => expect(result.current.mails).toHaveLength(2));
+
+    act(() => result.current.mailAction("archive", result.current.mails[0]));
+
+    expect(result.current.mails).toHaveLength(1);
+    await waitFor(() => expect(result.current.notices.at(-1)?.message).toBe("Message archivé"));
+    expect(move).toHaveBeenCalledWith(ALPHA, { from_path: INBOX, uid: 1, to_path: ARCHIVE });
+    expect(pendingCount()).toBe(0);
+  });
+
+  it("range un mail dans un dossier quelconque puis le met en attente si le réseau tombe", async () => {
+    mockBackend();
+    const move = vi.spyOn(mailApi, "move").mockRejectedValue(new Error("réseau coupé"));
+    const { result } = mount();
+    await waitFor(() => expect(result.current.mails).toHaveLength(2));
+
+    const mail = result.current.mails[0];
+    act(() => result.current.moveToFolder(mail, "Perso"));
+
+    expect(result.current.mails.some((entry) => entry.id === mail.id)).toBe(false);
+    await waitFor(() => expect(pendingCount()).toBe(1));
+    expect(move).toHaveBeenCalledWith(ALPHA, { from_path: INBOX, uid: 1, to_path: "Perso" });
+  });
+
+  it("garde l'étoile cochée quand le réseau refuse le drapeau", async () => {
+    mockBackend();
+    const setFlags = vi.spyOn(mailApi, "setFlags").mockRejectedValue(new Error("réseau coupé"));
+    const { result } = mount();
+    await waitFor(() => expect(result.current.mails).toHaveLength(2));
+
+    const mail = result.current.mails[0];
+    act(() => result.current.toggleStar(mail.id));
+
+    expect(result.current.mails[0].starred).toBe(true);
+    await waitFor(() => expect(pendingCount()).toBe(1));
+    expect(setFlags).toHaveBeenCalledWith(ALPHA, {
+      folder_path: INBOX,
+      uid: 1,
+      unread: true,
+      starred: true,
+    });
+    expect(result.current.mails[0].starred).toBe(true);
+  });
+
+  it("garde la notification d'un dossier introuvable et n'enfile rien", async () => {
+    mockBackend({ folderRoles: ["inbox"] });
+    const move = vi.spyOn(mailApi, "move").mockResolvedValue(undefined);
+    const { result } = mount();
+    await waitFor(() => expect(result.current.mails).toHaveLength(2));
+
+    const mail = result.current.mails[0];
+    act(() => result.current.mailAction("archive", mail));
+
+    expect(result.current.notices.at(-1)?.message).toBe(
+      "Dossier « Archives » introuvable sur ce compte.",
+    );
+    expect(result.current.mails).toHaveLength(2);
+    expect(move).not.toHaveBeenCalled();
+    expect(pendingCount()).toBe(0);
+  });
+});
+
+describe("cache de lecture hors-ligne", () => {
+  it("sert la dernière liste vue quand le réseau manque au chargement", async () => {
+    mockBackend();
+    const online = mount();
+    await waitFor(() => expect(online.result.current.mails).toHaveLength(2));
+    expect(online.result.current.offlineAt).toBeNull();
+    online.unmount();
+
+    mockBackend({ failThreads: true });
+    const { result } = mount();
+
+    await waitFor(() => expect(result.current.mails).toHaveLength(2));
+    expect(result.current.mails[0].subject).toBe("Sujet 1");
+    expect(typeof result.current.offlineAt).toBe("number");
+    expect(result.current.notices.at(-1)?.message).toMatch(/^Hors-ligne · dernière synchro /);
+  });
+
+  it("prévient sans rien inventer quand aucune liste n'est en cache", async () => {
+    mockBackend({ failThreads: true });
+    const { result } = mount();
+
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    await waitFor(() =>
+      expect(result.current.notices.at(-1)?.message).toBe("config · réseau coupé"),
+    );
+    expect(result.current.mails).toHaveLength(0);
+    expect(result.current.offlineAt).toBeNull();
+  });
+});

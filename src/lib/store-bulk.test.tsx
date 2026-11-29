@@ -20,6 +20,7 @@ import { ALL_ACCOUNTS } from "@/lib/accounts";
 import type { ApiAccount, ApiFolder, ApiFolderRole, ApiMessage, ApiThread } from "@/lib/api";
 import { mailApi } from "@/lib/api";
 import type { Mail } from "@/lib/mail";
+import { discardOutbox, pendingCount } from "@/lib/outbox";
 import { PlanningProvider } from "@/lib/planning-store";
 import { PrefsProvider } from "@/lib/prefs";
 import { MailStoreProvider, useMailStore } from "@/lib/store";
@@ -168,11 +169,13 @@ function mount() {
 beforeEach(() => {
   window.localStorage.clear();
   readonly.on = false;
+  discardOutbox();
   vi.stubEnv("VITE_MAIL_BACKEND", "api");
   vi.stubGlobal("EventSource", undefined);
 });
 
 afterEach(() => {
+  discardOutbox();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -257,19 +260,20 @@ describe("actions groupées · drapeaux", () => {
     );
   });
 
-  it("restaure les drapeaux et prévient quand le serveur refuse", async () => {
+  it("garde les drapeaux appliqués et laisse l'outbox les rejouer quand le serveur refuse", async () => {
     mockBackend();
     vi.spyOn(mailApi, "bulkFlags").mockRejectedValue(new Error("serveur muet"));
     const { result } = mount();
     await waitFor(() => expect(result.current.mails).toHaveLength(2));
 
     act(() => result.current.bulkMailAction("read", result.current.mails));
-    expect(result.current.mails.every((mail) => !mail.unread)).toBe(true);
 
-    await waitFor(() => expect(result.current.mails.every((mail) => mail.unread)).toBe(true));
+    expect(result.current.mails.every((mail) => !mail.unread)).toBe(true);
     expect(result.current.mails.every((mail) => !mail.starred)).toBe(true);
-    expect(result.current.notices.at(-1)?.message).toBe("serveur muet");
-    expect(result.current.folderStats("inbox").unread).toBe(2);
+    expect(result.current.folderStats("inbox").unread).toBe(0);
+    await waitFor(() => expect(result.current.notices.at(-1)?.message).toBe("En attente de synchronisation"));
+    expect(pendingCount()).toBe(1);
+    expect(result.current.mails.every((mail) => !mail.unread)).toBe(true);
   });
 });
 
@@ -316,18 +320,19 @@ describe("actions groupées · déplacements", () => {
     );
   });
 
-  it("réinsère les mails et prévient quand le serveur refuse", async () => {
+  it("garde les mails déplacés et laisse l'outbox les rejouer quand le serveur refuse", async () => {
     mockBackend();
     vi.spyOn(mailApi, "bulkMove").mockRejectedValue(new Error("dossier plein"));
     const { result } = mount();
     await waitFor(() => expect(result.current.mails).toHaveLength(2));
 
     act(() => result.current.bulkMailAction("archive", result.current.mails));
-    expect(result.current.mails).toHaveLength(0);
 
-    await waitFor(() => expect(result.current.mails).toHaveLength(2));
-    expect(result.current.notices.at(-1)?.message).toBe("dossier plein");
-    expect(result.current.mails.every((mail) => mail.folder === "inbox")).toBe(true);
+    expect(result.current.mails).toHaveLength(0);
+    await waitFor(() => expect(result.current.notices.at(-1)?.message).toBe("En attente de synchronisation"));
+    expect(pendingCount()).toBe(1);
+    expect(result.current.mails).toHaveLength(0);
+    expect(result.current.folderStats("inbox").total).toBe(0);
   });
 });
 
