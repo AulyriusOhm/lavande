@@ -26,6 +26,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0004_phase3.sql"),
     include_str!("migrations/0005_ai.sql"),
     include_str!("migrations/0006_descriptions.sql"),
+    include_str!("migrations/0007_planning_events.sql"),
 ];
 
 /// Horodatage des lignes `expires_at` : des secondes Unix, comparaison entière
@@ -89,6 +90,12 @@ pub struct Device {
 /// Une tâche de la planification, rendue comme le JSON que le client a écrit : le
 /// serveur ne relit que ce qu'il réécrit.
 pub struct PlanningTaskRow {
+    pub payload: String,
+}
+
+/// Un rendez-vous de la planification, rendu comme le JSON que le client a
+/// écrit — même contrat que `PlanningTaskRow`.
+pub struct PlanningEventRow {
     pub payload: String,
 }
 
@@ -516,6 +523,53 @@ impl ServerDb {
             .conn()?
             .execute("DELETE FROM planning_tasks WHERE id = ?1", [id])
             .map_err(|error| format!("tâche non supprimée : {error}"))?;
+        Ok(rows > 0)
+    }
+
+    /// Rendez-vous, le plus récemment écrit d'abord. Le client trie à
+    /// l'affichage (il connaît son agenda, le serveur non).
+    pub fn planning_events(&self) -> Result<Vec<PlanningEventRow>, String> {
+        let conn = self.conn()?;
+        let mut statement = conn
+            .prepare("SELECT payload FROM planning_events ORDER BY updated_at DESC, id DESC")
+            .map_err(|error| format!("rendez-vous illisibles : {error}"))?;
+        let events = statement
+            .query_map([], |row| {
+                Ok(PlanningEventRow {
+                    payload: row.get(0)?,
+                })
+            })
+            .map_err(|error| format!("rendez-vous illisibles : {error}"))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| format!("rendez-vous illisibles : {error}"))?;
+        Ok(events)
+    }
+
+    /// Écrit un rendez-vous entier : comme pour les tâches, le client est la
+    /// seule source de vérité de son contenu, un `PUT` remplace la ligne.
+    pub fn upsert_planning_event(
+        &self,
+        id: &str,
+        payload: &str,
+        updated_at: i64,
+    ) -> Result<(), String> {
+        self.conn()?
+            .execute(
+                "INSERT INTO planning_events (id, payload, updated_at) VALUES (?1, ?2, ?3) \
+                 ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, \
+                 updated_at = excluded.updated_at",
+                rusqlite::params![id, payload, updated_at],
+            )
+            .map_err(|error| format!("rendez-vous non enregistré : {error}"))?;
+        Ok(())
+    }
+
+    /// Supprime un rendez-vous ; rend `false` quand il n'existait pas (404).
+    pub fn delete_planning_event(&self, id: &str) -> Result<bool, String> {
+        let rows = self
+            .conn()?
+            .execute("DELETE FROM planning_events WHERE id = ?1", [id])
+            .map_err(|error| format!("rendez-vous non supprimé : {error}"))?;
         Ok(rows > 0)
     }
 
@@ -1390,6 +1444,42 @@ mod tests {
         ] {
             assert!(has_table(&db, table), "table {table} absente");
         }
+    }
+
+    #[test]
+    fn la_base_de_la_phase_5_garde_les_rendez_vous() {
+        let db = ServerDb::open_in_memory().expect("base");
+        db.migrate().expect("migration");
+        assert!(
+            has_table(&db, "planning_events"),
+            "table planning_events absente"
+        );
+    }
+
+    #[test]
+    fn les_rendez_vous_se_relisent_du_plus_recemment_ecrit_au_plus_ancien() {
+        let db = ServerDb::open_in_memory().expect("base");
+        db.migrate().expect("migration");
+        db.upsert_planning_event("evt-1", r#"{"id":"evt-1"}"#, 1_000)
+            .expect("rendez-vous 1");
+        db.upsert_planning_event("evt-2", r#"{"id":"evt-2"}"#, 2_000)
+            .expect("rendez-vous 2");
+        db.upsert_planning_event("evt-1", r#"{"id":"evt-1","title":"revu"}"#, 3_000)
+            .expect("récriture");
+        let payloads: Vec<String> = db
+            .planning_events()
+            .expect("liste")
+            .into_iter()
+            .map(|row| row.payload)
+            .collect();
+        assert_eq!(
+            payloads,
+            vec![r#"{"id":"evt-1","title":"revu"}"#, r#"{"id":"evt-2"}"#,],
+            "la réécriture remonte la ligne et ne la duplique pas"
+        );
+        assert!(db.delete_planning_event("evt-2").expect("suppression"));
+        assert!(!db.delete_planning_event("evt-2").expect("seconde"));
+        assert_eq!(db.planning_events().expect("liste").len(), 1);
     }
 
     #[test]

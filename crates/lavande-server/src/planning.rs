@@ -1,10 +1,11 @@
-//! `/api/planning` : tâches et suggestions de la planification, centralisées
-//! pour que le PC, le Webmail et Android lisent la même liste (plan §7,
-//! Phase 3).
+//! `/api/planning` : tâches, suggestions et rendez-vous de la planification,
+//! centralisés pour que le PC, le Webmail et Android lisent la même liste
+//! (plan §7, Phase 3 puis 5).
 //!
-//! Le contenu d'une tâche ou d'une suggestion est le JSON du client, stocké tel
-//! quel : l'interface l'écrit et le relit, et le serveur ne valide que ce dont il
-//! a besoin pour trier, dédupliquer et promouvoir (`id`, `state`, `status`). Une
+//! Le contenu d'une tâche, d'une suggestion ou d'un rendez-vous est le JSON du
+//! client, stocké tel quel : l'interface l'écrit et le relit, et le serveur ne
+//! valide que ce dont il a besoin pour trier, dédupliquer et promouvoir (`id`,
+//! `state`, `status`). Une
 //! colonne par champ imposerait une migration de `server.db` à chaque réglage
 //! ajouté côté front, pour un serveur qui ne lit jamais ces champs.
 //!
@@ -27,6 +28,7 @@ use sha2::{Digest, Sha256};
 use lavande_mail_api::error::ApiError;
 use lavande_mail_api::events::Event;
 
+use crate::ai::types::CalendarEvent;
 use crate::db::{now_millis, now_seconds, store_error, ServerDb};
 use crate::state::ServerState;
 
@@ -58,6 +60,11 @@ pub fn router() -> Router<Arc<ServerState>> {
         .route("/api/planning/suggestions/{id}/accept", post(accept))
         .route("/api/planning/suggestions/{id}/dismiss", post(dismiss))
         .route("/api/planning/suggestions/{id}/unpromote", post(unpromote))
+        .route("/api/planning/events", get(events))
+        .route(
+            "/api/planning/events/{id}",
+            put(put_event).delete(delete_event),
+        )
 }
 
 /// Les tâches telles qu'elles ont été écrites, la plus récemment modifiée
@@ -134,6 +141,56 @@ struct ProposeBody {
     /// date est remise à l'heure pour qu'elle remonte en tête de liste.
     #[serde(default)]
     restamp: bool,
+}
+
+/// Les rendez-vous tels qu'ils ont été écrits, le plus récemment modifié
+/// d'abord. L'agenda se trie par jour et par heure côté client : lui seul sait
+/// dans quel ordre il affiche ses journées.
+async fn events(State(state): State<Arc<ServerState>>) -> Result<Json<Value>, ApiError> {
+    let rows = state.db.planning_events().map_err(store_error)?;
+    let events = rows
+        .iter()
+        .map(|row| stored_value(&row.payload))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Json(json!({ "events": events })))
+}
+
+/// Écrit un rendez-vous. L'identifiant du corps et celui du chemin doivent
+/// coïncider, comme pour une tâche : un client qui se trompe écraserait sinon le
+/// rendez-vous d'un autre identifiant.
+async fn put_event(
+    State(state): State<Arc<ServerState>>,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, ApiError> {
+    let checked = checked_event(&body)?;
+    if checked != id {
+        return Err(ApiError::bad_request(
+            "config",
+            format!(
+                "identifiant de rendez-vous différent du chemin : « {checked} » dans le corps, « {id} » dans l'URL"
+            ),
+        ));
+    }
+    state
+        .db
+        .upsert_planning_event(&id, &body.to_string(), now_seconds())
+        .map_err(store_error)?;
+    publish(&state);
+    Ok(Json(json!({ "event": body })))
+}
+
+async fn delete_event(
+    State(state): State<Arc<ServerState>>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    match state.db.delete_planning_event(&id).map_err(store_error)? {
+        true => {
+            publish(&state);
+            Ok(StatusCode::NO_CONTENT)
+        }
+        false => Err(unknown_event(&id)),
+    }
 }
 
 /// Propose une suggestion. Le serveur ne la crée qu'une fois par identifiant de
@@ -317,6 +374,32 @@ fn checked_task(body: &Value) -> Result<CheckedTask, ApiError> {
     })
 }
 
+/// Identifiant d'un rendez-vous validé, prêt à être stocké.
+///
+/// Le corps passe par le miroir `CalendarEvent` de `ai::types` : jour, heures et
+/// intitulé sont exigés avant d'atteindre `server.db`, et un rendez-vous écrit
+/// par une version du front qui ne les enverrait pas est refusé ici plutôt que
+/// de casser l'agenda à la relecture. Le JSON stocké reste celui du client,
+/// sans passage par la structure : les champs que le serveur ne connaît pas (la
+/// liaison CalDAV, par exemple) survivent au `PUT`.
+fn checked_event(body: &Value) -> Result<String, ApiError> {
+    let event: CalendarEvent = serde_json::from_value(body.clone()).map_err(|error| {
+        ApiError::bad_request(
+            "config",
+            format!(
+                "rendez-vous incomplet (identifiant, jour, heures et intitulé requis) : {error}"
+            ),
+        )
+    })?;
+    if event.id.trim().is_empty() {
+        return Err(ApiError::bad_request(
+            "config",
+            "il manque « id » dans le rendez-vous",
+        ));
+    }
+    Ok(event.id)
+}
+
 /// Identifiant de déduplication d'une suggestion. Celui que le client a déjà
 /// calculé (`sg:…`) est repris tel quel ; sinon il est recalculé ici, à
 /// l'identique de `suggestionId` de `src/lib/sync/merge.ts`.
@@ -412,6 +495,14 @@ fn unknown_suggestion(id: &str) -> ApiError {
         StatusCode::NOT_FOUND,
         "config",
         format!("suggestion inconnue : {id}"),
+    )
+}
+
+fn unknown_event(id: &str) -> ApiError {
+    ApiError::new(
+        StatusCode::NOT_FOUND,
+        "config",
+        format!("rendez-vous inconnu : {id}"),
     )
 }
 
@@ -607,5 +698,35 @@ mod tests {
     fn la_tache_d_une_suggestion_se_deduit_de_son_identifiant() {
         assert_eq!(promoted_task_id("sg:abcd1234"), "ts:abcd1234");
         assert_eq!(promoted_task_id("abcd1234"), "ts:abcd1234");
+    }
+
+    #[test]
+    fn un_rendez_vous_complet_sort_son_identifiant() {
+        let body = json!({
+            "id": "evt-1",
+            "date": "2026-12-01",
+            "start": "09:00",
+            "end": "09:30",
+            "title": "Atelier couleur",
+            "location": "Studio",
+        });
+        assert_eq!(checked_event(&body).expect("rendez-vous valide"), "evt-1");
+    }
+
+    /// Un rendez-vous arrivé sans son créneau ne doit pas entrer dans
+    /// `server.db` : l'agenda du client ne saurait ni le placer ni l'afficher.
+    #[test]
+    fn un_rendez_vous_incomplet_est_refuse() {
+        for body in [
+            json!({ "id": "evt-1", "date": "2026-12-01", "start": "09:00", "end": "09:30" }),
+            json!({ "id": "evt-1", "date": "2026-12-01", "start": "09:00", "title": "Atelier" }),
+            json!({ "date": "2026-12-01", "start": "09:00", "end": "09:30", "title": "Atelier" }),
+            json!({ "id": "  ", "date": "2026-12-01", "start": "09:00", "end": "09:30", "title": "Atelier" }),
+            json!(["evt-1"]),
+        ] {
+            let error = checked_event(&body).expect_err("refus");
+            assert_eq!(error.status(), StatusCode::BAD_REQUEST, "{body}");
+            assert_eq!(error.kind(), "config", "{body}");
+        }
     }
 }

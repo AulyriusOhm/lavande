@@ -1,6 +1,8 @@
 import { READ_ONLY_NOTICE, demoReadOnly } from "@/lib/demo-mode";
+import type { CalendarEvent } from "@/lib/calendar";
 import { searchParams } from "@/lib/search-query";
 import type { SearchFilter } from "@/lib/search-query";
+import type { MailSuggestion, Task } from "@/lib/tasks";
 
 /**
  * Client HTTP du démon mail local (`lavande-maild`).
@@ -753,6 +755,15 @@ export type ServerMe = {
 /** `kind` reprend les familles du serveur ; `network` et `timeout` viennent du client. */
 export type FailureKind = ApiErrorKind | "network" | "timeout";
 
+/**
+ * Une suggestion telle que le serveur la garde : le statut et la tâche promue
+ * s'ajoutent aux champs du front, que le serveur ne relit pas.
+ */
+export type ServerSuggestion = MailSuggestion & {
+  status: "pending" | "accepted" | "dismissed";
+  task_id?: string;
+};
+
 export class ApiError extends Error {
   readonly kind: FailureKind;
   readonly status: number;
@@ -1389,6 +1400,70 @@ export const mailApi = {
   /** Remplace le document entier : le dernier client qui écrit gagne, sans fusion partielle. */
   serverPrefsPut: (prefs: Record<string, unknown>) =>
     request<{ prefs: Record<string, unknown> }>("/prefs", { method: "PUT", body: { prefs } }),
+
+  /**
+   * Planification (Phase 3 pour les tâches et suggestions, Phase 5 pour les
+   * rendez-vous) : le serveur garde le JSON du front tel quel, le Webmail lit et
+   * écrit donc sa planification sans passer par le moteur CRDT.
+   */
+  planningTasks: () => request<{ tasks: Task[] }>("/planning/tasks"),
+
+  /** Corps = tâche entière, `id` du corps égal au chemin (sinon `400 config`). */
+  planningPutTask: (task: Task) =>
+    request<{ task: Task }>(`/planning/tasks/${encodeURIComponent(task.id)}`, {
+      method: "PUT",
+      body: task,
+    }),
+
+  planningDeleteTask: (id: string) =>
+    request<void>(`/planning/tasks/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  /** Toutes les suggestions avec leur statut ; le front n'affiche que `pending`. */
+  planningSuggestions: () =>
+    request<{ suggestions: ServerSuggestion[] }>("/planning/suggestions"),
+
+  /**
+   * Propose une suggestion extraite d'un mail. Sans identifiant `sg:`, le serveur
+   * calcule le sien (dédup par mail et intitulé) et le rend. `restamp` repose
+   * une suggestion encore en attente en tête de liste.
+   */
+  planningProposeSuggestion: (suggestion: MailSuggestion, restamp = false) =>
+    request<{ created: boolean; id: string }>("/planning/suggestions", {
+      method: "POST",
+      body: { suggestion, restamp },
+    }),
+
+  /** Accepte la suggestion et écrit la tâche qu'elle devient, en une transaction. */
+  planningAcceptSuggestion: (id: string, task: Task) =>
+    request<{ task: Task }>(`/planning/suggestions/${encodeURIComponent(id)}/accept`, {
+      method: "POST",
+      body: { task },
+    }),
+
+  planningDismissSuggestion: (id: string) =>
+    request<void>(`/planning/suggestions/${encodeURIComponent(id)}/dismiss`, {
+      method: "POST",
+      body: {},
+    }),
+
+  /** Défait la promotion : la tâche `ts:` disparaît, la suggestion redevient à décider. */
+  planningUnpromoteSuggestion: (id: string) =>
+    request<void>(`/planning/suggestions/${encodeURIComponent(id)}/unpromote`, {
+      method: "POST",
+      body: {},
+    }),
+
+  planningEvents: () => request<{ events: CalendarEvent[] }>("/planning/events"),
+
+  /** Même contrat que les tâches : rendez-vous entier, `id` du corps égal au chemin. */
+  planningPutEvent: (event: CalendarEvent) =>
+    request<{ event: CalendarEvent }>(`/planning/events/${encodeURIComponent(event.id)}`, {
+      method: "PUT",
+      body: event,
+    }),
+
+  planningDeleteEvent: (id: string) =>
+    request<void>(`/planning/events/${encodeURIComponent(id)}`, { method: "DELETE" }),
 
   /** `EventSource` ne porte pas d'en-tête : dans la coquille, le jeton passe en query. */
   eventsUrl: async () => {

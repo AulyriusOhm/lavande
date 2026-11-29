@@ -455,7 +455,17 @@ impl SeedMail {
 /// `ai_api` : la garde d'authentification et le CORS sont l'affaire de
 /// `main.rs`, pas celle des handlers.
 async fn call(server: &Arc<ServerState>, request: Request<Body>) -> (StatusCode, Value) {
-    let response = lavande_server::ai_api::router()
+    call_router(lavande_server::ai_api::router(), server, request).await
+}
+
+/// Même appel sur un autre routeur du serveur : `/api/planning` vit hors de
+/// `ai_api` et se monte de la même façon.
+async fn call_router(
+    router: Router<Arc<ServerState>>,
+    server: &Arc<ServerState>,
+    request: Request<Body>,
+) -> (StatusCode, Value) {
+    let response = router
         .with_state(Arc::clone(server))
         .oneshot(request)
         .await
@@ -511,4 +521,42 @@ pub async fn post_json(server: &Arc<ServerState>, uri: &str, body: Value) -> (St
 
 pub async fn put_json(server: &Arc<ServerState>, uri: &str, body: Value) -> (StatusCode, Value) {
     send_json(server, "PUT", uri, body).await
+}
+
+// --- routes de planification ----------------------------------------------
+
+async fn call_planning(server: &Arc<ServerState>, request: Request<Body>) -> (StatusCode, Value) {
+    call_router(lavande_server::planning::router(), server, request).await
+}
+
+pub async fn get_planning(server: &Arc<ServerState>, uri: &str) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method("GET")
+        .uri(uri)
+        .body(Body::empty())
+        .expect("requête");
+    call_planning(server, request).await
+}
+
+pub async fn put_planning(
+    server: &Arc<ServerState>,
+    uri: &str,
+    body: Value,
+) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method("PUT")
+        .uri(uri)
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .expect("requête");
+    call_planning(server, request).await
+}
+
+pub async fn delete_planning(server: &Arc<ServerState>, uri: &str) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method("DELETE")
+        .uri(uri)
+        .body(Body::empty())
+        .expect("requête");
+    call_planning(server, request).await
 }

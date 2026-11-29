@@ -10,8 +10,10 @@ import {
 import type { Dispatch, ReactNode, SetStateAction } from "react";
 import { MAIL_SUGGESTIONS, TASKS, TASK_STATES, sortTasks, taskFromSuggestion } from "@/lib/tasks";
 import { EVENTS, type CalendarEvent } from "@/lib/calendar";
+import { mailApi } from "@/lib/api";
 import { useCalendarReminders } from "@/lib/calendar-reminders";
 import { demoReadOnly, mailMode } from "@/lib/mail-backend";
+import { ServerPlanningProvider } from "@/lib/planning-server";
 import { usePrefs } from "@/lib/prefs";
 import type { MailSuggestion, Subtask, Task, TaskState } from "@/lib/tasks";
 import { createClock, type Clock } from "@/lib/sync/clock";
@@ -63,7 +65,9 @@ export type PlanningValue = {
   engine: SyncEngine;
 };
 
-const PlanningContext = createContext<PlanningValue | null>(null);
+/** Le contexte de la planification, partagé par les deux implémentations (CRDT
+ * classique et serveur) : `usePlanning` ne sait pas laquelle le remplit. */
+export const PlanningContext = createContext<PlanningValue | null>(null);
 
 function text(value: unknown): string {
   return typeof value === "string" ? value : "";
@@ -261,9 +265,14 @@ function eventFields(event: CalendarEvent): Record<string, unknown> {
 }
 
 export function projectEvents(state: SyncState): CalendarEvent[] {
-  return visibleDocs(state.docs, "event")
-    .map(projectEvent)
-    .sort((a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start));
+  return sortEvents(visibleDocs(state.docs, "event").map(projectEvent));
+}
+
+/** Ordre de l'agenda : le jour, puis l'heure de début. */
+export function sortEvents(events: CalendarEvent[]): CalendarEvent[] {
+  return [...events].sort(
+    (a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start),
+  );
 }
 
 const LEGACY_EVENTS_KEY = "lavande.events.v1";
@@ -326,7 +335,13 @@ function hasPlanningDocs(state: SyncState): boolean {
   return Object.values(state.docs).some((doc) => doc.kind === "task" || doc.kind === "suggestion");
 }
 
-export function PlanningProvider({ children, storage }: { children: ReactNode; storage?: SyncStorage }) {
+export function ClassicPlanningProvider({
+  children,
+  storage,
+}: {
+  children: ReactNode;
+  storage?: SyncStorage;
+}) {
   const { sync: syncPrefs } = usePrefs();
   const kanbanSync = syncPrefs.enabled && syncPrefs.kanban;
   const calendarSync = syncPrefs.enabled && syncPrefs.calendar;
@@ -553,4 +568,21 @@ export function usePlanning(): PlanningValue {
   const value = useContext(PlanningContext);
   if (value === null) throw new Error("usePlanning doit être utilisé dans un PlanningProvider");
   return value;
+}
+
+/**
+ * Le Webmail tient sa planification du serveur (`/api/planning/*` + SSE) : le
+ * moteur CRDT n'y est pas instancié, faute de coffre et de paire de clés. Le
+ * mode classique (coquille Tauri) et la démo gardent le CRDT chiffré, à
+ * l'identique.
+ */
+export function PlanningProvider({
+  children,
+  storage,
+}: {
+  children: ReactNode;
+  storage?: SyncStorage;
+}) {
+  if (mailApi.webmail) return <ServerPlanningProvider>{children}</ServerPlanningProvider>;
+  return <ClassicPlanningProvider storage={storage}>{children}</ClassicPlanningProvider>;
 }
