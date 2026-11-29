@@ -128,7 +128,8 @@ import {
   type NotifFilterMode,
   type ThresholdPresetId,
 } from "@/lib/decision";
-import { INBOX_VIEWS, toApiDecisionConfig } from "@/lib/triage";
+import { INBOX_VIEWS } from "@/lib/triage";
+import { useAiSettingsSource } from "@/components/ai-settings-source";
 import { CategoryManagerSheet, categoryColorStyle } from "@/components/category-manager-sheet";
 import { AiFoldersPicker } from "@/components/ai-folders-picker";
 import { CaldavCollectionPicker } from "@/components/caldav-collection-picker";
@@ -1062,10 +1063,10 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
     signatures,
     teamContext,
     setTeamContext,
-    llm,
-    setLlm,
-    decision,
-    setDecision,
+    llm: localLlm,
+    setLlm: setLocalLlm,
+    decision: localDecision,
+    setDecision: setLocalDecision,
     aiReplyEnabled,
     setAiReplyEnabled,
     summary: summaryConfig,
@@ -1100,6 +1101,14 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
     triageMails,
     decisions,
   } = useMailStore();
+  const ai = useAiSettingsSource({
+    llm: localLlm,
+    setLlm: setLocalLlm,
+    decision: localDecision,
+    setDecision: setLocalDecision,
+    daemon: mode === "api",
+  });
+  const { llm, decision } = ai;
   const smartActive = decisionReady(decision) || Object.keys(decisions).length > 0;
   const [active, setActive] = useState<SectionId>("comptes");
   const [query, setQuery] = useState("");
@@ -1253,7 +1262,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
       setModels([]);
       setModelsError(null);
     }
-    setLlm(patch);
+    ai.patchLlm(patch);
   };
 
   const pickProvider = (provider: LlmProvider) => {
@@ -1261,10 +1270,10 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
     setModels([]);
     setModelsError(null);
     if (provider === "openai" && !llm.endpoint.trim()) {
-      setLlm({ provider, endpoint: OPENAI_ENDPOINT });
+      ai.patchLlm({ provider, endpoint: OPENAI_ENDPOINT });
       return;
     }
-    setLlm({ provider });
+    ai.patchLlm({ provider });
   };
 
   const loadModels = async () => {
@@ -1297,53 +1306,18 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
     }
   };
 
-  const pushDecisionDaemon = (next: DecisionConfig, apiKeyOverride?: string, clearApiKey = false) => {
-    if (mode !== "api") return;
-    void mailApi
-      .saveDecisionConfig(toApiDecisionConfig(next, { apiKey: apiKeyOverride, clearApiKey }))
-      .then((saved) => {
-        setDecision({
-          daemonHasKey: saved.has_api_key,
-          ...(saved.has_api_key && apiKeyOverride ? { apiKey: "" } : {}),
-        });
-      })
-      .catch(() => undefined);
-  };
-
-  useEffect(() => {
-    if (mode !== "api") return;
-    let alive = true;
-    void mailApi
-      .decisionConfig()
-      .then((remote) => {
-        if (!alive) return;
-        setDecision({ daemonHasKey: remote.has_api_key });
-      })
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-    };
-  }, [mode, setDecision]);
-
   const updateDecision = (patch: Partial<DecisionConfig>) => {
     setDecisionProbeState(null);
-    const next = { ...decision, ...patch };
-    setDecision(patch);
-    const keyChanged = typeof patch.apiKey === "string" && patch.apiKey.trim() !== "";
-    pushDecisionDaemon(next, keyChanged ? patch.apiKey : undefined);
+    ai.patchDecision(patch);
   };
 
   const pickDecisionProvider = (provider: DecisionProvider) => {
     setDecisionProbeState(null);
-    const next = applyDecisionProvider(decision, provider);
-    setDecision(next);
-    pushDecisionDaemon(next);
+    ai.patchDecision(applyDecisionProvider(decision, provider));
   };
 
   const applyThresholdPreset = (preset: ThresholdPresetId) => {
-    const next = { ...decision, thresholds: { ...THRESHOLD_PRESETS[preset].values } };
-    setDecision({ thresholds: next.thresholds });
-    pushDecisionDaemon(next);
+    ai.patchDecision({ thresholds: { ...THRESHOLD_PRESETS[preset].values } });
   };
 
   const runDecisionProbe = async () => {
@@ -2708,7 +2682,9 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                       <label className="grid gap-1">
                         <span className="text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">
                           {decision.daemonHasKey
-                            ? "Clé API décision (enregistrée au trousseau)"
+                            ? ai.webmail
+                              ? "Clé API décision (enregistrée sur le serveur)"
+                              : "Clé API décision (enregistrée au trousseau)"
                             : "Clé API décision"}
                         </span>
                         <TextInput
@@ -3134,11 +3110,26 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                         <TextInput
                           aria-label="Clé API"
                           type="password"
-                          placeholder="sk-…"
+                          placeholder={ai.llmHasKey ? "•••••••• (remplacer la clé)" : "sk-…"}
                           value={llm.apiKey}
                           onChange={(event) => updateLlm({ apiKey: event.target.value })}
                         />
                       </label>
+                      {ai.webmail ? (
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] font-medium text-ink-muted">
+                            {ai.llmHasKey
+                              ? "Clé enregistrée sur le serveur"
+                              : "Aucune clé enregistrée sur le serveur"}
+                          </span>
+                          {ai.llmHasKey ? (
+                            <DButton variant="ghost" size="sm" onClick={() => ai.clearLlmKey()}>
+                              <Trash2 className="size-3.5" />
+                              Effacer la clé
+                            </DButton>
+                          ) : null}
+                        </div>
+                      ) : null}
                     </div>
                   )}
                   <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -3159,7 +3150,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                       <DButton
                         variant="soft"
                         size="sm"
-                        disabled={!llm.endpoint.trim() || !llm.apiKey.trim() || loadingModels}
+                        disabled={!llm.endpoint.trim() || (!llm.apiKey.trim() && !ai.llmHasKey) || loadingModels}
                         onClick={() => void loadModels()}
                       >
                         {loadingModels ? (

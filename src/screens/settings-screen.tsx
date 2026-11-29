@@ -40,6 +40,7 @@ import {
   llmProbe,
   llmReady,
   providerOf,
+  type LlmConfig,
   type LlmProvider,
 } from "@/lib/llm";
 import {
@@ -60,7 +61,8 @@ import {
   type NotifFilterMode,
   type ThresholdPresetId,
 } from "@/lib/decision";
-import { INBOX_VIEWS, toApiDecisionConfig } from "@/lib/triage";
+import { INBOX_VIEWS } from "@/lib/triage";
+import { useAiSettingsSource } from "@/components/ai-settings-source";
 import { CategoryManagerSheet, categoryColorStyle } from "@/components/category-manager-sheet";
 import { ContactsSyncRow } from "@/components/contacts-sync-row";
 import { TrustedWhitelistSection } from "@/components/trusted-whitelist";
@@ -140,6 +142,13 @@ const LLM_FIELDS: { key: LlmField; label: string; aria: string; placeholder: str
   { key: "apiKey", label: "Clé API", aria: "Clé API", placeholder: "sk-…", password: true },
 ];
 
+const LLM_PATCH: Record<LlmField, (value: string) => Partial<LlmConfig>> = {
+  endpoint: (value) => ({ endpoint: value }),
+  model: (value) => ({ model: value }),
+  apiKey: (value) => ({ apiKey: value }),
+  copilotClientId: (value) => ({ copilotClientId: value }),
+};
+
 const PREVIEW_OPTIONS = [
   { value: "always", label: "Toujours" },
   { value: "unlocked", label: "Si déverrouillé" },
@@ -210,10 +219,10 @@ export function SettingsScreen({
     notifications,
     setNotifications,
     setAccountNotification,
-    llm,
-    setLlm,
-    decision,
-    setDecision,
+    llm: localLlm,
+    setLlm: setLocalLlm,
+    decision: localDecision,
+    setDecision: setLocalDecision,
     aiReplyEnabled,
     setAiReplyEnabled,
     summary,
@@ -235,6 +244,14 @@ export function SettingsScreen({
     updates,
     setUpdates,
   } = usePrefs();
+  const ai = useAiSettingsSource({
+    llm: localLlm,
+    setLlm: setLocalLlm,
+    decision: localDecision,
+    setDecision: setLocalDecision,
+    daemon: mode === "api",
+  });
+  const { llm, decision } = ai;
   const decisionLayerReady = decisionReady(decision);
   const [openGroup, setOpenGroup] = useState<GroupId | null>(null);
   const [teamAccount, setTeamAccount] = useState<string | null>(null);
@@ -333,7 +350,7 @@ export function SettingsScreen({
       setModels([]);
       setModelsError(null);
     }
-    setLlm({ ...llm, [key]: value });
+    ai.patchLlm(LLM_PATCH[key](value));
   };
 
   const pickProvider = (provider: LlmProvider) => {
@@ -341,10 +358,10 @@ export function SettingsScreen({
     setModels([]);
     setModelsError(null);
     if (provider === "openai" && !llm.endpoint.trim()) {
-      setLlm({ ...llm, provider, endpoint: OPENAI_ENDPOINT });
+      ai.patchLlm({ provider, endpoint: OPENAI_ENDPOINT });
       return;
     }
-    setLlm({ ...llm, provider });
+    ai.patchLlm({ provider });
   };
 
   const loadModels = async () => {
@@ -376,55 +393,18 @@ export function SettingsScreen({
     }
   };
 
-  const pushDecisionDaemon = (next: DecisionConfig, apiKeyOverride?: string, clearApiKey = false) => {
-    if (mode !== "api") return;
-    void mailApi
-      .saveDecisionConfig(
-        toApiDecisionConfig(next, { apiKey: apiKeyOverride, clearApiKey }),
-      )
-      .then((saved) => {
-        setDecision({
-          daemonHasKey: saved.has_api_key,
-          ...(saved.has_api_key && apiKeyOverride ? { apiKey: "" } : {}),
-        });
-      })
-      .catch(() => undefined);
-  };
-
-  useEffect(() => {
-    if (mode !== "api" || openGroup !== "ia") return;
-    let alive = true;
-    void mailApi
-      .decisionConfig()
-      .then((remote) => {
-        if (!alive) return;
-        setDecision({ daemonHasKey: remote.has_api_key });
-      })
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-    };
-  }, [mode, openGroup, setDecision]);
-
   const updateDecision = (patch: Partial<DecisionConfig>) => {
     setDecisionProbeState(null);
-    const next = { ...decision, ...patch };
-    setDecision(patch);
-    const keyChanged = typeof patch.apiKey === "string" && patch.apiKey.trim() !== "";
-    pushDecisionDaemon(next, keyChanged ? patch.apiKey : undefined);
+    ai.patchDecision(patch);
   };
 
   const pickDecisionProvider = (provider: DecisionProvider) => {
     setDecisionProbeState(null);
-    const next = applyDecisionProvider(decision, provider);
-    setDecision(next);
-    pushDecisionDaemon(next);
+    ai.patchDecision(applyDecisionProvider(decision, provider));
   };
 
   const applyThresholdPreset = (preset: ThresholdPresetId) => {
-    const next = { ...decision, thresholds: { ...THRESHOLD_PRESETS[preset].values } };
-    setDecision({ thresholds: next.thresholds });
-    pushDecisionDaemon(next);
+    ai.patchDecision({ thresholds: { ...THRESHOLD_PRESETS[preset].values } });
   };
 
   const runDecisionProbe = async () => {
@@ -1546,7 +1526,11 @@ export function SettingsScreen({
               {decision.authHeader !== "none" ? (
                 <label className="block">
                   <span className="text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
-                    {decision.daemonHasKey ? "Clé API décision (enregistrée au trousseau)" : "Clé API décision"}
+                    {decision.daemonHasKey
+                      ? ai.webmail
+                        ? "Clé API décision (enregistrée sur le serveur)"
+                        : "Clé API décision (enregistrée au trousseau)"
+                      : "Clé API décision"}
                   </span>
                   <input
                     aria-label="Clé API du modèle de décision"
@@ -1946,13 +1930,33 @@ export function SettingsScreen({
                         autoComplete="off"
                         autoCapitalize="none"
                         spellCheck={false}
-                        placeholder={field.placeholder}
+                        placeholder={
+                          field.key === "apiKey" && ai.llmHasKey ? "•••••••• (remplacer la clé)" : field.placeholder
+                        }
                         value={llm[field.key]}
                         onChange={(event) => updateLlm(field.key, event.target.value)}
                         className="focus-ring mt-1.5 h-11 w-full rounded-xl border border-line bg-surface px-3 text-[13px] font-medium text-ink placeholder:font-medium placeholder:text-ink-muted"
                       />
                     </label>
                   ))}
+                  {ai.webmail ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium text-ink-muted">
+                        {ai.llmHasKey
+                          ? "Clé enregistrée sur le serveur"
+                          : "Aucune clé enregistrée sur le serveur"}
+                      </span>
+                      {ai.llmHasKey ? (
+                        <button
+                          type="button"
+                          onClick={() => ai.clearLlmKey()}
+                          className="focus-ring min-h-9 rounded-full border border-line bg-surface px-3 text-[12px] font-bold text-ink-soft"
+                        >
+                          Effacer la clé
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
                   <datalist id="llm-models">
                     {models.map((model) => (
                       <option key={model} value={model} />
@@ -1971,7 +1975,7 @@ export function SettingsScreen({
               {copilotProvider ? null : (
                 <button
                   type="button"
-                  disabled={!llm.endpoint.trim() || !llm.apiKey.trim() || loadingModels}
+                  disabled={!llm.endpoint.trim() || (!llm.apiKey.trim() && !ai.llmHasKey) || loadingModels}
                   onClick={() => void loadModels()}
                   className="focus-ring min-h-11 w-full rounded-full border border-line bg-surface px-4 text-[12.5px] font-bold text-ink-soft transition-colors disabled:opacity-40"
                 >
