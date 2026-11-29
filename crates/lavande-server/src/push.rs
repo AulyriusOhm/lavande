@@ -96,8 +96,9 @@ pub fn spawn_dispatcher(state: Arc<ServerState>) -> Option<JoinHandle<()>> {
 /// Types qui portent une arrivée de courrier : `mail` (le type du plan serveur) et
 /// `folder-updated` (celui de la veille historique, que `Event::sse_name` publie
 /// lui aussi sous la trame « mail »). Les deux sont suivis pour que le réveil ne
-/// dépende pas du nom interne choisi par la veille.
-fn mail_arrival(event: &Event) -> bool {
+/// dépende pas du nom interne choisi par la veille. Les workers IA de fond
+/// (Phase 4c-2) partagent la même définition de l'arrivée.
+pub(crate) fn mail_arrival(event: &Event) -> bool {
     matches!(event.kind, "mail" | "folder-updated")
 }
 

@@ -5,6 +5,7 @@
 
 pub mod ai;
 pub mod ai_api;
+pub mod ai_workers;
 pub mod auth;
 pub mod calendar;
 pub mod config;

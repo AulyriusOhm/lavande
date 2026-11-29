@@ -40,11 +40,12 @@ use lavande_mail_api::events::Event;
 use crate::ai::summary::MAX_MAILS;
 use crate::ai::triage::{decision_mail_key, extract_auth_link};
 use crate::ai::{
-    agenda_lines, analyse_mail, compose_reply, current_period, generate_summary, llm_description,
-    summary_scope, summary_signature, token_usage, AnalyseInput, AnalyseOptions, AnalyseResult,
-    AnalyseSource, CalendarEvent, ComposeInput, ComposeSections, DescriptionMailInput,
-    LlmExtraction, LlmExtractionStore, MailSource, SummaryConfig, SummaryHybridOptions,
-    SummaryMailInput, SummaryPeriodId, SummaryResult, SummarySource, ALL_ACCOUNTS,
+    agenda_lines, analyse_mail, compose_reply, current_period, fingerprint, generate_summary,
+    llm_description, summary_scope, summary_signature, token_usage, AnalyseInput, AnalyseOptions,
+    AnalyseResult, AnalyseSource, CalendarEvent, ComposeInput, ComposeSections,
+    DescriptionMailInput, LlmExtraction, LlmExtractionStore, MailSource, SummaryConfig,
+    SummaryHybridOptions, SummaryMailInput, SummaryPeriodId, SummaryResult, SummarySource,
+    ALL_ACCOUNTS,
 };
 use crate::db::{now_millis, now_seconds, store_error, AgendaCacheRow, ServerDb};
 use crate::state::ServerState;
@@ -704,6 +705,8 @@ struct DescriptionBody {
 
 /// Description d'un mail en une phrase ; `phrase` vaut `null` quand le modèle
 /// n'est pas configuré ou échoue, et c'est au client de retomber sur son extrait.
+/// Le cache est lu avant tout appel : le worker de fond (Phase 4c-2) a déjà payé
+/// la phrase pour ce contenu.
 async fn description(
     State(state): State<Arc<ServerState>>,
     Json(body): Json<DescriptionBody>,
@@ -714,8 +717,46 @@ async fn description(
         subject: message.subject.clone(),
         preview: message.preview.clone(),
     };
+    let mail_key = decision_mail_key(&message.account_id, &message.folder_path, message.uid);
+    let content_hash = description_hash(&input);
+    if let Some(phrase) = cached_description(&state, &mail_key, &content_hash) {
+        return Ok(Json(json!({ "phrase": phrase })));
+    }
     let phrase = llm_description(&state.mail, &input).await;
+    if let Some(phrase) = phrase.as_deref() {
+        state
+            .db
+            .put_description(&mail_key, phrase, &content_hash, now_millis())
+            .map_err(store_error)?;
+    }
     Ok(Json(json!({ "phrase": phrase })))
+}
+
+/// Empreinte du contenu d'une description : l'expéditeur, l'objet et l'aperçu,
+/// exactement ce que le prompt envoie au modèle. Deux mails qui ne diffèrent que
+/// par leur corps partagent donc leur phrase.
+pub fn description_hash(input: &DescriptionMailInput) -> String {
+    fingerprint(&format!(
+        "{}|{}|{}",
+        input.name, input.subject, input.preview
+    ))
+}
+
+/// Phrase déjà calculée pour ce mail, tant que son contenu n'a pas bougé. Une
+/// empreinte différente rend `None` : la phrase ne décrit plus le mail.
+pub fn cached_description(
+    state: &ServerState,
+    mail_key: &str,
+    content_hash: &str,
+) -> Option<String> {
+    match state.db.description(mail_key) {
+        Ok(Some(row)) if row.content_hash == content_hash => Some(row.phrase),
+        Ok(_) => None,
+        Err(error) => {
+            tracing::warn!(%error, "description en cache illisible");
+            None
+        }
+    }
 }
 
 fn message_of(
@@ -1037,5 +1078,38 @@ mod tests {
         assert_eq!(period_key(SummaryPeriodId::Midday), "midday");
         assert_eq!(period_key(SummaryPeriodId::Evening), "evening");
         assert_eq!(CLEANUP_ACTIONS, ["kept", "trashed", "archived"]);
+    }
+
+    /// L'empreinte d'une description couvre exactement ce que le prompt envoie au
+    /// modèle : un aperçu, un objet ou un expéditeur qui change périme la phrase
+    /// en cache.
+    #[test]
+    fn l_empreinte_de_description_suit_le_contenu_du_prompt() {
+        use super::description_hash;
+        use crate::ai::DescriptionMailInput;
+
+        let input = DescriptionMailInput {
+            name: "Camille".to_string(),
+            subject: "Validation de la v3".to_string(),
+            preview: "Bonjour, peux-tu valider la v3 ?".to_string(),
+        };
+        let base = description_hash(&input);
+        assert_eq!(description_hash(&input.clone()), base);
+        for changed in [
+            DescriptionMailInput {
+                name: "Marc".to_string(),
+                ..input.clone()
+            },
+            DescriptionMailInput {
+                subject: "Autre objet".to_string(),
+                ..input.clone()
+            },
+            DescriptionMailInput {
+                preview: "Autre aperçu.".to_string(),
+                ..input.clone()
+            },
+        ] {
+            assert_ne!(description_hash(&changed), base, "{changed:?}");
+        }
     }
 }

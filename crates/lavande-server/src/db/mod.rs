@@ -25,6 +25,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0003_devices.sql"),
     include_str!("migrations/0004_phase3.sql"),
     include_str!("migrations/0005_ai.sql"),
+    include_str!("migrations/0006_descriptions.sql"),
 ];
 
 /// Horodatage des lignes `expires_at` : des secondes Unix, comparaison entière
@@ -107,6 +108,13 @@ pub struct SummaryRow {
     pub signature: String,
     pub payload: String,
     pub updated_at: i64,
+}
+
+/// Description en cache : la phrase du modèle et l'empreinte du contenu qui l'a
+/// produite. C'est cette empreinte que l'appelant compare au mail du moment.
+pub struct DescriptionRow {
+    pub phrase: String,
+    pub content_hash: String,
 }
 
 /// Choix humain du mode Nettoyage, tel que le front le sérialise : `kept`,
@@ -845,6 +853,45 @@ impl ServerDb {
         Ok(())
     }
 
+    /// Description d'un mail déjà calculée, avec l'empreinte de son contenu :
+    /// `None` tant que le worker n'en a pas produit, ou que le mail est inconnu.
+    pub fn description(&self, mail_key: &str) -> Result<Option<DescriptionRow>, String> {
+        self.conn()?
+            .query_row(
+                "SELECT phrase, content_hash FROM descriptions WHERE mail_key = ?1",
+                [mail_key],
+                |row| {
+                    Ok(DescriptionRow {
+                        phrase: row.get(0)?,
+                        content_hash: row.get(1)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(|error| format!("description « {mail_key} » illisible : {error}"))
+    }
+
+    /// Enregistre la phrase d'un mail : la dernière description d'un contenu
+    /// donné remplace la précédente.
+    pub fn put_description(
+        &self,
+        mail_key: &str,
+        phrase: &str,
+        content_hash: &str,
+        updated_at: i64,
+    ) -> Result<(), String> {
+        self.conn()?
+            .execute(
+                "INSERT INTO descriptions (mail_key, phrase, content_hash, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4) \
+                 ON CONFLICT(mail_key) DO UPDATE SET phrase = excluded.phrase, \
+                 content_hash = excluded.content_hash, updated_at = excluded.updated_at",
+                rusqlite::params![mail_key, phrase, content_hash, updated_at],
+            )
+            .map_err(|error| format!("description « {mail_key} » non enregistrée : {error}"))?;
+        Ok(())
+    }
+
     /// Analyse à la demande déjà calculée pour cette clé, `None` quand le mail ou
     /// les options ont changé depuis la dernière analyse.
     pub fn cached_analyse(&self, key: &str) -> Result<Option<String>, String> {
@@ -1013,6 +1060,35 @@ impl ServerDb {
         tx.commit()
             .map_err(|error| format!("purge de server.db : {error}"))?;
         Ok(states + sessions + codes)
+    }
+
+    /// Purge les caches IA dont l'entrée n'a pas été touchée depuis `ttl`
+    /// millisecondes : extractions, résumés, analyses et descriptions. Les choix
+    /// humains (nettoyage, expéditeurs protégés) et les compteurs ne vieillissent
+    /// pas de la même façon, ils restent. Rend le nombre de lignes effacées.
+    pub fn purge_ai_caches(&self, now: i64, ttl: i64) -> Result<usize, String> {
+        let threshold = now - ttl;
+        let mut conn = self.conn()?;
+        let tx = conn
+            .transaction()
+            .map_err(|error| format!("transaction de purge des caches IA : {error}"))?;
+        let mut purged = 0;
+        for (table, label) in [
+            ("analyse_cache", "analyses en cache"),
+            ("llm_extractions", "extractions LLM"),
+            ("descriptions", "descriptions"),
+            ("summaries", "résumés"),
+        ] {
+            purged += tx
+                .execute(
+                    &format!("DELETE FROM {table} WHERE updated_at < ?1"),
+                    [threshold],
+                )
+                .map_err(|error| format!("purge des {label} : {error}"))?;
+        }
+        tx.commit()
+            .map_err(|error| format!("validation de la purge des caches IA : {error}"))?;
+        Ok(purged)
     }
 
     fn conn(&self) -> Result<MutexGuard<'_, Connection>, String> {
@@ -1705,6 +1781,75 @@ mod tests {
             db.protected_senders().expect("liste"),
             vec!["banque@example.com".to_string()]
         );
+    }
+
+    #[test]
+    fn une_description_se_relit_avec_l_empreinte_de_son_contenu() {
+        let db = ServerDb::open_in_memory().expect("base");
+        db.migrate().expect("migration");
+        assert!(db.description("perso:INBOX:1").expect("lecture").is_none());
+        db.put_description("perso:INBOX:1", "Valider la v3.", "h1", 1_000)
+            .expect("écriture");
+        let row = db
+            .description("perso:INBOX:1")
+            .expect("lecture")
+            .expect("description");
+        assert_eq!(row.phrase, "Valider la v3.");
+        assert_eq!(row.content_hash, "h1");
+        db.put_description("perso:INBOX:1", "Relire le devis.", "h2", 2_000)
+            .expect("récriture");
+        let row = db
+            .description("perso:INBOX:1")
+            .expect("lecture")
+            .expect("description");
+        assert_eq!(row.phrase, "Relire le devis.");
+        assert_eq!(row.content_hash, "h2");
+    }
+
+    #[test]
+    fn la_purge_des_caches_ia_ne_touche_que_les_entrees_perimees() {
+        let db = ServerDb::open_in_memory().expect("base");
+        db.migrate().expect("migration");
+        let ttl = 30 * 24 * 3_600_000;
+        let now = 100 * 24 * 3_600_000_i64;
+        let stale = now - ttl - 1;
+        for (updated_at, suffix) in [(stale, "vieux"), (now, "frais")] {
+            db.put_cached_analyse(&format!("analyse-{suffix}"), "{}", updated_at)
+                .expect("analyse");
+            db.put_summary(suffix, "morning", "sig", "{}", updated_at)
+                .expect("résumé");
+            db.put_description(&format!("desc-{suffix}"), "Phrase.", "h", updated_at)
+                .expect("description");
+            db.put_llm_extractions(&[LlmExtraction {
+                mail_key: format!("extraction-{suffix}"),
+                content_hash: "h".to_string(),
+                updated_at,
+                ..LlmExtraction::default()
+            }])
+            .expect("extraction");
+        }
+        assert_eq!(db.purge_ai_caches(now, ttl).expect("purge"), 4);
+        assert!(db
+            .cached_analyse("analyse-vieux")
+            .expect("lecture")
+            .is_none());
+        assert!(db
+            .cached_analyse("analyse-frais")
+            .expect("lecture")
+            .is_some());
+        assert!(db.summary("vieux", "morning").expect("lecture").is_none());
+        assert!(db.summary("frais", "morning").expect("lecture").is_some());
+        assert!(db.description("desc-vieux").expect("lecture").is_none());
+        assert!(db.description("desc-frais").expect("lecture").is_some());
+        assert!(db
+            .llm_extraction("extraction-vieux")
+            .expect("lecture")
+            .is_none());
+        assert!(db
+            .llm_extraction("extraction-frais")
+            .expect("lecture")
+            .is_some());
+        assert_eq!(db.purge_ai_caches(now, ttl).expect("purge idempotente"), 0);
     }
 
     #[test]

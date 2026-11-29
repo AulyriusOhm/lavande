@@ -701,7 +701,141 @@ async function scenario(baseUrl, token) {
       await stream.cancel();
     }
   });
+
+  // --- Phase 4c : routes IA, sans modèle configuré (repli) ---
+
+  await check("IA : le résumé sans modèle vient du repli, jamais du LLM", async () => {
+    const requested = await request("POST", at("/api/ai/summary"), { token: daemon, body: {} });
+    expectStatus(requested, 200, "POST summary");
+    expectTrue(
+      ["fallback", "decision"].includes(requested.json?.source),
+      `source ${JSON.stringify(requested.json?.source)}`,
+    );
+    expectEqual(requested.json?.mailCount, 0, "mailCount sans compte");
+    expectEqual(JSON.stringify(requested.json?.mailIds), "[]", "mailIds");
+    expectTrue(typeof requested.json?.headline === "string", "headline absent");
+
+    const read = await request("GET", at("/api/ai/summary"), { token: daemon });
+    expectStatus(read, 200, "GET summary");
+    expectEqual(read.json?.source, requested.json?.source, "même source relue");
+    expectEqual(read.json?.period?.id, requested.json?.period?.id, "même période");
+    expectEqual(read.json?.mailCount, 0, "mailCount relu");
+    return `source ${requested.json?.source}, période ${requested.json?.period?.id}`;
+  });
+
+  await check("IA : les compteurs d'usage partent de zéro sans modèle", async () => {
+    const result = await request("GET", at("/api/ai/stats"), { token: daemon });
+    expectStatus(result, 200, "ai/stats");
+    expectEqual(typeof result.json?.prompt, "number", "prompt");
+    expectEqual(typeof result.json?.completion, "number", "completion");
+    expectEqual(result.json?.prompt, 0, "aucun prompt sans modèle");
+    expectEqual(result.json?.completion, 0, "aucune complétion sans modèle");
+    expectEqual(result.json?.since_restart, true, "since_restart");
+    return `${result.json?.prompt} / ${result.json?.completion}`;
+  });
+
+  await check("IA : le résumé régénéré publie summary-updated", async () => {
+    const stream = await openStream(at("/api/events"), daemon);
+    expectStatus(stream, 200, "events");
+    try {
+      const requested = await request("POST", at("/api/ai/summary"), { token: daemon, body: {} });
+      expectStatus(requested, 200, "POST summary");
+      const event = await readEvent(stream, (data) => data.type === "summary-updated", 5_000);
+      expectEqual(event.type, "summary-updated", "type de l'événement");
+      return "summary-updated reçu";
+    } finally {
+      await stream.cancel();
+    }
+  });
+
+  await check("IA : choix de nettoyage écrits, relus puis supprimés", async () => {
+    const review = { mailKey: "perso:INBOX:9", messageId: "<9@example.com>", action: "trashed" };
+    const written = await request("POST", at("/api/ai/cleanup/reviews"), {
+      token: daemon,
+      body: review,
+    });
+    expectStatus(written, 200, "POST cleanup/reviews");
+    expectEqual(written.json?.action, "trashed", "action");
+    expectEqual(written.json?.mailKey, review.mailKey, "mailKey");
+
+    const listed = await request("GET", at("/api/ai/cleanup/reviews"), { token: daemon });
+    expectStatus(listed, 200, "GET cleanup/reviews");
+    expectTrue(Array.isArray(listed.json), "liste absente");
+    const found = listed.json.find((entry) => entry.mailKey === review.mailKey);
+    expectTrue(found !== undefined, "le choix écrit manque dans la liste");
+    expectEqual(found.messageId, review.messageId, "messageId relu");
+
+    const refused = await request("POST", at("/api/ai/cleanup/reviews"), {
+      token: daemon,
+      body: { mailKey: review.mailKey, action: "supprime" },
+    });
+    expectStatus(refused, 400, "action inconnue");
+    expectEqual(refused.json?.kind, "config", "kind");
+
+    const deleted = await request(
+      "DELETE",
+      at(`/api/ai/cleanup/reviews?mailKey=${encodeURIComponent(review.mailKey)}`),
+      { token: daemon },
+    );
+    expectStatus(deleted, 204, "DELETE cleanup/reviews");
+    expectEqual(deleted.raw, "", "corps du 204");
+    const again = await request(
+      "DELETE",
+      at(`/api/ai/cleanup/reviews?mailKey=${encodeURIComponent(review.mailKey)}`),
+      { token: daemon },
+    );
+    expectStatus(again, 404, "DELETE d'un choix inconnu");
+    expectEqual(again.json?.kind, "config", "kind");
+    return "écrit, relu, supprimé";
+  });
+
+  await check("IA : expéditeurs protégés posés puis relus", async () => {
+    const sender = "Banque@Example.com";
+    const written = await request("PUT", at("/api/ai/cleanup/protected-senders"), {
+      token: daemon,
+      body: { sender, protected: true },
+    });
+    expectStatus(written, 200, "PUT protected-senders");
+    expectEqual(written.json?.sender, sender.toLowerCase(), "adresse normalisée");
+    expectEqual(written.json?.protected, true, "protected");
+
+    const listed = await request("GET", at("/api/ai/cleanup/protected-senders"), { token: daemon });
+    expectStatus(listed, 200, "GET protected-senders");
+    expectEqual(JSON.stringify(listed.json), JSON.stringify([sender.toLowerCase()]), "liste");
+
+    const refused = await request("PUT", at("/api/ai/cleanup/protected-senders"), {
+      token: daemon,
+      body: { sender: "   ", protected: true },
+    });
+    expectStatus(refused, 400, "PUT sans adresse");
+    expectEqual(refused.json?.kind, "config", "kind");
+
+    await request("PUT", at("/api/ai/cleanup/protected-senders"), {
+      token: daemon,
+      body: { sender, protected: false },
+    });
+    const afterClear = await request("GET", at("/api/ai/cleanup/protected-senders"), {
+      token: daemon,
+    });
+    expectEqual(JSON.stringify(afterClear.json), "[]", "liste après déprotection");
+    return "posé puis déprotégé";
+  });
+
+  await check("IA : la description d'un mail inconnu est refusée, sans modèle", async () => {
+    // Aucun compte ni mail dans ce répertoire jetable : la route s'arrête au mail
+    // avant le modèle, et c'est cette borne qu'un serveur réel montre. Le repli
+    // `{ phrase: null }` (aucun modèle configuré) se vérifie sur un `mail.db`
+    // peuplé, dans les tests Rust.
+    const unknown = await request("POST", at("/api/ai/description"), {
+      token: daemon,
+      body: { account: "perso", folder: "INBOX", uid: 1 },
+    });
+    expectStatus(unknown, 404, "description d'un mail inconnu");
+    expectEqual(unknown.json?.kind, "config", "kind");
+    return unknown.json?.error;
+  });
 }
+
 
 async function main() {
   const binary = binaryPath();

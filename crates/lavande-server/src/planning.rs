@@ -27,7 +27,7 @@ use sha2::{Digest, Sha256};
 use lavande_mail_api::error::ApiError;
 use lavande_mail_api::events::Event;
 
-use crate::db::{now_millis, now_seconds, store_error};
+use crate::db::{now_millis, now_seconds, store_error, ServerDb};
 use crate::state::ServerState;
 
 /// États d'une tâche, ceux de l'interface (`todo` → `done`). Une valeur inconnue
@@ -187,6 +187,31 @@ async fn propose(
             Ok(Json(json!({ "created": false, "id": id })))
         }
     }
+}
+
+/// Insère une suggestion produite ailleurs qu'une route — les workers IA de fond
+/// — une seule fois par identifiant de déduplication : un mail relu dix fois ne
+/// produit pas dix suggestions. L'identifiant `sg:` est calculé ici, comme pour la
+/// route, et recopié dans le JSON stocké. Rend `true` quand la ligne est nouvelle.
+pub(crate) fn insert_suggestion(db: &ServerDb, suggestion: &mut Value) -> Result<bool, ApiError> {
+    let id = suggestion_id(suggestion)?;
+    suggestion["id"] = Value::String(id.clone());
+    if db.planning_suggestion(&id).map_err(store_error)?.is_some() {
+        return Ok(false);
+    }
+    let timestamp = suggestion
+        .get("timestamp")
+        .and_then(Value::as_i64)
+        .unwrap_or_else(now_millis);
+    db.insert_planning_suggestion(
+        &id,
+        &suggestion.to_string(),
+        None,
+        Some(timestamp),
+        now_seconds(),
+    )
+    .map_err(store_error)?;
+    Ok(true)
 }
 
 #[derive(Deserialize)]

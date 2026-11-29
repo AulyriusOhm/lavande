@@ -26,7 +26,9 @@ use lavande_server::auth::{self, require_session_or_token};
 use lavande_server::config::Config;
 use lavande_server::db::{ServerDb, SERVER_DB_FILE};
 use lavande_server::state::ServerState;
-use lavande_server::{ai_api, calendar, devices, planning, prefs, push, webmail, widget_api};
+use lavande_server::{
+    ai_api, ai_workers, calendar, devices, planning, prefs, push, webmail, widget_api,
+};
 use tokio::net::TcpListener;
 
 #[tokio::main]
@@ -134,6 +136,14 @@ async fn run() -> Result<(), String> {
         None => tracing::info!("réveil push désactivé (LAVANDE_NTFY_URL vide)"),
     }
     events::spawn_periodic_sync(&mail);
+    // Les workers IA de fond de la Phase 4c-2 : extraction des tâches et
+    // rendez-vous des mails récents, descriptions, résumé de la plage courante
+    // et purge des caches IA. Comme les précédents, ils vivent avec le serveur.
+    ai_workers::spawn(Arc::clone(&server));
+    tracing::info!(
+        consentement = ai_api::summary_config(&server).llm_consent,
+        "workers IA de fond actifs (extraction, résumé, purge)"
+    );
     axum::serve(listener, router)
         .with_graceful_shutdown(shutdown_signal())
         .await
