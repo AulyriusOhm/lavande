@@ -2,8 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { waitFor } from "@testing-library/react";
 
 const invokeMock = vi.fn();
+const httpFetchMock = vi.fn();
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
+// En remote la requête part par le plugin HTTP (côté Rust), pas par le webview.
+vi.mock("@tauri-apps/plugin-http", () => ({ fetch: httpFetchMock }));
 
 type SseModule = typeof import("@/lib/sse");
 
@@ -78,6 +81,7 @@ class FakeEventSource {
 
 beforeEach(() => {
   invokeMock.mockReset();
+  httpFetchMock.mockReset();
   FakeEventSource.opened = [];
 });
 
@@ -88,11 +92,16 @@ afterEach(() => {
 });
 
 describe("subscribeEvents · mode remote", () => {
-  it("lit le flux en fetch, jeton et curseur en en-têtes, trames routées", async () => {
+  it("lit le flux par le plugin HTTP, jeton et curseur en en-têtes, trames routées", async () => {
     const sse = await boot("remote");
     const flux = bodyStream();
-    const fetchMock = vi.fn(async () => ({ ok: true, status: 200, body: flux.body }));
-    vi.stubGlobal("fetch", fetchMock);
+    const fetchMock = httpFetchMock.mockImplementation(async () => ({
+      ok: true,
+      status: 200,
+      body: flux.body,
+    }));
+    const webviewFetch = vi.fn();
+    vi.stubGlobal("fetch", webviewFetch);
     vi.stubGlobal("EventSource", FakeEventSource);
 
     const mails: string[] = [];
@@ -118,14 +127,18 @@ describe("subscribeEvents · mode remote", () => {
     await waitFor(() => expect(prefs).toEqual(["une\ndeux"]));
     expect(mails).toEqual(["{\"inserted\":\n4}"]);
     expect(FakeEventSource.opened).toHaveLength(0);
+    expect(webviewFetch).not.toHaveBeenCalled();
     subscription.close();
   });
 
   it("reconnecte avec le dernier id reçu quand le flux tombe", async () => {
     const sse = await boot("remote");
     const flux = bodyStream();
-    const fetchMock = vi.fn(async () => ({ ok: true, status: 200, body: flux.body }));
-    vi.stubGlobal("fetch", fetchMock);
+    const fetchMock = httpFetchMock.mockImplementation(async () => ({
+      ok: true,
+      status: 200,
+      body: flux.body,
+    }));
 
     const received: string[] = [];
     const subscription = sse.subscribeEvents({ handlers: { mail: (data) => received.push(data) } });
@@ -144,7 +157,7 @@ describe("subscribeEvents · mode remote", () => {
   it("signale open puis error, comme le fait EventSource", async () => {
     const sse = await boot("remote");
     const flux = bodyStream();
-    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, body: flux.body })));
+    httpFetchMock.mockImplementation(async () => ({ ok: true, status: 200, body: flux.body }));
     const steps: string[] = [];
 
     const subscription = sse.subscribeEvents({
@@ -161,11 +174,12 @@ describe("subscribeEvents · mode remote", () => {
     const sse = await boot("remote");
     const flux = bodyStream();
     let signal: AbortSignal | undefined;
-    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
-      signal = init.signal ?? undefined;
-      return { ok: true, status: 200, body: flux.body };
-    });
-    vi.stubGlobal("fetch", fetchMock);
+    const fetchMock = httpFetchMock.mockImplementation(
+      async (_url: string, init: RequestInit) => {
+        signal = init.signal ?? undefined;
+        return { ok: true, status: 200, body: flux.body };
+      },
+    );
 
     const subscription = sse.subscribeEvents({ handlers: { mail: () => undefined } });
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
@@ -176,8 +190,11 @@ describe("subscribeEvents · mode remote", () => {
 
   it("flux refusé : la reconnexion patiente sans jeter", async () => {
     const sse = await boot("remote");
-    const fetchMock = vi.fn(async () => ({ ok: false, status: 401, body: null }));
-    vi.stubGlobal("fetch", fetchMock);
+    const fetchMock = httpFetchMock.mockImplementation(async () => ({
+      ok: false,
+      status: 401,
+      body: null,
+    }));
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 
     const subscription = sse.subscribeEvents({ handlers: { mail: () => undefined } });
@@ -216,6 +233,7 @@ describe("subscribeEvents · local et webmail", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     expect(fetchMock).not.toHaveBeenCalled();
+    expect(httpFetchMock).not.toHaveBeenCalled();
     subscription.close();
   });
 });

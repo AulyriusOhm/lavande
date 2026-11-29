@@ -9,7 +9,7 @@
     "notification:default",
     {
       "identifier": "http:default",
-      "allow": [{ "url": "https://**" }]
+      "allow": [{ "url": "https://**" }, { "url": "http://**" }]
     },
     "core:window:allow-create",
     "core:webview:allow-create-webview-window",

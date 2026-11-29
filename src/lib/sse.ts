@@ -10,6 +10,7 @@
  */
 import { apiBase, apiToken, errorText, mailApi } from "@/lib/api";
 import { connectionReady, isRemote } from "@/lib/connection";
+import { remoteFetch } from "@/lib/fetch";
 
 export type EventHandlers = Record<string, (data: string) => void>;
 
@@ -65,7 +66,11 @@ async function readBody(
   }
 }
 
-/** Remote : `fetch` en streaming, jeton et curseur en en-têtes. */
+/**
+ * Remote : lecture en streaming par le plugin HTTP (le serveur est d'une autre
+ * origine que le webview, le fetch du webview échouerait sur le CORS), jeton et
+ * curseur en en-têtes.
+ */
 function streamRemote(handlers: EventHandlers, initialId?: string): Subscription {
   const controller = new AbortController();
   let closed = false;
@@ -85,7 +90,10 @@ function streamRemote(handlers: EventHandlers, initialId?: string): Subscription
       const headers: Record<string, string> = { accept: "text/event-stream" };
       if (token) headers.authorization = `Bearer ${token}`;
       if (lastId !== null) headers["last-event-id"] = lastId;
-      const response = await fetch(`${base}/events`, { headers, signal: controller.signal });
+      const response = await remoteFetch(`${base}/events`, {
+        headers,
+        signal: controller.signal,
+      });
       if (!response.ok || response.body === null) {
         throw new Error(`flux d'événements refusé (${response.status})`);
       }

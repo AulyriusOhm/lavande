@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const invokeMock = vi.fn();
+const httpFetchMock = vi.fn();
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
+// En remote la requête part par le plugin HTTP (côté Rust), pas par le webview.
+vi.mock("@tauri-apps/plugin-http", () => ({ fetch: httpFetchMock }));
 
 type ApiModule = typeof import("@/lib/api");
 
@@ -41,6 +44,7 @@ async function bootRemote(serverUrl = "https://lavande.exemple"): Promise<ApiMod
 
 beforeEach(() => {
   invokeMock.mockReset();
+  httpFetchMock.mockReset();
 });
 
 afterEach(() => {
@@ -50,17 +54,32 @@ afterEach(() => {
 });
 
 describe("api · mode remote", () => {
-  it("appelle le serveur appairé avec le jeton d'appareil en en-tête", async () => {
+  it("appelle le serveur appairé par le plugin HTTP, jeton d'appareil en en-tête", async () => {
     const api = await bootRemote();
-    const fetchMock = vi.fn(async () => reply([]));
-    vi.stubGlobal("fetch", fetchMock);
+    const fetchMock = httpFetchMock.mockImplementation(async () => reply([]));
+    const webviewFetch = vi.fn();
+    vi.stubGlobal("fetch", webviewFetch);
 
     await api.mailApi.accounts();
 
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("https://lavande.exemple/api/accounts");
     expect((init.headers as Record<string, string>).authorization).toBe("Bearer lvd_appareil");
+    expect(webviewFetch).not.toHaveBeenCalled();
     expect(api.isWebmail).toBe(false);
+  });
+
+  it("un refus du serveur remonte l'enveloppe d'erreur comme en local", async () => {
+    const api = await bootRemote();
+    httpFetchMock.mockImplementation(async () =>
+      reply({ error: "jeton d'appareil révoqué", kind: "auth" }, 401),
+    );
+
+    await expect(api.mailApi.accounts()).rejects.toMatchObject({
+      message: "jeton d'appareil révoqué",
+      kind: "auth",
+      status: 401,
+    });
   });
 
   it("le flux d'événements garde le jeton en en-tête, jamais en query", async () => {
@@ -72,7 +91,7 @@ describe("api · mode remote", () => {
 });
 
 describe("api · mode local", () => {
-  it("appelle le démon embarqué avec son jeton", async () => {
+  it("appelle le démon embarqué par le webview, avec son jeton", async () => {
     shell(true);
     serveTokens({ mail_daemon_token: "demon_local" });
     const api = await loadApi();
@@ -84,6 +103,7 @@ describe("api · mode local", () => {
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("http://127.0.0.1:8790/api/accounts");
     expect((init.headers as Record<string, string>).authorization).toBe("Bearer demon_local");
+    expect(httpFetchMock).not.toHaveBeenCalled();
   });
 
   it("le flux d'événements porte le jeton en query (EventSource)", async () => {
@@ -117,7 +137,7 @@ describe("api · mode local", () => {
 });
 
 describe("api · mode webmail", () => {
-  it("garde la base du site et ne porte aucun jeton", async () => {
+  it("garde la base du site, le webview fetch et aucun jeton", async () => {
     shell(false);
     vi.stubEnv("VITE_WEBMAIL", "1");
     const api = await loadApi();
@@ -130,6 +150,7 @@ describe("api · mode webmail", () => {
     expect(url).toBe(`${import.meta.env.BASE_URL}api/accounts`);
     expect((init.headers as Record<string, string>).authorization).toBeUndefined();
     expect(api.isWebmail).toBe(true);
+    expect(httpFetchMock).not.toHaveBeenCalled();
     expect(invokeMock).not.toHaveBeenCalled();
   });
 });

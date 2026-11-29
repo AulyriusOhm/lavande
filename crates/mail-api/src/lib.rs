@@ -28,7 +28,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::http::{header, HeaderValue, Method};
+use axum::http::{header, HeaderName, HeaderValue, Method};
 use axum::routing::get;
 use axum::{Json, Router};
 use tokio::signal;
@@ -66,6 +66,9 @@ const ALLOWED_ORIGINS: [&str; 5] = [
 /// routeur accepts it explicitly; the daemon only ever listens on loopback.
 /// Une origine absente de la liste ne reçoit aucun en-tête CORS : le navigateur
 /// refuse de lire la réponse, la requête elle-même n'est pas coupée.
+///
+/// `last-event-id` et `accept` sont ceux du flux SSE remote : le client y rejoue
+/// son curseur et demande `text/event-stream`.
 pub fn cors() -> CorsLayer {
     CorsLayer::new()
         .allow_origin(ALLOWED_ORIGINS.map(HeaderValue::from_static))
@@ -77,7 +80,12 @@ pub fn cors() -> CorsLayer {
             Method::DELETE,
             Method::OPTIONS,
         ])
-        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
+        .allow_headers([
+            header::AUTHORIZATION,
+            header::CONTENT_TYPE,
+            header::ACCEPT,
+            HeaderName::from_static("last-event-id"),
+        ])
 }
 
 /// Les routes de l'API, sans authentification ni CORS : le démon les sert

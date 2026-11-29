@@ -1,5 +1,6 @@
 import { connectionReady, isRemote, remoteServerUrl } from "@/lib/connection";
 import { READ_ONLY_NOTICE, demoReadOnly } from "@/lib/demo-mode";
+import { remoteFetch } from "@/lib/fetch";
 import type { AnalyseResult } from "@/lib/analyse";
 import type { CalendarEvent } from "@/lib/calendar";
 import type { CleanupReview } from "@/lib/decision-db";
@@ -1019,7 +1020,11 @@ async function daemonFetch(
     const token = await apiToken();
     const headers: Record<string, string> = {};
     if (token) headers["authorization"] = `Bearer ${token}`;
-    const response = await fetch(`${base()}${path}`, { ...init(headers), signal: controller.signal });
+    const url = `${base()}${path}`;
+    const request: RequestInit = { ...init(headers), signal: controller.signal };
+    // En remote le serveur est d'une autre origine que le webview : le fetch du
+    // webview échouerait sur le CORS, la requête part donc côté Rust.
+    const response = isRemote() ? await remoteFetch(url, request) : await fetch(url, request);
     if (!response.ok) throw await envelope(response);
     return response;
   } catch (error) {
