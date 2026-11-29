@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "node:path";
@@ -51,6 +51,29 @@ const MCP_STUBS: { find: string; replacement: string }[] = [
 const withoutMcp = process.env.VITE_PLATFORM === "android" || process.env.VITE_WEBMAIL === "1";
 const alias = withoutMcp ? [...MCP_STUBS, { find: "@", replacement: srcDir }] : { "@": srcDir };
 
+/**
+ * Le build distribution coupe `publicDir` (aucune maquette dans les paquets) :
+ * le webmail recopie donc lui-même ce que son `index.html` réclame à la racine —
+ * manifeste PWA, icônes et favicon — que `lavande-server` sert sous `/`.
+ */
+function webmailAssets(): Plugin {
+  let outDir = "";
+  return {
+    name: "lavande:webmail-assets",
+    apply: "build",
+    configResolved(config) {
+      outDir = path.resolve(config.root, config.build.outDir);
+    },
+    closeBundle() {
+      for (const entry of ["manifest.webmanifest", "favicon.svg", "pwa"]) {
+        fs.cpSync(path.resolve(import.meta.dirname, "public", entry), path.join(outDir, entry), {
+          recursive: true,
+        });
+      }
+    },
+  };
+}
+
 export default defineConfig({
   base: process.env.VITE_BASE ?? "/",
   // Le cache de deps par défaut peut appartenir à root (build en conteneur) :
@@ -58,7 +81,7 @@ export default defineConfig({
   // lui via VITE_CACHE_DIR ; sans la variable, comportement inchangé.
   cacheDir: process.env.VITE_CACHE_DIR ?? "node_modules/.vite",
   publicDir: process.env.VITE_DISTRIBUTION === "1" ? false : "public",
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), ...(process.env.VITE_WEBMAIL === "1" ? [webmailAssets()] : [])],
   resolve: {
     alias,
   },

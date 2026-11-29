@@ -4,7 +4,15 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
     <meta name="theme-color" content="#fbfaff" />
+    <!-- PWA installable : le webmail se pose sur l'écran d'accueil, sans mode hors
+         ligne (le service worker arrive avec la phase 7). -->
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Lavande" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/pwa/apple-touch-180.png" />
     <title>Lavande — Client mail</title>
     <!-- Aucun <style> inline ici : Tauri lui pose un nonce et l'ajoute au style-src de la CSP,
          ce qui neutralise 'unsafe-inline' et bloque tout le CSS des mails dans l'iframe srcdoc.

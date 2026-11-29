@@ -155,7 +155,7 @@ import { SignatureEditor } from "@/components/signature-editor";
 import { SyncSettings } from "@/components/sync-settings";
 import { DevicesSettings } from "@/components/devices-settings";
 import { ServerConnection } from "@/components/server-connection";
-import { inTauriShell } from "@/lib/connection";
+import { connectionMode, inTauriShell } from "@/lib/connection";
 import { ShortcutList } from "@/components/shortcut-list";
 import { BlurFade } from "@/components/ui/blur-fade";
 import { NumberTicker } from "@/components/ui/number-ticker";
@@ -2131,7 +2131,13 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                 </Surface>
               </Block>
 
-              <Block id="synchronisation" label="Synchronisation" hint="chiffré de bout en bout">
+              <Block
+                id="synchronisation"
+                label="Synchronisation"
+                hint={
+                  connectionMode() === "local" ? "chiffré de bout en bout" : "données sur le serveur"
+                }
+              >
                 <SyncSettings variant="desktop" />
               </Block>
 

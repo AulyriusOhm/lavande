@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { Badge, DButton, DIconButton, SectionLabel, Surface, TextInput } from "@/desktop/ui";
 import { Switch, SwitchTrack } from "@/components/ui/primitives";
 import { isNativeShell } from "@/lib/native";
+import { connectionMode, connectionReady } from "@/lib/connection";
 
 const DEFAULT_SERVER = "http://127.0.0.1:8787";
 const SERVER_KEY = "lavande.sync.serverUrl";
@@ -101,7 +102,42 @@ function SyncToggle({
   );
 }
 
+/**
+ * Webmail et poste appairé : le serveur tient mail, planification et
+ * préférences, donc l'appairage CRDT de bout en bout n'a plus d'objet. Seul le
+ * mode classique local garde l'interface historique.
+ */
 export function SyncSettings({ variant = "mobile" }: { variant?: "mobile" | "desktop" }) {
+  return useServerHoldsData() ? <ServerSyncNote /> : <CrdtSyncSettings variant={variant} />;
+}
+
+const SERVER_NOTE =
+  "Vos données (mails, planification, préférences) sont conservées sur le serveur Lavande.";
+const DEVICES_IN_WEBMAIL = "Gérez vos appareils dans Réglages → Sécurité → Appareils connectés.";
+const DEVICES_IN_SHELL = "Gérez vos appareils connectés depuis le webmail.";
+
+function ServerSyncNote() {
+  const devices = connectionMode() === "webmail" ? DEVICES_IN_WEBMAIL : DEVICES_IN_SHELL;
+  return (
+    <Surface className="p-3.5">
+      <SectionLabel>Synchronisation</SectionLabel>
+      <p className="mt-2 text-[12px] leading-relaxed font-medium text-ink-muted">
+        {`${SERVER_NOTE} ${devices}`}
+      </p>
+    </Surface>
+  );
+}
+
+/** Le mode d'une coquille appairée n'est connu qu'une fois `connectionReady` résolue. */
+function useServerHoldsData(): boolean {
+  const [server, setServer] = useState(() => connectionMode() !== "local");
+  useEffect(() => {
+    void connectionReady.then(() => setServer(connectionMode() !== "local"));
+  }, []);
+  return server;
+}
+
+function CrdtSyncSettings({ variant = "mobile" }: { variant?: "mobile" | "desktop" }) {
   const { sync, syncNow, engine } = usePlanning();
   const { sync: syncPrefs, setSync } = usePrefs();
   const mobile = variant === "mobile";

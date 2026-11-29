@@ -1,10 +1,21 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { PlanningProvider } from "@/lib/planning-store";
 import { PrefsProvider } from "@/lib/prefs";
 import { SyncSettings } from "@/components/sync-settings";
 import { randomDek, wrapForDevice } from "@/lib/sync/crypto";
 import { createDevice, createMemoryStorage, emptyState, type SyncStorage } from "@/lib/sync/storage";
+
+/** Coquille appairée simulée : seul le mode change, le reste de la connexion est réel. */
+const connection = vi.hoisted(() => ({ remote: false }));
+
+vi.mock("@/lib/connection", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/connection")>();
+  return {
+    ...actual,
+    connectionMode: () => (connection.remote ? "remote" : actual.connectionMode()),
+  };
+});
 
 const SERVER = "http://127.0.0.1:8787";
 
@@ -112,6 +123,50 @@ describe("SyncSettings", () => {
       expect(screen.getByText("serveur injoignable")).toBeTruthy();
     });
     expect(screen.getByText("roman@lavande.mail")).toBeTruthy();
+  });
+});
+
+describe("SyncSettings · serveur (webmail et poste appairé)", () => {
+  afterEach(() => {
+    connection.remote = false;
+    vi.unstubAllEnvs();
+  });
+
+  function expectServerNote(devices: RegExp) {
+    expect(screen.getByText(/Vos données \(mails, planification, préférences\)/)).toBeTruthy();
+    expect(screen.getByText(/conservées sur le serveur Lavande/)).toBeTruthy();
+    expect(screen.getByText(devices)).toBeTruthy();
+    // Rien de l'appairage CRDT : ni URL de serveur, ni code, ni interrupteurs.
+    expect(screen.queryByLabelText("URL du serveur")).toBeNull();
+    expect(screen.queryByLabelText("Mot de passe")).toBeNull();
+    expect(screen.queryByText("Cet appareil est nouveau")).toBeNull();
+    expect(screen.queryByText("Ajouter un appareil")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Demander un code/ })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Tout synchroniser" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Synchroniser/ })).toBeNull();
+  }
+
+  it("webmail : une note serveur, aucun appairage", () => {
+    vi.stubEnv("VITE_WEBMAIL", "1");
+    renderSync(createMemoryStorage());
+
+    expectServerNote(/Gérez vos appareils dans Réglages → Sécurité → Appareils connectés/);
+  });
+
+  it("poste appairé : une note serveur, aucun appairage", () => {
+    connection.remote = true;
+    renderSync(configuredStorage("roman@lavande.mail"));
+
+    expectServerNote(/Gérez vos appareils connectés depuis le webmail/);
+  });
+
+  it("mode classique local : l'interface CRDT reste telle quelle", () => {
+    renderSync(createMemoryStorage());
+
+    expect(screen.queryByText(/conservées sur le serveur Lavande/)).toBeNull();
+    expect(screen.getByLabelText("URL du serveur")).toBeTruthy();
+    expect(screen.getByText("Cet appareil est nouveau")).toBeTruthy();
+    expect(screen.getByRole("switch", { name: "Tout synchroniser" })).toBeTruthy();
   });
 });
 

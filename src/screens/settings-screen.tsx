@@ -116,7 +116,7 @@ import { FolderRow } from "@/components/folder-row";
 import { SyncSettings } from "@/components/sync-settings";
 import { DevicesSettings } from "@/components/devices-settings";
 import { ServerConnection } from "@/components/server-connection";
-import { inTauriShell } from "@/lib/connection";
+import { connectionMode, inTauriShell } from "@/lib/connection";
 import { ZimbraFiltersPanel } from "@/components/zimbra-filters";
 import { ZimbraTagsPanel } from "@/components/zimbra-tags";
 import { AiFoldersPicker } from "@/components/ai-folders-picker";
@@ -1190,7 +1190,13 @@ export function SettingsScreen({
 
       {openGroup === "synchronisation" ? (
         <>
-          <SectionTitle hint="chiffré de bout en bout">Synchronisation</SectionTitle>
+          <SectionTitle
+            hint={
+              connectionMode() === "local" ? "chiffré de bout en bout" : "données sur le serveur"
+            }
+          >
+            Synchronisation
+          </SectionTitle>
           <BlurFade delay={0.08}>
             <div className="mx-5">
               <SyncSettings variant="mobile" />
