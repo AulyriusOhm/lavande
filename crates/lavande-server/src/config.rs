@@ -15,6 +15,10 @@ use lavande_mail::tls::TlsOptions;
 /// qui ne doit jamais être exposé directement (plan §9).
 const DEFAULT_BIND: &str = "127.0.0.1:8795";
 
+/// ntfy du CT 150 (`deploy/lavande-server/README.md`) : le réveil push est
+/// actif par défaut chez son exploitant, et `LAVANDE_NTFY_URL=` vide le coupe.
+const DEFAULT_NTFY_URL: &str = "https://ntfy.int.lanro.eu";
+
 pub struct Config {
     pub bind: String,
     pub data_dir: PathBuf,
@@ -22,6 +26,8 @@ pub struct Config {
     pub tls: TlsOptions,
     /// `None` = mode Phase 1 exact : seul le jeton du démon ouvre l'API.
     pub oidc: Option<OidcConfig>,
+    /// Base du ntfy des réveils push, `None` quand l'exploitant l'a coupée.
+    pub ntfy: Option<String>,
 }
 
 /// Client OIDC confidentiel d'Authentik, plus le verrou mono-utilisateur
@@ -49,6 +55,7 @@ impl Config {
             bind: env_value("LAVANDE_SERVER_BIND").unwrap_or_else(|| DEFAULT_BIND.to_string()),
             webmail_dir: resolve_webmail_dir(env_value("LAVANDE_SERVER_WEBMAIL_DIR"), &data_dir),
             tls: tls_options()?,
+            ntfy: resolve_ntfy_url(env::var("LAVANDE_NTFY_URL").ok()),
             oidc: resolve_oidc(
                 env_value("LAVANDE_OIDC_ISSUER"),
                 env_value("LAVANDE_OIDC_CLIENT_ID"),
@@ -175,6 +182,18 @@ fn normalize_issuer(issuer: &str) -> Result<String, String> {
     Ok(format!("{trimmed}/"))
 }
 
+/// `LAVANDE_NTFY_URL` : absente, la valeur par défaut du CT 150 ; présente mais
+/// vide, le push est coupé. La distinction compte, et `env_value` ne peut pas la
+/// porter : il confond « absente » et « vide », et l'exploitant n'aurait alors
+/// plus de moyen de couper le réveil sans reconstruire le binaire.
+fn resolve_ntfy_url(value: Option<String>) -> Option<String> {
+    match value.as_deref().map(str::trim) {
+        Some("") => None,
+        Some(url) => Some(url.to_string()),
+        None => Some(DEFAULT_NTFY_URL.to_string()),
+    }
+}
+
 /// Miroir de `tls_options` du démon local : un hôte auto-hébergé peut faire
 /// confiance à une autorité privée pour joindre son propre IMAP.
 fn tls_options() -> Result<TlsOptions, String> {
@@ -191,7 +210,9 @@ fn tls_options() -> Result<TlsOptions, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{resolve_data_dir, resolve_oidc, resolve_webmail_dir};
+    use super::{
+        resolve_data_dir, resolve_ntfy_url, resolve_oidc, resolve_webmail_dir, DEFAULT_NTFY_URL,
+    };
     use std::path::Path;
 
     fn text(value: &str) -> Option<String> {
@@ -232,6 +253,19 @@ mod tests {
         assert_eq!(
             resolve_webmail_dir(text("/opt/webmail"), Path::new("/srv/lavande")),
             Path::new("/opt/webmail")
+        );
+    }
+
+    /// Une variable absente garde le ntfy du CT 150, une variable vide coupe le
+    /// réveil : les deux cas doivent rester distincts.
+    #[test]
+    fn le_reveil_push_suit_la_variable_d_environnement() {
+        assert_eq!(resolve_ntfy_url(None).as_deref(), Some(DEFAULT_NTFY_URL));
+        assert!(resolve_ntfy_url(text("")).is_none());
+        assert!(resolve_ntfy_url(text("   ")).is_none());
+        assert_eq!(
+            resolve_ntfy_url(text(" https://ntfy.exemple.fr ")).as_deref(),
+            Some("https://ntfy.exemple.fr")
         );
     }
 

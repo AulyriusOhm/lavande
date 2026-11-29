@@ -9,6 +9,7 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use lavande_mail_api::error::ApiError;
 use rusqlite::{Connection, OptionalExtension};
 
 pub const SERVER_DB_FILE: &str = "server.db";
@@ -20,6 +21,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0001_events.sql"),
     include_str!("migrations/0002_auth.sql"),
     include_str!("migrations/0003_devices.sql"),
+    include_str!("migrations/0004_phase3.sql"),
 ];
 
 /// Horodatage des lignes `expires_at` : des secondes Unix, comparaison entière
@@ -31,6 +33,24 @@ pub fn now_seconds() -> i64 {
         // sortiraient, donc 0 est le repli sûr plutôt qu'un panic au démarrage.
         Err(_) => 0,
     }
+}
+
+/// Horodatage en millisecondes. Les suggestions de la planification datent leur
+/// entrée en millisecondes côté client (`Date.now()`) et cette valeur ordonne la
+/// liste : la garder telle quelle évite une conversion qui inverserait deux
+/// suggestions de la même seconde.
+pub fn now_millis() -> i64 {
+    match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(elapsed) => elapsed.as_millis() as i64,
+        Err(_) => 0,
+    }
+}
+
+/// Erreur de `server.db` traduite en réponse d'API : les messages portent déjà la
+/// colonne fautive, et le `kind` reste celui du store pour qu'un client distingue
+/// une panne serveur d'un refus de configuration.
+pub fn store_error(error: String) -> ApiError {
+    ApiError::internal("store", error)
 }
 
 /// État OIDC en attente de retour navigateur : ce que `/auth/callback` doit
@@ -49,7 +69,9 @@ pub struct WebSession {
 
 /// Appareil appairé (plan §5). `revoked_at` est `None` tant que le jeton ouvre
 /// l'API : la ligne survit à la révocation pour que la liste des appareils dise
-/// ce qui a été appairé, et pas seulement ce qui marche encore.
+/// ce qui a été appairé, et pas seulement ce qui marche encore. `push_topic` est
+/// le canal ntfy que l'appareil écoute pour son réveil (Phase 3) : `None` = pas
+/// de push, ce qui est le cas d'un PC ou d'un onglet Webmail.
 pub struct Device {
     pub id: String,
     pub name: String,
@@ -57,6 +79,31 @@ pub struct Device {
     pub created_at: i64,
     pub last_seen_at: i64,
     pub revoked_at: Option<i64>,
+    pub push_topic: Option<String>,
+}
+
+/// Une tâche de la planification, rendue comme le JSON que le client a écrit : le
+/// serveur ne relit que ce qu'il réécrit.
+pub struct PlanningTaskRow {
+    pub payload: String,
+}
+
+/// Une suggestion de tâche ou de rendez-vous extraite d'un mail : le JSON du
+/// client, son statut (`pending`, `accepted`, `dismissed`) et la tâche promue
+/// quand elle a été acceptée.
+pub struct SuggestionRow {
+    pub payload: String,
+    pub status: String,
+    pub task_id: Option<String>,
+}
+
+/// Dernier état connu d'une source d'agenda externe.
+pub struct AgendaCacheRow {
+    pub source_id: String,
+    pub name: String,
+    pub kind: String,
+    pub events: String,
+    pub refreshed_at: i64,
 }
 
 pub struct ServerDb {
@@ -247,8 +294,8 @@ impl ServerDb {
     pub fn device_by_token_hash(&self, token_hash: &str) -> Result<Option<Device>, String> {
         self.conn()?
             .query_row(
-                "SELECT id, name, kind, created_at, last_seen_at, revoked_at FROM devices \
-                 WHERE token_hash = ?1 AND revoked_at IS NULL",
+                "SELECT id, name, kind, created_at, last_seen_at, revoked_at, push_topic \
+                 FROM devices WHERE token_hash = ?1 AND revoked_at IS NULL",
                 [token_hash],
                 device_row,
             )
@@ -261,8 +308,8 @@ impl ServerDb {
     pub fn device_by_id(&self, id: &str) -> Result<Option<Device>, String> {
         self.conn()?
             .query_row(
-                "SELECT id, name, kind, created_at, last_seen_at, revoked_at FROM devices \
-                 WHERE id = ?1",
+                "SELECT id, name, kind, created_at, last_seen_at, revoked_at, push_topic \
+                 FROM devices WHERE id = ?1",
                 [id],
                 device_row,
             )
@@ -287,8 +334,8 @@ impl ServerDb {
         let conn = self.conn()?;
         let mut statement = conn
             .prepare(
-                "SELECT id, name, kind, created_at, last_seen_at, revoked_at FROM devices \
-                 ORDER BY created_at DESC, id DESC",
+                "SELECT id, name, kind, created_at, last_seen_at, revoked_at, push_topic \
+                 FROM devices ORDER BY created_at DESC, id DESC",
             )
             .map_err(|error| format!("appareils illisibles : {error}"))?;
         let devices = statement
@@ -359,6 +406,321 @@ impl ServerDb {
         Ok(known)
     }
 
+    /// Topic de réveil push d'un appareil ; `None` le désinscrit. Rend `false`
+    /// quand l'appareil est inconnu, ce qui distingue le 404 du 204.
+    pub fn set_device_push_topic(&self, id: &str, topic: Option<&str>) -> Result<bool, String> {
+        let rows = self
+            .conn()?
+            .execute(
+                "UPDATE devices SET push_topic = ?2 WHERE id = ?1",
+                rusqlite::params![id, topic],
+            )
+            .map_err(|error| format!("topic de push non enregistré : {error}"))?;
+        Ok(rows > 0)
+    }
+
+    /// Appareils à réveiller : identifiant (clé du cooldown) et topic, les
+    /// révoqués et les muets exclus. La révocation coupe donc aussi le push,
+    /// sans qu'un second état à maintenir le dise.
+    pub fn push_targets(&self) -> Result<Vec<(String, String)>, String> {
+        let conn = self.conn()?;
+        let mut statement = conn
+            .prepare(
+                "SELECT id, push_topic FROM devices \
+                 WHERE revoked_at IS NULL AND push_topic IS NOT NULL ORDER BY id",
+            )
+            .map_err(|error| format!("appareils à réveiller illisibles : {error}"))?;
+        let targets = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(|error| format!("appareils à réveiller illisibles : {error}"))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| format!("appareils à réveiller illisibles : {error}"))?;
+        Ok(targets)
+    }
+
+    /// Toutes les tâches, la plus récemment écrite d'abord : une liste de
+    /// planification se relit par activité, et le client trie les états à
+    /// l'affichage (il connaît ses colonnes, pas le serveur).
+    pub fn planning_tasks(&self) -> Result<Vec<PlanningTaskRow>, String> {
+        let conn = self.conn()?;
+        let mut statement = conn
+            .prepare("SELECT payload FROM planning_tasks ORDER BY updated_at DESC, id DESC")
+            .map_err(|error| format!("tâches illisibles : {error}"))?;
+        let tasks = statement
+            .query_map([], |row| {
+                Ok(PlanningTaskRow {
+                    payload: row.get(0)?,
+                })
+            })
+            .map_err(|error| format!("tâches illisibles : {error}"))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| format!("tâches illisibles : {error}"))?;
+        Ok(tasks)
+    }
+
+    /// Écrit une tâche entière : le client est la seule source de vérité de son
+    /// contenu, un `PUT` remplace donc la ligne au lieu de la fusionner.
+    pub fn upsert_planning_task(
+        &self,
+        id: &str,
+        payload: &str,
+        state: &str,
+        updated_at: i64,
+    ) -> Result<(), String> {
+        self.conn()?
+            .execute(
+                "INSERT INTO planning_tasks (id, payload, state, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4) \
+                 ON CONFLICT(id) DO UPDATE SET \
+                 payload = excluded.payload, state = excluded.state, \
+                 updated_at = excluded.updated_at",
+                rusqlite::params![id, payload, state, updated_at],
+            )
+            .map_err(|error| format!("tâche non enregistrée : {error}"))?;
+        Ok(())
+    }
+
+    /// Supprime une tâche ; rend `false` quand elle n'existait pas (404).
+    pub fn delete_planning_task(&self, id: &str) -> Result<bool, String> {
+        let rows = self
+            .conn()?
+            .execute("DELETE FROM planning_tasks WHERE id = ?1", [id])
+            .map_err(|error| format!("tâche non supprimée : {error}"))?;
+        Ok(rows > 0)
+    }
+
+    /// Suggestions, la plus récente d'abord. `COALESCE(timestamp, 0)` classe
+    /// une suggestion sans date après celles qui en ont une.
+    pub fn planning_suggestions(&self) -> Result<Vec<SuggestionRow>, String> {
+        let conn = self.conn()?;
+        let mut statement = conn
+            .prepare(
+                "SELECT payload, status, task_id FROM planning_suggestions \
+                 ORDER BY COALESCE(timestamp, 0) DESC, id DESC",
+            )
+            .map_err(|error| format!("suggestions illisibles : {error}"))?;
+        let suggestions = statement
+            .query_map([], suggestion_row)
+            .map_err(|error| format!("suggestions illisibles : {error}"))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| format!("suggestions illisibles : {error}"))?;
+        Ok(suggestions)
+    }
+
+    pub fn planning_suggestion(&self, id: &str) -> Result<Option<SuggestionRow>, String> {
+        self.conn()?
+            .query_row(
+                "SELECT payload, status, task_id FROM planning_suggestions WHERE id = ?1",
+                [id],
+                suggestion_row,
+            )
+            .optional()
+            .map_err(|error| format!("suggestion illisible : {error}"))
+    }
+
+    /// Enregistre une suggestion inconnue en `pending`.
+    pub fn insert_planning_suggestion(
+        &self,
+        id: &str,
+        payload: &str,
+        task_id: Option<&str>,
+        timestamp: Option<i64>,
+        updated_at: i64,
+    ) -> Result<(), String> {
+        self.conn()?
+            .execute(
+                "INSERT INTO planning_suggestions \
+                 (id, payload, status, task_id, timestamp, updated_at) \
+                 VALUES (?1, ?2, 'pending', ?3, ?4, ?5)",
+                rusqlite::params![id, payload, task_id, timestamp, updated_at],
+            )
+            .map_err(|error| format!("suggestion non enregistrée : {error}"))?;
+        Ok(())
+    }
+
+    /// Remet à l'heure une suggestion encore en attente : elle remonte en tête
+    /// de liste sans perdre son statut. Une suggestion acceptée ou écartée n'est
+    /// pas touchée — rend `false` et laisse l'appelant répondre « rien à faire ».
+    pub fn restamp_planning_suggestion(
+        &self,
+        id: &str,
+        payload: &str,
+        timestamp: i64,
+        updated_at: i64,
+    ) -> Result<bool, String> {
+        let rows = self
+            .conn()?
+            .execute(
+                "UPDATE planning_suggestions SET payload = ?2, timestamp = ?3, updated_at = ?4 \
+                 WHERE id = ?1 AND status = 'pending'",
+                rusqlite::params![id, payload, timestamp, updated_at],
+            )
+            .map_err(|error| format!("suggestion non remise à l'heure : {error}"))?;
+        Ok(rows > 0)
+    }
+
+    /// Change le statut d'une suggestion ; `false` quand elle est inconnue.
+    pub fn set_suggestion_status(
+        &self,
+        id: &str,
+        status: &str,
+        task_id: Option<&str>,
+        updated_at: i64,
+    ) -> Result<bool, String> {
+        let rows = self
+            .conn()?
+            .execute(
+                "UPDATE planning_suggestions SET status = ?2, task_id = ?3, updated_at = ?4 \
+                 WHERE id = ?1",
+                rusqlite::params![id, status, task_id, updated_at],
+            )
+            .map_err(|error| format!("statut de suggestion non écrit : {error}"))?;
+        Ok(rows > 0)
+    }
+
+    /// Accepte une suggestion **et** écrit sa tâche dans la même transaction :
+    /// une panne entre les deux laisserait une suggestion acceptée sans tâche,
+    /// que le client ne pourrait plus ni retrouver ni défaire.
+    pub fn accept_suggestion(
+        &self,
+        id: &str,
+        task_id: &str,
+        task_payload: &str,
+        task_state: &str,
+        updated_at: i64,
+    ) -> Result<bool, String> {
+        let mut conn = self.conn()?;
+        let tx = conn
+            .transaction()
+            .map_err(|error| format!("transaction d'acceptation : {error}"))?;
+        let rows = tx
+            .execute(
+                "UPDATE planning_suggestions SET status = 'accepted', task_id = ?2, \
+                 updated_at = ?3 WHERE id = ?1",
+                rusqlite::params![id, task_id, updated_at],
+            )
+            .map_err(|error| format!("suggestion non acceptée : {error}"))?;
+        if rows == 0 {
+            return Ok(false);
+        }
+        tx.execute(
+            "INSERT INTO planning_tasks (id, payload, state, updated_at) \
+             VALUES (?1, ?2, ?3, ?4) \
+             ON CONFLICT(id) DO UPDATE SET \
+             payload = excluded.payload, state = excluded.state, updated_at = excluded.updated_at",
+            rusqlite::params![task_id, task_payload, task_state, updated_at],
+        )
+        .map_err(|error| format!("tâche acceptée non enregistrée : {error}"))?;
+        tx.commit()
+            .map_err(|error| format!("validation de l'acceptation : {error}"))?;
+        Ok(true)
+    }
+
+    /// Défait une promotion : la tâche est supprimée et la suggestion repasse en
+    /// attente, dans la même transaction. `false` quand la suggestion est
+    /// inconnue ; une suggestion jamais promue rend `true` sans rien supprimer.
+    pub fn unpromote_suggestion(
+        &self,
+        id: &str,
+        task_id: &str,
+        updated_at: i64,
+    ) -> Result<bool, String> {
+        let mut conn = self.conn()?;
+        let tx = conn
+            .transaction()
+            .map_err(|error| format!("transaction de dépromotion : {error}"))?;
+        let rows = tx
+            .execute(
+                "UPDATE planning_suggestions SET status = 'pending', task_id = NULL, \
+                 updated_at = ?2 WHERE id = ?1",
+                rusqlite::params![id, updated_at],
+            )
+            .map_err(|error| format!("suggestion non dépromue : {error}"))?;
+        if rows == 0 {
+            return Ok(false);
+        }
+        tx.execute("DELETE FROM planning_tasks WHERE id = ?1", [task_id])
+            .map_err(|error| format!("tâche promue non supprimée : {error}"))?;
+        tx.commit()
+            .map_err(|error| format!("validation de la dépromotion : {error}"))?;
+        Ok(true)
+    }
+
+    /// Le document de préférences, `None` tant que rien n'a été écrit.
+    pub fn prefs(&self) -> Result<Option<String>, String> {
+        self.conn()?
+            .query_row(
+                "SELECT value FROM server_prefs WHERE key = 'prefs'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|error| format!("préférences illisibles : {error}"))
+    }
+
+    /// Remplace le document de préférences : le client envoie l'objet entier, il
+    /// n'y a pas de fusion partielle à tenter côté serveur.
+    pub fn set_prefs(&self, value: &str, updated_at: i64) -> Result<(), String> {
+        self.conn()?
+            .execute(
+                "INSERT INTO server_prefs (key, value, updated_at) VALUES ('prefs', ?1, ?2) \
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, \
+                 updated_at = excluded.updated_at",
+                rusqlite::params![value, updated_at],
+            )
+            .map_err(|error| format!("préférences non enregistrées : {error}"))?;
+        Ok(())
+    }
+
+    /// Cache d'agenda, trié par nom pour que la réponse soit stable d'un
+    /// rafraîchissement à l'autre.
+    pub fn agenda_cache(&self) -> Result<Vec<AgendaCacheRow>, String> {
+        let conn = self.conn()?;
+        let mut statement = conn
+            .prepare(
+                "SELECT source_id, name, kind, events, refreshed_at \
+                 FROM external_calendar_cache ORDER BY name, source_id",
+            )
+            .map_err(|error| format!("cache d'agenda illisible : {error}"))?;
+        let sources = statement
+            .query_map([], |row| {
+                Ok(AgendaCacheRow {
+                    source_id: row.get(0)?,
+                    name: row.get(1)?,
+                    kind: row.get(2)?,
+                    events: row.get(3)?,
+                    refreshed_at: row.get(4)?,
+                })
+            })
+            .map_err(|error| format!("cache d'agenda illisible : {error}"))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| format!("cache d'agenda illisible : {error}"))?;
+        Ok(sources)
+    }
+
+    /// Écrit l'état d'une source : une source en échec n'appelle simplement pas
+    /// cette méthode, donc son ancienne ligne (et sa date) reste lisible.
+    pub fn upsert_agenda_source(
+        &self,
+        source_id: &str,
+        name: &str,
+        kind: &str,
+        events: &str,
+        refreshed_at: i64,
+    ) -> Result<(), String> {
+        self.conn()?
+            .execute(
+                "INSERT INTO external_calendar_cache \
+                 (source_id, name, kind, events, refreshed_at) VALUES (?1, ?2, ?3, ?4, ?5) \
+                 ON CONFLICT(source_id) DO UPDATE SET name = excluded.name, \
+                 kind = excluded.kind, events = excluded.events, \
+                 refreshed_at = excluded.refreshed_at",
+                rusqlite::params![source_id, name, kind, events, refreshed_at],
+            )
+            .map_err(|error| format!("cache d'agenda non écrit : {error}"))?;
+        Ok(())
+    }
+
     /// Purge les états et sessions périmés ; rend le nombre de lignes effacées,
     /// utile aux journaux d'exploitation. Appelée à chaque tentative de
     /// connexion : la table ne grossit que si personne ne se connecte, et elle
@@ -397,6 +759,15 @@ fn device_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Device> {
         created_at: row.get(3)?,
         last_seen_at: row.get(4)?,
         revoked_at: row.get(5)?,
+        push_topic: row.get(6)?,
+    })
+}
+
+fn suggestion_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SuggestionRow> {
+    Ok(SuggestionRow {
+        payload: row.get(0)?,
+        status: row.get(1)?,
+        task_id: row.get(2)?,
     })
 }
 
@@ -632,6 +1003,198 @@ mod tests {
         db.migrate().expect("migration");
         assert_eq!(version(&db), MIGRATIONS.len() as i64);
         assert!(has_events_table(&db));
+    }
+
+    #[test]
+    fn la_base_de_la_phase_3_arrive_avec_les_migrations() {
+        let db = ServerDb::open_in_memory().expect("base");
+        db.migrate().expect("migration");
+        for table in [
+            "planning_tasks",
+            "planning_suggestions",
+            "server_prefs",
+            "external_calendar_cache",
+        ] {
+            assert!(has_table(&db, table), "table {table} absente");
+        }
+    }
+
+    #[test]
+    fn les_taches_se_relisent_de_la_plus_recemment_ecrite_a_la_plus_ancienne() {
+        let db = ServerDb::open_in_memory().expect("base");
+        db.migrate().expect("migration");
+        db.upsert_planning_task("ts:1", r#"{"id":"ts:1"}"#, "todo", 1_000)
+            .expect("tâche 1");
+        db.upsert_planning_task("ts:2", r#"{"id":"ts:2"}"#, "doing", 2_000)
+            .expect("tâche 2");
+        let payloads: Vec<String> = db
+            .planning_tasks()
+            .expect("liste")
+            .into_iter()
+            .map(|row| row.payload)
+            .collect();
+        assert_eq!(payloads, vec!["{\"id\":\"ts:2\"}", "{\"id\":\"ts:1\"}"]);
+        assert!(db.delete_planning_task("ts:2").expect("suppression"));
+        assert!(!db.delete_planning_task("ts:2").expect("seconde"));
+        assert_eq!(db.planning_tasks().expect("liste").len(), 1);
+    }
+
+    #[test]
+    fn une_tache_ecrasee_garde_son_identifiant_et_son_etat() {
+        let db = ServerDb::open_in_memory().expect("base");
+        db.migrate().expect("migration");
+        db.upsert_planning_task("ts:1", r#"{"state":"todo"}"#, "todo", 1_000)
+            .expect("écriture");
+        db.upsert_planning_task("ts:1", r#"{"state":"done"}"#, "done", 2_000)
+            .expect("récriture");
+        let tasks = db.planning_tasks().expect("liste");
+        assert_eq!(tasks.len(), 1, "un upsert ne duplique pas la ligne");
+        assert_eq!(tasks[0].payload, r#"{"state":"done"}"#);
+    }
+
+    /// Accepter écrit la tâche **et** le statut ensemble : la suggestion devient
+    /// la seule trace de ce qui a été promu.
+    #[test]
+    fn accepter_ecrit_la_suggestion_et_la_tache_ensemble() {
+        let db = ServerDb::open_in_memory().expect("base");
+        db.migrate().expect("migration");
+        db.insert_planning_suggestion("sg:abc", r#"{"id":"sg:abc"}"#, None, Some(10), 1_000)
+            .expect("suggestion");
+        assert!(db
+            .accept_suggestion("sg:abc", "ts:abc", r#"{"id":"ts:abc"}"#, "todo", 2_000)
+            .expect("acceptation"));
+        let suggestion = db
+            .planning_suggestion("sg:abc")
+            .expect("lecture")
+            .expect("suggestion présente");
+        assert_eq!(suggestion.status, "accepted");
+        assert_eq!(suggestion.task_id.as_deref(), Some("ts:abc"));
+        assert_eq!(db.planning_tasks().expect("tâches").len(), 1);
+        // Une suggestion inconnue n'écrit rien : la transaction ne laisse pas de
+        // tâche orpheline.
+        assert!(!db
+            .accept_suggestion("sg:absent", "ts:absent", "{}", "todo", 3_000)
+            .expect("refus"));
+        assert_eq!(db.planning_tasks().expect("tâches").len(), 1);
+    }
+
+    /// Défaire une promotion retire la tâche et remet la suggestion en attente.
+    #[test]
+    fn depromouvoir_retire_la_tache_et_remet_la_suggestion_en_attente() {
+        let db = ServerDb::open_in_memory().expect("base");
+        db.migrate().expect("migration");
+        db.insert_planning_suggestion("sg:abc", r#"{"id":"sg:abc"}"#, None, Some(10), 1_000)
+            .expect("suggestion");
+        db.accept_suggestion("sg:abc", "ts:abc", r#"{"id":"ts:abc"}"#, "todo", 2_000)
+            .expect("acceptation");
+        assert!(db
+            .unpromote_suggestion("sg:abc", "ts:abc", 3_000)
+            .expect("dépromotion"));
+        let suggestion = db
+            .planning_suggestion("sg:abc")
+            .expect("lecture")
+            .expect("suggestion présente");
+        assert_eq!(suggestion.status, "pending");
+        assert!(suggestion.task_id.is_none());
+        assert!(db.planning_tasks().expect("tâches").is_empty());
+        assert!(!db
+            .unpromote_suggestion("sg:absent", "ts:absent", 3_000)
+            .expect("refus"));
+    }
+
+    #[test]
+    fn une_suggestion_ne_se_remet_a_l_heure_que_si_elle_est_en_attente() {
+        let db = ServerDb::open_in_memory().expect("base");
+        db.migrate().expect("migration");
+        db.insert_planning_suggestion("sg:abc", r#"{"timestamp":10}"#, None, Some(10), 1_000)
+            .expect("suggestion");
+        assert!(db
+            .restamp_planning_suggestion("sg:abc", r#"{"timestamp":99}"#, 99, 2_000)
+            .expect("remise à l'heure"));
+        assert_eq!(
+            db.planning_suggestion("sg:abc")
+                .expect("lecture")
+                .expect("suggestion")
+                .payload,
+            r#"{"timestamp":99}"#
+        );
+        db.set_suggestion_status("sg:abc", "dismissed", None, 3_000)
+            .expect("écartée");
+        assert!(!db
+            .restamp_planning_suggestion("sg:abc", r#"{"timestamp":1}"#, 1, 4_000)
+            .expect("refus"));
+    }
+
+    #[test]
+    fn les_preferences_se_remplacent_et_absent_vaut_vide() {
+        let db = ServerDb::open_in_memory().expect("base");
+        db.migrate().expect("migration");
+        assert!(db.prefs().expect("lecture").is_none());
+        db.set_prefs(r#"{"theme":"sombre"}"#, 1_000)
+            .expect("écriture");
+        assert_eq!(
+            db.prefs().expect("lecture").as_deref(),
+            Some(r#"{"theme":"sombre"}"#)
+        );
+        db.set_prefs(r#"{"theme":"clair"}"#, 2_000)
+            .expect("écrasement");
+        assert_eq!(
+            db.prefs().expect("lecture").as_deref(),
+            Some(r#"{"theme":"clair"}"#)
+        );
+    }
+
+    #[test]
+    fn le_cache_d_agenda_se_relit_par_source() {
+        let db = ServerDb::open_in_memory().expect("base");
+        db.migrate().expect("migration");
+        assert!(db.agenda_cache().expect("lecture").is_empty());
+        db.upsert_agenda_source("perso", "Perso", "caldav", "[]", 1_000)
+            .expect("source");
+        db.upsert_agenda_source("travail", "Travail", "google", "[]", 1_100)
+            .expect("source");
+        db.upsert_agenda_source("perso", "Perso", "caldav", "[1]", 2_000)
+            .expect("écrasement");
+        let cache = db.agenda_cache().expect("lecture");
+        assert_eq!(cache.len(), 2, "une ligne par source");
+        let perso = cache
+            .iter()
+            .find(|row| row.source_id == "perso")
+            .expect("source perso");
+        assert_eq!(perso.events, "[1]");
+        assert_eq!(perso.refreshed_at, 2_000);
+    }
+
+    #[test]
+    fn le_topic_de_reveil_suit_l_appareil_et_sa_revocation() {
+        let db = ServerDb::open_in_memory().expect("base");
+        db.migrate().expect("migration");
+        appareil(&db, "dev-1", "Téléphone", 1_000);
+        appareil(&db, "dev-2", "PC", 1_100);
+        assert!(db
+            .set_device_push_topic("dev-1", Some("lavande_topic-1"))
+            .expect("inscription"));
+        assert!(!db
+            .set_device_push_topic("inconnu", Some("lavande_topic-2"))
+            .expect("inconnu"));
+        assert_eq!(
+            db.device_by_id("dev-1")
+                .expect("lecture")
+                .expect("appareil")
+                .push_topic
+                .as_deref(),
+            Some("lavande_topic-1")
+        );
+        assert_eq!(
+            db.push_targets().expect("cibles"),
+            vec![("dev-1".to_string(), "lavande_topic-1".to_string())],
+            "un appareil sans topic ne se réveille pas"
+        );
+        db.revoke_device("dev-1", 2_000).expect("révocation");
+        assert!(db.push_targets().expect("cibles").is_empty());
+        assert!(db
+            .set_device_push_topic("dev-1", None)
+            .expect("désinscription"));
     }
 
     #[test]

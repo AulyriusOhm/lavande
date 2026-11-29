@@ -94,7 +94,7 @@ async fn next_frame(feed: &mut Feed) -> Option<Result<SseEvent, Infallible>> {
             let data = serde_json::to_string(&event).unwrap_or_default();
             return Some(Ok(SseEvent::default()
                 .id(seq.to_string())
-                .event("mail")
+                .event(event.sse_name())
                 .data(data)));
         }
         let received = match cancel.as_mut() {

@@ -11,7 +11,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use lavande_mail::config::{AccountConfig, FolderMapping};
 use lavande_mail::error::MailError;
-use lavande_mail::imap::{self, ImapSession};
+use lavande_mail::imap::{self, ImapSession, SyncReport};
 use lavande_mail::itip::{self, Invitation};
 use lavande_mail::model::{Address, Flags, FolderRole, Message, Thread};
 use lavande_mail::pgp;
@@ -125,28 +125,10 @@ async fn sync(
     let mapping = FolderMapping::default();
     let reports: Vec<FolderReport> = match request.folder_path {
         Some(folder_path) => {
-            let mut session = match imap::connect_with(&config, state.tls()).await {
-                Ok(session) => session,
+            let report = match sync_folder(&state, &config, &folder_path).await {
+                Ok(report) => report,
                 Err(error) => return Err(revoked(&state, &id, error).await),
             };
-            let report = imap::sync_folder(
-                &mut session,
-                state.store(),
-                &config.id,
-                &folder_path,
-                &mapping,
-            )
-            .await?;
-            imap::fetch_previews(
-                &config,
-                state.tls(),
-                state.store(),
-                &config.id,
-                &folder_path,
-                &report.preview_uids,
-            )
-            .await;
-            logout(session).await;
             vec![FolderReport::new(folder_path, report)]
         }
         None => {
@@ -170,6 +152,39 @@ async fn sync(
     };
     tracing::info!(account = %id, folders = reports.len(), "synchro terminée");
     Ok(Json(SyncResponse { reports }))
+}
+
+/// Synchro d'un dossier avec sa propre session : réconciliation, aperçus des
+/// mails arrivés, fermeture. Partagée par `POST /api/accounts/{id}/sync` (un
+/// dossier nommé) et par la synchro douce de fond, qui n'a pas d'autre session
+/// à réutiliser que la sienne.
+pub(crate) async fn sync_folder(
+    state: &AppState,
+    config: &AccountConfig,
+    folder_path: &str,
+) -> Result<SyncReport, MailError> {
+    let mut session = imap::connect_with(config, state.tls()).await?;
+    let report = imap::sync_folder(
+        &mut session,
+        state.store(),
+        &config.id,
+        folder_path,
+        &FolderMapping::default(),
+    )
+    .await;
+    if let Ok(report) = &report {
+        imap::fetch_previews(
+            config,
+            state.tls(),
+            state.store(),
+            &config.id,
+            folder_path,
+            &report.preview_uids,
+        )
+        .await;
+    }
+    logout(session).await;
+    report
 }
 
 async fn threads(

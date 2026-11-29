@@ -1,0 +1,10 @@
+# ntfy — push Lavande (plan client-serveur §6) : wake-up pings UnifiedPush.
+# Déployé sur CT 150 : /etc/ntfy/server.yml (copie conforme).
+# LAN-only : nginx 443 (rich rule firewalld 192.168.5.0/24) -> loopback 8796.
+# Pas d'auth : les topics sont des aléas incassables par appareil, et rien
+# n'est exposé hors LAN/VPN. Pas d'upstream : les messages restent locaux.
+base-url: https://ntfy.int.lanro.eu
+listen-http: 127.0.0.1:8796
+behind-proxy: true
+cache-file: /var/cache/ntfy/cache.db
+attachment-cache-dir: /var/cache/ntfy/attachments

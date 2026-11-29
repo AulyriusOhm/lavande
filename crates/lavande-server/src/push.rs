@@ -1,0 +1,196 @@
+//! Réveil push des appareils (plan §6, §8, Phase 3).
+//!
+//! Quand un mail mérite une notification — la décision du triage le dit, ou il
+//! porte un code TOTP — le serveur publie un ping ntfy **sans contenu** vers le
+//! topic de chaque appareil inscrit, et l'appareil ouvre `/api/widget/summary`.
+//! Le ping ne dit donc rien du mail : ni sujet, ni expéditeur, ni expéditeur du
+//! sujet. C'est ce qui permet de faire passer le réveil par un ntfy en LAN sans
+//! authentification (`deploy/lavande-server/README.md`) : tout ce qu'un ping
+//! apprend, c'est qu'il y a du nouveau.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use lavande_mail_api::events::Event;
+use tokio::sync::broadcast;
+use tokio::task::JoinHandle;
+
+use crate::state::ServerState;
+
+/// Un topic est un aléa d'appareil, pas un nom lisible : trop court, il serait
+/// deviné (ntfy est ouvert en LAN) ; trop long, il ne tiendrait plus dans une URL
+/// ntfy. L'alphabet exclut tout ce qu'une URL devrait échapper.
+pub const TOPIC_MIN: usize = 8;
+pub const TOPIC_MAX: usize = 128;
+
+/// Un ntfy muet ne doit pas retenir la boucle du répartiteur : au-delà, l'appareil
+/// se réveillera par sa synchro périodique.
+const PING_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Deux secondes entre deux réveils d'un même appareil : une rafale de dix mails
+/// ne doit pas produire dix réveils, alors que la lecture du résumé est la même.
+const PING_COOLDOWN: Duration = Duration::from_secs(2);
+
+/// Corps du ping : un mot, aucun contenu de mail. UnifiedPush ne transporte que
+/// ce mot ; l'appareil va chercher le reste lui-même.
+const PING_BODY: &str = "wake";
+
+pub fn valid_topic(topic: &str) -> bool {
+    (TOPIC_MIN..=TOPIC_MAX).contains(&topic.len())
+        && topic
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+}
+
+/// Répartiteur : il suit le flux interne des événements et réveille les appareils
+/// inscrits. `None` quand `LAVANDE_NTFY_URL` est vide — aucun worker à lancer,
+/// et `/api/server/devices/current/push` reste sans effet utile.
+pub fn spawn_dispatcher(state: Arc<ServerState>) -> Option<JoinHandle<()>> {
+    let base = state.ntfy.clone()?;
+    Some(tokio::spawn(async move {
+        let client = match reqwest::Client::builder().timeout(PING_TIMEOUT).build() {
+            Ok(client) => client,
+            Err(error) => {
+                // Le serveur continue : le push est un confort, pas une
+                // dépendance de l'API.
+                tracing::error!(%error, "client HTTP du push impossible, réveil désactivé");
+                return;
+            }
+        };
+        let mut receiver = state.mail.events().subscribe();
+        let mut last_ping: HashMap<String, Instant> = HashMap::new();
+        loop {
+            let event = match receiver.recv().await {
+                Ok((_, event)) => event,
+                // Un appareil plus lent que la file perd des réveils : celui du
+                // mail suivant suffira, et sa synchro périodique rattrape.
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Closed) => break,
+            };
+            if !mail_arrival(&event) || !wake_worthy(&event) {
+                continue;
+            }
+            let targets = match state.db.push_targets() {
+                Ok(targets) => targets,
+                Err(error) => {
+                    tracing::warn!(%error, "appareils à réveiller illisibles");
+                    continue;
+                }
+            };
+            for (device, topic) in targets {
+                if let Some(previous) = last_ping.get(&device) {
+                    if previous.elapsed() < PING_COOLDOWN {
+                        continue;
+                    }
+                }
+                last_ping.insert(device.clone(), Instant::now());
+                if let Err(error) = ping(&client, &base, &topic).await {
+                    tracing::warn!(device = %device, %error, "réveil push non délivré");
+                }
+            }
+        }
+    }))
+}
+
+/// Types qui portent une arrivée de courrier : `mail` (le type du plan serveur) et
+/// `folder-updated` (celui de la veille historique, que `Event::sse_name` publie
+/// lui aussi sous la trame « mail »). Les deux sont suivis pour que le réveil ne
+/// dépende pas du nom interne choisi par la veille.
+fn mail_arrival(event: &Event) -> bool {
+    matches!(event.kind, "mail" | "folder-updated")
+}
+
+/// Le mail qui vient d'arriver justifie-t-il un réveil ? La même condition que la
+/// notification du client : le triage l'a jugé notifiable, ou il porte un code
+/// TOTP (que l'utilisateur veut voir tout de suite).
+fn wake_worthy(event: &Event) -> bool {
+    event
+        .new_mails
+        .iter()
+        .any(|mail| mail.should_notify == Some(true) || mail.totp_code.is_some())
+}
+
+/// Émet un ping. L'URL n'apparaît dans aucune erreur : le topic *est* la
+/// capacité d'un appareil, et une ligne de journal recopiée la divulguerait.
+async fn ping(client: &reqwest::Client, base: &str, topic: &str) -> Result<(), String> {
+    let url = format!("{}/{topic}", base.trim_end_matches('/'));
+    let response = client
+        .post(&url)
+        .body(PING_BODY)
+        .send()
+        .await
+        .map_err(|error| format!("ping vers ntfy : {error}"))?;
+    if !response.status().is_success() {
+        // Pas de rejeu : un ntfy en panne rattrapera au mail suivant.
+        return Err(format!("ntfy a répondu {}", response.status()));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{mail_arrival, valid_topic, wake_worthy, TOPIC_MAX, TOPIC_MIN};
+    use lavande_mail_api::events::Event;
+    use lavande_mail_api::widget::WidgetMail;
+
+    fn event(kind: &'static str, should_notify: Option<bool>, totp: Option<&str>) -> Event {
+        Event {
+            kind,
+            account_id: "perso".to_string(),
+            folder_path: "INBOX".to_string(),
+            report: None,
+            new_mails: vec![WidgetMail {
+                id: "perso:INBOX:42".to_string(),
+                account: "perso".to_string(),
+                label: "Perso".to_string(),
+                subject: "Devis".to_string(),
+                from: "Marc".to_string(),
+                date: None,
+                unread: true,
+                message_id: None,
+                category: None,
+                urgency: None,
+                totp_code: totp.map(str::to_string),
+                totp_service: None,
+                should_notify,
+            }],
+        }
+    }
+
+    /// Seuls le courrier arrive réveille : une mutation de planification ou de
+    /// préférences ne doit pas sonner sur le téléphone.
+    #[test]
+    fn seul_le_courrier_declenche_un_reveil() {
+        assert!(mail_arrival(&event("mail", Some(false), None)));
+        assert!(mail_arrival(&event("folder-updated", Some(false), None)));
+        assert!(!mail_arrival(&event("planning-updated", Some(true), None)));
+        assert!(!mail_arrival(&event("prefs-updated", None, None)));
+    }
+
+    /// Le réveil suit la décision du triage, et un code TOTP passe toujours.
+    #[test]
+    fn un_mail_notifiable_ou_porteur_de_totp_reveille() {
+        assert!(wake_worthy(&event("mail", Some(true), None)));
+        assert!(wake_worthy(&event("mail", Some(false), Some("123456"))));
+        assert!(!wake_worthy(&event("mail", Some(false), None)));
+        assert!(!wake_worthy(&event("mail", None, None)));
+    }
+
+    #[test]
+    fn un_topic_d_appareil_est_un_alea_alphanumerique() {
+        assert!(valid_topic("lavande_7fK3-x9Q"));
+        assert!(valid_topic(&"a".repeat(TOPIC_MIN)));
+        assert!(valid_topic(&"a".repeat(TOPIC_MAX)));
+    }
+
+    #[test]
+    fn un_topic_trop_court_vide_ou_illisible_est_refuse() {
+        assert!(!valid_topic(""));
+        assert!(!valid_topic("court"));
+        assert!(!valid_topic(&"a".repeat(TOPIC_MAX + 1)));
+        assert!(!valid_topic("lavande/topic"));
+        assert!(!valid_topic("lavande topic"));
+        assert!(!valid_topic("lavande.topic"));
+    }
+}

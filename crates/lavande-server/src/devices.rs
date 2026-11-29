@@ -12,7 +12,7 @@ use std::sync::Arc;
 use axum::extract::{Path, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use rand::RngCore;
 use serde::Deserialize;
@@ -22,6 +22,7 @@ use lavande_mail_api::error::ApiError;
 
 use crate::auth::{pkce, AuthContext, DEVICE_TOKEN_PREFIX};
 use crate::db::{now_seconds, Device};
+use crate::push;
 use crate::state::ServerState;
 
 /// Alphabet du code d'appairage : ni `I`, ni `L`, ni `O`, ni `0`, ni `1`. Le
@@ -44,12 +45,17 @@ const DEVICE_NAME_MAX: usize = 60;
 /// dans la liste : le client choisit sa présentation sur cette valeur.
 const DEVICE_KINDS: [&str; 2] = ["pc", "android"];
 
+/// Un corps de requête d'appareil tient dans cette taille : un topic de réveil ou
+/// quelques champs d'appairage, jamais davantage.
+const BODY_LIMIT: usize = 8 * 1024;
+
 pub fn router() -> Router<Arc<ServerState>> {
     Router::new()
         .route("/api/server/pairing/create", post(pairing_create))
         .route("/api/server/me", get(me))
         .route("/api/server/devices", get(devices))
         .route("/api/server/devices/current", get(current))
+        .route("/api/server/devices/current/push", put(set_push_topic))
         .route("/api/server/devices/{id}", delete(revoke))
 }
 
@@ -232,6 +238,63 @@ async fn current(State(state): State<Arc<ServerState>>, request: Request) -> Res
     }
 }
 
+/// Inscrit l'appareil au réveil push, ou l'en désinscrit avec `null`. Réservé
+/// au jeton d'appareil : c'est le seul à connaître son topic, et un topic posé
+/// par un autre client réveillerait un appareil qui n'a rien demandé.
+async fn set_push_topic(State(state): State<Arc<ServerState>>, request: Request) -> Response {
+    let Some(AuthContext::Device { id }) = request.extensions().get::<AuthContext>() else {
+        return reserved("réveil push réservé à un jeton d'appareil");
+    };
+    let id = id.clone();
+    // Le contexte de la garde se lit dans les extensions, donc avant le corps :
+    // la route prend le corps à la main plutôt qu'en extracteur, qui l'aurait
+    // consommé sans elle.
+    let body = match json_body(request).await {
+        Ok(body) => body,
+        Err(error) => return error.into_response(),
+    };
+    let topic = match body.get("topic") {
+        None => {
+            return ApiError::bad_request("config", "il manque « topic » (chaîne ou null)")
+                .into_response()
+        }
+        Some(Value::Null) => None,
+        Some(Value::String(topic)) => {
+            let topic = topic.trim();
+            if !push::valid_topic(topic) {
+                return ApiError::bad_request(
+                    "config",
+                    format!(
+                        "topic de réveil invalide : {} à {} caractères parmi A-Z, a-z, 0-9, « _ » et « - »",
+                        push::TOPIC_MIN, push::TOPIC_MAX
+                    ),
+                )
+                .into_response();
+            }
+            Some(topic.to_string())
+        }
+        Some(_) => {
+            return ApiError::bad_request("config", "« topic » doit être une chaîne ou null")
+                .into_response()
+        }
+    };
+    match state.db.set_device_push_topic(&id, topic.as_deref()) {
+        Ok(true) => {}
+        Ok(false) => {
+            return ApiError::internal("auth", format!("appareil {id} absent de server.db"))
+                .into_response()
+        }
+        Err(error) => {
+            return ApiError::internal("auth", format!("topic de réveil non enregistré : {error}"))
+                .into_response()
+        }
+    }
+    // Le topic n'est pas journalisé : il vaut la capacité de réveiller
+    // l'appareil, et une ligne de journal survit à la révocation.
+    tracing::info!(device = %id, subscribed = topic.is_some(), "réveil push réglé");
+    StatusCode::NO_CONTENT.into_response()
+}
+
 /// Révoque un appareil : son jeton cesse d'ouvrir l'API **et** ses flux SSE
 /// ouverts se terminent. Les deux ensemble, sans quoi un client déjà connecté
 /// continuerait de recevoir le courrier jusqu'à sa prochaine requête.
@@ -296,6 +359,7 @@ fn device_json(device: &Device) -> Value {
         "kind": device.kind,
         "created_at": device.created_at,
         "last_seen_at": device.last_seen_at,
+        "push_topic": device.push_topic,
     })
 }
 
@@ -303,6 +367,17 @@ fn device_json(device: &Device) -> Value {
 /// garde — le client sait qu'il est authentifié, mais pas pour cela.
 fn reserved(message: &str) -> Response {
     ApiError::new(StatusCode::FORBIDDEN, "auth", message).into_response()
+}
+
+/// Corps JSON lu à la main, borné à ce qu'une requête de réglage peut porter :
+/// une route qui lit ses extensions doit renoncer à l'extracteur `Json`, et le
+/// faire sans borne reviendrait à lire un corps arbitraire en mémoire.
+async fn json_body(request: Request) -> Result<Value, ApiError> {
+    let bytes = axum::body::to_bytes(request.into_body(), BODY_LIMIT)
+        .await
+        .map_err(|error| ApiError::bad_request("config", format!("corps illisible : {error}")))?;
+    serde_json::from_slice(&bytes)
+        .map_err(|error| ApiError::bad_request("config", format!("corps JSON invalide : {error}")))
 }
 
 /// Refus d'appairage : `400` de nature `config`, la forme que le client natif

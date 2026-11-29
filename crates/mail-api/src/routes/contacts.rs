@@ -53,9 +53,9 @@ struct CarddavSyncRequest {
 /// What one sync did: the addresses the directory holds, and the cards it could
 /// not read.
 #[derive(Serialize)]
-struct CarddavSyncReport {
-    count: usize,
-    skipped: usize,
+pub(crate) struct CarddavSyncReport {
+    pub(crate) count: usize,
+    pub(crate) skipped: usize,
 }
 
 /// Reads the CardDAV address book of one account into the contact list. The
@@ -74,24 +74,42 @@ async fn carddav_sync(
         })?
     };
     let account = state.account(&id).await?;
-    let (username, password) = credentials(&account)?;
-    let base = dav_base(&account, request.url.as_deref())?;
+    let report = sync_carddav(&state, &account, request.url.as_deref()).await?;
+    Ok(Json(report))
+}
+
+/// La lecture du carnet d'un compte, partagée par la route et par la synchro
+/// périodique de fond.
+pub(crate) async fn sync_carddav(
+    state: &AppState,
+    account: &AccountConfig,
+    url: Option<&str>,
+) -> Result<CarddavSyncReport, ApiError> {
+    let (username, password) = credentials(account)?;
+    let base = dav_base(account, url)?;
     let client = CarddavClient::new(base.as_str(), &username, &password)?;
     let book = client.contacts(&account.email).await?;
     let seen_at = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     state
         .store()
-        .sync_directory_contacts(&id, &book.contacts, &seen_at)?;
+        .sync_directory_contacts(&account.id, &book.contacts, &seen_at)?;
     tracing::info!(
-        account = %id,
+        account = %account.id,
         contacts = book.contacts.len(),
         skipped = book.skipped,
         "carnet CardDAV synchronisé"
     );
-    Ok(Json(CarddavSyncReport {
+    Ok(CarddavSyncReport {
         count: book.contacts.len(),
         skipped: book.skipped,
-    }))
+    })
+}
+
+/// Un carnet n'est lisible qu'avec un mot de passe : un compte OAuth n'en
+/// expose aucun, et la synchro périodique le saute au lieu d'échouer à chaque
+/// passage.
+pub(crate) fn has_directory(account: &AccountConfig) -> bool {
+    matches!(account.auth, AuthConfig::Password { .. })
 }
 
 /// Identifiants du carnet d'un compte : son mot de passe, jamais un secret

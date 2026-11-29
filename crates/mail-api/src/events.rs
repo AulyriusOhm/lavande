@@ -24,6 +24,7 @@ use tokio::task::JoinHandle;
 
 use crate::decision::{self, DecisionConfig};
 use crate::dto::FolderReport;
+use crate::error::ApiError;
 use crate::state::AppState;
 use crate::widget::WidgetMail;
 
@@ -57,6 +58,32 @@ pub struct Event {
     pub folder_path: String,
     pub report: Option<FolderReport>,
     pub new_mails: Vec<WidgetMail>,
+}
+
+impl Event {
+    /// Mutation de la liste des comptes : le front relit `/api/accounts` et rien
+    /// d'autre, aucun dossier n'est concerné.
+    pub fn accounts_updated(account_id: &str) -> Self {
+        Self {
+            kind: "accounts-updated",
+            account_id: account_id.to_string(),
+            folder_path: String::new(),
+            report: None,
+            new_mails: Vec::new(),
+        }
+    }
+
+    /// Nom de la trame SSE. Le courrier et la révocation d'une autorisation
+    /// voyagent sous « mail » : c'est le seul nom auquel le front actuel
+    /// s'abonne, et son type reste dans le JSON. Tout autre type — comptes,
+    /// planning, préférences — porte le sien, que les clients serveur écoutent
+    /// nommément.
+    pub fn sse_name(&self) -> &'static str {
+        match self.kind {
+            "folder-updated" | "account-reauth" => "mail",
+            kind => kind,
+        }
+    }
 }
 
 /// Étiquette d'un flux SSE : présente dans les extensions de requête, elle
@@ -548,6 +575,198 @@ fn report_changed(report: &SyncReport) -> bool {
 /// l'UI affiche au démarrage.
 pub fn watched_role() -> FolderRole {
     FolderRole::Inbox
+}
+
+/// Rythme de la synchro douce : l'IDLE pousse la réception, le reste des
+/// dossiers se rafraîchit sur ce battement.
+const SOFT_SYNC_INTERVAL: Duration = Duration::from_secs(15 * 60);
+
+/// Rythme des carnets CardDAV : un annuaire bouge au rythme des effectifs, pas
+/// du courrier.
+const CARDAV_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
+
+/// Ce qu'un cycle de synchro de fond a fait : les unités tentées et celles qui
+/// ont échoué. Un échec n'est jamais réessayé avant le cycle suivant.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct CycleReport {
+    synced: usize,
+    failed: usize,
+}
+
+/// Démarre les synchros de fond d'un hôte serveur : les dossiers que l'IDLE ne
+/// couvre pas toutes les 15 min, les carnets CardDAV toutes les 6 h. Une seule
+/// tâche pour les deux, et la configuration des comptes est relue à chaque
+/// cycle : un compte supprimé disparaît de lui-même, sans claim ni arrêt de
+/// tâche à propager.
+///
+/// Le démon local ne l'appelle pas : sa veille IDLE et ses synchros à la
+/// demande suffisent.
+pub fn spawn_periodic_sync(state: &Arc<AppState>) -> JoinHandle<()> {
+    let running = Arc::clone(state);
+    tokio::spawn(async move {
+        // Le premier tick tombe tout de suite : au démarrage, les dossiers
+        // hors réception sont encore vides et les carnets peuvent dater.
+        let mut soft = tokio::time::interval(SOFT_SYNC_INTERVAL);
+        let mut carddav = tokio::time::interval(CARDAV_INTERVAL);
+        loop {
+            tokio::select! {
+                _ = soft.tick() => {
+                    let report = soft_sync(&running).await;
+                    tracing::debug!(
+                        folders = report.synced,
+                        failures = report.failed,
+                        "synchro douce terminée"
+                    );
+                }
+                _ = carddav.tick() => {
+                    let report = carddav_sync(&running).await;
+                    tracing::debug!(
+                        books = report.synced,
+                        failures = report.failed,
+                        "synchro des carnets terminée"
+                    );
+                }
+            }
+        }
+    })
+}
+
+/// Une passe de synchro douce : chaque dossier hors réception est réconcilié
+/// par sa propre session IMAP. Un compte ou un dossier injoignable n'arrête que
+/// lui-même, et la passe suivante repart de la configuration du moment.
+async fn soft_sync(state: &Arc<AppState>) -> CycleReport {
+    let mut cycle = CycleReport::default();
+    let accounts = match state.accounts().await {
+        Ok(accounts) => accounts,
+        Err(error) => {
+            tracing::warn!(%error, "comptes illisibles pour la synchro douce");
+            return cycle;
+        }
+    };
+    for config in &accounts {
+        let folders = match soft_folders(state, &config.id) {
+            Ok(folders) => folders,
+            Err(error) => {
+                cycle.failed += 1;
+                tracing::warn!(
+                    account = %config.id,
+                    %error,
+                    "dossiers de la synchro douce illisibles"
+                );
+                continue;
+            }
+        };
+        for folder_path in folders {
+            match crate::routes::mail::sync_folder(state, config, &folder_path).await {
+                Ok(report) => {
+                    cycle.synced += 1;
+                    publish_soft_sync(state, &config.id, &folder_path, report);
+                }
+                Err(error) => {
+                    cycle.failed += 1;
+                    tracing::warn!(
+                        account = %config.id,
+                        folder = %folder_path,
+                        error = %error,
+                        "synchro douce impossible"
+                    );
+                }
+            }
+        }
+    }
+    cycle
+}
+
+/// Dossiers de la synchro douce : la sélection du compte sans la réception, que
+/// la veille IDLE couvre déjà. Sans sélection explicite, tous les dossiers
+/// connus de la base.
+fn soft_folders(state: &AppState, account_id: &str) -> Result<Vec<String>, ApiError> {
+    let paths: Vec<String> = match state.sync_folders(account_id)? {
+        Some(selected) => selected,
+        None => state
+            .store()
+            .list_folders(account_id)?
+            .into_iter()
+            .map(|folder| folder.path)
+            .collect(),
+    };
+    Ok(paths
+        .into_iter()
+        .filter(|path| !path.eq_ignore_ascii_case("INBOX"))
+        .collect())
+}
+
+/// Un dossier qui a bougé hors réception s'annonce comme un dossier
+/// synchronisé en direct, mais sans notification : seuls les mails de la
+/// réception en méritent une, et c'est l'IDLE qui les voit arriver.
+fn publish_soft_sync(
+    state: &Arc<AppState>,
+    account_id: &str,
+    folder_path: &str,
+    report: SyncReport,
+) {
+    if !report_changed(&report) {
+        tracing::debug!(
+            account = %account_id,
+            folder = %folder_path,
+            "synchro douce sans changement"
+        );
+        return;
+    }
+    tracing::info!(
+        account = %account_id,
+        folder = %folder_path,
+        inserted = report.inserted,
+        removed = report.removed,
+        "dossier rafraîchi hors veille"
+    );
+    state.events().publish(Event {
+        kind: "folder-updated",
+        account_id: account_id.to_string(),
+        folder_path: folder_path.to_string(),
+        report: Some(FolderReport::new(folder_path, report)),
+        new_mails: Vec::new(),
+    });
+}
+
+/// Une passe de synchro des carnets CardDAV. Un compte OAuth n'expose pas
+/// d'annuaire joignable par mot de passe : il est sauté sans un mot, alors
+/// qu'un carnet réellement injoignable laisse un avertissement.
+async fn carddav_sync(state: &Arc<AppState>) -> CycleReport {
+    let mut cycle = CycleReport::default();
+    let accounts = match state.accounts().await {
+        Ok(accounts) => accounts,
+        Err(error) => {
+            tracing::warn!(%error, "comptes illisibles pour la synchro des carnets");
+            return cycle;
+        }
+    };
+    for config in &accounts {
+        if !crate::routes::contacts::has_directory(config) {
+            tracing::debug!(account = %config.id, "compte sans carnet joignable par mot de passe");
+            continue;
+        }
+        match crate::routes::contacts::sync_carddav(state, config, None).await {
+            Ok(synced) => {
+                cycle.synced += 1;
+                tracing::debug!(
+                    account = %config.id,
+                    contacts = synced.count,
+                    skipped = synced.skipped,
+                    "carnet CardDAV à jour"
+                );
+            }
+            Err(error) => {
+                cycle.failed += 1;
+                tracing::warn!(
+                    account = %config.id,
+                    error = %error.message(),
+                    "carnet CardDAV non synchronisé"
+                );
+            }
+        }
+    }
+    cycle
 }
 
 #[cfg(test)]
@@ -1137,5 +1356,116 @@ mod tests {
             "un compte réajouté repart avec une veille"
         );
         events.leave("perso").expect("veilleur").abort();
+    }
+
+    /// Une mutation de compte porte son propre type de trame : c'est par lui
+    /// qu'un client sait qu'il doit relire `/api/accounts`.
+    #[tokio::test]
+    async fn an_accounts_updated_event_names_the_account_it_touches() {
+        let events = Events::default();
+        let mut receiver = events.subscribe();
+
+        events.publish(Event::accounts_updated("perso"));
+
+        let (_, event) = receiver.recv().await.expect("événement");
+        assert_eq!(event.kind, "accounts-updated");
+        assert_eq!(event.sse_name(), "accounts-updated");
+        assert_eq!(event.account_id, "perso");
+        assert!(event.folder_path.is_empty());
+        assert!(event.report.is_none());
+        assert!(event.new_mails.is_empty());
+    }
+
+    /// Le front actuel n'écoute que la trame « mail » : le courrier et la
+    /// révocation d'autorisation gardent ce nom, les types du plan serveur
+    /// portent le leur.
+    #[test]
+    fn legacy_streams_keep_their_mail_frame_name() {
+        assert_eq!(published("folder-updated").sse_name(), "mail");
+        assert_eq!(published("account-reauth").sse_name(), "mail");
+        assert_eq!(published("mail").sse_name(), "mail");
+        assert_eq!(published("planning-updated").sse_name(), "planning-updated");
+    }
+
+    /// Un hôte serveur sans compte ne tente rien : le cycle rend un rapport
+    /// vide, sans panique et sans événement.
+    #[tokio::test]
+    async fn a_cycle_over_an_empty_server_does_nothing() {
+        let (_dir, state) = empty_state().await;
+        let mut receiver = state.events().subscribe();
+
+        assert_eq!(soft_sync(&state).await, CycleReport::default());
+        assert_eq!(carddav_sync(&state).await, CycleReport::default());
+        assert!(receiver.try_recv().is_err(), "un état vide ne publie rien");
+    }
+
+    /// La réception est déjà sous veille IDLE : la synchro douce ne la reprend
+    /// pas, et sans sélection explicite elle prend tous les dossiers connus.
+    #[tokio::test]
+    async fn soft_folders_leave_the_inbox_to_the_watcher() {
+        let (_dir, state) = empty_state().await;
+        let config = test_account();
+        state
+            .add_account(
+                &config,
+                &[
+                    folder("INBOX", FolderRole::Inbox),
+                    folder("Archive", FolderRole::Archive),
+                ],
+            )
+            .await
+            .expect("compte");
+
+        assert_eq!(
+            soft_folders(&state, "perso").expect("dossiers"),
+            vec!["Archive".to_string()]
+        );
+    }
+
+    /// Un état de test sans compte, avec sa configuration à l'intérieur du
+    /// répertoire temporaire renvoyé : il doit vivre aussi longtemps que lui.
+    async fn empty_state() -> (tempfile::TempDir, Arc<AppState>) {
+        use crate::discovery::DiscoveryEndpoints;
+        use crate::secrets::SecretBackend;
+        use lavande_mail::tls::TlsOptions;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let state = AppState::open_with(
+            dir.path(),
+            TlsOptions::default(),
+            DiscoveryEndpoints::default(),
+            SecretBackend::File,
+        )
+        .await
+        .expect("état");
+        (dir, Arc::new(state))
+    }
+
+    /// Un compte en mot de passe, sans réseau : de quoi peupler la config et
+    /// les dossiers d'un état de test.
+    fn test_account() -> AccountConfig {
+        use lavande_mail::config::{AuthConfig, Encryption, Endpoint};
+
+        let endpoint = Endpoint {
+            host: "imap.lavande.fr".to_string(),
+            port: 993,
+            encryption: Encryption::Tls,
+        };
+        AccountConfig {
+            id: "perso".to_string(),
+            label: "Perso".to_string(),
+            email: "roman@lavande.fr".to_string(),
+            username: "roman@lavande.fr".to_string(),
+            imap: endpoint.clone(),
+            smtp: Endpoint {
+                port: 465,
+                ..endpoint
+            },
+            auth: AuthConfig::Password {
+                password: "secret".to_string(),
+            },
+            synced_folders: None,
+            ai_folders: None,
+        }
     }
 }

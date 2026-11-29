@@ -16,6 +16,7 @@ use crate::dto::{
     AccountSummary, AiFoldersRequest, ApiJson, PgpEnabledRequest, RenameRequest, SyncFoldersRequest,
 };
 use crate::error::ApiError;
+use crate::events::Event;
 use crate::state::AppState;
 
 pub fn router() -> Router<Arc<AppState>> {
@@ -68,6 +69,7 @@ async fn add(
     config.ai_folders = selected_folders(config.ai_folders.take(), &paths)?;
     state.add_account(&config, &folders).await?;
     crate::events::watch_account(&state, config.clone());
+    state.events().publish(Event::accounts_updated(&config.id));
     tracing::info!(account = %config.id, folders = folders.len(), "compte ajouté");
     Ok((
         StatusCode::CREATED,
@@ -112,6 +114,7 @@ async fn remove(
     }
     // Le compte est bien parti : son veilleur IDLE n'a plus rien à surveiller.
     crate::events::unwatch(&state, &id);
+    state.events().publish(Event::accounts_updated(&id));
     tracing::info!(account = %id, rows = deleted, "compte supprimé");
     Ok(StatusCode::NO_CONTENT)
 }
@@ -171,6 +174,7 @@ async fn rename(
         ));
     }
     let renamed = state.rename_account(&id, label).await?;
+    state.events().publish(Event::accounts_updated(&id));
     let folders = state.store().list_folders(&id)?.len();
     tracing::info!(account = %id, label, "compte renommé");
     Ok(Json(AccountSummary::new(
@@ -346,5 +350,72 @@ mod tests {
         let refused =
             selected_folders(Some(vec!["Fantome".to_string()]), &known()).expect_err("refus");
         assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    }
+
+    /// Renommer un compte est une mutation de la liste : le flux doit l'annoncer
+    /// sans qu'aucun dossier ne bouge, pour que le front relise ses comptes.
+    #[tokio::test]
+    async fn renaming_an_account_is_announced_on_the_stream() {
+        use super::{rename, RenameRequest};
+        use crate::discovery::DiscoveryEndpoints;
+        use crate::dto::ApiJson;
+        use crate::secrets::SecretBackend;
+        use crate::state::AppState;
+        use axum::extract::{Path, State};
+        use lavande_mail::config::{AccountConfig, AuthConfig, Encryption, Endpoint};
+        use lavande_mail::tls::TlsOptions;
+        use std::sync::Arc;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let state = Arc::new(
+            AppState::open_with(
+                dir.path(),
+                TlsOptions::default(),
+                DiscoveryEndpoints::default(),
+                SecretBackend::File,
+            )
+            .await
+            .expect("état"),
+        );
+        let endpoint = Endpoint {
+            host: "imap.lavande.fr".to_string(),
+            port: 993,
+            encryption: Encryption::Tls,
+        };
+        let config = AccountConfig {
+            id: "perso".to_string(),
+            label: "Perso".to_string(),
+            email: "roman@lavande.fr".to_string(),
+            username: "roman@lavande.fr".to_string(),
+            imap: endpoint.clone(),
+            smtp: Endpoint {
+                port: 465,
+                ..endpoint
+            },
+            auth: AuthConfig::Password {
+                password: "secret".to_string(),
+            },
+            synced_folders: None,
+            ai_folders: None,
+        };
+        state.add_account(&config, &[]).await.expect("compte");
+        let mut receiver = state.events().subscribe();
+
+        let renamed = rename(
+            Path("perso".to_string()),
+            State(Arc::clone(&state)),
+            ApiJson(RenameRequest {
+                label: "Pro".to_string(),
+            }),
+        )
+        .await
+        .expect("renommage");
+        assert_eq!(renamed.label, "Pro");
+
+        let (_, event) = receiver.recv().await.expect("événement");
+        assert_eq!(event.kind, "accounts-updated");
+        assert_eq!(event.account_id, "perso");
+        assert!(event.folder_path.is_empty());
+        assert!(event.report.is_none());
     }
 }

@@ -5,16 +5,22 @@
 //! La Phase 2a livre l'authentification : OIDC Authentik + cookie de session
 //! pour le Webmail, jeton du démon conservé pour les clients, `/api/health`
 //! enrichi. La Phase 2b y ajoute les jetons d'appareil (`lvd_…`), l'appairage par
-//! code court et leur révocation. Les workers (calendriers, IA) restent des
-//! phases 3 et 4.
+//! code court et leur révocation. La Phase 3 centralise la planification, les
+//! préférences, le cache d'agenda et le réveil push, et lance les workers qui les
+//! tiennent à jour. L'IA centralisée reste la Phase 4.
 
 mod auth;
+mod calendar;
 mod config;
 mod db;
 mod devices;
 mod health;
+mod planning;
+mod prefs;
+mod push;
 mod state;
 mod webmail;
+mod widget_api;
 
 use std::process;
 use std::sync::Arc;
@@ -80,15 +86,21 @@ async fn run() -> Result<(), String> {
         db: Arc::new(server_db),
         webmail: webmail.is_some(),
         oidc,
+        ntfy: config.ntfy.clone(),
     });
 
     // Deux étages : `/auth/*` hors authentification (c'est le point d'entrée),
-    // puis l'API de `mail-api` et les routes d'appareils derrière la session du
-    // Webmail, un jeton d'appareil ou le jeton du démon, avec le CORS que la
-    // coquille Tauri en mode `remote` exige.
+    // puis l'API de `mail-api` et les routes du serveur — appareils, planification,
+    // préférences, agenda, widget — derrière la session du Webmail, un jeton
+    // d'appareil ou le jeton du démon, avec le CORS que la coquille Tauri en mode
+    // `remote` exige.
     let mut router = auth::router().with_state(Arc::clone(&server)).merge(
         api_routes(Arc::clone(&mail))
             .merge(devices::router().with_state(Arc::clone(&server)))
+            .merge(planning::router().with_state(Arc::clone(&server)))
+            .merge(prefs::router().with_state(Arc::clone(&server)))
+            .merge(calendar::router().with_state(Arc::clone(&server)))
+            .merge(widget_api::router().with_state(Arc::clone(&server)))
             .layer(axum::middleware::from_fn_with_state(
                 Arc::clone(&server),
                 require_session_or_token,
@@ -118,6 +130,18 @@ async fn run() -> Result<(), String> {
     );
 
     events::watch_all(&mail).await;
+    // Les workers de la Phase 3 : cache d'agenda relu toutes les quinze minutes
+    // (premier passage immédiat), réveil push des appareils inscrits, et la
+    // synchro douce périodique des dossiers et des carnets côté démon.
+    calendar::spawn_poller(Arc::clone(&server));
+    match push::spawn_dispatcher(Arc::clone(&server)) {
+        Some(_) => tracing::info!(
+            ntfy = server.ntfy.as_deref().unwrap_or_default(),
+            "réveil push actif"
+        ),
+        None => tracing::info!("réveil push désactivé (LAVANDE_NTFY_URL vide)"),
+    }
+    events::spawn_periodic_sync(&mail);
     axum::serve(listener, router)
         .with_graceful_shutdown(shutdown_signal())
         .await

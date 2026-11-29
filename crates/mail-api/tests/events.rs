@@ -122,6 +122,39 @@ async fn a_reconnecting_client_replays_what_it_missed() {
     assert!(duplicate.is_err(), "un événement rejoué est émis deux fois");
 }
 
+/// Un type qui n'est pas du courrier voyage sous son propre nom de trame :
+/// c'est ce qui permettra à un client serveur d'écouter le planning, les
+/// comptes ou les préférences séparément, sans décoder chaque trame.
+#[tokio::test]
+async fn another_kind_travels_under_its_own_frame_name() {
+    let (_directory, state) = state().await;
+    let request = Request::builder()
+        .uri(format!("/api/events?token={}", state.token()))
+        .body(Body::empty())
+        .expect("requête");
+    let response = app(state.clone()).oneshot(request).await.expect("réponse");
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut body = response.into_body().into_data_stream();
+
+    state.events().publish(Event {
+        kind: "planning-updated",
+        account_id: String::new(),
+        folder_path: String::new(),
+        report: None,
+        new_mails: Vec::new(),
+    });
+
+    let chunk = tokio::time::timeout(Duration::from_secs(5), body.next())
+        .await
+        .expect("événement attendu")
+        .expect("chunk")
+        .expect("octets");
+    let text = String::from_utf8_lossy(&chunk);
+    assert!(text.contains("event: planning-updated"), "{text}");
+    assert!(text.contains("id: 1"), "{text}");
+    assert!(text.contains("\"type\":\"planning-updated\""), "{text}");
+}
+
 fn event(kind: &'static str) -> Event {
     Event {
         kind,

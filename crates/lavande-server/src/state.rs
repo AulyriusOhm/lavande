@@ -23,6 +23,10 @@ pub struct ServerState {
     pub public_url: String,
     /// Un bundle Webmail est installé : capacité annoncée par `/api/health`.
     pub webmail: bool,
+    /// Base du ntfy qui porte les réveils push, `None` quand
+    /// `LAVANDE_NTFY_URL` est vide : le répartiteur n'est alors pas lancé, et
+    /// un topic enregistré reste sans effet.
+    pub ntfy: Option<String>,
 }
 
 impl ServerState {
