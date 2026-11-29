@@ -4,6 +4,7 @@
 //! que la Phase 4c branchera sur les routes et les workers.
 
 pub mod ai;
+pub mod ai_api;
 pub mod auth;
 pub mod calendar;
 pub mod config;

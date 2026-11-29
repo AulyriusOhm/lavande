@@ -4,7 +4,7 @@
 
 mod common;
 
-use std::cell::RefCell;
+use std::sync::Mutex;
 
 use chrono::Timelike;
 use lavande_server::ai::{
@@ -952,11 +952,16 @@ async fn hybride_on_partial_emet_le_resume_decision_avant_le_llm() {
     dec1.has_task = 0.1;
     dec1.has_event = 0.1;
     let decisions = vec![dec1];
-    let partials: RefCell<Vec<String>> = RefCell::new(Vec::new());
-    let reasons: RefCell<Vec<String>> = RefCell::new(Vec::new());
+    // `Mutex` et non `RefCell` : les options hybrides traversent un `await` sur
+    // une tâche `Send`, donc le rappel est `Send + Sync`.
+    let partials: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let reasons: Mutex<Vec<String>> = Mutex::new(Vec::new());
     let on_partial = |partial: &SummaryResult| {
-        partials.borrow_mut().push(format!("{:?}", partial.source));
-        reasons.borrow_mut().push(
+        partials
+            .lock()
+            .unwrap()
+            .push(format!("{:?}", partial.source));
+        reasons.lock().unwrap().push(
             partial
                 .groups
                 .actions
@@ -980,8 +985,11 @@ async fn hybride_on_partial_emet_le_resume_decision_avant_le_llm() {
     };
     let final_summary = generate_summary(&state, &config, &[m1], now, "", Some(&options)).await;
 
-    assert_eq!(partials.borrow().clone(), ["Decision"]);
-    assert_eq!(reasons.borrow().clone(), ["Urgent · Réponse attendue"]);
+    assert_eq!(partials.lock().unwrap().clone(), ["Decision"]);
+    assert_eq!(
+        reasons.lock().unwrap().clone(),
+        ["Urgent · Réponse attendue"]
+    );
     assert_eq!(log.lock().unwrap().clone(), ["partiel", "appel"]);
     assert_eq!(final_summary.source, SummarySource::Hybrid);
     assert_eq!(

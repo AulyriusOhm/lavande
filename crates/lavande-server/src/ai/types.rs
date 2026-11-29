@@ -275,10 +275,15 @@ pub struct SummaryHybridOptions<'a> {
     pub custom_categories: &'a [CustomCategory],
     pub trusted_senders: &'a [String],
     pub trusted_domains: &'a [String],
-    pub llm_cache: Option<&'a dyn LlmExtractionStore>,
+    /// Réserve d'extractions déjà payées au modèle. `Send + Sync` : la route du
+    /// serveur tient ce cache à travers un `await` (l'appel au modèle), et son
+    /// exécuteur exige une tâche déplaçable entre fils.
+    pub llm_cache: Option<&'a (dyn LlmExtractionStore + Send + Sync)>,
     pub force: bool,
     /// Résumé déterministe émis avant l'appel au modèle, pour un premier rendu.
-    pub on_partial: Option<&'a dyn Fn(&SummaryResult)>,
+    /// `Send + Sync` pour la même raison que `llm_cache` : la route tient les
+    /// options à travers l'appel au modèle, sur une tâche déplaçable.
+    pub on_partial: Option<&'a (dyn Fn(&SummaryResult) + Send + Sync)>,
 }
 
 /// Refus d'une sortie de modèle : les deux seules causes possibles.

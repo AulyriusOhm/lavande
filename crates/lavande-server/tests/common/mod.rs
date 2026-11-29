@@ -1,6 +1,7 @@
 //! Outillage des tests IA : un état serveur temporaire, un vrai fournisseur LLM
 //! pointé sur un faux endpoint compatible OpenAI, une réserve d'extractions en
-//! mémoire et les mails/décisions d'exemple des tests du front.
+//! mémoire, les mails/décisions d'exemple des tests du front, et de quoi peupler
+//! `mail.db` puis appeler les routes de `ai_api` sur un routeur monté à la main.
 
 #![allow(dead_code)]
 
@@ -8,11 +9,13 @@ use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
+use axum::body::{to_bytes, Body};
 use axum::extract::State as AxumState;
-use axum::http::StatusCode;
+use axum::http::{Request, StatusCode};
 use axum::routing::post;
 use axum::{Json, Router};
-use chrono::{DateTime, Local, TimeZone};
+use chrono::{DateTime, Local, TimeZone, Utc};
+use lavande_mail::model::{Address, Flags, Folder, FolderRole, Message, PgpState};
 use lavande_mail::tls::TlsOptions;
 use lavande_mail::MailDecision;
 use lavande_mail_api::decision::DecisionThresholds;
@@ -21,8 +24,11 @@ use lavande_mail_api::llm::{self, LlmConfig, LlmProvider};
 use lavande_mail_api::secrets::SecretBackend;
 use lavande_mail_api::state::AppState;
 use lavande_server::ai::{LlmExtraction, LlmExtractionStore, SummaryMailInput};
+use lavande_server::db::{ServerDb, SERVER_DB_FILE};
+use lavande_server::state::ServerState;
 use serde_json::{json, Value};
 use tempfile::TempDir;
+use tower::ServiceExt;
 
 /// Ce que le faux endpoint répond : un texte d'assistant, ou un échec HTTP.
 #[derive(Clone, Debug)]
@@ -111,9 +117,14 @@ pub async fn start_mock(replies: Vec<Reply>) -> MockLlm {
                         }
                     };
                     match reply {
+                        // `usage` est annoncé comme par un vrai endpoint : c'est ce
+                        // que les compteurs de `/api/ai/stats` additionnent.
                         Reply::Text(content) => (
                             StatusCode::OK,
-                            Json(json!({ "choices": [{ "message": { "role": "assistant", "content": content } }] })),
+                            Json(json!({
+                                "choices": [{ "message": { "role": "assistant", "content": content } }],
+                                "usage": { "prompt_tokens": 11, "completion_tokens": 7 },
+                            })),
                         ),
                         Reply::Failure => (
                             StatusCode::INTERNAL_SERVER_ERROR,
@@ -288,4 +299,216 @@ pub fn decision(uid: u32) -> MailDecision {
 /// Seuils du preset « équilibré », seuls utilisés par les tests du front.
 pub fn thresholds() -> DecisionThresholds {
     DecisionThresholds::default()
+}
+
+// --- routes du serveur ----------------------------------------------------
+
+/// État serveur complet, `server.db` migrée dans le même répertoire jetable que
+/// le reste : les routes IA se testent comme en exploitation, sans OIDC ni ntfy.
+pub async fn server_state() -> (TempDir, Arc<ServerState>) {
+    let (dir, mail) = state().await;
+    let db = ServerDb::open(dir.path().join(SERVER_DB_FILE)).expect("server.db");
+    db.migrate().expect("migration de server.db");
+    let server = Arc::new(ServerState {
+        public_url: "https://lavande.test".to_string(),
+        mail,
+        db: Arc::new(db),
+        webmail: false,
+        oidc: None,
+        ntfy: None,
+    });
+    (dir, server)
+}
+
+/// Même état, avec le fournisseur LLM pointé sur le faux endpoint.
+pub async fn server_state_with_llm(mock: &MockLlm) -> (TempDir, Arc<ServerState>) {
+    let (dir, server) = server_state().await;
+    llm::save_config(
+        server.mail.llm_path(),
+        &LlmConfig {
+            endpoint: mock.url.clone(),
+            model: "modele".to_string(),
+            provider: LlmProvider::Custom,
+            copilot_client_id: None,
+        },
+    )
+    .expect("écriture de llm.json");
+    llm::set_api_key(&server.mail, "sk-test")
+        .await
+        .expect("clé au coffre");
+    (dir, server)
+}
+
+/// Écrit le document de préférences du serveur : c'est là que vit le consentement
+/// LLM du résumé, comme dans le front.
+pub fn seed_prefs(server: &ServerState, document: Value) {
+    server
+        .db
+        .set_prefs(&document.to_string(), 1_000)
+        .expect("préférences");
+}
+
+/// Boîte d'exemple : le compte, son INBOX et la décision de chaque mail.
+pub fn seed_inbox(server: &ServerState, account: &str, mails: &[SeedMail]) {
+    let store = server.mail.store();
+    store
+        .upsert_account(account, "Perso", &format!("{account}@example.com"))
+        .expect("compte");
+    store
+        .upsert_folder(&Folder {
+            account_id: account.to_string(),
+            path: "INBOX".to_string(),
+            name: "Boîte de réception".to_string(),
+            role: FolderRole::Inbox,
+            uidvalidity: 1,
+            uidnext: 100,
+            last_sync_at: None,
+            modseq: None,
+            delimiter: Some("/".to_string()),
+        })
+        .expect("dossier");
+    for seed in mails {
+        store
+            .upsert_message(&seed.message(account))
+            .expect("message");
+        if let Some(decision) = &seed.decision {
+            store.upsert_decision(decision).expect("décision");
+        }
+    }
+}
+
+/// Mail semé dans `mail.db` : ce qu'une synchronisation laisserait derrière elle.
+pub struct SeedMail {
+    pub uid: u32,
+    pub name: String,
+    pub email: String,
+    pub subject: String,
+    pub body: String,
+    pub unread: bool,
+    pub date_ms: i64,
+    pub decision: Option<MailDecision>,
+}
+
+impl SeedMail {
+    /// Mail neutre, à compléter champ par champ.
+    pub fn new(uid: u32, date_ms: i64) -> Self {
+        Self {
+            uid,
+            name: "Camille".to_string(),
+            email: "camille@example.com".to_string(),
+            subject: format!("Sujet {uid}"),
+            body: "Bonjour, peux-tu valider la v3 avant vendredi ?".to_string(),
+            unread: true,
+            date_ms,
+            decision: None,
+        }
+    }
+
+    pub fn with_decision(mut self, decision: MailDecision) -> Self {
+        self.decision = Some(decision);
+        self
+    }
+
+    pub fn with_body(mut self, body: &str) -> Self {
+        self.body = body.to_string();
+        self
+    }
+
+    fn message(&self, account: &str) -> Message {
+        Message {
+            account_id: account.to_string(),
+            folder_path: "INBOX".to_string(),
+            uid: self.uid,
+            uidvalidity: 1,
+            thread_id: format!("t{}", self.uid),
+            message_id: Some(format!("<{}.{}@example.com>", account, self.uid)),
+            in_reply_to: None,
+            references: Vec::new(),
+            from: Address {
+                name: Some(self.name.clone()),
+                email: self.email.clone(),
+            },
+            to: vec![Address {
+                name: None,
+                email: format!("{account}@example.com"),
+            }],
+            cc: Vec::new(),
+            subject: self.subject.clone(),
+            date: Utc.timestamp_millis_opt(self.date_ms).single(),
+            flags: Flags {
+                unread: self.unread,
+                starred: false,
+                answered: false,
+            },
+            size: 1_024,
+            pgp: PgpState::None,
+            pgp_detail: None,
+            preview: self.body.clone(),
+            body_text: Some(self.body.clone()),
+            body_html: None,
+            attachments: Vec::new(),
+        }
+    }
+}
+
+/// Appelle une route du serveur IA sur un routeur monté avec le seul module
+/// `ai_api` : la garde d'authentification et le CORS sont l'affaire de
+/// `main.rs`, pas celle des handlers.
+async fn call(server: &Arc<ServerState>, request: Request<Body>) -> (StatusCode, Value) {
+    let response = lavande_server::ai_api::router()
+        .with_state(Arc::clone(server))
+        .oneshot(request)
+        .await
+        .expect("réponse");
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1 << 20)
+        .await
+        .expect("corps de la réponse");
+    let body = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).expect("corps JSON")
+    };
+    (status, body)
+}
+
+pub async fn get_json(server: &Arc<ServerState>, uri: &str) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method("GET")
+        .uri(uri)
+        .body(Body::empty())
+        .expect("requête");
+    call(server, request).await
+}
+
+pub async fn delete_json(server: &Arc<ServerState>, uri: &str) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method("DELETE")
+        .uri(uri)
+        .body(Body::empty())
+        .expect("requête");
+    call(server, request).await
+}
+
+pub async fn send_json(
+    server: &Arc<ServerState>,
+    method: &str,
+    uri: &str,
+    body: Value,
+) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .expect("requête");
+    call(server, request).await
+}
+
+pub async fn post_json(server: &Arc<ServerState>, uri: &str, body: Value) -> (StatusCode, Value) {
+    send_json(server, "POST", uri, body).await
+}
+
+pub async fn put_json(server: &Arc<ServerState>, uri: &str, body: Value) -> (StatusCode, Value) {
+    send_json(server, "PUT", uri, body).await
 }

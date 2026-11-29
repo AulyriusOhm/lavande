@@ -12,6 +12,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use lavande_mail_api::error::ApiError;
 use rusqlite::{Connection, OptionalExtension};
 
+use crate::ai::types::{LlmExtraction, LlmExtractionStore};
+
 pub const SERVER_DB_FILE: &str = "server.db";
 
 /// Migrations embarquées, dans l'ordre : l'indice + 1 est la version que
@@ -22,6 +24,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0002_auth.sql"),
     include_str!("migrations/0003_devices.sql"),
     include_str!("migrations/0004_phase3.sql"),
+    include_str!("migrations/0005_ai.sql"),
 ];
 
 /// Horodatage des lignes `expires_at` : des secondes Unix, comparaison entière
@@ -95,6 +98,25 @@ pub struct SuggestionRow {
     pub payload: String,
     pub status: String,
     pub task_id: Option<String>,
+}
+
+/// Résumé en cache : le JSON du moteur et l'empreinte du jeu de mails qui l'a
+/// produit. C'est la signature que la route compare à celle des mails du moment
+/// pour savoir si le résumé est encore valable.
+pub struct SummaryRow {
+    pub signature: String,
+    pub payload: String,
+    pub updated_at: i64,
+}
+
+/// Choix humain du mode Nettoyage, tel que le front le sérialise : `kept`,
+/// `trashed` ou `archived`. `message_id` suit le mail quand il change de dossier
+/// ou d'uid, comme la décision qui l'accompagne.
+pub struct CleanupReviewRow {
+    pub mail_key: String,
+    pub message_id: Option<String>,
+    pub action: String,
+    pub reviewed_at: i64,
 }
 
 /// Dernier état connu d'une source d'agenda externe.
@@ -721,6 +743,255 @@ impl ServerDb {
         Ok(())
     }
 
+    /// Extraction LLM déjà calculée pour ce mail, `None` tant qu'aucune passe ne
+    /// l'a produite. Le contenu est relu tel quel : c'est l'appelant qui compare
+    /// `content_hash` au mail du moment, parce que lui seul connaît l'empreinte
+    /// attendue.
+    pub fn llm_extraction(&self, mail_key: &str) -> Result<Option<LlmExtraction>, String> {
+        let payload = self
+            .conn()?
+            .query_row(
+                "SELECT payload FROM llm_extractions WHERE mail_key = ?1",
+                [mail_key],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|error| format!("extraction LLM illisible : {error}"))?;
+        let Some(payload) = payload else {
+            return Ok(None);
+        };
+        serde_json::from_str(&payload)
+            .map(Some)
+            .map_err(|error| format!("extraction LLM « {mail_key} » illisible : {error}"))
+    }
+
+    /// Écrit un lot d'extractions dans une seule transaction : une passe de résumé
+    /// en produit jusqu'à quarante, et une panne au milieu ne doit pas laisser la
+    /// moitié du lot en cache — les mails manquants seraient repayés au modèle.
+    /// Une entrée de même clé remplace la précédente, empreinte de contenu
+    /// comprise, donc une extraction d'un contenu qui a changé ne survit pas.
+    pub fn put_llm_extractions(&self, entries: &[LlmExtraction]) -> Result<(), String> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let mut conn = self.conn()?;
+        let tx = conn
+            .transaction()
+            .map_err(|error| format!("transaction des extractions LLM : {error}"))?;
+        for entry in entries {
+            let payload = serde_json::to_string(entry)
+                .map_err(|error| format!("extraction LLM non sérialisée : {error}"))?;
+            tx.execute(
+                "INSERT INTO llm_extractions \
+                 (mail_key, message_id, content_hash, payload, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5) \
+                 ON CONFLICT(mail_key) DO UPDATE SET \
+                 message_id = excluded.message_id, content_hash = excluded.content_hash, \
+                 payload = excluded.payload, updated_at = excluded.updated_at",
+                rusqlite::params![
+                    entry.mail_key,
+                    entry.message_id,
+                    entry.content_hash,
+                    payload,
+                    entry.updated_at,
+                ],
+            )
+            .map_err(|error| format!("extraction « {} » non écrite : {error}", entry.mail_key))?;
+        }
+        tx.commit()
+            .map_err(|error| format!("validation des extractions LLM : {error}"))
+    }
+
+    /// Résumé enregistré pour une portée et une période, avec la signature des
+    /// mails qu'il a résumés.
+    pub fn summary(&self, scope: &str, period: &str) -> Result<Option<SummaryRow>, String> {
+        self.conn()?
+            .query_row(
+                "SELECT signature, payload, updated_at FROM summaries \
+                 WHERE scope = ?1 AND period = ?2",
+                rusqlite::params![scope, period],
+                |row| {
+                    Ok(SummaryRow {
+                        signature: row.get(0)?,
+                        payload: row.get(1)?,
+                        updated_at: row.get(2)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(|error| format!("résumé illisible : {error}"))
+    }
+
+    /// Remplace le résumé d'une période : une seule ligne par portée et période,
+    /// c'est le dernier état connu qui vaut.
+    pub fn put_summary(
+        &self,
+        scope: &str,
+        period: &str,
+        signature: &str,
+        payload: &str,
+        updated_at: i64,
+    ) -> Result<(), String> {
+        self.conn()?
+            .execute(
+                "INSERT INTO summaries (scope, period, signature, payload, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5) \
+                 ON CONFLICT(scope, period) DO UPDATE SET \
+                 signature = excluded.signature, payload = excluded.payload, \
+                 updated_at = excluded.updated_at",
+                rusqlite::params![scope, period, signature, payload, updated_at],
+            )
+            .map_err(|error| format!("résumé non enregistré : {error}"))?;
+        Ok(())
+    }
+
+    /// Analyse à la demande déjà calculée pour cette clé, `None` quand le mail ou
+    /// les options ont changé depuis la dernière analyse.
+    pub fn cached_analyse(&self, key: &str) -> Result<Option<String>, String> {
+        self.conn()?
+            .query_row(
+                "SELECT payload FROM analyse_cache WHERE key = ?1",
+                [key],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|error| format!("analyse en cache illisible : {error}"))
+    }
+
+    pub fn put_cached_analyse(
+        &self,
+        key: &str,
+        payload: &str,
+        updated_at: i64,
+    ) -> Result<(), String> {
+        self.conn()?
+            .execute(
+                "INSERT INTO analyse_cache (key, payload, updated_at) VALUES (?1, ?2, ?3) \
+                 ON CONFLICT(key) DO UPDATE SET payload = excluded.payload, \
+                 updated_at = excluded.updated_at",
+                rusqlite::params![key, payload, updated_at],
+            )
+            .map_err(|error| format!("analyse non enregistrée : {error}"))?;
+        Ok(())
+    }
+
+    /// Choix du mode Nettoyage, le plus récemment revu d'abord.
+    pub fn cleanup_reviews(&self) -> Result<Vec<CleanupReviewRow>, String> {
+        let conn = self.conn()?;
+        let mut statement = conn
+            .prepare(
+                "SELECT mail_key, message_id, action, reviewed_at FROM cleanup_reviews \
+                 ORDER BY reviewed_at DESC, mail_key",
+            )
+            .map_err(|error| format!("choix de nettoyage illisibles : {error}"))?;
+        let reviews = statement
+            .query_map([], |row| {
+                Ok(CleanupReviewRow {
+                    mail_key: row.get(0)?,
+                    message_id: row.get(1)?,
+                    action: row.get(2)?,
+                    reviewed_at: row.get(3)?,
+                })
+            })
+            .map_err(|error| format!("choix de nettoyage illisibles : {error}"))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| format!("choix de nettoyage illisibles : {error}"))?;
+        Ok(reviews)
+    }
+
+    /// Enregistre le choix d'un mail : le dernier geste de l'utilisateur vaut,
+    /// sur cet appareil comme sur les autres.
+    pub fn put_cleanup_review(
+        &self,
+        mail_key: &str,
+        message_id: Option<&str>,
+        action: &str,
+        reviewed_at: i64,
+    ) -> Result<(), String> {
+        self.conn()?
+            .execute(
+                "INSERT INTO cleanup_reviews (mail_key, message_id, action, reviewed_at) \
+                 VALUES (?1, ?2, ?3, ?4) \
+                 ON CONFLICT(mail_key) DO UPDATE SET message_id = excluded.message_id, \
+                 action = excluded.action, reviewed_at = excluded.reviewed_at",
+                rusqlite::params![mail_key, message_id, action, reviewed_at],
+            )
+            .map_err(|error| format!("choix de nettoyage non enregistré : {error}"))?;
+        Ok(())
+    }
+
+    /// Oublie un choix ; rend `false` quand il n'existait pas (404).
+    pub fn delete_cleanup_review(&self, mail_key: &str) -> Result<bool, String> {
+        let rows = self
+            .conn()?
+            .execute(
+                "DELETE FROM cleanup_reviews WHERE mail_key = ?1",
+                [mail_key],
+            )
+            .map_err(|error| format!("choix de nettoyage non supprimé : {error}"))?;
+        Ok(rows > 0)
+    }
+
+    /// Expéditeurs protégés, triés : la liste est comparée à celle du front, qui
+    /// la trie aussi, et une même adresse ne doit pas apparaître deux fois.
+    pub fn protected_senders(&self) -> Result<Vec<String>, String> {
+        let conn = self.conn()?;
+        let mut statement = conn
+            .prepare("SELECT sender FROM protected_senders WHERE protected = 1 ORDER BY sender")
+            .map_err(|error| format!("expéditeurs protégés illisibles : {error}"))?;
+        let senders = statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|error| format!("expéditeurs protégés illisibles : {error}"))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| format!("expéditeurs protégés illisibles : {error}"))?;
+        Ok(senders)
+    }
+
+    /// Protège ou déprotège une adresse : la ligne survit à la déprotection, avec
+    /// sa date, pour qu'on sache quand le choix a été fait.
+    pub fn set_sender_protected(
+        &self,
+        sender: &str,
+        protected: bool,
+        updated_at: i64,
+    ) -> Result<(), String> {
+        self.conn()?
+            .execute(
+                "INSERT INTO protected_senders (sender, protected, updated_at) \
+                 VALUES (?1, ?2, ?3) \
+                 ON CONFLICT(sender) DO UPDATE SET protected = excluded.protected, \
+                 updated_at = excluded.updated_at",
+                rusqlite::params![sender, i64::from(protected), updated_at],
+            )
+            .map_err(|error| format!("expéditeur protégé non enregistré : {error}"))?;
+        Ok(())
+    }
+
+    /// Écrit un compteur d'usage : la valeur est le JSON du compteur, que le
+    /// serveur ne relit pas encore (le tableau de bord viendra après).
+    pub fn set_ai_stat(&self, key: &str, value: &str, updated_at: i64) -> Result<(), String> {
+        self.conn()?
+            .execute(
+                "INSERT INTO ai_stats (key, value, updated_at) VALUES (?1, ?2, ?3) \
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, \
+                 updated_at = excluded.updated_at",
+                rusqlite::params![key, value, updated_at],
+            )
+            .map_err(|error| format!("compteur IA non enregistré : {error}"))?;
+        Ok(())
+    }
+
+    /// Compteur persisté, `None` tant que rien ne l'a écrit. C'est la reprise que
+    /// le tableau de bord lira ; aucune route ne s'en sert encore.
+    pub fn ai_stat(&self, key: &str) -> Result<Option<String>, String> {
+        self.conn()?
+            .query_row("SELECT value FROM ai_stats WHERE key = ?1", [key], |row| {
+                row.get::<_, String>(0)
+            })
+            .optional()
+            .map_err(|error| format!("compteur IA illisible : {error}"))
+    }
+
     /// Purge les états et sessions périmés ; rend le nombre de lignes effacées,
     /// utile aux journaux d'exploitation. Appelée à chaque tentative de
     /// connexion : la table ne grossit que si personne ne se connecte, et elle
@@ -771,9 +1042,35 @@ fn suggestion_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SuggestionRow> {
     })
 }
 
+/// La réserve d'extractions du moteur lit `server.db` directement : le résumé
+/// hybride (`SummaryHybridOptions.llm_cache`) n'a donc rien à savoir de SQLite,
+/// et la Phase 4c-2 réutilisera cette implémentation pour ses workers.
+///
+/// Les deux méthodes du trait sont synchrones et sans `Result` : une écriture qui
+/// échoue est journalisée et la passe continue avec ses résultats en mémoire —
+/// perdre un cache coûte des jetons, jamais le résumé déjà calculé.
+impl LlmExtractionStore for ServerDb {
+    fn get(&self, mail_key: &str) -> Option<LlmExtraction> {
+        match self.llm_extraction(mail_key) {
+            Ok(entry) => entry,
+            Err(error) => {
+                tracing::warn!(%error, "extraction LLM ignorée");
+                None
+            }
+        }
+    }
+
+    fn put_all(&self, entries: &[LlmExtraction]) {
+        if let Err(error) = self.put_llm_extractions(entries) {
+            tracing::warn!(%error, "extractions LLM non enregistrées");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ServerDb, MIGRATIONS};
+    use crate::ai::types::{LlmExtraction, LlmExtractionStore};
 
     fn version(db: &ServerDb) -> i64 {
         db.conn()
@@ -1217,5 +1514,211 @@ mod tests {
         reopened.migrate().expect("migration après réouverture");
         assert_eq!(version(&reopened), MIGRATIONS.len() as i64);
         assert!(has_events_table(&reopened));
+    }
+
+    // --- caches IA (Phase 4c) ---------------------------------------------
+
+    fn extraction(mail_key: &str, content_hash: &str, reason: Option<&str>) -> LlmExtraction {
+        LlmExtraction {
+            mail_key: mail_key.to_string(),
+            message_id: Some(format!("<{mail_key}@x>")),
+            content_hash: content_hash.to_string(),
+            summary_reason: reason.map(str::to_string),
+            summary_processed: Some(true),
+            updated_at: 1_000,
+            ..LlmExtraction::default()
+        }
+    }
+
+    #[test]
+    fn la_base_de_l_ia_arrive_avec_les_migrations() {
+        let db = ServerDb::open_in_memory().expect("base");
+        db.migrate().expect("migration");
+        for table in [
+            "llm_extractions",
+            "summaries",
+            "analyse_cache",
+            "cleanup_reviews",
+            "protected_senders",
+            "ai_stats",
+        ] {
+            assert!(has_table(&db, table), "table {table} absente");
+        }
+    }
+
+    #[test]
+    fn les_extractions_se_relisent_par_cle_de_mail() {
+        let db = ServerDb::open_in_memory().expect("base");
+        db.migrate().expect("migration");
+        let entry = extraction("perso:INBOX:7", "h1", Some("Valider la v3"));
+        db.put_llm_extractions(std::slice::from_ref(&entry))
+            .expect("écriture");
+        let stored = db
+            .llm_extraction("perso:INBOX:7")
+            .expect("lecture")
+            .expect("entrée présente");
+        assert_eq!(stored, entry);
+        assert!(db
+            .llm_extraction("perso:INBOX:8")
+            .expect("lecture")
+            .is_none());
+    }
+
+    /// Une extraction ne survit pas à un contenu qui a changé : la ligne est
+    /// remplacée avec la nouvelle empreinte, et l'ancienne raison de résumé
+    /// disparaît avec elle.
+    #[test]
+    fn une_extraction_reecrite_avec_un_autre_contenu_perd_l_ancienne() {
+        let db = ServerDb::open_in_memory().expect("base");
+        db.migrate().expect("migration");
+        db.put_llm_extractions(&[extraction("perso:INBOX:7", "h1", Some("Valider la v3"))])
+            .expect("première écriture");
+        db.put_llm_extractions(&[extraction("perso:INBOX:7", "h2", None)])
+            .expect("seconde écriture");
+        let stored = db
+            .llm_extraction("perso:INBOX:7")
+            .expect("lecture")
+            .expect("entrée présente");
+        assert_eq!(stored.content_hash, "h2");
+        assert!(stored.summary_reason.is_none());
+    }
+
+    /// Le trait est le point d'entrée du résumé hybride : ce qu'il écrit doit se
+    /// relire tel quel, lot compris.
+    #[test]
+    fn le_trait_d_extractions_ecrit_un_lot_et_le_relit() {
+        let db = ServerDb::open_in_memory().expect("base");
+        db.migrate().expect("migration");
+        let entries = vec![
+            extraction("perso:INBOX:1", "h1", Some("Une")),
+            extraction("perso:INBOX:2", "h2", Some("Deux")),
+        ];
+        db.put_all(&entries);
+        assert_eq!(
+            db.get("perso:INBOX:1").map(|entry| entry.mail_key),
+            Some("perso:INBOX:1".to_string())
+        );
+        assert_eq!(
+            db.get("perso:INBOX:2").map(|entry| entry.mail_key),
+            Some("perso:INBOX:2".to_string())
+        );
+        assert!(db.get("perso:INBOX:3").is_none());
+    }
+
+    #[test]
+    fn un_resume_se_relit_avec_sa_signature_et_se_remplace() {
+        let db = ServerDb::open_in_memory().expect("base");
+        db.migrate().expect("migration");
+        assert!(db.summary("perso", "morning").expect("lecture").is_none());
+        db.put_summary("perso", "morning", "2-abc", r#"{"headline":"Un"}"#, 1_000)
+            .expect("écriture");
+        let stored = db
+            .summary("perso", "morning")
+            .expect("lecture")
+            .expect("résumé présent");
+        assert_eq!(stored.signature, "2-abc");
+        assert_eq!(stored.updated_at, 1_000);
+        db.put_summary("perso", "morning", "3-xyz", r#"{"headline":"Deux"}"#, 2_000)
+            .expect("récriture");
+        let rewritten = db
+            .summary("perso", "morning")
+            .expect("lecture")
+            .expect("résumé présent");
+        assert_eq!(rewritten.signature, "3-xyz");
+        assert_eq!(rewritten.payload, r#"{"headline":"Deux"}"#);
+        assert_eq!(rewritten.updated_at, 2_000);
+        assert!(db.summary("all", "morning").expect("lecture").is_none());
+    }
+
+    #[test]
+    fn une_analyse_se_relit_par_sa_cle() {
+        let db = ServerDb::open_in_memory().expect("base");
+        db.migrate().expect("migration");
+        assert!(db
+            .cached_analyse("perso:INBOX:7:abc")
+            .expect("lecture")
+            .is_none());
+        db.put_cached_analyse("perso:INBOX:7:abc", r#"{"mailId":"x"}"#, 1_000)
+            .expect("écriture");
+        assert_eq!(
+            db.cached_analyse("perso:INBOX:7:abc")
+                .expect("lecture")
+                .as_deref(),
+            Some(r#"{"mailId":"x"}"#)
+        );
+    }
+
+    #[test]
+    fn les_choix_de_nettoyage_se_relisent_du_plus_recent_au_plus_ancien() {
+        let db = ServerDb::open_in_memory().expect("base");
+        db.migrate().expect("migration");
+        db.put_cleanup_review("perso:INBOX:1", Some("<1@x>"), "kept", 1_000)
+            .expect("choix 1");
+        db.put_cleanup_review("perso:INBOX:2", None, "trashed", 2_000)
+            .expect("choix 2");
+        let reviews = db.cleanup_reviews().expect("liste");
+        assert_eq!(reviews.len(), 2);
+        assert_eq!(reviews[0].mail_key, "perso:INBOX:2");
+        assert!(reviews[0].message_id.is_none());
+        assert_eq!(reviews[0].action, "trashed");
+        assert_eq!(reviews[1].reviewed_at, 1_000);
+        // Un second geste sur le même mail remplace le premier.
+        db.put_cleanup_review("perso:INBOX:1", Some("<1@x>"), "archived", 3_000)
+            .expect("récriture");
+        let reviews = db.cleanup_reviews().expect("liste");
+        assert_eq!(reviews.len(), 2);
+        assert_eq!(reviews[0].mail_key, "perso:INBOX:1");
+        assert_eq!(reviews[0].action, "archived");
+    }
+
+    #[test]
+    fn un_choix_de_nettoyage_se_supprime_et_un_inconnu_rend_faux() {
+        let db = ServerDb::open_in_memory().expect("base");
+        db.migrate().expect("migration");
+        db.put_cleanup_review("perso:INBOX:1", None, "kept", 1_000)
+            .expect("choix");
+        assert!(db
+            .delete_cleanup_review("perso:INBOX:1")
+            .expect("suppression"));
+        assert!(!db.delete_cleanup_review("perso:INBOX:1").expect("seconde"));
+        assert!(db.cleanup_reviews().expect("liste").is_empty());
+    }
+
+    #[test]
+    fn un_expediteur_protege_se_liste_tant_qu_il_l_est() {
+        let db = ServerDb::open_in_memory().expect("base");
+        db.migrate().expect("migration");
+        db.set_sender_protected("banque@example.com", true, 1_000)
+            .expect("protection");
+        db.set_sender_protected("ami@example.com", true, 1_000)
+            .expect("protection");
+        assert_eq!(
+            db.protected_senders().expect("liste"),
+            vec![
+                "ami@example.com".to_string(),
+                "banque@example.com".to_string()
+            ]
+        );
+        db.set_sender_protected("ami@example.com", false, 2_000)
+            .expect("déprotection");
+        assert_eq!(
+            db.protected_senders().expect("liste"),
+            vec!["banque@example.com".to_string()]
+        );
+    }
+
+    #[test]
+    fn un_compteur_d_ia_s_ecrit_et_se_remplace() {
+        let db = ServerDb::open_in_memory().expect("base");
+        db.migrate().expect("migration");
+        assert!(db.ai_stat("llm_usage").expect("lecture").is_none());
+        db.set_ai_stat("llm_usage", r#"{"prompt":1}"#, 1_000)
+            .expect("écriture");
+        db.set_ai_stat("llm_usage", r#"{"prompt":2}"#, 2_000)
+            .expect("récriture");
+        assert_eq!(
+            db.ai_stat("llm_usage").expect("lecture").as_deref(),
+            Some(r#"{"prompt":2}"#)
+        );
     }
 }

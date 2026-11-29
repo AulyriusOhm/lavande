@@ -26,7 +26,7 @@ use lavande_server::auth::{self, require_session_or_token};
 use lavande_server::config::Config;
 use lavande_server::db::{ServerDb, SERVER_DB_FILE};
 use lavande_server::state::ServerState;
-use lavande_server::{calendar, devices, planning, prefs, push, webmail, widget_api};
+use lavande_server::{ai_api, calendar, devices, planning, prefs, push, webmail, widget_api};
 use tokio::net::TcpListener;
 
 #[tokio::main]
@@ -82,7 +82,7 @@ async fn run() -> Result<(), String> {
 
     // Deux étages : `/auth/*` hors authentification (c'est le point d'entrée),
     // puis l'API de `mail-api` et les routes du serveur — appareils, planification,
-    // préférences, agenda, widget — derrière la session du Webmail, un jeton
+    // préférences, agenda, widget, IA — derrière la session du Webmail, un jeton
     // d'appareil ou le jeton du démon, avec le CORS que la coquille Tauri en mode
     // `remote` exige.
     let mut router = auth::router().with_state(Arc::clone(&server)).merge(
@@ -92,6 +92,7 @@ async fn run() -> Result<(), String> {
             .merge(prefs::router().with_state(Arc::clone(&server)))
             .merge(calendar::router().with_state(Arc::clone(&server)))
             .merge(widget_api::router().with_state(Arc::clone(&server)))
+            .merge(ai_api::router().with_state(Arc::clone(&server)))
             .layer(axum::middleware::from_fn_with_state(
                 Arc::clone(&server),
                 require_session_or_token,
