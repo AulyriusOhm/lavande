@@ -49,6 +49,7 @@ fn mail_daemon_token(app: tauri::AppHandle) -> Result<String, String> {
 /// État de connexion lu par le front au démarrage : en remote il n'y a ni démon
 /// local ni `daemon-token`, le front s'authentifie avec le jeton d'appareil.
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct ConnectionInfo {
     mode: connection::Mode,
     server_url: Option<String>,
@@ -426,4 +427,25 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Le front lit `serverUrl`/`hasToken` (camelCase) : la commande doit les
+    /// sérialiser ainsi, sinon `effective()` retombe en local et l'app remote
+    /// interroge le démon local (« Load failed »).
+    #[test]
+    fn connection_info_serialize_en_camel_case() {
+        let info = ConnectionInfo {
+            mode: connection::Mode::Remote,
+            server_url: Some("https://lavande.exemple".to_string()),
+            has_token: true,
+        };
+        let json = serde_json::to_value(&info).expect("sérialisation");
+        assert_eq!(json["mode"], "remote");
+        assert_eq!(json["serverUrl"], "https://lavande.exemple");
+        assert_eq!(json["hasToken"], true);
+    }
 }
