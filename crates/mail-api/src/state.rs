@@ -18,6 +18,7 @@ use crate::decision::{self, DecisionConfig};
 use crate::discovery::{Discovery, DiscoveryEndpoints};
 use crate::error::ApiError;
 use crate::events::{Event, Events};
+use crate::llm;
 use crate::oauth_flow::Sessions;
 use crate::pgp_keys::PgpStore;
 use crate::secrets::{AccountSecrets, SecretBackend, Secrets};
@@ -32,6 +33,7 @@ pub struct AppState {
     accounts_path: PathBuf,
     calendars_path: PathBuf,
     decision_path: PathBuf,
+    llm_path: PathBuf,
     secrets: Secrets,
     token: String,
     tls: TlsOptions,
@@ -77,6 +79,7 @@ impl AppState {
             accounts_path: data_dir.join(ACCOUNTS_FILE),
             calendars_path: data_dir.join(calendar_sources::SOURCES_FILE),
             decision_path: data_dir.join(decision::CONFIG_FILE),
+            llm_path: data_dir.join(llm::CONFIG_FILE),
             secrets,
             token,
             tls,
@@ -680,6 +683,10 @@ impl AppState {
 
     pub fn save_decision_config(&self, config: &DecisionConfig) -> Result<(), ApiError> {
         decision::save_config(&self.decision_path, config)
+    }
+
+    pub fn llm_path(&self) -> &Path {
+        &self.llm_path
     }
 
     pub async fn decision_api_key(&self) -> Result<Option<String>, ApiError> {

@@ -12,6 +12,7 @@ pub mod discovery;
 pub mod dto;
 pub mod error;
 pub mod events;
+pub mod llm;
 pub mod oauth_flow;
 pub mod pgp_keys;
 pub mod private_file;

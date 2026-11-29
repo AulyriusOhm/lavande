@@ -1,5 +1,6 @@
-//! `/api/ai`: agent IA branché sur GitHub Copilot. Les jetons restent dans le
-//! démon ; le front ne voit que l'état de la connexion.
+//! `/api/ai`: agent IA branché sur GitHub Copilot et fournisseur LLM côté
+//! serveur. Les jetons et les clés restent dans le démon ; le front ne voit que
+//! l'état de la connexion.
 
 use std::sync::Arc;
 
@@ -10,11 +11,12 @@ use axum::{Json, Router};
 use serde_json::Value;
 
 use crate::copilot::{
-    self, ChatRequest, ConnectionResponse, CopilotModel, LogoutResponse, StartRequest,
-    StartResponse, StatusQuery, StatusResponse,
+    self, ConnectionResponse, CopilotModel, LogoutResponse, StartRequest, StartResponse,
+    StatusQuery, StatusResponse,
 };
 use crate::dto::ApiJson;
 use crate::error::ApiError;
+use crate::llm::{self, LlmChatRequest, LlmModel, ProbeResponse, PublicLlmConfig, UpdateLlmConfig};
 use crate::state::AppState;
 
 pub fn router() -> Router<Arc<AppState>> {
@@ -24,6 +26,9 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/api/ai/copilot/session", get(session))
         .route("/api/ai/copilot/models", get(models))
         .route("/api/ai/copilot/logout", post(logout))
+        .route("/api/ai/llm/config", get(llm_config).put(put_llm_config))
+        .route("/api/ai/llm/probe", post(llm_probe))
+        .route("/api/ai/llm/models", get(llm_models))
         .route("/api/ai/chat", post(chat))
 }
 
@@ -56,7 +61,39 @@ async fn logout(State(state): State<Arc<AppState>>) -> Result<Json<LogoutRespons
 
 async fn chat(
     State(state): State<Arc<AppState>>,
-    ApiJson(request): ApiJson<ChatRequest>,
+    ApiJson(request): ApiJson<LlmChatRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    copilot::chat(&state, request).await.map(Json)
+    llm::chat(&state, request).await.map(Json)
+}
+
+async fn llm_config(State(state): State<Arc<AppState>>) -> Result<Json<PublicLlmConfig>, ApiError> {
+    let config = llm::load_config(&state).await?;
+    llm::public_config(&state, config).await.map(Json)
+}
+
+async fn put_llm_config(
+    State(state): State<Arc<AppState>>,
+    ApiJson(payload): ApiJson<UpdateLlmConfig>,
+) -> Result<Json<PublicLlmConfig>, ApiError> {
+    let config = payload.config.normalized();
+    llm::save_config(state.llm_path(), &config)?;
+    if payload.clear_api_key {
+        llm::remove_api_key(&state).await?;
+    } else if let Some(key) = payload
+        .api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+    {
+        llm::set_api_key(&state, key).await?;
+    }
+    llm::public_config(&state, config).await.map(Json)
+}
+
+async fn llm_probe(State(state): State<Arc<AppState>>) -> Result<Json<ProbeResponse>, ApiError> {
+    llm::probe(&state).await.map(Json)
+}
+
+async fn llm_models(State(state): State<Arc<AppState>>) -> Result<Json<Vec<LlmModel>>, ApiError> {
+    llm::models(&state).await.map(Json)
 }

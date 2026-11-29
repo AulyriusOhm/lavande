@@ -77,6 +77,10 @@ pub enum AccountSecrets {
     AiDecision {
         api_key: String,
     },
+    /// Clé API du fournisseur LLM côté serveur, rangée sous `ai:llm`.
+    AiLlm {
+        api_key: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
