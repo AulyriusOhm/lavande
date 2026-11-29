@@ -1,0 +1,12 @@
+[Unit]
+Description=Sauvegarde quotidienne lavande-server (SQLite .backup + configs chiffrées)
+After=lavande-server.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/lavande-backup
+# La sauvegarde lit les bases et chiffre : root seul, jamais le compte de service.
+User=root
+Group=root
+Nice=10
+IOSchedulingClass=idle

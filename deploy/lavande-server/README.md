@@ -42,6 +42,17 @@ appareil, exposition LAN/VPN uniquement (même modèle que le reste). Le
 serveur Lavande publie un wake-up ping sans contenu ; l'appareil réveille sa
 synchro et lit `/api/widget/summary`.
 
+## Sauvegardes (Phase 6)
+
+`lavande-backup.timer` (quotidien 03h15, `Persistent=true`) →
+`/usr/local/sbin/lavande-backup` (`backup.sh`) : `.backup` SQLite à chaud de
+`server.db` + `mail.db`, bundle des configs (`accounts/calendars/decision/llm`,
+`secrets.enc` déjà chiffré, `daemon-token`), le tout chiffré **gpg AES256**
+(clé `/etc/lavande/backup.key` 0400 root) dans `/var/backups/lavande/` (0700),
+rotation 14 jours. Paquets requis : `sqlite`, `gnupg2`, `tar`. Restauration :
+`gpg --decrypt --passphrase-file /etc/lavande/backup.key <fichier> | tar xzf -`.
+La clé de sauvegarde est à copier hors du CT (gestionnaire de mots de passe).
+
 ## Auth et vérifications
 
 Trois portes derrière la même garde : session Webmail (cookie OIDC Authentik,
