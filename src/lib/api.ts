@@ -910,6 +910,12 @@ async function requestBlob(path: string, options: RequestOptions = {}): Promise<
 const accountPath = (id: string) => `/accounts/${encodeURIComponent(id)}`;
 
 export const mailApi = {
+  /**
+   * Le webmail parle à lavande-server : seuls ses réglages partent sur
+   * `/api/prefs`, que le démon embarqué ne sert pas. Faux dans la coquille.
+   */
+  webmail: isWebmail,
+
   health: () => request<ApiHealth>("/health"),
 
   accounts: () => request<ApiAccount[]>("/accounts"),
@@ -1376,6 +1382,13 @@ export const mailApi = {
 
   /** Mode et nature de l'authentification de la session courante. */
   serverMe: () => request<ServerMe>("/server/me"),
+
+  /** Réglages partagés entre les appareils de l'utilisateur ; `{}` sur un serveur neuf. */
+  serverPrefsGet: () => request<{ prefs: Record<string, unknown> }>("/prefs"),
+
+  /** Remplace le document entier : le dernier client qui écrit gagne, sans fusion partielle. */
+  serverPrefsPut: (prefs: Record<string, unknown>) =>
+    request<{ prefs: Record<string, unknown> }>("/prefs", { method: "PUT", body: { prefs } }),
 
   /** `EventSource` ne porte pas d'en-tête : dans la coquille, le jeton passe en query. */
   eventsUrl: async () => {

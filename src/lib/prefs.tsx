@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
 export type SwipeActionId = "none" | "delete" | "archive" | "reply" | "star" | "read";
 
@@ -54,6 +54,7 @@ export const MAIL_PREVIEW_STYLES: { id: MailPreviewStyle; label: string; hint: s
 
 const STORAGE_KEY = "lavande.prefs";
 
+import { errorText, mailApi } from "@/lib/api";
 import { recordDecisionUsage, recordUsage } from "@/lib/ai-stats";
 import { refreshCopilotSession } from "@/lib/copilot";
 import {
@@ -226,6 +227,32 @@ const DEFAULTS: Prefs = {
   imagesAllowedSenders: [],
   inboxPanes: DEFAULT_INBOX_PANES,
 };
+
+/**
+ * Réglages qui suivent l'utilisateur d'un appareil à l'autre : en webmail ils
+ * vivent sur le serveur (`/api/prefs`), ailleurs dans le stockage local. Tout le
+ * reste — gestes, MCP, affichage, modèle local — reste sur l'appareil.
+ */
+const SERVER_FIELDS = [
+  "pgpEncrypt",
+  "pgpSign",
+  "attachPublicKey",
+  "calendarEnabled",
+  "planningEnabled",
+  "signatures",
+  "pgpAccounts",
+  "teamContext",
+  "aiReplyEnabled",
+  "summary",
+  "aiTasks",
+  "hiddenFolders",
+  "folderOrder",
+  "perimeters",
+  "notifications",
+] as const satisfies readonly (keyof Prefs)[];
+
+/** Le PUT attend la fin d'une rafale de réglages : une requête par frappe serait du bruit. */
+const SERVER_PREFS_DELAY = 500;
 
 type PrefsContextValue = Prefs & {
   setSwipe: (side: "left" | "right", action: SwipeActionId) => void;
@@ -652,14 +679,18 @@ export function resolvePgp(
   };
 }
 
-function read(): Prefs {
-  let stored: Record<string, unknown> = {};
+/** Le document local tel qu'il est rangé : `{}` quand il manque ou qu'il est illisible. */
+function readStored(): Record<string, unknown> {
   try {
     const parsed: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}");
-    if (parsed && typeof parsed === "object") stored = parsed as Record<string, unknown>;
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
   } catch {
-    stored = {};
+    return {};
   }
+}
+
+/** Relit un document brut champ par champ : une valeur douteuse retombe sur son défaut. */
+function parsePrefs(stored: Record<string, unknown>): Prefs {
   const pgpEncrypt = asBoolean(stored.pgpEncrypt, DEFAULTS.pgpEncrypt);
   const pgpSign = asBoolean(stored.pgpSign, DEFAULTS.pgpSign);
   return {
@@ -698,21 +729,100 @@ function read(): Prefs {
 
 /** Périmètres rangés, lisibles hors React par les sources de l'agenda. */
 export function storedPerimeters(): Record<string, AccountPerimeter> {
-  try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}");
-    if (!parsed || typeof parsed !== "object") return {};
-    return asPerimeters((parsed as Record<string, unknown>).perimeters);
-  } catch {
-    return {};
-  }
+  return asPerimeters(readStored().perimeters);
+}
+
+function read(): Prefs {
+  return parsePrefs(readStored());
+}
+
+/** Le sous-ensemble qui appartient au serveur : ce qui part dans un PUT. */
+function serverSlice(prefs: Prefs): Record<string, unknown> {
+  return Object.fromEntries(SERVER_FIELDS.map((field) => [field, prefs[field]]));
+}
+
+/**
+ * Fusionne un document serveur dans l'état courant : chaque champ repasse par la
+ * validation de la lecture, un réglage absent ou illisible garde sa valeur
+ * locale, et les champs de l'appareil ne bougent pas.
+ */
+function withServerFields(current: Prefs, incoming: Record<string, unknown>): Prefs {
+  const parsed = parsePrefs({ ...current, ...incoming });
+  return Object.assign({ ...current }, serverSlice(parsed));
 }
 
 export function PrefsProvider({ children }: { children: React.ReactNode }) {
   const [prefs, setPrefs] = useState<Prefs>(read);
+  /** Dernier document connu du serveur : ce qui lui a été envoyé, ou ce qu'il a rendu. */
+  const serverRef = useRef<string | null>(null);
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
 
+  // En webmail le local garde un cache des champs serveur : l'écran ne clignote
+  // pas au montage, même si le serveur est lent à répondre.
   useEffect(() => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
   }, [prefs]);
+
+  /**
+   * Remontée au serveur : seul un changement local la déclenche, et seulement
+   * si la part serveur a bougé. Un document reçu par SSE ne repart donc jamais.
+   */
+  useEffect(() => {
+    if (!mailApi.webmail) return;
+    const document = serverSlice(prefs);
+    const serialized = JSON.stringify(document);
+    if (serverRef.current === null) {
+      serverRef.current = serialized;
+      return;
+    }
+    if (serverRef.current === serialized) return;
+    const timer = window.setTimeout(() => {
+      serverRef.current = serialized;
+      void mailApi.serverPrefsPut(document).catch((error: unknown) => {
+        console.warn(`préférences non enregistrées sur le serveur : ${errorText(error)}`);
+      });
+    }, SERVER_PREFS_DELAY);
+    return () => window.clearTimeout(timer);
+  }, [prefs]);
+
+  /** Webmail : le serveur fait foi, un autre appareil peut avoir changé les réglages. */
+  useEffect(() => {
+    if (!mailApi.webmail) return;
+    let source: EventSource | null = null;
+    let closed = false;
+
+    const merge = (incoming: Record<string, unknown>) => {
+      const next = withServerFields(prefsRef.current, incoming);
+      const serialized = JSON.stringify(serverSlice(next));
+      if (serialized === serverRef.current) return;
+      prefsRef.current = next;
+      serverRef.current = serialized;
+      setPrefs(next);
+    };
+
+    const reload = async () => {
+      try {
+        const { prefs: incoming } = await mailApi.serverPrefsGet();
+        if (!closed && incoming) merge(incoming);
+      } catch (error) {
+        console.warn(`préférences du serveur illisibles : ${errorText(error)}`);
+      }
+    };
+
+    void reload();
+    if (typeof EventSource !== "undefined") {
+      void mailApi.eventsUrl().then((url) => {
+        if (closed) return;
+        source = new EventSource(url);
+        source.addEventListener("prefs-updated", () => void reload());
+      });
+    }
+    return () => {
+      closed = true;
+      source?.close();
+    };
+  }, []);
 
   useEffect(() => {
     setMcpRights({
