@@ -87,20 +87,23 @@ async fn run() -> Result<(), String> {
     // préférences, agenda, widget, IA — derrière la session du Webmail, un jeton
     // d'appareil ou le jeton du démon, avec le CORS que la coquille Tauri en mode
     // `remote` exige.
-    let mut router = auth::router().with_state(Arc::clone(&server)).merge(
-        api_routes(Arc::clone(&mail))
-            .merge(devices::router().with_state(Arc::clone(&server)))
-            .merge(planning::router().with_state(Arc::clone(&server)))
-            .merge(prefs::router().with_state(Arc::clone(&server)))
-            .merge(calendar::router().with_state(Arc::clone(&server)))
-            .merge(widget_api::router().with_state(Arc::clone(&server)))
-            .merge(ai_api::router().with_state(Arc::clone(&server)))
-            .layer(axum::middleware::from_fn_with_state(
-                Arc::clone(&server),
-                require_session_or_token,
-            ))
-            .layer(cors()),
-    );
+    let mut router = auth::router()
+        .with_state(Arc::clone(&server))
+        .layer(cors())
+        .merge(
+            api_routes(Arc::clone(&mail))
+                .merge(devices::router().with_state(Arc::clone(&server)))
+                .merge(planning::router().with_state(Arc::clone(&server)))
+                .merge(prefs::router().with_state(Arc::clone(&server)))
+                .merge(calendar::router().with_state(Arc::clone(&server)))
+                .merge(widget_api::router().with_state(Arc::clone(&server)))
+                .merge(ai_api::router().with_state(Arc::clone(&server)))
+                .layer(axum::middleware::from_fn_with_state(
+                    Arc::clone(&server),
+                    require_session_or_token,
+                ))
+                .layer(cors()),
+        );
     if let Some(webmail) = webmail {
         tracing::info!(dir = %config.webmail_dir.display(), "webmail servi en repli SPA");
         router = router.fallback_service(webmail);

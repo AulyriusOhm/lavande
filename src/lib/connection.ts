@@ -134,7 +134,11 @@ async function failure(response: Response): Promise<string> {
  * d'entrée est le seul sans authentification : c'est le code qui l'est.
  */
 async function redeem(serverUrl: string, code: string): Promise<string> {
-  const response = await fetch(`${serverUrl}/auth/pairing/redeem`, {
+  // L'appairage est une requête cross-origin (tauri:// → https) et la route
+  // /auth/pairing/redeem est hors couche CORS : le fetch du webview échouerait
+  // (« Load failed »). On passe par le plugin HTTP natif, comme le reste du remote.
+  const { remoteFetch } = await import("@/lib/fetch");
+  const response = await remoteFetch(`${serverUrl}/auth/pairing/redeem`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({

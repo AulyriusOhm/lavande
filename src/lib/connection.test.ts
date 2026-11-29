@@ -4,6 +4,9 @@ const invokeMock = vi.fn();
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
 
+const httpFetchMock = vi.fn();
+vi.mock("@tauri-apps/plugin-http", () => ({ fetch: httpFetchMock }));
+
 type ConnectionModule = typeof import("@/lib/connection");
 
 const reply = (body: unknown, status = 200): Response =>
@@ -31,6 +34,7 @@ function serveConnection(mode: unknown, serverUrl: unknown, hasToken: unknown): 
 
 beforeEach(() => {
   invokeMock.mockReset();
+  httpFetchMock.mockReset();
 });
 
 afterEach(() => {
@@ -118,10 +122,9 @@ describe("connection · appairage", () => {
   it("échange le code puis écrit URL et jeton côté coquille", async () => {
     shell(true);
     serveConnection("local", null, false);
-    const fetchMock = vi.fn(async () =>
+    const fetchMock = httpFetchMock.mockImplementation(async () =>
       reply({ device_id: "0123456789abcdef", device_token: "lvd_jeton", name: "PC Lavande", kind: "pc" }),
     );
-    vi.stubGlobal("fetch", fetchMock);
 
     const connection = await loadConnection();
     await connection.connectionReady;
@@ -149,8 +152,7 @@ describe("connection · appairage", () => {
     vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(
       "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
     );
-    const fetchMock = vi.fn(async () => reply({ device_token: "lvd_jeton" }));
-    vi.stubGlobal("fetch", fetchMock);
+    const fetchMock = httpFetchMock.mockImplementation(async () => reply({ device_token: "lvd_jeton" }));
 
     const connection = await loadConnection();
     await connection.connectionReady;
@@ -163,11 +165,8 @@ describe("connection · appairage", () => {
   it("code refusé : le message du serveur remonte, rien n'est écrit", async () => {
     shell(true);
     serveConnection("local", null, false);
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () =>
-        reply({ error: "code d'appairage inconnu, expiré ou déjà utilisé", kind: "config" }, 400),
-      ),
+    httpFetchMock.mockImplementation(async () =>
+      reply({ error: "code d'appairage inconnu, expiré ou déjà utilisé", kind: "config" }, 400),
     );
 
     const connection = await loadConnection();
@@ -183,8 +182,7 @@ describe("connection · appairage", () => {
   it("URL invalide : refus avant tout appel réseau", async () => {
     shell(true);
     serveConnection("local", null, false);
-    const fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
+    const fetchMock = httpFetchMock;
 
     const connection = await loadConnection();
     await connection.connectionReady;
@@ -201,7 +199,7 @@ describe("connection · appairage", () => {
   it("serveur muet sur le jeton : erreur explicite", async () => {
     shell(true);
     serveConnection("local", null, false);
-    vi.stubGlobal("fetch", vi.fn(async () => reply({ device_id: "0123456789abcdef" })));
+    httpFetchMock.mockImplementation(async () => reply({ device_id: "0123456789abcdef" }));
 
     const connection = await loadConnection();
     await connection.connectionReady;
