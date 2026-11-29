@@ -1956,6 +1956,7 @@ dependencies = [
  "lavande-mail",
  "lavande-mail-api",
  "rand 0.8.8",
+ "regex",
  "reqwest",
  "rusqlite",
  "serde",

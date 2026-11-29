@@ -8,19 +8,10 @@
 //! code court et leur révocation. La Phase 3 centralise la planification, les
 //! préférences, le cache d'agenda et le réveil push, et lance les workers qui les
 //! tiennent à jour. L'IA centralisée reste la Phase 4.
-
-mod auth;
-mod calendar;
-mod config;
-mod db;
-mod devices;
-mod health;
-mod planning;
-mod prefs;
-mod push;
-mod state;
-mod webmail;
-mod widget_api;
+//!
+//! L'arbre des modules vit dans `lib.rs` : les tests d'intégration et la
+//! Phase 4c consomment `lavande_server::ai`, que seul un crate de bibliothèque
+//! peut exposer.
 
 use std::process;
 use std::sync::Arc;
@@ -31,12 +22,12 @@ use lavande_mail_api::events;
 use lavande_mail_api::shutdown_signal;
 use lavande_mail_api::state::AppState;
 use lavande_mail_api::token::TOKEN_FILE;
+use lavande_server::auth::{self, require_session_or_token};
+use lavande_server::config::Config;
+use lavande_server::db::{ServerDb, SERVER_DB_FILE};
+use lavande_server::state::ServerState;
+use lavande_server::{calendar, devices, planning, prefs, push, webmail, widget_api};
 use tokio::net::TcpListener;
-
-use crate::auth::require_session_or_token;
-use crate::config::Config;
-use crate::db::{ServerDb, SERVER_DB_FILE};
-use crate::state::ServerState;
 
 #[tokio::main]
 async fn main() {
