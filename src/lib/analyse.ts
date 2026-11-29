@@ -1,5 +1,7 @@
+import { mailApi } from "@/lib/api";
 import { isoDay, overlappingEvents, type CalendarEvent } from "@/lib/calendar";
 import { minutesOf } from "@/lib/calendar-views";
+import { mailKeyParts } from "@/lib/decision-db";
 import {
   DEFAULT_DECISION_THRESHOLDS,
   isPromptInjection,
@@ -380,6 +382,22 @@ export async function analyseMail(
     thresholds?: DecisionThresholds;
   } = {},
 ): Promise<AnalyseResult> {
+  if (mailApi.webmail) {
+    // Le serveur relit le mail, son cache d'agenda et sa décision Système 1, puis
+    // fait tourner le même moteur : seul l'identifiant est traduit en la cible de
+    // la route. Sans clé exploitable, rien ne part — le mail vient d'un état que
+    // le serveur ne saurait pas relire, et son analyse y serait fausse.
+    const target = mailKeyParts(input.mailId);
+    if (!target) return localResult(input.mailId);
+    return mailApi.serverAnalyse({
+      account: target.accountId,
+      folder: target.folderPath,
+      uid: target.uid,
+      ...(opts.team?.trim() ? { team: opts.team } : {}),
+      ...(opts.style?.trim() ? { style: opts.style } : {}),
+      ...(input.conversation.trim() ? { conversation: input.conversation } : {}),
+    });
+  }
   const promptInjectionWarning = opts.decision
     ? isPromptInjection(opts.decision, opts.thresholds ?? DEFAULT_DECISION_THRESHOLDS)
     : false;

@@ -1,5 +1,6 @@
 import { ALL_ACCOUNTS } from "@/lib/accounts";
 import { recordLlmSaved } from "@/lib/ai-stats";
+import { mailApi } from "@/lib/api";
 import {
   DEFAULT_DECISION_THRESHOLDS,
   type CustomCategory,
@@ -407,6 +408,10 @@ export async function suggestTasks(
   context = "",
   options?: SummaryHybridOptions,
 ): Promise<SummaryTask[] | null> {
+  // Webmail : les suggestions naissent du worker `ai_pipeline` du serveur et se
+  // lisent par `/api/planning/suggestions` — aucune extraction à la demande
+  // n'existe côté serveur, donc aucun appel de modèle ne part d'ici.
+  if (mailApi.webmail) return [];
   const recent = recentMails(mails, config.windowHours, now.getTime());
   if (recent.length === 0) return [];
 
@@ -501,6 +506,9 @@ export async function suggestEvents(
   context = "",
   options?: SummaryHybridOptions,
 ): Promise<SummaryEvent[] | null> {
+  // Même choix que `suggestTasks` : en webmail le worker du serveur produit les
+  // rendez-vous, le front ne sollicite pas le modèle pour les extraire.
+  if (mailApi.webmail) return [];
   const recent = recentMails(mails, config.windowHours, now.getTime());
   if (recent.length === 0) return [];
 
@@ -962,6 +970,20 @@ function decisionSummary(
   };
 }
 
+/**
+ * Portée du résumé serveur : une boîte quand tous les mails viennent d'elle,
+ * toutes sinon — la forme du champ `account` attendu par la route.
+ */
+function scopedAccount(mails: SummaryMailInput[]): string | undefined {
+  const accounts = new Set<string>();
+  for (const mail of mails) {
+    const accountId = mail.source?.accountId;
+    if (accountId) accounts.add(accountId);
+    if (accounts.size > 1) return undefined;
+  }
+  return [...accounts][0];
+}
+
 export async function generateSummary(
   config: SummaryConfig,
   llm: LlmConfig,
@@ -971,6 +993,17 @@ export async function generateSummary(
   context = "",
   options?: SummaryHybridOptions,
 ): Promise<SummaryResult> {
+  if (mailApi.webmail) {
+    // Le serveur mène la passe entière (hybride, LLM, décisions, repli) et garde
+    // son cache : la portée se déduit des mails reçus, et le signal d'abandon
+    // reste sans effet — la passe serveur va jusqu'au bout de toute façon.
+    const account = scopedAccount(mails);
+    return mailApi.serverSummary({
+      ...(account ? { account } : {}),
+      ...(options?.force ? { force: true } : {}),
+      ...(context.trim() ? { context } : {}),
+    });
+  }
   const period = currentPeriod(config, now);
   const since = periodSince(config, now).getTime();
   const recent = mails

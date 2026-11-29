@@ -1,4 +1,6 @@
+import { ApiError, mailApi } from "@/lib/api";
 import type { MailDecision } from "@/lib/decision";
+import { fromApiDecision, toApiDecision } from "@/lib/triage";
 
 /**
  * Miroir local haute capacité des décisions Système 1 (IndexedDB, avec repli
@@ -41,6 +43,22 @@ export function decisionMailKey(accountId: string, folderPath: string, uid: numb
   return `${accountId}:${folderPath}:${uid}`;
 }
 
+/** Inverse de `decisionMailKey` : la clé redevient compte, dossier et uid. */
+export function mailKeyParts(
+  mailKey: string,
+): { accountId: string; folderPath: string; uid: number } | null {
+  const first = mailKey.indexOf(":");
+  const last = mailKey.lastIndexOf(":");
+  if (first <= 0 || last <= first) return null;
+  const uid = Number(mailKey.slice(last + 1));
+  if (!Number.isInteger(uid) || uid < 0) return null;
+  return {
+    accountId: mailKey.slice(0, first),
+    folderPath: mailKey.slice(first + 1, last),
+    uid,
+  };
+}
+
 export function normalizeMessageId(messageId: string | undefined | null): string {
   return (messageId ?? "").trim().toLowerCase();
 }
@@ -71,6 +89,9 @@ const STORE_DECISIONS = "decisions";
 const STORE_CLEANUP = "cleanup_reviews";
 const STORE_PROTECTED = "protected_senders";
 const STORE_LLM_EXTRACTIONS = "llm_extractions";
+
+/** Borne de la lecture des décisions : 1000 lignes, de quoi tenir la boîte entière en cache. */
+const SERVER_DECISION_LIMIT = 1000;
 
 function toRecord(decision: MailDecision): StoredDecisionRecord {
   return {
@@ -375,9 +396,136 @@ export function createIndexedDecisionDb(dbName = DB_NAME): DecisionCacheStore {
   };
 }
 
+/**
+ * Version webmail : le serveur tient le cache (décisions du Système 1, choix du
+ * mode Nettoyage, expéditeurs protégés) et ses workers l'écrivent. Ce client
+ * relit donc les routes `/ai/*` au lieu d'IndexedDB et leur renvoie ce qu'il
+ * calcule lui-même — import de décisions, choix de nettoyage, protection d'une
+ * adresse. Les extractions LLM n'ont pas de route : elles servent le résumé et
+ * le pipeline côté serveur, d'où un `getLlmExtraction` toujours vide et des
+ * écritures sans effet, plutôt qu'un cache fantôme propre à cet appareil.
+ */
+export function createServerDecisionDb(): DecisionCacheStore {
+  /** Une lecture par nature ; toute écriture l'invalide, le serveur faisant foi. */
+  let decisions: Promise<Map<string, StoredDecisionRecord>> | null = null;
+  let reviews: Promise<Map<string, CleanupReview>> | null = null;
+  let senders: Promise<Set<string>> | null = null;
+
+  const loadDecisions = (): Promise<Map<string, StoredDecisionRecord>> => {
+    decisions ??= mailApi
+      .listDecisions({ limit: SERVER_DECISION_LIMIT })
+      .then(
+        (items) =>
+          new Map(
+            items.map((item) => {
+              const mailKey = decisionMailKey(item.account_id, item.folder_path, item.uid);
+              return [mailKey, { ...fromApiDecision(item), mailKey }];
+            }),
+          ),
+      )
+      .catch((failure: unknown) => {
+        decisions = null; // panne passagère : la prochaine lecture réessaie
+        throw failure;
+      });
+    return decisions;
+  };
+
+  const loadReviews = (): Promise<Map<string, CleanupReview>> => {
+    reviews ??= mailApi
+      .serverCleanupReviews()
+      .then((items) => new Map(items.map((review) => [review.mailKey, review])))
+      .catch((failure: unknown) => {
+        reviews = null;
+        throw failure;
+      });
+    return reviews;
+  };
+
+  const loadSenders = (): Promise<Set<string>> => {
+    senders ??= mailApi
+      .serverProtectedSenders()
+      .then((items) => new Set(items))
+      .catch((failure: unknown) => {
+        senders = null;
+        throw failure;
+      });
+    return senders;
+  };
+
+  return {
+    async getDecision(mailKey) {
+      return (await loadDecisions()).get(mailKey) ?? null;
+    },
+    async getDecisionByMessageId(messageId) {
+      const target = normalizeMessageId(messageId);
+      if (!target) return null;
+      for (const record of (await loadDecisions()).values()) {
+        if (normalizeMessageId(record.messageId) === target) return record;
+      }
+      return null;
+    },
+    async putDecision(decision) {
+      await mailApi.importDecisions([toApiDecision(decision)]);
+      decisions = null;
+    },
+    async putDecisions(items) {
+      if (items.length === 0) return;
+      await mailApi.importDecisions(items.map(toApiDecision));
+      decisions = null;
+    },
+    async listDecisions(filter) {
+      let all = [...(await loadDecisions()).values()];
+      if (filter?.accountId) all = all.filter((decision) => decision.accountId === filter.accountId);
+      if (filter?.category) all = all.filter((decision) => decision.category === filter.category);
+      return all.sort((a, b) => b.decidedAt - a.decidedAt);
+    },
+    async clearDecisions(accountId) {
+      await mailApi.clearDecisions(accountId);
+      decisions = null;
+    },
+    async getCleanupReview(mailKey) {
+      return (await loadReviews()).get(mailKey) ?? null;
+    },
+    async putCleanupReview(review) {
+      await mailApi.serverPutCleanupReview(review);
+      reviews = null; // la date du choix vient du serveur : on relit au lieu de la deviner
+    },
+    async deleteCleanupReview(mailKey) {
+      await mailApi.serverDeleteCleanupReview(mailKey).catch((failure: unknown) => {
+        // Un choix déjà absent répond 404 : rien à supprimer, ce n'est pas une panne.
+        if (!(failure instanceof ApiError && failure.status === 404)) throw failure;
+      });
+      reviews = null;
+    },
+    async listCleanupReviews() {
+      return [...(await loadReviews()).values()];
+    },
+    async isSenderProtected(senderEmail) {
+      const key = senderEmail.trim().toLowerCase();
+      return key !== "" && (await loadSenders()).has(key);
+    },
+    async setSenderProtected(senderEmail, protectedFlag) {
+      const key = senderEmail.trim().toLowerCase();
+      if (!key) return;
+      await mailApi.serverSetSenderProtected(key, protectedFlag);
+      senders = null;
+    },
+    async listProtectedSenders() {
+      return [...(await loadSenders()).values()].sort();
+    },
+    async getLlmExtraction() {
+      return null;
+    },
+    async putLlmExtraction() {},
+    async putLlmExtractions() {},
+    async clearLlmExtractions() {},
+  };
+}
+
 let sharedDb: DecisionCacheStore | null = null;
 
 export function decisionDb(): DecisionCacheStore {
-  sharedDb ??= createIndexedDecisionDb();
+  // Webmail : le serveur tient le cache multi-appareils ; IndexedDB reste au mode classique.
+  sharedDb ??= mailApi.webmail ? createServerDecisionDb() : createIndexedDecisionDb();
   return sharedDb;
 }

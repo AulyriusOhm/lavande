@@ -1,7 +1,10 @@
 import { READ_ONLY_NOTICE, demoReadOnly } from "@/lib/demo-mode";
+import type { AnalyseResult } from "@/lib/analyse";
 import type { CalendarEvent } from "@/lib/calendar";
+import type { CleanupReview } from "@/lib/decision-db";
 import { searchParams } from "@/lib/search-query";
 import type { SearchFilter } from "@/lib/search-query";
+import type { SummaryPeriodId, SummaryResult } from "@/lib/summary";
 import type { MailSuggestion, Task } from "@/lib/tasks";
 
 /**
@@ -318,11 +321,91 @@ export type ApiCopilotModel = { id: string; name: string };
 
 export type AiChatMessage = { role: "system" | "user" | "assistant"; content: string };
 
-export type AiChatInput = { model: string; messages: AiChatMessage[]; temperature?: number };
+/**
+ * Corps de `/ai/chat` : la forme OpenAI brute (`messages`), ou le dialogue que
+ * le serveur compose lui-même (`system` puis `user`). Modèle et fournisseur
+ * omis laissent le serveur appliquer sa configuration (`llm.json`).
+ */
+export type AiChatInput = {
+  model?: string;
+  messages?: AiChatMessage[];
+  system?: string;
+  user?: string;
+  provider?: ApiLlmProvider;
+  temperature?: number;
+  max_tokens?: number;
+};
 
 export type AiChatReply = {
   choices?: { message?: { content?: string } }[];
   usage?: unknown;
+};
+
+/** Mêmes trois valeurs que `LlmProvider` du front (le serveur les nomme ainsi). */
+export type ApiLlmProvider = "custom" | "openai" | "copilot";
+
+/** Réglages du fournisseur LLM côté serveur, sans la clé : elle reste au coffre. */
+export type ApiLlmConfig = {
+  endpoint: string;
+  model: string;
+  provider: ApiLlmProvider;
+  copilotClientId?: string;
+};
+
+export type ApiPublicLlmConfig = {
+  config: ApiLlmConfig;
+  has_api_key: boolean;
+  ready: boolean;
+};
+
+export type ApiLlmConfigUpdate = {
+  config: ApiLlmConfig;
+  api_key?: string;
+  clear_api_key?: boolean;
+};
+
+export type ApiLlmModel = { id: string; name: string };
+
+/** Un échec d'appel revient ici (`ok: false`) : tester un réglage n'est pas une erreur HTTP. */
+export type ApiLlmProbeReply = {
+  ok: boolean;
+  model?: string;
+  latency_ms?: number;
+  error?: string;
+};
+
+/** Jetons consommés par le modèle depuis le démarrage du serveur. */
+export type ApiAiStats = { prompt: number; completion: number; since_restart: boolean };
+
+/**
+ * Résumé d'une portée : `period` omis laisse le serveur appliquer la plage
+ * courante de ses propres réglages (`prefs.summary`), `force` refait la passe
+ * même quand son cache est valide.
+ */
+export type ServerSummaryParams = {
+  account?: string;
+  period?: SummaryPeriodId;
+  force?: boolean;
+  context?: string;
+};
+
+/** Analyse à la demande : le serveur relit le mail dans son store et son cache d'agenda. */
+export type ServerAnalyseParams = {
+  account: string;
+  folder: string;
+  uid: number;
+  team?: string;
+  style?: string;
+  conversation?: string;
+};
+
+export type ServerAssistParams = {
+  account: string;
+  folder: string;
+  uid: number;
+  brief: string;
+  team?: string;
+  style?: string;
 };
 
 export type OAuthStartInput = {
@@ -1247,6 +1330,70 @@ export const mailApi = {
   /** Réponse au format OpenAI, obtenue par le proxy du démon. */
   aiChat: (input: AiChatInput, signal?: AbortSignal) =>
     request<AiChatReply>("/ai/chat", { method: "POST", body: input, timeout: AI_TIMEOUT, signal }),
+
+  /**
+   * Fournisseur LLM du serveur (Phase 4) : le front webmail n'a ni endpoint ni
+   * clé à tenir, il lit les réglages publics et laisse `ready` faire foi.
+   */
+  serverLlmConfig: () => request<ApiPublicLlmConfig>("/ai/llm/config"),
+
+  serverLlmPutConfig: (payload: ApiLlmConfigUpdate) =>
+    request<ApiPublicLlmConfig>("/ai/llm/config", { method: "PUT", body: payload }),
+
+  /** Test de connexion côté serveur, borné à 20 s ; l'échec revient dans `ok`. */
+  serverLlmProbe: () =>
+    request<ApiLlmProbeReply>("/ai/llm/probe", { method: "POST", timeout: AI_TIMEOUT }),
+
+  /** Modèles du fournisseur réglé côté serveur ; liste vide quand il n'en propose aucun. */
+  serverLlmModels: () => request<ApiLlmModel[]>("/ai/llm/models", { timeout: AI_TIMEOUT }),
+
+  /** Le résumé de la portée demandée : hybrid, LLM, décisions et cache sont côté serveur. */
+  serverSummary: (params: ServerSummaryParams = {}) =>
+    request<SummaryResult>("/ai/summary", { method: "POST", body: params, timeout: AI_TIMEOUT }),
+
+  serverAnalyse: (params: ServerAnalyseParams) =>
+    request<AnalyseResult>("/ai/analyse", {
+      method: "POST",
+      body: params,
+      timeout: AI_TIMEOUT,
+    }),
+
+  /** Rédaction d'une réponse en une phrase de consigne : le brouillon revient brut. */
+  serverAssist: (params: ServerAssistParams) =>
+    request<{ text: string }>("/ai/assist", {
+      method: "POST",
+      body: params,
+      timeout: AI_TIMEOUT,
+    }),
+
+  /** `phrase` vaut `null` quand le serveur n'a pas de modèle : le client garde son aperçu. */
+  serverDescription: (params: { account: string; folder: string; uid: number }) =>
+    request<{ phrase: string | null }>("/ai/description", {
+      method: "POST",
+      body: params,
+      timeout: AI_TIMEOUT,
+    }),
+
+  serverAiStats: () => request<ApiAiStats>("/ai/stats"),
+
+  /** Choix du mode Nettoyage et expéditeurs protégés : le serveur en est la source. */
+  serverCleanupReviews: () => request<CleanupReview[]>("/ai/cleanup/reviews"),
+
+  serverPutCleanupReview: (review: CleanupReview) =>
+    request<CleanupReview>("/ai/cleanup/reviews", { method: "POST", body: review }),
+
+  serverDeleteCleanupReview: (mailKey: string) =>
+    request<void>(`/ai/cleanup/reviews?mailKey=${encodeURIComponent(mailKey)}`, {
+      method: "DELETE",
+    }),
+
+  serverProtectedSenders: () => request<string[]>("/ai/cleanup/protected-senders"),
+
+  serverSetSenderProtected: (sender: string, protectedFlag: boolean) =>
+    request<{ sender: string; protected: boolean }>("/ai/cleanup/protected-senders", {
+      method: "PUT",
+      body: { sender, protected: protectedFlag },
+    }),
 
   /** Configuration du modèle de décision (Système 1) côté démon : la clé reste au trousseau. */
   decisionConfig: () => request<ApiDecisionPublicConfig>("/ai/decision/config"),

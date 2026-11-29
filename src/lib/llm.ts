@@ -73,7 +73,38 @@ function opencodeSession(): string {
   return session;
 }
 
+/**
+ * Webmail : le serveur garde `llm.json` et la clé du coffre, la disponibilité du
+ * modèle se lit donc chez lui. `llmReady` reste SYNCHRONE — des dizaines
+ * d'appelants l'évaluent pendant un rendu, et une promesse les casserait — donc
+ * ce drapeau est mémorisé : première évaluation (paresseuse, sans bloquer),
+ * puis `refreshServerLlmReady()` après un changement de réglages. Tant qu'il est
+ * inconnu (route muette, serveur qui démarre) on retente au plus toutes les 30 s.
+ * `null` = pas encore su, on retombe alors sur le modèle réglé dans le front. Le
+ * serveur reste l'autorité : un chat non prêt échoue proprement de son côté.
+ */
+let serverReady: boolean | null = null;
+let serverReadyAt = 0;
+const SERVER_READY_RETRY = 30_000;
+
+/** Relit la disponibilité du modèle côté serveur et rend le drapeau connu. */
+export async function refreshServerLlmReady(): Promise<boolean> {
+  try {
+    serverReady = (await mailApi.serverLlmConfig()).ready;
+  } catch {
+    serverReady = null;
+  }
+  return serverReady === true;
+}
+
 export function llmReady(config: LlmConfig | null | undefined): boolean {
+  if (mailApi.webmail) {
+    if (serverReady === null && Date.now() - serverReadyAt > SERVER_READY_RETRY) {
+      serverReadyAt = Date.now();
+      void refreshServerLlmReady();
+    }
+    return serverReady ?? Boolean(config?.model?.trim());
+  }
   if (!config?.model?.trim()) return false;
   if (providerOf(config) === "copilot") return copilotConnected();
   return Boolean(config.endpoint?.trim() && config.apiKey?.trim());
@@ -104,6 +135,30 @@ export async function llmChat(
   signal?: AbortSignal,
 ): Promise<string> {
   if (demoReadOnly) throw new Error(READ_ONLY_NOTICE);
+  if (mailApi.webmail) {
+    // Tous les fournisseurs passent par le serveur : c'est lui qui détient la
+    // configuration et la clé. Le front ne transmet que le dialogue et le modèle
+    // qu'il affiche, et mappe la réponse OpenAI comme celle du proxy Copilot.
+    const reply = await mailApi
+      .aiChat(
+        {
+          system,
+          user,
+          ...(config.model.trim() ? { model: config.model.trim() } : {}),
+          provider: providerOf(config),
+          temperature: 0.6,
+        },
+        signal,
+      )
+      .catch((failure: unknown) => {
+        if (failure instanceof ApiError && failure.status === 409) throw new Error(NOT_CONNECTED);
+        throw failure;
+      });
+    publishUsage(reply.usage);
+    const content = reply.choices?.[0]?.message?.content;
+    if (typeof content !== "string" || !content.trim()) throw new Error("Réponse du modèle vide");
+    return content.trim();
+  }
   if (providerOf(config) === "copilot") {
     const reply = await mailApi
       .aiChat(
@@ -165,6 +220,15 @@ export async function llmModels(
   config: Pick<LlmConfig, "endpoint" | "apiKey" | "provider">,
 ): Promise<string[]> {
   if (demoReadOnly) throw new Error(READ_ONLY_NOTICE);
+  if (mailApi.webmail) {
+    // Le serveur interroge l'endpoint de ses réglages : une liste vide ou une
+    // route muette laisse la saisie libre, comme le repli Copilot du classique.
+    const listed = await mailApi.serverLlmModels().catch(() => []);
+    const ids = [...new Set(listed.map((model) => model.id.trim()))].filter((id) => id !== "").sort();
+    if (ids.length > 0) return ids;
+    if (providerOf(config) === "copilot") return copilotModels();
+    throw new Error("Aucun modèle proposé par le serveur");
+  }
   if (providerOf(config) === "copilot") {
     try {
       const listed = await mailApi.copilotModels();
@@ -212,6 +276,13 @@ export async function llmProbe(config: LlmConfig): Promise<string> {
     const session = await refreshCopilotSession();
     if (!session.connected) throw new Error(NOT_CONNECTED);
     return session.login ? `Compte GitHub connecté · ${session.login}` : "Compte GitHub connecté";
+  }
+  if (mailApi.webmail) {
+    // L'aller-retour se fait depuis le serveur, avec ses réglages et sa clé.
+    const reply = await mailApi.serverLlmProbe();
+    if (!reply.ok) throw new Error(reply.error?.trim() || "le serveur n'a pas joint le modèle");
+    const model = reply.model?.trim();
+    return model ? `Modèle joignable · ${model}` : "Modèle joignable";
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT);
