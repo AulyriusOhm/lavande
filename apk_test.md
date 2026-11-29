@@ -133,3 +133,22 @@ npm run dev                    # port 1420 — souvent déjà pris par un autre 
 | `adb exec-out screencap` en headless swiftshader | image noire, même sur le launcher |
 | APK release pour les DevTools | aucun socket `webview_devtools_remote_*` : il faut un build debug |
 | `platforms;android-37.0` | nommage par version mineure ; laisser Gradle le télécharger (licences déjà acceptées) |
+
+## 7. Mode distant et réveil push (UnifiedPush / ntfy)
+
+Appairée à `lavande-server` (mode remote), l'app ne passe plus par le pont JNI : le worker
+`LavandeSyncWorker` lit `GET /api/widget/summary` (Bearer `device-token`) et le réveil arrive par
+UnifiedPush. Le mode local (JNI) est inchangé.
+
+| Élément | Attendu |
+| --- | --- |
+| Distributeur | l'app **ntfy** (`io.heckel.ntfy`) installée sur le téléphone et réglée sur le ntfy de Roman (`https://ntfy.int.lanro.eu`) ; sans elle `onRegistrationFailed` journalise et seule la synchro des 15 min reste |
+| Serveur | `LAVANDE_NTFY_URL` non vide, sinon aucun ping n'est publié |
+| Transport | serveur en **https** : `network_security_config` refuse le cleartext hors 127.0.0.1/localhost |
+| Appairage | l'appareil apparaît en `kind: android` dans la liste du webmail |
+| Topic inscrit | après activation de la synchro de fond : `PUT /api/server/devices/current/push` → 204, `push_topic` rempli côté serveur |
+
+```bash
+adb logcat -d | grep -iE "LavandeSync|UnifiedPush"   # refus de distribution, topic, synchro
+curl -sS -H "Authorization: Bearer lvd_…" https://lavande.example/api/widget/summary | head -c 200
+```

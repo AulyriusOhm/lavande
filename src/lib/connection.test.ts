@@ -132,7 +132,7 @@ describe("connection · appairage", () => {
     expect(init.method).toBe("POST");
     expect(JSON.parse(String(init.body))).toEqual({
       code: "ABC123",
-      name: "PC Lavande",
+      name: "Lavande PC",
       kind: "pc",
     });
     expect(invokeMock).toHaveBeenCalledWith("store_connection", {
@@ -141,6 +141,23 @@ describe("connection · appairage", () => {
     });
     expect(state).toEqual({ mode: "remote", serverUrl: "https://lavande.exemple", hasToken: true });
     expect(connection.isRemote()).toBe(true);
+  });
+
+  it("appareil Android : le type annoncé est android", async () => {
+    shell(true);
+    serveConnection("local", null, false);
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(
+      "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
+    );
+    const fetchMock = vi.fn(async () => reply({ device_token: "lvd_jeton" }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const connection = await loadConnection();
+    await connection.connectionReady;
+    await connection.pairWithServer("https://lavande.exemple", "abc123");
+
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(init.body)).kind).toBe("android");
   });
 
   it("code refusé : le message du serveur remonte, rien n'est écrit", async () => {

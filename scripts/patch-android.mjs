@@ -42,6 +42,8 @@ const CLASS_BODY = `class MainActivity : TauriActivity() {
     root.viewTreeObserver.addOnGlobalLayoutListener {
       LavandeUiBars.pushLast(this, root)
     }
+    // Mode distant : réinscrire le réveil push, le distributeur a pu changer.
+    LavandePushReceiver.enrol(this)
   }
 
   override fun onResume() {
@@ -272,6 +274,24 @@ function patchPermissions(source) {
 
 const INSTALL_RECEIVER_TAG = '<receiver android:name=".InstallResultReceiver" android:exported="false" />';
 
+/// UnifiedPush : le distributeur (l'app ntfy du téléphone) livre le réveil du
+/// serveur, le récepteur réveille la synchro de fond et inscrit son topic.
+const PUSH_RECEIVER = `<receiver android:name=".LavandePushReceiver" android:exported="true">
+          <intent-filter>
+            <action android:name="org.unifiedpush.android.connector.MESSAGE" />
+            <action android:name="org.unifiedpush.android.connector.NEW_ENDPOINT" />
+            <action android:name="org.unifiedpush.android.connector.UNREGISTERED" />
+            <action android:name="org.unifiedpush.android.connector.REGISTRATION_FAILED" />
+          </intent-filter>
+        </receiver>`;
+
+function patchPushReceiver(source) {
+  if (source.includes('android:name=".LavandePushReceiver"')) return source;
+  const pattern = /([ \t]*)<\/application>/;
+  if (!pattern.test(source)) throw new Error("balise </application> introuvable dans AndroidManifest.xml");
+  return source.replace(pattern, (_, indent) => `${indent}    ${PUSH_RECEIVER}\n${indent}</application>`);
+}
+
 const WIDGET_RECEIVERS = `<receiver android:name=".LavandeWidgetProvider" android:exported="true">
           <intent-filter>
             <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -320,10 +340,15 @@ const GRADLE_DEPS = [
     entry: 'implementation("androidx.work:work-runtime-ktx:2.9.1")',
   },
   { marker: "androidx.core:core-ktx", entry: 'implementation("androidx.core:core-ktx:1.13.1")' },
+  {
+    marker: "org.unifiedpush.android:connector",
+    entry: 'implementation("org.unifiedpush.android:connector:2.5.0")',
+  },
 ];
 
-/// WorkManager (synchro périodique) et core-ktx (NotificationCompat) manquent du
-/// modèle Gradle généré : insérés une seule fois, avant la fermeture du bloc.
+/// WorkManager (synchro périodique), core-ktx (NotificationCompat) et le
+/// connecteur UnifiedPush (réveil push) manquent du modèle Gradle généré :
+/// insérés une seule fois, avant la fermeture du bloc.
 function patchGradle(source) {
   const missing = GRADLE_DEPS.filter((dep) => !source.includes(dep.marker));
   if (missing.length === 0) return source;
@@ -561,6 +586,218 @@ object LavandeBgPrefs {
 }
 `;
 
+const CONNECTION_KT = `package mail.lavande.app
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.util.Log
+import org.json.JSONException
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.MalformedURLException
+import java.net.URL
+
+/**
+ * État de connexion de la coquille, lu directement dans le répertoire de
+ * données : l'appairage y écrit \`connection.json\` (mode et URL du serveur) et
+ * \`device-token\` (jeton d'appareil \`lvd_…\`, 0600). Le worker, le récepteur push
+ * et le récepteur de démarrage en déduisent le mode sans passer par la WebView.
+ */
+object LavandeConnection {
+  private const val TAG = "LavandeSync"
+  private const val CONNECTION_FILE = "connection.json"
+  private const val DEVICE_TOKEN_FILE = "device-token"
+  private const val PUSH_PATH = "/api/server/devices/current/push"
+  private const val PREFS = "lavande_connection"
+  private const val KEY_PUSH_TOPIC = "push_topic"
+  private const val TIMEOUT_MS = 15_000
+  // Bornes du serveur (push::TOPIC_MIN/MAX) : un topic hors bornes part en 400.
+  private const val TOPIC_MIN = 8
+  private const val TOPIC_MAX = 128
+
+  private fun file(context: Context, name: String): File = File(context.dataDir, name)
+
+  private fun preferences(context: Context): SharedPreferences =
+    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+  /** URL du serveur appairé, sans slash final ; \`null\` en mode local. */
+  fun serverUrl(context: Context): String? {
+    val raw = try {
+      file(context, CONNECTION_FILE).readText()
+    } catch (error: IOException) {
+      return null
+    }
+    return try {
+      val connection = JSONObject(raw)
+      if (connection.optString("mode") != "remote") {
+        null
+      } else {
+        connection.optString("server_url").trimEnd('/').ifEmpty { null }
+      }
+    } catch (error: JSONException) {
+      Log.e(TAG, "connection.json illisible : \${error.message}")
+      null
+    }
+  }
+
+  /** Jeton d'appareil du serveur ; \`null\` tant que l'app n'est pas appairée. */
+  fun deviceToken(context: Context): String? = try {
+    file(context, DEVICE_TOKEN_FILE).readText().trim().ifEmpty { null }
+  } catch (error: IOException) {
+    null
+  }
+
+  /** Mode distant utilisable : URL de serveur et jeton d'appareil réunis. */
+  fun remote(context: Context): Boolean = serverUrl(context) != null && deviceToken(context) != null
+
+  /**
+   * Requête authentifiée vers le serveur appairé, prête à être lue ; \`null\` hors
+   * mode distant. L'appelant lit la réponse puis appelle \`disconnect()\`.
+   */
+  fun request(context: Context, path: String, method: String): HttpURLConnection? {
+    val base = serverUrl(context) ?: return null
+    val token = deviceToken(context) ?: return null
+    val connection = URL(base + path).openConnection() as HttpURLConnection
+    connection.requestMethod = method
+    connection.setRequestProperty("Authorization", "Bearer \$token")
+    connection.setRequestProperty("Accept", "application/json")
+    connection.connectTimeout = TIMEOUT_MS
+    connection.readTimeout = TIMEOUT_MS
+    return connection
+  }
+
+  /** Topic de réveil retenu pour cet appareil ; \`null\` avant tout endpoint. */
+  fun pushTopic(context: Context): String? =
+    preferences(context).getString(KEY_PUSH_TOPIC, "").orEmpty().ifEmpty { null }
+
+  fun setPushTopic(context: Context, topic: String?) {
+    preferences(context).edit().putString(KEY_PUSH_TOPIC, topic ?: "").apply()
+  }
+
+  /**
+   * Topic ntfy d'un endpoint UnifiedPush : dernier segment du chemin
+   * (\`https://ntfy.exemple/<topic>\`). Refusé hors de l'alphabet et des bornes
+   * qu'accepte le serveur, sinon l'inscription partirait en 400.
+   */
+  fun pushTopicOf(endpoint: String): String? {
+    val path = try {
+      URL(endpoint).path
+    } catch (error: MalformedURLException) {
+      Log.e(TAG, "endpoint push illisible : \${error.message}")
+      return null
+    }
+    val topic = path.trimEnd('/').substringAfterLast('/')
+    val valid = topic.length in TOPIC_MIN..TOPIC_MAX &&
+      topic.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '_' || it == '-' }
+    return topic.takeIf { valid }
+  }
+
+  /**
+   * Inscrit le topic auprès du serveur (ou l'en désinscrit avec \`null\`), sur un
+   * fil de fond : les récepteurs tournent sur le fil principal. Un échec n'est
+   * pas rejoué ici, le prochain réenregistrement redemande un endpoint.
+   */
+  fun publishPushTopic(context: Context, topic: String?) {
+    val app = context.applicationContext
+    val connection = request(app, PUSH_PATH, "PUT") ?: return
+    Thread {
+      try {
+        connection.doOutput = true
+        connection.setRequestProperty("Content-Type", "application/json")
+        val body = JSONObject().put("topic", topic ?: JSONObject.NULL).toString()
+        connection.outputStream.use { it.write(body.toByteArray()) }
+        val status = connection.responseCode
+        if (status != HttpURLConnection.HTTP_NO_CONTENT) {
+          Log.e(TAG, "réveil push non inscrit : le serveur a répondu \$status")
+        }
+      } catch (error: IOException) {
+        Log.e(TAG, "réveil push non inscrit : \${error.message}")
+      } finally {
+        connection.disconnect()
+      }
+    }.start()
+  }
+}
+`;
+
+const PUSH_RECEIVER_KT = `package mail.lavande.app
+
+import android.content.Context
+import android.util.Log
+import org.unifiedpush.android.connector.MessagingReceiver
+import org.unifiedpush.android.connector.UnifiedPush
+
+/**
+ * Récepteur UnifiedPush : le distributeur installé (l'app ntfy du téléphone)
+ * livre le réveil du serveur. Le ping ne porte qu'un mot, « wake » — ni sujet,
+ * ni expéditeur —, l'app va donc chercher le résumé elle-même.
+ */
+class LavandePushReceiver : MessagingReceiver() {
+
+  companion object {
+    private const val TAG = "LavandeSync"
+
+    /** Distributeur attendu quand plusieurs sont installés : l'app ntfy. */
+    private const val NTFY_PACKAGE = "io.heckel.ntfy"
+
+    /**
+     * Inscrit l'app auprès du distributeur quand le mode distant et la synchro
+     * de fond sont actifs : ntfy s'il est installé, le premier distributeur
+     * déclaré sinon. Sans distributeur il ne se passe rien — la synchro
+     * périodique reste le filet de sécurité.
+     */
+    fun enrol(context: Context) {
+      if (!LavandeBgPrefs.enabled(context) || !LavandeConnection.remote(context)) return
+      if (UnifiedPush.getSavedDistributor(context) == null) {
+        val distributors = UnifiedPush.getDistributors(context, arrayListOf())
+        val distributor = distributors.firstOrNull { it == NTFY_PACKAGE }
+          ?: distributors.firstOrNull() ?: return
+        UnifiedPush.saveDistributor(context, distributor)
+      }
+      // Aucune capacité demandée : le ping tient dans un message texte.
+      UnifiedPush.registerApp(context, features = arrayListOf())
+    }
+
+    /** Désinscrit l'appareil du réveil push, côté distributeur puis côté serveur. */
+    fun disarm(context: Context) {
+      UnifiedPush.unregisterApp(context)
+      if (LavandeConnection.pushTopic(context) == null) return
+      LavandeConnection.setPushTopic(context, null)
+      LavandeConnection.publishPushTopic(context, null)
+    }
+  }
+
+  /** Le ping ne dit rien du mail : la synchro va chercher le résumé du serveur. */
+  override fun onMessage(context: Context, message: ByteArray, instance: String) {
+    if (!LavandeBgPrefs.enabled(context) || !LavandeConnection.remote(context)) return
+    LavandeSyncWorker.requestOnce(context)
+  }
+
+  /** Distributeur absent ou refus : la synchro périodique reste le filet de sécurité. */
+  override fun onRegistrationFailed(context: Context, instance: String) {
+    Log.e(TAG, "réveil push refusé : le distributeur UnifiedPush (app ntfy) est-il installé ?")
+  }
+
+  override fun onNewEndpoint(context: Context, endpoint: String, instance: String) {
+    val topic = LavandeConnection.pushTopicOf(endpoint)
+    if (topic == null) {
+      Log.e(TAG, "endpoint push sans topic ntfy exploitable")
+      return
+    }
+    LavandeConnection.setPushTopic(context, topic)
+    LavandeConnection.publishPushTopic(context, topic)
+  }
+
+  override fun onUnregistered(context: Context, instance: String) {
+    if (LavandeConnection.pushTopic(context) == null) return
+    LavandeConnection.setPushTopic(context, null)
+    LavandeConnection.publishPushTopic(context, null)
+  }
+}
+`;
+
 const BG_WORKER_KT = `package mail.lavande.app
 
 import android.app.ActivityManager
@@ -586,12 +823,15 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
 import java.util.concurrent.TimeUnit
 
 /**
- * Synchro de fond des boîtes : WorkManager réveille l'app même fermée, le Rust
- * ouvre sa propre instance du démon (même base SQLite), le résumé filtré est
- * stocké pour le widget puis poussé par LavandeWidgetProvider.refresh.
+ * Synchro de fond des boîtes : WorkManager réveille l'app même fermée. En mode
+ * local, le Rust ouvre sa propre instance du démon (même base SQLite) ; en mode
+ * distant, le résumé vient de \`GET /api/widget/summary\` du serveur appairé. Le
+ * résumé filtré est stocké pour le widget puis poussé par LavandeWidgetProvider.
  */
 class LavandeSyncWorker(context: Context, params: WorkerParameters) :
   CoroutineWorker(context, params) {
@@ -600,6 +840,7 @@ class LavandeSyncWorker(context: Context, params: WorkerParameters) :
     private const val TAG = "LavandeSync"
     private const val PERIODIC_WORK = "lavande-mail-periodic"
     private const val ONE_SHOT_WORK = "lavande-mail-now"
+    private const val SUMMARY_PATH = "/api/widget/summary"
     // Même canal que src/lib/notify.ts : une seule entrée dans les réglages Android.
     private const val CHANNEL_ID = "mails"
     private const val GROUP_ID = 1042
@@ -631,8 +872,14 @@ class LavandeSyncWorker(context: Context, params: WorkerParameters) :
     }
   }
 
+  /** Le mode décide de la source : démon embarqué (JNI) ou serveur appairé (HTTP). */
   override suspend fun doWork(): Result {
     val context = applicationContext
+    return if (LavandeConnection.remote(context)) remote(context) else embedded(context)
+  }
+
+  /** Mode local : le Rust ouvre sa propre instance du démon et rend le résumé. */
+  private suspend fun embedded(context: Context): Result {
     val payload = try {
       withContext(Dispatchers.IO) { BackgroundSyncLib.syncNow(context.dataDir.absolutePath) }
     } catch (error: UnsatisfiedLinkError) {
@@ -653,6 +900,37 @@ class LavandeSyncWorker(context: Context, params: WorkerParameters) :
       Result.success()
     } catch (error: JSONException) {
       failed("réponse native illisible : \${error.message}")
+    }
+  }
+
+  /**
+   * Mode distant : le serveur rend \`{mail, agenda}\`, et \`mail\` est le même
+   * \`WidgetSummary\` que le pont natif — filtrage, stockage et notifications
+   * restent donc communs aux deux modes.
+   */
+  private suspend fun remote(context: Context): Result {
+    val summary = try {
+      withContext(Dispatchers.IO) { remoteSummary(context) }
+    } catch (error: IOException) {
+      return failed("résumé du serveur injoignable : \${error.message}")
+    } catch (error: JSONException) {
+      return failed("réponse du serveur illisible : \${error.message}")
+    }
+    publish(context, summary)
+    return Result.success()
+  }
+
+  private fun remoteSummary(context: Context): JSONObject {
+    val connection = LavandeConnection.request(context, SUMMARY_PATH, "GET")
+      ?: throw IOException("mode distant sans URL de serveur ou sans jeton d'appareil")
+    try {
+      val status = connection.responseCode
+      if (status != HttpURLConnection.HTTP_OK) throw IOException("le serveur a répondu \$status")
+      val body = connection.inputStream.bufferedReader().use { it.readText() }
+      return JSONObject(body).optJSONObject("mail")
+        ?: throw IOException("réponse du serveur sans résumé de mails")
+    } finally {
+      connection.disconnect()
     }
   }
 
@@ -738,7 +1016,7 @@ class LavandeSyncWorker(context: Context, params: WorkerParameters) :
           .setPriority(NotificationCompat.PRIORITY_HIGH)
           .setAutoCancel(true)
           .setContentIntent(open)
-          .setGroup("$GROUP_KEY.$account")
+          .setGroup("\$GROUP_KEY.\$account")
           .build(),
       )
     }
@@ -834,8 +1112,10 @@ class BackgroundSyncPlugin(private val activity: Activity) : Plugin(activity) {
     if (args.enabled) {
       LavandeSyncWorker.schedule(activity)
       LavandeSyncWorker.requestOnce(activity)
+      LavandePushReceiver.enrol(activity)
     } else {
       LavandeSyncWorker.cancel(activity)
+      LavandePushReceiver.disarm(activity)
     }
     val result = JSObject()
     result.put("enabled", args.enabled)
@@ -1088,12 +1368,13 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 
-/** WorkManager perd ses échéances au redémarrage : la synchro de fond se réinscrit. */
+/** WorkManager perd ses échéances au redémarrage : synchro et réveil push se réinscrivent. */
 class BootReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
     if (!LavandeBgPrefs.enabled(context)) return
     LavandeSyncWorker.schedule(context)
+    LavandePushReceiver.enrol(context)
   }
 }
 `;
@@ -1847,10 +2128,12 @@ await writeStatic(
 await patchFile(
   path.join(appDir, "AndroidManifest.xml"),
   (source) =>
-    patchWidgetReceivers(
-      patchInstallReceiver(patchPermissions(patchManifest(source))),
+    patchPushReceiver(
+      patchWidgetReceivers(
+        patchInstallReceiver(patchPermissions(patchManifest(source))),
+      ),
     ),
-  "AndroidManifest.xml (sauvegarde fermée, cleartext restreint au LAN, notifications, installation d'APK, widget et démarrage)",
+  "AndroidManifest.xml (sauvegarde fermée, cleartext restreint au LAN, notifications, installation d'APK, widget, démarrage et réveil push)",
 );
 const kotlinDir = path.join(appDir, "java", "mail", "lavande", "app");
 await writeStatic(
@@ -1907,6 +2190,16 @@ await writeStatic(
   path.join(kotlinDir, "BootReceiver.kt"),
   BG_BOOT_KT,
   "java/mail/lavande/app/BootReceiver.kt",
+);
+await writeStatic(
+  path.join(kotlinDir, "LavandeConnection.kt"),
+  CONNECTION_KT,
+  "java/mail/lavande/app/LavandeConnection.kt",
+);
+await writeStatic(
+  path.join(kotlinDir, "LavandePushReceiver.kt"),
+  PUSH_RECEIVER_KT,
+  "java/mail/lavande/app/LavandePushReceiver.kt",
 );
 await writeStatic(
   path.join(appDir, "res", "layout", "lavande_widget.xml"),
@@ -1983,7 +2276,7 @@ await writeStatic(
 await patchFile(
   path.join(genDir, "app", "build.gradle.kts"),
   patchGradle,
-  "app/build.gradle.kts (WorkManager + core-ktx)",
+  "app/build.gradle.kts (WorkManager + core-ktx + connecteur UnifiedPush)",
 );
 await patchFile(path.join(resValuesDir, "themes.xml"), patchThemes, "res/values/themes.xml");
 await patchFile(

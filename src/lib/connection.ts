@@ -86,7 +86,17 @@ export function connectionMode(): "webmail" | "remote" | "local" {
 }
 
 /** Nom déclaré à l'appairage : il apparaît dans la liste des appareils du webmail. */
-const PAIRING_NAME = "PC Lavande";
+function pairingName(kind: "android" | "pc"): string {
+  return kind === "android" ? "Lavande Android" : "Lavande PC";
+}
+
+/**
+ * Nature de l'appareil annoncée au serveur : il la montre dans sa liste, et
+ * l'app Android appairée y est reconnue comme telle.
+ */
+function pairingKind(): "android" | "pc" {
+  return /Android/i.test(navigator.userAgent) ? "android" : "pc";
+}
 
 /** Longueur d'un code d'appairage, pour le champ de saisie. */
 export const CODE_LENGTH = 6;
@@ -129,8 +139,8 @@ async function redeem(serverUrl: string, code: string): Promise<string> {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       code: code.trim().toUpperCase(),
-      name: PAIRING_NAME,
-      kind: "pc",
+      name: pairingName(pairingKind()),
+      kind: pairingKind(),
     }),
   });
   if (!response.ok) throw new Error(await failure(response));
