@@ -18,6 +18,7 @@ import {
   type CaldavSource,
   type ExternalEvent,
   type GoogleCalendar,
+  type ServerCalendarSource,
   type WrittenExternalEvent,
 } from "@/lib/api";
 import type { CalendarEvent } from "@/lib/calendar";
@@ -208,6 +209,56 @@ function externalTtl(def: CalendarDef): number | null {
   if (isGoogleCalendar(def)) return GOOGLE_REFRESH_MS;
   if (isCaldavCalendar(def)) return CALDAV_REFRESH_MS;
   return icsUrlOf(def) ? ICS_REFRESH_MS : null;
+}
+
+/**
+ * L'identifiant d'un calendrier dans le cache d'agenda du serveur : celui de la
+ * source CalDAV rangée, ou la clé des calendriers Google. `null` pour un ICS,
+ * que le serveur ne relit pas.
+ */
+function serverSourceIdOf(def: CalendarDef): string | null {
+  const ref = googleRefOf(def);
+  if (ref) return `google:${ref.accountId}:${ref.calendarId}`;
+  return caldavSourceIdOf(def) ?? null;
+}
+
+/**
+ * Le cache d'agenda du serveur vers l'état local : chaque calendrier CalDAV ou
+ * Google reprend les événements de sa source et sa date de relecture, comme si
+ * le client venait de l'interroger.
+ */
+export function serverCalendarState(
+  state: IcsState,
+  calendars: CalendarDef[],
+  sources: ServerCalendarSource[],
+): IcsState {
+  const cached = new Map(sources.map((source) => [source.id, source]));
+  let next = state;
+  for (const def of calendars) {
+    const id = serverSourceIdOf(def);
+    const source = id ? cached.get(id) : undefined;
+    if (!source) continue;
+    next = setIcsCalendarEvents(
+      next,
+      def.id,
+      toCalendarEvents(source.events, def, isGoogleCalendar(def) ? "google" : "caldav"),
+      source.refreshed_at * 1000,
+    );
+  }
+  return next;
+}
+
+/**
+ * Premiers événements d'un calendrier qu'on vient d'attacher : le serveur relit
+ * son cache en webmail, le client interroge la source lui-même ailleurs.
+ */
+async function primeCalendar(def: CalendarDef, state: IcsState): Promise<IcsState> {
+  if (!mailApi.webmail) {
+    return setIcsCalendarEvents(state, def.id, await fetchExternalCalendar(def));
+  }
+  await mailApi.serverCalendarRefresh();
+  const { sources } = await mailApi.serverCalendarEvents();
+  return serverCalendarState(state, loadCalendars(), Array.isArray(sources) ? sources : []);
 }
 
 export async function fetchIcsCalendar(def: CalendarDef): Promise<CalendarEvent[]> {
@@ -446,6 +497,18 @@ export function useExternalCalendarRefresh(
   const current = useRef(ics);
   current.current = ics;
   const inFlight = useRef(new Set<string>());
+  /** En webmail le serveur tient le cache : CalDAV et Google ne se relisent pas ici. */
+  const serverCache = mailApi.webmail;
+
+  /** Le cache d'agenda du serveur ; `reload` fait d'abord relire les sources au serveur. */
+  const readServerCache = useCallback(
+    async (state: IcsState, reload: boolean): Promise<IcsState> => {
+      if (reload) await mailApi.serverCalendarRefresh();
+      const { sources } = await mailApi.serverCalendarEvents();
+      return serverCalendarState(state, calendars, Array.isArray(sources) ? sources : []);
+    },
+    [calendars],
+  );
 
   const refresh = useCallback(
     async (targets: CalendarDef[]) => {
@@ -456,28 +519,62 @@ export function useExternalCalendarRefresh(
       setSyncing(true);
       let next = current.current;
       const failures: string[] = [];
-      for (const def of queue) {
-        try {
-          next = setIcsCalendarEvents(next, def.id, await fetchExternalCalendar(def));
-        } catch (error) {
-          next = markIcsSynced(next, def.id);
-          failures.push(`${def.name} · ${errorText(error)}`);
-        } finally {
-          inFlight.current.delete(def.id);
+      /** En webmail, CalDAV et Google passent par le cache du serveur, jamais par un fetch. */
+      const remote = serverCache ? queue.filter((def) => serverSourceIdOf(def) !== null) : [];
+      const remoteIds = new Set(remote.map((def) => def.id));
+      try {
+        for (const def of queue) {
+          if (remoteIds.has(def.id)) continue;
+          try {
+            next = setIcsCalendarEvents(next, def.id, await fetchExternalCalendar(def));
+          } catch (error) {
+            next = markIcsSynced(next, def.id);
+            failures.push(`${def.name} · ${errorText(error)}`);
+          }
         }
+        if (remote.length > 0) {
+          try {
+            next = await readServerCache(next, true);
+          } catch (error) {
+            for (const def of remote) next = markIcsSynced(next, def.id);
+            failures.push(`Cache d'agenda · ${errorText(error)}`);
+          }
+        }
+      } finally {
+        for (const def of queue) inFlight.current.delete(def.id);
+        current.current = next;
+        setIcs(next);
+        setSyncing(false);
       }
-      current.current = next;
-      setIcs(next);
-      setSyncing(false);
       if (failures.length > 0) notify(`Calendrier externe · ${failures.join(" ; ")}`);
     },
-    [notify, setIcs],
+    [notify, readServerCache, serverCache, setIcs],
   );
 
   useEffect(() => {
-    const due = dueExternalSubscriptions(calendars, current.current.synced);
-    if (due.length > 0) void refresh(due);
-  }, [calendars, refresh]);
+    if (!serverCache) {
+      const due = dueExternalSubscriptions(calendars, current.current.synced);
+      if (due.length > 0) void refresh(due);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      let next = current.current;
+      try {
+        next = await readServerCache(next, false);
+      } catch {
+        // Cache illisible : les sources dues repasseront par la relecture.
+      }
+      if (cancelled) return;
+      current.current = next;
+      setIcs(next);
+      const due = dueExternalSubscriptions(calendars, next.synced);
+      if (due.length > 0) void refresh(due);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [calendars, readServerCache, refresh, serverCache, setIcs]);
 
   return { ics, setIcs, syncing, refresh };
 }
@@ -531,7 +628,7 @@ export function useGoogleCalendarAutoAttach(notify: (message: string) => void): 
         saveCalendars([...loadCalendars(), def]);
         added = true;
         try {
-          next = setIcsCalendarEvents(next, def.id, await fetchGoogleCalendar(def));
+          next = await primeCalendar(def, next);
         } catch {
           next = markIcsSynced(next, def.id);
         }
@@ -600,7 +697,7 @@ export function useZimbraCalendarAutoAttach(notify: (message: string) => void): 
         saveCalendars([...loadCalendars(), def]);
         added = true;
         try {
-          next = setIcsCalendarEvents(next, def.id, await fetchCaldavCalendar(def));
+          next = await primeCalendar(def, next);
         } catch {
           next = markIcsSynced(next, def.id);
         }

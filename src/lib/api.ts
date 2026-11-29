@@ -780,6 +780,22 @@ export type GoogleEventsInput = {
 };
 
 /**
+ * Une source du cache d'agenda du serveur : un CalDAV de `calendars.json` (son
+ * identifiant) ou un calendrier Google (`google:<compte>:<calendrier>`).
+ */
+export type ServerCalendarSource = {
+  id: string;
+  name: string;
+  kind: "caldav" | "google";
+  /** Secondes Unix de la dernière relecture réussie : le client en déduit l'âge. */
+  refreshed_at: number;
+  events: ExternalEvent[];
+};
+
+/** Le cache d'agenda tel que `calendar_poller` le tient : CalDAV et Google seuls, ICS reste au client. */
+export type ServerCalendarCache = { sources: ServerCalendarSource[] };
+
+/**
  * Secrets de la synchronisation E2EE : ils vivent dans le coffre du démon
  * (trousseau système ou fichier chiffré), plus dans le `localStorage` du front.
  * `null` : le coffre n'en a pas encore.
@@ -1280,6 +1296,19 @@ export const mailApi = {
     request<ExternalEvent[]>(`/calendars/google/${encodeURIComponent(accountId)}/events`, {
       method: "POST",
       body: input,
+      timeout: LONG_TIMEOUT,
+    }),
+
+  /**
+   * En webmail : le cache d'agenda du serveur, lu sans réseau. Ailleurs la route
+   * n'existe pas — le client relit lui-même ses sources.
+   */
+  serverCalendarEvents: () => request<ServerCalendarCache>("/calendar/events"),
+
+  /** Relit toutes les sources du serveur maintenant ; le cache est ensuite à relire. */
+  serverCalendarRefresh: () =>
+    request<{ refreshed: number }>("/calendar/refresh", {
+      method: "POST",
       timeout: LONG_TIMEOUT,
     }),
 
