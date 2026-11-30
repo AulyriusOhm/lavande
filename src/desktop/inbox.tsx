@@ -115,6 +115,7 @@ import { ShimmerButton } from "@/components/ui/shimmer-button";
 import { MailBody, MailBodyLoading } from "@/components/mail-body";
 import { MailRecipients } from "@/components/mail-recipients";
 import { MessageTags } from "@/components/message-tags";
+import { OutboxBadge } from "@/components/outbox-badge";
 import { MailContextMenu } from "@/components/mail-context-menu";
 import { AnalysePanel } from "@/components/analyse-panel";
 import { CategoryManagerSheet, categoryColorStyle } from "@/components/category-manager-sheet";
@@ -2440,6 +2441,7 @@ export function DesktopInbox({
             </div>
           </div>
           <div className="shrink-0 px-2.5 pb-4 pt-2">
+            <OutboxBadge />
             <div className="rounded-[16px] border border-line bg-surface-2/60 p-2.5">
               <div className="flex items-center gap-1.5">
                 <Lock className="size-3.5 shrink-0 text-accent-ink" strokeWidth={2.6} />

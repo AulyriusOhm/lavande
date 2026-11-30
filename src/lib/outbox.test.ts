@@ -164,3 +164,50 @@ describe("outbox · rejeu", () => {
     expect(move).not.toHaveBeenCalled();
   });
 });
+
+describe("outbox · abonnement du compteur", () => {
+  it("notifie à l'ajout puis à l'envoi réussi", async () => {
+    const outbox = await fresh();
+    vi.spyOn(outbox.mailApi, "move").mockResolvedValue(undefined);
+    const seen: number[] = [];
+    const stop = outbox.subscribeOutbox(() => seen.push(outbox.pendingCount()));
+
+    outbox.enqueue(MOVE);
+    expect(seen).toEqual([1]);
+
+    await outbox.flush();
+    expect(seen).toEqual([1, 0]);
+
+    stop();
+  });
+
+  it("notifie à l'abandon d'un refus définitif et au vidage de la file", async () => {
+    const outbox = await fresh();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(outbox.mailApi, "move").mockRejectedValue(
+      new outbox.ApiError("message introuvable", "imap", 404),
+    );
+    const seen: number[] = [];
+    outbox.subscribeOutbox(() => seen.push(outbox.pendingCount()));
+
+    outbox.enqueue(MOVE);
+    await outbox.flush();
+    expect(seen).toEqual([1, 0]);
+
+    outbox.enqueue({ ...MOVE, payload: { ...MOVE.payload, uid: 9 } });
+    outbox.discardOutbox();
+    expect(seen).toEqual([1, 0, 1, 0]);
+  });
+
+  it("cesse de notifier après désabonnement", async () => {
+    const outbox = await fresh();
+    const counter = vi.fn();
+    const stop = outbox.subscribeOutbox(counter);
+    stop();
+
+    outbox.enqueue(MOVE);
+    outbox.discardOutbox();
+
+    expect(counter).not.toHaveBeenCalled();
+  });
+});

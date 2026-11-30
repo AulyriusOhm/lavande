@@ -111,6 +111,11 @@ let timer: number | null = null;
 let running = false;
 let listener: OutboxListener | null = null;
 let counter = 0;
+const countListeners = new Set<() => void>();
+
+function notifyCount(): void {
+  for (const cb of countListeners) cb();
+}
 
 function persist(): void {
   const store = storage();
@@ -167,6 +172,7 @@ export function dispatch(job: OutboxJob): Promise<unknown> {
 function drop(entry: OutboxEntry, error: unknown): void {
   queue = queue.filter((item) => item.id !== entry.id);
   persist();
+  notifyCount();
   console.warn(`opération ${entry.kind} abandonnée · ${errorText(error)}`);
   listener?.(entry, "dropped");
 }
@@ -190,6 +196,7 @@ async function attempt(entry: OutboxEntry): Promise<void> {
   }
   queue = queue.filter((item) => item.id !== entry.id);
   persist();
+  notifyCount();
   listener?.(entry, "sent");
 }
 
@@ -230,6 +237,7 @@ export function enqueue(job: OutboxJob): void {
   ];
   persist();
   program();
+  notifyCount();
 }
 
 /** Force le rejeu immédiat de toute la file, sans attendre le backoff. */
@@ -262,9 +270,18 @@ export function pendingCount(): number {
   return queue.length;
 }
 
+/** Abonnement au nombre d'actions en attente (badge). Retour = désabonnement. */
+export function subscribeOutbox(cb: () => void): () => void {
+  countListeners.add(cb);
+  return () => {
+    countListeners.delete(cb);
+  };
+}
+
 /** Vide la file sans rien envoyer. */
 export function discardOutbox(): void {
   queue = [];
   persist();
   stopOutbox();
+  notifyCount();
 }
