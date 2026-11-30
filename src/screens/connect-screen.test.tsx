@@ -11,20 +11,26 @@ const {
   oauthStart,
   oauthStatus,
   oauthComplete,
+  oauthDeviceStart,
+  oauthDevicePoll,
   health,
   openExternal,
   previewFolders,
   createAccount,
   setAccountPerimeter,
+  refreshMailbox,
 } = vi.hoisted(() => ({
   oauthStart: vi.fn(),
   oauthStatus: vi.fn(),
   oauthComplete: vi.fn(),
+  oauthDeviceStart: vi.fn(),
+  oauthDevicePoll: vi.fn(),
   health: vi.fn(),
   openExternal: vi.fn(),
   previewFolders: vi.fn(),
   createAccount: vi.fn(),
   setAccountPerimeter: vi.fn(),
+  refreshMailbox: vi.fn(),
 }));
 
 vi.mock("@/lib/prefs", async (importOriginal) => ({
@@ -43,6 +49,8 @@ vi.mock("@/lib/api", async (importOriginal) => {
     oauthStart,
     oauthStatus,
     oauthComplete,
+    oauthDeviceStart,
+    oauthDevicePoll,
     setSyncFolders: vi.fn(),
     previewFolders,
   });
@@ -60,7 +68,7 @@ vi.mock("@/lib/store", () => ({
     createAccount,
     useDemo: vi.fn(),
     phase: "empty",
-    refreshMailbox: vi.fn(),
+    refreshMailbox,
     notify: vi.fn(),
   }),
 }));
@@ -89,7 +97,7 @@ function fillRequired() {
   fireEvent.change(screen.getByLabelText("Hôte SMTP"), { target: { value: "smtp.domaine.fr" } });
 }
 
-async function startWith(provider: "Google" | "Microsoft") {
+async function startWith(provider: "Google") {
   fireEvent.click(screen.getByRole("button", { name: provider }));
   await waitFor(() => expect(oauthStart).toHaveBeenCalledTimes(1));
   return oauthStart.mock.calls[0][0];
@@ -181,6 +189,8 @@ describe("Écran de connexion · identifiant par fournisseur", () => {
     health.mockResolvedValue({});
     oauthStatus.mockResolvedValue({ status: "failed", error: "consentement refusé" });
     oauthStart.mockResolvedValue({ session: "s1", auth_url: "https://exemple.test/consent" });
+    oauthDeviceStart.mockResolvedValue(DEVICE_START);
+    oauthDevicePoll.mockResolvedValue({ status: "pending" });
     vi.spyOn(window, "open").mockReturnValue(null);
     vi.stubEnv("VITE_OAUTH_CLIENT_ID", MICROSOFT_ID);
     vi.stubEnv("VITE_GOOGLE_CLIENT_ID", "");
@@ -224,14 +234,19 @@ describe("Écran de connexion · identifiant par fournisseur", () => {
     expect(sent.client_id).toBe(GOOGLE_ID);
   });
 
-  it("envoie l'identifiant Microsoft embarqué pour Microsoft", async () => {
+  it("envoie l'identifiant Microsoft embarqué pour Microsoft, par device flow", async () => {
     renderConnect();
     fillRequired();
 
-    const sent = await startWith("Microsoft");
+    fireEvent.click(screen.getByRole("button", { name: "Microsoft" }));
 
+    await waitFor(() => expect(oauthDeviceStart).toHaveBeenCalledTimes(1));
+    const sent = oauthDeviceStart.mock.calls[0][0];
     expect(sent.provider).toBe("microsoft");
     expect(sent.client_id).toBe(MICROSOFT_ID);
+    expect(sent.imap).toEqual({ host: "imap.domaine.fr", port: 993, encryption: "tls" });
+    expect(sent.smtp).toEqual({ host: "smtp.domaine.fr", port: 465, encryption: "tls" });
+    expect(oauthStart).not.toHaveBeenCalled();
   });
 
   it("envoie l'identifiant Google embarqué quand la variable est renseignée", async () => {
@@ -290,9 +305,139 @@ describe("Écran de connexion · identifiant par fournisseur", () => {
     renderConnect();
     fillRequired();
 
-    await startWith("Microsoft");
+    await startWith("Google");
 
     await waitFor(() => expect(oauthComplete).toHaveBeenCalledWith("s1"));
+  });
+});
+
+const DEVICE_START = {
+  session: "d1",
+  user_code: "ABCD-EFGH",
+  verification_uri: "https://microsoft.com/devicelogin",
+  expires_in: 900,
+  interval: 0.02,
+};
+
+const deviceCode = () =>
+  screen.queryByLabelText("Code de connexion Microsoft") as HTMLElement | null;
+
+describe("Écran de connexion · device flow Microsoft", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    health.mockResolvedValue({});
+    oauthStart.mockResolvedValue({ session: "s1", auth_url: "https://exemple.test/consent" });
+    oauthDeviceStart.mockResolvedValue(DEVICE_START);
+    oauthDevicePoll.mockResolvedValue({ status: "pending" });
+    vi.spyOn(window, "open").mockReturnValue(null);
+    vi.stubEnv("VITE_OAUTH_CLIENT_ID", MICROSOFT_ID);
+    vi.stubEnv("VITE_MICROSOFT_CLIENT_ID", "");
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it("affiche le code et la page à ouvrir, sans redirection", async () => {
+    renderConnect();
+    fillRequired();
+
+    fireEvent.click(screen.getByRole("button", { name: "Microsoft" }));
+
+    await waitFor(() => expect(deviceCode()).toBeTruthy());
+    expect(deviceCode()!.textContent?.trim()).toBe("ABCD-EFGH");
+    expect(screen.getByText(/Code valable/)).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: /https:\/\/microsoft\.com\/devicelogin/ }),
+    ).toBeTruthy();
+    expect(oauthStart).not.toHaveBeenCalled();
+    expect(window.open).not.toHaveBeenCalled();
+  });
+
+  it("ouvre la page de vérification dans le navigateur", async () => {
+    renderConnect();
+    fillRequired();
+
+    fireEvent.click(screen.getByRole("button", { name: "Microsoft" }));
+    await waitFor(() => expect(deviceCode()).toBeTruthy());
+
+    fireEvent.click(screen.getByRole("button", { name: /https:\/\/microsoft\.com\/devicelogin/ }));
+
+    expect(openExternal).toHaveBeenCalledWith("https://microsoft.com/devicelogin");
+  });
+
+  it("poursuit le polling tant que le code n'est pas validé, puis ajoute le compte", async () => {
+    oauthDevicePoll
+      .mockResolvedValueOnce({ status: "pending" })
+      .mockResolvedValueOnce({ status: "pending" })
+      .mockResolvedValue({ status: "done", account_id: "prenom-domaine-fr" });
+    renderConnect();
+    fillRequired();
+
+    fireEvent.click(screen.getByRole("button", { name: "Microsoft" }));
+
+    await waitFor(() => expect(oauthDevicePoll).toHaveBeenCalledTimes(3), { timeout: 3000 });
+    expect(await screen.findByText("Authentification réussie")).toBeTruthy();
+    await waitFor(() => expect(refreshMailbox).toHaveBeenCalledTimes(1), { timeout: 3000 });
+  });
+
+  it("affiche l'échec rendu par le serveur et efface le code", async () => {
+    oauthDevicePoll.mockResolvedValue({ status: "failed", error: "consentement refusé" });
+    renderConnect();
+    fillRequired();
+
+    fireEvent.click(screen.getByRole("button", { name: "Microsoft" }));
+
+    await waitFor(() => expect(screen.getByText("consentement refusé")).toBeTruthy());
+    expect(deviceCode()).toBeNull();
+    expect(screen.queryByText("Authentification réussie")).toBeNull();
+    expect(refreshMailbox).not.toHaveBeenCalled();
+  });
+
+  it("abandonne quand le code expire", async () => {
+    oauthDeviceStart.mockResolvedValue({ ...DEVICE_START, expires_in: 0 });
+    renderConnect();
+    fillRequired();
+
+    fireEvent.click(screen.getByRole("button", { name: "Microsoft" }));
+
+    await waitFor(() => expect(screen.getByText(/Code expiré/)).toBeTruthy());
+    expect(oauthDevicePoll).not.toHaveBeenCalled();
+    expect(deviceCode()).toBeNull();
+  });
+
+  it("annuler interrompt le polling et rend la main", async () => {
+    renderConnect();
+    fillRequired();
+
+    fireEvent.click(screen.getByRole("button", { name: "Microsoft" }));
+    await waitFor(() => expect(oauthDevicePoll).toHaveBeenCalled(), { timeout: 2000 });
+
+    fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
+
+    await waitFor(() => expect(deviceCode()).toBeNull());
+    const polls = oauthDevicePoll.mock.calls.length;
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(oauthDevicePoll.mock.calls.length).toBe(polls);
+    expect(deviceCode()).toBeNull();
+    expect(
+      (screen.getByRole("button", { name: "Microsoft" }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  it("envoie l'identifiant Microsoft saisi à la main (BYO)", async () => {
+    vi.stubEnv("VITE_OAUTH_CLIENT_ID", "");
+    renderConnect();
+    fillRequired();
+    fireEvent.change(screen.getByLabelText(MICROSOFT_FIELD), {
+      target: { value: `  ${OTHER_MICROSOFT_ID}  ` },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Microsoft" }));
+
+    await waitFor(() => expect(oauthDeviceStart).toHaveBeenCalledTimes(1));
+    expect(oauthDeviceStart.mock.calls[0][0].client_id).toBe(OTHER_MICROSOFT_ID);
   });
 });
 

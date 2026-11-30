@@ -264,3 +264,97 @@ async fn reconnecting_an_account_replaces_its_refresh_token_only() {
         "la reconnexion ne réimporte aucun dossier : {listed}"
     );
 }
+
+/// Fournisseur d'appareil : `/devicecode` rend un code court, `/token` accorde
+/// un refresh token que GreenMail accepte comme mot de passe.
+async fn device_provider() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("écoute");
+    let base = format!("http://{}", listener.local_addr().expect("adresse"));
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let mut buffer = [0u8; 4096];
+            let read = socket.read(&mut buffer).await.unwrap_or(0);
+            let request = String::from_utf8_lossy(&buffer[..read]).to_string();
+            let body = if request.starts_with("POST /devicecode") {
+                r#"{"device_code":"device-live","user_code":"ABCD-EFGH","verification_uri":"https://microsoft.com/devicelogin","expires_in":900,"interval":0}"#
+            } else {
+                r#"{"access_token":"secret","refresh_token":"refresh-greenmail","expires_in":3600,"token_type":"Bearer"}"#
+            };
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = socket.write_all(reply.as_bytes()).await;
+            let _ = socket.shutdown().await;
+        }
+    });
+    base
+}
+
+/// Flux appareil de bout en bout : aucun retour du navigateur, le compte est créé
+/// par la seule interrogation du point de jeton, avec une vraie connexion IMAP.
+#[tokio::test]
+#[ignore = "requires scripts/mail-test-server.sh start"]
+async fn the_device_flow_creates_a_working_account() {
+    let (_directory, state) = state().await;
+    let provider = device_provider().await;
+    let input = json!({
+        "provider": "microsoft",
+        "email": "roman@lavande.test",
+        "label": "Outlook",
+        "imap": { "host": "localhost", "port": 3993, "encryption": "tls" },
+        "smtp": { "host": "localhost", "port": 3465, "encryption": "tls" },
+        "client_id": "lavande-live",
+        "token_endpoint": format!("{provider}/token"),
+        "device_endpoint": format!("{provider}/devicecode")
+    });
+
+    let (status, started) = post(&state, "/api/oauth/device/start", input).await;
+    assert_eq!(status, StatusCode::CREATED, "{started}");
+    assert_eq!(started["user_code"], "ABCD-EFGH", "{started}");
+    assert_eq!(
+        started["verification_uri"], "https://microsoft.com/devicelogin",
+        "{started}"
+    );
+    let session = started["session"].as_str().expect("session").to_string();
+
+    let (status, polled) = post(
+        &state,
+        "/api/oauth/device/poll",
+        json!({ "session": session }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{polled}");
+    assert_eq!(polled["status"], "done", "{polled}");
+    let account_id = polled["account_id"]
+        .as_str()
+        .expect("account_id")
+        .to_string();
+    assert_eq!(account_id, "roman-lavande-test", "{polled}");
+
+    let (_, accounts) = get(&state, "/api/accounts").await;
+    let listed: Value = serde_json::from_str(&accounts).expect("json");
+    assert!(
+        listed
+            .as_array()
+            .expect("liste")
+            .iter()
+            .any(|entry| entry["id"] == account_id.as_str()),
+        "{listed}"
+    );
+
+    match state.secrets().get(&account_id).await.expect("secret") {
+        Some(AccountSecrets::OAuth2 { refresh_token, .. }) => {
+            assert_eq!(refresh_token, "refresh-greenmail", "jeton récolté");
+        }
+        other => panic!("secret OAuth2 attendu : {other:?}"),
+    }
+
+    let (status, report) = post(
+        &state,
+        &format!("/api/accounts/{account_id}/sync"),
+        json!({ "folder_path": "INBOX" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{report}");
+}

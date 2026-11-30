@@ -1,9 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   CalendarDays,
+  Check,
   CheckCircle2,
   ChevronRight,
+  Copy,
+  ExternalLink,
   Loader2,
   Mail as MailIcon,
   PlugZap,
@@ -13,7 +16,7 @@ import {
   Users,
 } from "lucide-react";
 import { ApiError, errorText, mailApi, waitForOAuthSession } from "@/lib/api";
-import type { ApiFolder, DiscoverySource, Encryption, NewAccount } from "@/lib/api";
+import type { ApiFolder, DiscoverySource, Encryption, NewAccount, OAuthStartInput } from "@/lib/api";
 import { accountSlug } from "@/lib/mail-backend";
 import { descendantPaths } from "@/lib/folder-tree";
 import { isTauriShell, openExternal } from "@/lib/open-external";
@@ -103,6 +106,14 @@ const ORIGIN_LABEL: Record<DiscoverySource, string> = {
 const failureText = (failure: unknown) =>
   failure instanceof ApiError ? `${failure.kind} · ${failure.message}` : errorText(failure);
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const clockText = (seconds: number) =>
+  `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
+
+/** Code affiché pendant le device flow : aucune redirection, l'utilisateur recopie le code. */
+type DeviceCode = { userCode: string; verificationUri: string; expiresAt: number };
+
 export function ConnectScreen({
   onClose,
   variant = "mobile",
@@ -146,6 +157,10 @@ export function ConnectScreen({
   const [oauthBusy, setOauthBusy] = useState<string | null>(null);
   const [oauthError, setOauthError] = useState<string | null>(null);
   const [pendingUrl, setPendingUrl] = useState<string | null>(null);
+  const [device, setDevice] = useState<DeviceCode | null>(null);
+  const [deviceRemaining, setDeviceRemaining] = useState(0);
+  const [deviceCopied, setDeviceCopied] = useState(false);
+  const deviceRun = useRef(0);
   const [connected, setConnected] = useState(false);
   const [redirectUri, setRedirectUri] = useState(
     isTauriShell()
@@ -168,6 +183,23 @@ export function ConnectScreen({
     };
   }, []);
   const [discovery, setDiscovery] = useState<{ tone: "ok" | "none"; text: string } | null>(null);
+
+  // Quitter l'écran arrête le suivi du code : la boucle de polling rend la main.
+  useEffect(
+    () => () => {
+      deviceRun.current += 1;
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!device) return;
+    const tick = () =>
+      setDeviceRemaining(Math.max(0, Math.ceil((device.expiresAt - Date.now()) / 1000)));
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [device]);
 
   const applyDiscovery = async () => {
     const address = email.trim();
@@ -223,14 +255,34 @@ export function ConnectScreen({
     .join(" et ");
   const manualNames = manualProviders.map((entry) => entry.label).join(" et ");
 
-  const startOAuth = async (provider: OAuthProvider) => {
-    const address = email.trim();
-    if (!address.includes("@")) {
-      setOauthError("Renseigne d'abord l'adresse e-mail.");
-      return;
-    }
+  /** Les deux flux OAuth ont besoin de l'adresse et des serveurs avant d'appeler le serveur. */
+  const oauthProblem = () => {
+    if (!email.trim().includes("@")) return "Renseigne d'abord l'adresse e-mail.";
     if (!imapHost.trim() || !smtpHost.trim()) {
-      setOauthError("Renseigne d'abord les serveurs (bouton « Détecter les serveurs » sous l'adresse).");
+      return "Renseigne d'abord les serveurs (bouton « Détecter les serveurs » sous l'adresse).";
+    }
+    return null;
+  };
+
+  /** Corps commun aux deux flux : mêmes champs, seul l'échange final diffère. */
+  const oauthInput = (provider: OAuthProvider): OAuthStartInput => {
+    const address = email.trim();
+    return {
+      provider,
+      email: address,
+      label: label.trim() || address,
+      id: accountSlug(address),
+      imap: { host: imapHost.trim(), port: Number(imapPort), encryption: imapEncryption },
+      smtp: { host: smtpHost.trim(), port: Number(smtpPort), encryption: smtpEncryption },
+      client_id: resolveClientId(provider, manualClientIds[provider]) || undefined,
+      client_secret: resolveClientSecret(provider, manualClientSecrets[provider]) || undefined,
+    };
+  };
+
+  const startOAuth = async (provider: OAuthProvider) => {
+    const problem = oauthProblem();
+    if (problem) {
+      setOauthError(problem);
       return;
     }
     const tab = isTauriShell() ? null : window.open("", "_blank");
@@ -238,16 +290,7 @@ export function ConnectScreen({
     setOauthError(null);
     setPendingUrl(null);
     try {
-      const started = await mailApi.oauthStart({
-        provider,
-        email: address,
-        label: label.trim() || address,
-        id: accountSlug(address),
-        imap: { host: imapHost.trim(), port: Number(imapPort), encryption: imapEncryption },
-        smtp: { host: smtpHost.trim(), port: Number(smtpPort), encryption: smtpEncryption },
-        client_id: resolveClientId(provider, manualClientIds[provider]) || undefined,
-        client_secret: resolveClientSecret(provider, manualClientSecrets[provider]) || undefined,
-      });
+      const started = await mailApi.oauthStart(oauthInput(provider));
       if (tab) {
         tab.location.replace(started.auth_url);
       } else {
@@ -272,6 +315,78 @@ export function ConnectScreen({
       setOauthError(errorText(failure));
     } finally {
       setOauthBusy(null);
+    }
+  };
+
+  /** Interrompt le suivi du code : annulation, échec, sortie de l'écran. */
+  const stopDeviceFlow = () => {
+    deviceRun.current += 1;
+    setDevice(null);
+    setDeviceRemaining(0);
+    setOauthBusy(null);
+  };
+
+  const copyDeviceCode = () => {
+    if (!device) return;
+    navigator.clipboard?.writeText(device.userCode).then(
+      () => {
+        setDeviceCopied(true);
+        window.setTimeout(() => setDeviceCopied(false), 2000);
+      },
+      () => setDeviceCopied(false),
+    );
+  };
+
+  /**
+   * Microsoft sans redirection : le serveur ouvre la session du device flow et
+   * rend le code à recopier ; le front suit l'intervalle imposé jusqu'à ce que
+   * le compte soit créé, refusé ou que le code expire.
+   */
+  const startDeviceOAuth = async () => {
+    const problem = oauthProblem();
+    if (problem) {
+      setOauthError(problem);
+      return;
+    }
+    const run = ++deviceRun.current;
+    const current = () => deviceRun.current === run;
+    setOauthBusy("microsoft");
+    setOauthError(null);
+    setPendingUrl(null);
+    setDevice(null);
+    setDeviceCopied(false);
+    try {
+      const started = await mailApi.oauthDeviceStart(oauthInput("microsoft"));
+      if (!current()) return;
+      const expiresAt = Date.now() + started.expires_in * 1000;
+      setDevice({
+        userCode: started.user_code,
+        verificationUri: started.verification_uri,
+        expiresAt,
+      });
+      for (;;) {
+        await sleep(started.interval * 1000);
+        if (!current()) return;
+        if (Date.now() > expiresAt) throw new Error("Code expiré · relance la connexion Microsoft");
+        const status = await mailApi.oauthDevicePoll(started.session);
+        if (!current()) return;
+        if (status.status === "pending") continue;
+        if (status.status !== "done") {
+          throw new Error(status.error?.trim() || "Connexion Microsoft refusée");
+        }
+        setDevice(null);
+        setConnected(true);
+        await sleep(1200);
+        await refreshMailbox();
+        onClose?.();
+        return;
+      }
+    } catch (failure: unknown) {
+      if (!current()) return;
+      setDevice(null);
+      setOauthError(errorText(failure));
+    } finally {
+      if (current()) setOauthBusy(null);
     }
   };
 
@@ -602,6 +717,10 @@ export function ConnectScreen({
                     ? "Le consentement s'ouvre dans ton navigateur : l'identifiant d'application de chaque fournisseur est embarqué dans Lavande. Aucun mot de passe ne transite par l'interface."
                     : `Le consentement s'ouvre dans ton navigateur. ${embeddedNames ? `${embeddedNames} : identifiants d'application embarqués. ` : ""}${manualNames} : aucun identifiant embarqué, saisis le tien ci-dessous (et le secret si requis).`}
                 </p>
+                <p className="mt-1 text-[11px] leading-relaxed font-medium text-ink-muted">
+                  Microsoft se connecte sans redirection : un code s'affiche, à saisir sur
+                  microsoft.com/devicelogin.
+                </p>
                 {manualProviders.map((entry) => (
                   <div key={entry.value}>
                     <input
@@ -632,13 +751,19 @@ export function ConnectScreen({
                     />
                   </div>
                 ))}
-                {manualProviders.length > 0 ? <OAuthGuide redirectUri={redirectUri} /> : null}
+                {manualProviders.some((entry) => entry.value !== "microsoft") ? (
+                  <OAuthGuide redirectUri={redirectUri} />
+                ) : null}
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {OAUTH_PROVIDERS.map((entry) => (
                     <button
                       key={entry.value}
                       type="button"
-                      onClick={() => void startOAuth(entry.value)}
+                      onClick={() => {
+                        void (entry.value === "microsoft"
+                          ? startDeviceOAuth()
+                          : startOAuth(entry.value));
+                      }}
                       disabled={oauthBusy !== null}
                       className="focus-ring inline-flex min-h-9 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-[11.5px] font-bold text-ink transition-colors hover:border-accent-ring disabled:opacity-50"
                     >
@@ -653,10 +778,53 @@ export function ConnectScreen({
                   {oauthBusy ? (
                     <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-ink-muted">
                       <CheckCircle2 className="size-3.5" />
-                      en attente du consentement…
+                      {device ? "en attente du code…" : "en attente du consentement…"}
                     </span>
                   ) : null}
                 </div>
+                {device ? (
+                  <div className="mt-2.5 rounded-xl border border-line bg-surface-2 p-3">
+                    <p className="text-[11px] leading-relaxed font-semibold text-ink-soft">
+                      Va sur microsoft.com/devicelogin et saisis ce code, puis reviens ici :
+                    </p>
+                    <div className="mt-2 flex items-center gap-2">
+                      <code
+                        aria-label="Code de connexion Microsoft"
+                        className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 py-2.5 text-center font-mono text-[19px] leading-none font-black tracking-[0.22em] text-ink select-all"
+                      >
+                        {device.userCode}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={copyDeviceCode}
+                        className="focus-ring inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-[11.5px] font-bold text-ink-soft transition-colors hover:border-accent-ring hover:text-accent-ink"
+                      >
+                        {deviceCopied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                        {deviceCopied ? "Copié" : "Copier"}
+                      </button>
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openExternal(device.verificationUri)}
+                        className="focus-ring inline-flex min-h-9 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-[11.5px] font-bold text-accent-ink transition-colors hover:border-accent-ring"
+                      >
+                        <ExternalLink className="size-3.5" />
+                        {device.verificationUri}
+                      </button>
+                      <span className="text-[11px] font-bold text-ink-muted tabular-nums">
+                        Code valable {clockText(deviceRemaining)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={stopDeviceFlow}
+                        className="focus-ring inline-flex min-h-9 items-center rounded-full px-3 text-[11.5px] font-bold text-ink-soft transition-colors hover:bg-surface hover:text-ink"
+                      >
+                        Annuler
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
                 {oauthError ? (
                   <p className="mt-2 text-[11.5px] font-semibold text-rose-700 dark:text-rose-300">{oauthError}</p>
                 ) : null}

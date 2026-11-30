@@ -11,12 +11,13 @@ use serde::Deserialize;
 use crate::dto::ApiJson;
 use crate::error::ApiError;
 use crate::oauth_flow::{
-    self, CallbackQuery, StartRequest, StartResponse, StatusQuery, StatusResponse,
+    self, CallbackQuery, DeviceStartResponse, StartRequest, StartResponse, StatusQuery,
+    StatusResponse,
 };
 use crate::state::AppState;
 
 #[derive(Deserialize)]
-pub struct CompleteRequest {
+pub struct SessionRequest {
     pub session: String,
 }
 
@@ -32,6 +33,8 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/api/oauth/callback", get(callback))
         .route("/api/oauth/complete", post(complete))
         .route("/api/oauth/status", get(status))
+        .route("/api/oauth/device/start", post(device_start))
+        .route("/api/oauth/device/poll", post(device_poll))
 }
 
 async fn start(
@@ -69,9 +72,28 @@ async fn status(
 
 async fn complete(
     State(state): State<Arc<AppState>>,
-    ApiJson(request): ApiJson<CompleteRequest>,
+    ApiJson(request): ApiJson<SessionRequest>,
 ) -> Result<Json<StatusResponse>, ApiError> {
     oauth_flow::complete(&state, &request.session)
+        .await
+        .map(Json)
+}
+
+/// Flux appareil : le code à saisir dans le navigateur, puis des interrogations
+/// qui n'appellent le fournisseur qu'à la cadence négociée.
+async fn device_start(
+    State(state): State<Arc<AppState>>,
+    ApiJson(request): ApiJson<StartRequest>,
+) -> Result<(axum::http::StatusCode, Json<DeviceStartResponse>), ApiError> {
+    let response = oauth_flow::device_start(&state, request).await?;
+    Ok((axum::http::StatusCode::CREATED, Json(response)))
+}
+
+async fn device_poll(
+    State(state): State<Arc<AppState>>,
+    ApiJson(request): ApiJson<SessionRequest>,
+) -> Result<Json<StatusResponse>, ApiError> {
+    oauth_flow::device_poll(&state, &request.session)
         .await
         .map(Json)
 }

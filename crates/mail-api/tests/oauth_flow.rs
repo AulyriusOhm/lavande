@@ -1,5 +1,6 @@
 //! OAuth2 sans réseau : fournisseur d'autorisation factice local.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -740,4 +741,245 @@ async fn a_google_reconnect_asks_for_the_google_endpoints() {
         auth_url.contains("mail.google.com"),
         "périmètre Gmail attendu : {auth_url}"
     );
+}
+
+/// Demande de flux appareil : Microsoft, mais le fournisseur factice remplace
+/// les deux points de jeton et de code pour ne rien envoyer sur le réseau.
+fn device_input(base: &str) -> Value {
+    let mut input = account_input(&format!("{base}/token"), &format!("{base}/authorize"));
+    input["provider"] = json!("microsoft");
+    input["device_endpoint"] = json!(format!("{base}/devicecode"));
+    input
+}
+
+/// Fournisseur d'appareil factice : `/devicecode` rend le code à recopier,
+/// `/token` suit le scénario fourni et compte ses interrogations.
+async fn device_provider<F>(interval: u64, token_reply: F) -> (String, Arc<AtomicUsize>)
+where
+    F: Fn(usize) -> (u16, String) + Send + 'static,
+{
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("écoute");
+    let base = format!("http://{}", listener.local_addr().expect("adresse"));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&calls);
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let mut buffer = [0u8; 4096];
+            let read = socket.read(&mut buffer).await.unwrap_or(0);
+            let request = String::from_utf8_lossy(&buffer[..read]).to_string();
+            let first = request.lines().next().unwrap_or_default().to_string();
+            let (status, body) = if first.starts_with("POST /devicecode") {
+                (
+                    200,
+                    json!({
+                        "device_code": "device-abc",
+                        "user_code": "ABCD-EFGH",
+                        "verification_uri": "https://microsoft.com/devicelogin",
+                        "expires_in": 900,
+                        "interval": interval
+                    })
+                    .to_string(),
+                )
+            } else {
+                token_reply(counter.fetch_add(1, Ordering::SeqCst))
+            };
+            let reason = if status == 200 { "OK" } else { "Bad Request" };
+            let reply = format!(
+                "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = socket.write_all(reply.as_bytes()).await;
+            let _ = socket.shutdown().await;
+        }
+    });
+    (base, calls)
+}
+
+async fn device_start(state: &Arc<AppState>, input: Value) -> (String, Value) {
+    let (status, payload) = post(state, "/api/oauth/device/start", input).await;
+    assert_eq!(status, StatusCode::CREATED, "{payload}");
+    let session = payload["session"].as_str().expect("session").to_string();
+    (session, payload)
+}
+
+async fn device_poll(state: &Arc<AppState>, session: &str) -> Value {
+    let (status, payload) = post(
+        state,
+        "/api/oauth/device/poll",
+        json!({ "session": session }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{payload}");
+    payload
+}
+
+#[tokio::test]
+async fn a_device_start_hands_out_the_code_to_type_in_the_browser() {
+    let (_directory, state) = state().await;
+    let (base, _calls) = device_provider(0, |_| (200, TOKEN_BODY.to_string())).await;
+
+    let (session, payload) = device_start(&state, device_input(&base)).await;
+    assert!(!session.is_empty());
+    assert_eq!(payload["user_code"], "ABCD-EFGH", "{payload}");
+    assert_eq!(
+        payload["verification_uri"], "https://microsoft.com/devicelogin",
+        "{payload}"
+    );
+    assert_eq!(payload["expires_in"], 900, "{payload}");
+    assert_eq!(payload["interval"], 0, "{payload}");
+}
+
+#[tokio::test]
+async fn a_device_start_is_refused_for_another_provider() {
+    let (_directory, state) = state().await;
+    let (base, _calls) = device_provider(0, |_| (200, TOKEN_BODY.to_string())).await;
+    let mut input = device_input(&base);
+    input["provider"] = json!("google");
+
+    let (status, payload) = post(&state, "/api/oauth/device/start", input).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{payload}");
+    assert_eq!(payload["kind"], "config", "{payload}");
+    assert!(
+        payload["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Microsoft"),
+        "{payload}"
+    );
+}
+
+#[tokio::test]
+async fn a_device_poll_waits_while_the_code_is_not_typed() {
+    let (_directory, state) = state().await;
+    let (base, calls) = device_provider(0, |_| {
+        (400, r#"{"error":"authorization_pending"}"#.to_string())
+    })
+    .await;
+    let (session, _) = device_start(&state, device_input(&base)).await;
+
+    let polled = device_poll(&state, &session).await;
+    assert_eq!(polled["status"], "pending", "{polled}");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(polled["account_id"].is_null(), "{polled}");
+}
+
+#[tokio::test]
+async fn a_device_poll_slows_down_when_the_provider_asks() {
+    let (_directory, state) = state().await;
+    let (base, calls) = device_provider(0, |_| (400, r#"{"error":"slow_down"}"#.to_string())).await;
+    let (session, _) = device_start(&state, device_input(&base)).await;
+
+    assert_eq!(device_poll(&state, &session).await["status"], "pending");
+    // L'intervalle passe à 5 s : l'interrogation suivante n'atteint plus le
+    // fournisseur et rend l'attente telle quelle.
+    assert_eq!(device_poll(&state, &session).await["status"], "pending");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_device_poll_creates_the_account_once_the_code_is_accepted() {
+    let (directory, state) = state().await;
+    let (base, calls) = device_provider(0, |call| {
+        if call == 0 {
+            (400, r#"{"error":"authorization_pending"}"#.to_string())
+        } else {
+            (200, token_body(ID_TOKEN_SAME_ACCOUNT))
+        }
+    })
+    .await;
+    let (session, _) = device_start(&state, device_input(&base)).await;
+
+    assert_eq!(device_poll(&state, &session).await["status"], "pending");
+    let polled = device_poll(&state, &session).await;
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    // L'échange a bien eu lieu : seule la connexion IMAP manque, comme pour le
+    // flux navigateur hors GreenMail.
+    assert_eq!(polled["status"], "failed", "{polled}");
+    let error = polled["error"].as_str().unwrap_or_default();
+    assert!(error.contains("serveur IMAP"), "{polled}");
+    assert!(!error.contains("ne correspond pas"), "{polled}");
+    assert!(
+        std::fs::read(directory.path().join("accounts.json")).is_err(),
+        "un compte a été écrit sans connexion IMAP"
+    );
+}
+
+#[tokio::test]
+async fn a_device_poll_for_another_account_never_creates_it() {
+    let (_directory, state) = state().await;
+    let (base, _calls) = device_provider(0, |_| (200, token_body(ID_TOKEN_OTHER_ACCOUNT))).await;
+    let (session, _) = device_start(&state, device_input(&base)).await;
+
+    let polled = device_poll(&state, &session).await;
+    assert_eq!(polled["status"], "failed", "{polled}");
+    let error = polled["error"].as_str().unwrap_or_default();
+    assert!(error.contains("autre@gmail.com"), "{polled}");
+    assert!(error.contains("roman@lavande.test"), "{polled}");
+}
+
+#[tokio::test]
+async fn an_expired_device_code_fails_the_session() {
+    let (_directory, state) = state().await;
+    let (base, calls) =
+        device_provider(0, |_| (400, r#"{"error":"expired_token"}"#.to_string())).await;
+    let (session, _) = device_start(&state, device_input(&base)).await;
+
+    let polled = device_poll(&state, &session).await;
+    assert_eq!(polled["status"], "failed", "{polled}");
+    let error = polled["error"].as_str().unwrap_or_default();
+    assert!(error.contains("expiré"), "{polled}");
+    // La session ne rappelle plus le fournisseur : interroger encore rend le
+    // même refus.
+    assert_eq!(device_poll(&state, &session).await["status"], "failed");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_device_poll_without_a_refresh_token_is_refused() {
+    let (_directory, state) = state().await;
+    let (base, _calls) = device_provider(0, |_| {
+        (
+            200,
+            r#"{"access_token":"secret","expires_in":3600}"#.to_string(),
+        )
+    })
+    .await;
+    let (session, _) = device_start(&state, device_input(&base)).await;
+
+    let polled = device_poll(&state, &session).await;
+    assert_eq!(polled["status"], "failed", "{polled}");
+    assert!(
+        polled["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("accès hors ligne"),
+        "{polled}"
+    );
+}
+
+#[tokio::test]
+async fn a_device_poll_on_a_dead_transport_stays_pending() {
+    let (_directory, state) = state().await;
+    let (base, _calls) = device_provider(0, |_| (200, TOKEN_BODY.to_string())).await;
+    let mut input = device_input(&base);
+    input["token_endpoint"] = json!(format!("{}/token", closed_endpoint().await));
+    let (session, _) = device_start(&state, input).await;
+
+    let polled = device_poll(&state, &session).await;
+    assert_eq!(polled["status"], "pending", "{polled}");
+    // Panne de transport, pas refus : le fournisseur peut revenir, la session
+    // reste interrogeable.
+    assert_eq!(device_poll(&state, &session).await["status"], "pending");
+}
+
+#[tokio::test]
+async fn an_unknown_device_session_is_a_404() {
+    let (_directory, state) = state().await;
+    let (status, payload) = post(
+        &state,
+        "/api/oauth/device/poll",
+        json!({ "session": "inconnue" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{payload}");
 }

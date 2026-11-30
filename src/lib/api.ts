@@ -301,6 +301,24 @@ export type ApiOAuthStatus = {
   error?: string;
 };
 
+/**
+ * Device code flow : l'utilisateur saisit un code sur la page du fournisseur,
+ * aucune adresse de retour n'est à déclarer (webmail, poste distant).
+ */
+export type DeviceStartResponse = {
+  session: string;
+  user_code: string;
+  verification_uri: string;
+  expires_in: number;
+  interval: number;
+};
+
+export type DevicePollResponse = {
+  status: "pending" | "done" | "failed";
+  account_id?: string;
+  error?: string;
+};
+
 /** Device flow GitHub Copilot : le démon garde les jetons, le front ne voit que le code. */
 export type ApiCopilotStart = {
   session: string;
@@ -1348,6 +1366,14 @@ export const mailApi = {
 
   oauthStart: (input: OAuthStartInput) =>
     request<ApiOAuthStart>("/oauth/start", { method: "POST", body: input }),
+
+  /** Même corps que `oauthStart`, sans redirection : le serveur rend le code à saisir. */
+  oauthDeviceStart: (input: OAuthStartInput) =>
+    request<DeviceStartResponse>("/oauth/device/start", { method: "POST", body: input }),
+
+  /** `done` porte l'identifiant du compte créé par le serveur ; `pending` invite à réessayer. */
+  oauthDevicePoll: (session: string) =>
+    request<DevicePollResponse>("/oauth/device/poll", { method: "POST", body: { session } }),
 
   /** Nouveau consentement pour un compte déjà connecté : le refresh token est remplacé. */
   oauthReconnect: (accountId: string) =>

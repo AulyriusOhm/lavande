@@ -34,6 +34,13 @@ const MICROSOFT_AUTH: &str = "https://login.microsoftonline.com/common/oauth2/v2
 const MICROSOFT_TOKEN: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/token";
 const MICROSOFT_SCOPE: &str =
     "https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send offline_access openid email";
+/// Point de demande du code d'appareil : aucune redirect URI n'y intervient,
+/// donc un même identifiant d'application sert à tous les serveurs.
+const MICROSOFT_DEVICE: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/devicecode";
+/// Type de subvention du flux appareil (RFC 8628).
+const DEVICE_CODE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
+/// Ralentissement imposé par la RFC 8628 sur `slow_down`.
+const SLOW_DOWN_STEP: u64 = 5;
 
 #[derive(Deserialize)]
 pub struct StartRequest {
@@ -53,6 +60,9 @@ pub struct StartRequest {
     pub token_endpoint: Option<String>,
     #[serde(default)]
     pub auth_endpoint: Option<String>,
+    /// Point `devicecode`, laissé au défaut Microsoft hors auto-hébergement.
+    #[serde(default)]
+    pub device_endpoint: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -60,6 +70,17 @@ pub struct StartResponse {
     pub session: String,
     pub auth_url: String,
     pub redirect_uri: String,
+}
+
+/// Flux appareil : le code à recopier dans le navigateur, et de quoi cadencer
+/// les interrogations de `/api/oauth/device/poll`.
+#[derive(Serialize)]
+pub struct DeviceStartResponse {
+    pub session: String,
+    pub user_code: String,
+    pub verification_uri: String,
+    pub expires_in: u64,
+    pub interval: u64,
 }
 
 #[derive(Serialize)]
@@ -103,7 +124,17 @@ struct Exchange {
 
 enum Outcome {
     Pending,
-    CodeReceived { code: String, redirect_uri: String },
+    CodeReceived {
+        code: String,
+        redirect_uri: String,
+    },
+    /// Flux appareil : l'utilisateur n'a pas encore saisi le code, `next_poll`
+    /// borne la cadence d'interrogation du fournisseur.
+    DevicePending {
+        device_code: String,
+        interval: u64,
+        next_poll: Instant,
+    },
     Finishing,
     Done(String),
     Failed(String),
@@ -162,6 +193,7 @@ impl Sessions {
             let (status, account_id, error) = match &session.outcome {
                 Outcome::Pending => ("pending", None, None),
                 Outcome::CodeReceived { .. } => ("code_received", None, None),
+                Outcome::DevicePending { .. } => ("pending", None, None),
                 Outcome::Finishing => ("pending", None, None),
                 Outcome::Done(account) => ("done", Some(account.clone()), None),
                 Outcome::Failed(error) => ("failed", None, Some(error.clone())),
@@ -177,7 +209,294 @@ impl Sessions {
 
 pub async fn start(state: &AppState, request: StartRequest) -> Result<StartResponse, ApiError> {
     let provider = provider_of(&request)?;
-    let config = AccountConfig {
+    let config = account_config(&request, &provider);
+    let response = begin(state, provider, config, false)?;
+    tracing::info!(session = %response.session, "consentement OAuth2 demandé");
+    Ok(response)
+}
+
+/// Flux appareil : le fournisseur rend un code court que l'utilisateur saisit
+/// dans le navigateur ; le serveur interroge ensuite le point de jeton, sans
+/// redirect URI ni retour sur la boucle locale — le client ID partagé suffit,
+/// y compris derrière un serveur distant.
+pub async fn device_start(
+    state: &AppState,
+    request: StartRequest,
+) -> Result<DeviceStartResponse, ApiError> {
+    if !request.provider.eq_ignore_ascii_case("microsoft") {
+        return Err(ApiError::bad_request(
+            "config",
+            "le flux appareil n'est disponible que pour Microsoft",
+        ));
+    }
+    let provider = provider_of(&request)?;
+    let config = account_config(&request, &provider);
+    let device = request_device_code(
+        &provider,
+        request
+            .device_endpoint
+            .as_deref()
+            .unwrap_or(MICROSOFT_DEVICE),
+    )
+    .await?;
+    let session = Session {
+        // Aucun retour navigateur ne rejouera ce `state` : il ne sert qu'à
+        // rendre la session unique.
+        state: token(24),
+        verifier: String::new(),
+        provider,
+        config,
+        created: Instant::now(),
+        attempts: 0,
+        outcome: Outcome::DevicePending {
+            device_code: device.device_code,
+            interval: device.interval,
+            next_poll: Instant::now(),
+        },
+        reauth: false,
+    };
+    let id = state.sessions().insert(session);
+    tracing::info!(session = %id, "code d'appareil OAuth2 demandé");
+    Ok(DeviceStartResponse {
+        session: id,
+        user_code: device.user_code,
+        verification_uri: device.verification_uri,
+        expires_in: device.expires_in,
+        interval: device.interval,
+    })
+}
+
+/// Interroge le point de jeton pour une session en attente de code. Avant
+/// `next_poll`, aucun appel ne part : le front peut interroger au rythme qu'il
+/// veut, le fournisseur ne voit que la cadence négociée.
+pub async fn device_poll(state: &AppState, session: &str) -> Result<StatusResponse, ApiError> {
+    let Some(waiting) = state.sessions().with(session, |entry| {
+        let (device_code, interval) = match &entry.outcome {
+            Outcome::DevicePending {
+                device_code,
+                interval,
+                next_poll,
+            } if Instant::now() >= *next_poll => (device_code.clone(), *interval),
+            _ => return None,
+        };
+        entry.outcome = Outcome::Finishing;
+        Some(DeviceWaiting {
+            device_code,
+            interval,
+            attempts: entry.attempts,
+            provider: entry.provider.clone(),
+            config: entry.config.clone(),
+            reauth: entry.reauth,
+        })
+    }) else {
+        return status(state, session);
+    };
+
+    let DeviceWaiting {
+        device_code,
+        interval,
+        attempts,
+        provider,
+        config,
+        reauth,
+    } = waiting;
+    let (outcome, attempts) = match poll_device_code(&provider, &device_code).await {
+        Ok(DevicePollReply::Granted(exchange)) => {
+            match finish_with_exchange(state, provider, config, exchange, reauth).await {
+                Ok(account_id) => {
+                    tracing::info!(account = %account_id, "compte OAuth2 connecté");
+                    (Outcome::Done(account_id), attempts)
+                }
+                Err(error) => {
+                    tracing::warn!(error = %error.message(), "connexion OAuth2 refusée");
+                    (Outcome::Failed(error.message().to_string()), attempts)
+                }
+            }
+        }
+        Ok(DevicePollReply::Pending) => (device_pending(&device_code, interval), attempts),
+        Ok(DevicePollReply::SlowDown) => (
+            device_pending(&device_code, interval + SLOW_DOWN_STEP),
+            attempts,
+        ),
+        Ok(DevicePollReply::Refused(message)) => {
+            tracing::warn!(error = %message, "flux appareil refusé");
+            (Outcome::Failed(message), attempts)
+        }
+        Err(error) if attempts < MAX_TRANSPORT_ATTEMPTS => {
+            tracing::warn!(
+                error = %error.message(),
+                attempt = attempts + 1,
+                "flux appareil interrompu : nouvelle tentative au prochain appel"
+            );
+            (device_pending(&device_code, 0), attempts + 1)
+        }
+        Err(error) => (Outcome::Failed(error.message().to_string()), attempts),
+    };
+    state.sessions().with(session, |entry| {
+        entry.outcome = outcome;
+        entry.attempts = attempts;
+        Some(())
+    });
+    status(state, session)
+}
+
+/// Session appareil dont l'échéance d'interrogation est atteinte : tout ce qu'il
+/// faut pour parler au fournisseur et finir la connexion hors du verrou.
+struct DeviceWaiting {
+    device_code: String,
+    interval: u64,
+    attempts: u32,
+    provider: Provider,
+    config: AccountConfig,
+    reauth: bool,
+}
+
+/// Réponse du point `devicecode` : le code à recopier dans le navigateur et la
+/// cadence d'interrogation imposée, en secondes.
+struct DeviceCode {
+    device_code: String,
+    user_code: String,
+    verification_uri: String,
+    expires_in: u64,
+    interval: u64,
+}
+
+async fn request_device_code(provider: &Provider, endpoint: &str) -> Result<DeviceCode, ApiError> {
+    let response = http_client()?
+        .post(endpoint)
+        .form(&[
+            ("client_id", provider.client_id.as_str()),
+            ("scope", provider.scope.as_str()),
+        ])
+        .send()
+        .await
+        .map_err(|error| {
+            ApiError::transport(
+                "oauth",
+                format!("demande du code d'appareil impossible : {error}"),
+            )
+        })?;
+    let status = response.status();
+    let body = response.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(ApiError::gateway(
+            "oauth",
+            refusal_message(status.as_u16(), &body),
+        ));
+    }
+    let payload: serde_json::Value = serde_json::from_str(&body).map_err(|error| {
+        ApiError::gateway(
+            "oauth",
+            format!("réponse du fournisseur illisible : {error}"),
+        )
+    })?;
+    let required = |name: &str| {
+        text_field(&payload, name)
+            .ok_or_else(|| ApiError::gateway("oauth", format!("réponse sans « {name} »")))
+    };
+    let number = |name: &str| {
+        payload
+            .get(name)
+            .and_then(serde_json::Value::as_u64)
+            .ok_or_else(|| ApiError::gateway("oauth", format!("réponse sans « {name} »")))
+    };
+    Ok(DeviceCode {
+        device_code: required("device_code")?,
+        user_code: required("user_code")?,
+        verification_uri: required("verification_uri")?,
+        expires_in: number("expires_in")?,
+        interval: number("interval")?,
+    })
+}
+
+enum DevicePollReply {
+    Granted(Exchange),
+    /// Code pas encore saisi : rien à faire, on réessaiera.
+    Pending,
+    /// Trop d'interrogations : le fournisseur impose d'espacer.
+    SlowDown,
+    /// Refus définitif (code expiré, consentement refusé, autre erreur).
+    Refused(String),
+}
+
+async fn poll_device_code(
+    provider: &Provider,
+    device_code: &str,
+) -> Result<DevicePollReply, ApiError> {
+    let response = http_client()?
+        .post(&provider.token_endpoint)
+        .form(&[
+            ("grant_type", DEVICE_CODE_GRANT),
+            ("device_code", device_code),
+            ("client_id", provider.client_id.as_str()),
+        ])
+        .send()
+        .await
+        .map_err(|error| {
+            ApiError::transport(
+                "oauth",
+                format!("interrogation du code d'appareil impossible : {error}"),
+            )
+        })?;
+    let status = response.status();
+    let body = response.text().await.unwrap_or_default();
+    Ok(device_reply(status.as_u16(), &body))
+}
+
+/// Verdict d'une réponse du point de jeton pendant le flux appareil : la RFC
+/// 8628 y met le motif de refus dans `error`, avec le statut 400.
+fn device_reply(code: u16, body: &str) -> DevicePollReply {
+    let payload: serde_json::Value = match serde_json::from_str(body) {
+        Ok(payload) => payload,
+        Err(error) => {
+            return DevicePollReply::Refused(format!(
+                "réponse du fournisseur illisible ({code}) : {error}"
+            ))
+        }
+    };
+    if (200..300).contains(&code) {
+        let Some(refresh_token) = text_field(&payload, "refresh_token") else {
+            return DevicePollReply::Refused(
+                "aucun refresh token : l'accès hors ligne n'a pas été accordé".to_string(),
+            );
+        };
+        return DevicePollReply::Granted(Exchange {
+            refresh_token,
+            access_token: text_field(&payload, "access_token"),
+            id_token: text_field(&payload, "id_token"),
+        });
+    }
+    match payload.get("error").and_then(serde_json::Value::as_str) {
+        Some("authorization_pending") => DevicePollReply::Pending,
+        Some("slow_down") => DevicePollReply::SlowDown,
+        Some("expired_token") => DevicePollReply::Refused(
+            "le code a expiré avant sa saisie ; relance la connexion pour en obtenir un autre"
+                .to_string(),
+        ),
+        Some("authorization_declined") => DevicePollReply::Refused(
+            "la connexion a été refusée dans le navigateur ; relance la connexion pour réessayer"
+                .to_string(),
+        ),
+        Some(reason) => DevicePollReply::Refused(format!(
+            "le fournisseur a refusé la connexion ({code}) : {reason}"
+        )),
+        None => DevicePollReply::Refused(format!("le fournisseur a refusé la connexion ({code})")),
+    }
+}
+
+/// Session remise en attente de code, `interval` secondes plus tard.
+fn device_pending(device_code: &str, interval: u64) -> Outcome {
+    Outcome::DevicePending {
+        device_code: device_code.to_string(),
+        interval,
+        next_poll: Instant::now() + Duration::from_secs(interval),
+    }
+}
+
+/// Configuration du compte visé : le fournisseur fixe les points
+/// d'authentification, le refresh token reste vide jusqu'à l'échange.
+fn account_config(request: &StartRequest, provider: &Provider) -> AccountConfig {
+    AccountConfig {
         id: request.id.clone().unwrap_or_else(|| slug(&request.email)),
         label: request.label.clone(),
         email: request.email.clone(),
@@ -192,11 +511,7 @@ pub async fn start(state: &AppState, request: StartRequest) -> Result<StartRespo
         },
         synced_folders: None,
         ai_folders: None,
-    };
-
-    let response = begin(state, provider, config, false)?;
-    tracing::info!(session = %response.session, "consentement OAuth2 demandé");
-    Ok(response)
+    }
 }
 
 /// Réautorise un compte déjà présent : le fournisseur est déduit du point de
@@ -446,12 +761,25 @@ async fn finish(
     state: &AppState,
     provider: Provider,
     verifier: String,
-    mut config: AccountConfig,
+    config: AccountConfig,
     code: String,
     redirect_uri: String,
     reauth: bool,
 ) -> Result<String, ApiError> {
     let exchange = exchange(&provider, &verifier, &code, &redirect_uri).await?;
+    finish_with_exchange(state, provider, config, exchange, reauth).await
+}
+
+/// Suite identique pour les deux flux — code rendu au navigateur et code
+/// d'appareil — une fois le refresh token obtenu : identité vérifiée, secrets
+/// fixés, puis création du compte ou remplacement des jetons d'une reconnexion.
+async fn finish_with_exchange(
+    state: &AppState,
+    provider: Provider,
+    mut config: AccountConfig,
+    exchange: Exchange,
+    reauth: bool,
+) -> Result<String, ApiError> {
     verify_identity(&exchange, &provider.token_endpoint, &config.email).await?;
     config.auth = AuthConfig::OAuth2 {
         client_id: provider.client_id,
@@ -609,13 +937,7 @@ async fn exchange(
             format!("réponse du fournisseur illisible : {error}"),
         )
     })?;
-    let field = |name: &str| {
-        payload
-            .get(name)
-            .and_then(|value| value.as_str())
-            .map(str::to_string)
-    };
-    let refresh_token = field("refresh_token").ok_or_else(|| {
+    let refresh_token = text_field(&payload, "refresh_token").ok_or_else(|| {
         ApiError::gateway(
             "oauth",
             "aucun refresh token : l'accès hors ligne n'a pas été accordé",
@@ -623,9 +945,16 @@ async fn exchange(
     })?;
     Ok(Exchange {
         refresh_token,
-        access_token: field("access_token"),
-        id_token: field("id_token"),
+        access_token: text_field(&payload, "access_token"),
+        id_token: text_field(&payload, "id_token"),
     })
+}
+
+fn text_field(payload: &serde_json::Value, name: &str) -> Option<String> {
+    payload
+        .get(name)
+        .and_then(|value| value.as_str())
+        .map(str::to_string)
 }
 
 #[derive(Deserialize)]
@@ -820,5 +1149,96 @@ pub fn slug(email: &str) -> String {
         "compte".to_string()
     } else {
         trimmed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pending(interval: u64) -> (u64, Instant) {
+        match device_pending("device-abc", interval) {
+            Outcome::DevicePending {
+                interval,
+                next_poll,
+                ..
+            } => (interval, next_poll),
+            _ => panic!("session en attente de code attendue"),
+        }
+    }
+
+    #[test]
+    fn an_authorization_pending_reply_leaves_the_code_to_be_typed() {
+        assert!(matches!(
+            device_reply(400, r#"{"error":"authorization_pending"}"#),
+            DevicePollReply::Pending
+        ));
+    }
+
+    #[test]
+    fn a_slow_down_reply_pushes_the_next_poll_five_seconds_further() {
+        assert!(matches!(
+            device_reply(400, r#"{"error":"slow_down"}"#),
+            DevicePollReply::SlowDown
+        ));
+        let (interval, next_poll) = pending(SLOW_DOWN_STEP);
+        assert_eq!(interval, SLOW_DOWN_STEP);
+        assert!(next_poll > Instant::now() + Duration::from_secs(4));
+    }
+
+    #[test]
+    fn an_immediate_poll_is_due_at_once() {
+        let (_, next_poll) = pending(0);
+        assert!(next_poll <= Instant::now());
+    }
+
+    #[test]
+    fn a_granted_token_endpoint_reply_carries_the_three_tokens() {
+        let reply = device_reply(
+            200,
+            r#"{"access_token":"acces","refresh_token":"rafraichit","id_token":"jeton"}"#,
+        );
+        let DevicePollReply::Granted(exchange) = reply else {
+            panic!("jeton attendu");
+        };
+        assert_eq!(exchange.refresh_token, "rafraichit");
+        assert_eq!(exchange.access_token.as_deref(), Some("acces"));
+        assert_eq!(exchange.id_token.as_deref(), Some("jeton"));
+    }
+
+    #[test]
+    fn a_grant_without_a_refresh_token_is_refused() {
+        let reply = device_reply(200, r#"{"access_token":"acces"}"#);
+        let DevicePollReply::Refused(message) = reply else {
+            panic!("refus attendu");
+        };
+        assert!(message.contains("accès hors ligne"), "{message}");
+    }
+
+    #[test]
+    fn an_expired_code_is_a_definitive_refusal() {
+        let reply = device_reply(400, r#"{"error":"expired_token"}"#);
+        let DevicePollReply::Refused(message) = reply else {
+            panic!("refus attendu");
+        };
+        assert!(message.contains("expiré"), "{message}");
+    }
+
+    #[test]
+    fn a_declined_consent_is_a_definitive_refusal() {
+        let reply = device_reply(400, r#"{"error":"authorization_declined"}"#);
+        let DevicePollReply::Refused(message) = reply else {
+            panic!("refus attendu");
+        };
+        assert!(message.contains("refusée"), "{message}");
+    }
+
+    #[test]
+    fn an_unknown_provider_error_is_quoted_as_is() {
+        let reply = device_reply(400, r#"{"error":"invalid_client"}"#);
+        let DevicePollReply::Refused(message) = reply else {
+            panic!("refus attendu");
+        };
+        assert!(message.contains("invalid_client"), "{message}");
     }
 }
