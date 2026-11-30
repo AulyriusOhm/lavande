@@ -11,6 +11,10 @@ const NUMBER =
 
 export function OAuthGuide({ redirectUri }: { redirectUri: string }) {
   const [copied, setCopied] = useState(false);
+  // Une redirection https (webmail / poste appairé) se déclare côté fournisseur
+  // comme une application web ; seule la boucle locale (http://127.0.0.1) est une
+  // application « desktop ». Les plateformes ne sont pas interchangeables.
+  const webRedirect = redirectUri.startsWith("https://");
 
   const copy = () => {
     navigator.clipboard?.writeText(redirectUri).then(
@@ -61,8 +65,18 @@ export function OAuthGuide({ redirectUri }: { redirectUri: string }) {
           <p className={STEP}>
             <span className={NUMBER}>2</span>
             <span>
-              Plateforme <strong>« Mobile and desktop applications »</strong>, redirection — l'adresse
-              copiée ci-dessus.
+              {webRedirect ? (
+                <>
+                  Plateforme <strong>« Single-page application »</strong>, redirection — l'adresse
+                  copiée ci-dessus (client public PKCE, aucun secret). Surtout pas « Mobile and
+                  desktop applications », réservé à la boucle locale.
+                </>
+              ) : (
+                <>
+                  Plateforme <strong>« Mobile and desktop applications »</strong>, redirection —
+                  l'adresse copiée ci-dessus.
+                </>
+              )}
             </span>
           </p>
           <p className={STEP}>
@@ -95,14 +109,24 @@ export function OAuthGuide({ redirectUri }: { redirectUri: string }) {
             <span className={NUMBER}>1</span>
             <span>
               Google Cloud Console → <strong>APIs & Services</strong> → <strong>Credentials</strong> →
-              créer un <strong>ID client OAuth</strong> de type « Desktop app ».
+              créer un <strong>ID client OAuth</strong> de type{" "}
+              {webRedirect ? <strong>« Web application »</strong> : <strong>« Desktop app »</strong>}.
             </span>
           </p>
           <p className={STEP}>
             <span className={NUMBER}>2</span>
             <span>
-              La redirection loopback ci-dessus est acceptée d'office par ce type de client ; copie
-              l'identifiant client <strong>et le secret du client</strong>.
+              {webRedirect ? (
+                <>
+                  Ajoute l'adresse copiée ci-dessus aux <strong>URI de redirection autorisées</strong>{" "}
+                  ; copie l'identifiant client <strong>et le secret du client</strong>.
+                </>
+              ) : (
+                <>
+                  La redirection loopback ci-dessus est acceptée d'office par ce type de client ;
+                  copie l'identifiant client <strong>et le secret du client</strong>.
+                </>
+              )}
             </span>
           </p>
           <p className={STEP}>
