@@ -194,6 +194,11 @@ cp "$apk_source" "$STAGING_DIR/"
 bash scripts/build-vitrine-demo.sh
 npm --prefix site-vitrine run build
 tar -czf "$STAGING_DIR/vitrine.tar.gz" -C site-vitrine/dist .
+# Webmail (lavande.int.lanro.eu, servi par lavande-server sur le CT 150) : rebuild
+# à chaque release pour qu'il embarque les mêmes changements que les paquets, puis
+# staging. Le déploiement CT 150 est une étape à part (skill lavande-release).
+npm run build:webmail
+tar -czf "$STAGING_DIR/webmail.tar.gz" -C dist .
 gpg --batch --yes --armor --export "$LAVANDE_GPG_KEY_ID" >"$STAGING_DIR/lavande-release.asc"
 
 echo "== étape 9 : récapitulatif"
@@ -206,6 +211,9 @@ cat <<EOF
   1. servir le staging : cd $STAGING_DIR && python3 -m http.server 8091 --bind 0.0.0.0
   2. copier packages + latest.json + vitrine.tar.gz sur le serveur web via Nihyl
      (/usr/share/nginx/html et /usr/share/nginx/html/updates)
-  3. vérifier https://lavande.lanro.eu/updates/latest.json et les SHA256 publics
-  4. arrêter le serveur staging, commit « chore: release $VERSION », tag v$VERSION, push
+  3. déployer le WEBMAIL sur le CT 150 via Nihyl (GammaSync) : webmail.tar.gz ->
+     /var/lib/lavande-server/webmail (swap + restart lavande-server). NE PAS L'OUBLIER.
+  4. vérifier https://lavande.lanro.eu/updates/latest.json + SHA256 publics,
+     et https://lavande.int.lanro.eu/ (nouveau bundle webmail)
+  5. arrêter le serveur staging, commit « chore: release $VERSION », tag v$VERSION, push
 EOF
