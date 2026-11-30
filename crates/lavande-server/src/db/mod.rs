@@ -756,6 +756,33 @@ impl ServerDb {
         Ok(())
     }
 
+    /// Les définitions de calendriers du client, `None` tant que rien n'a été
+    /// écrit.
+    pub fn calendar_definitions(&self) -> Result<Option<String>, String> {
+        self.conn()?
+            .query_row(
+                "SELECT value FROM server_prefs WHERE key = 'calendars'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|error| format!("définitions de calendriers illisibles : {error}"))
+    }
+
+    /// Remplace les définitions de calendriers : comme les préférences, le client
+    /// envoie la liste entière et la dernière écriture gagne.
+    pub fn set_calendar_definitions(&self, value: &str, updated_at: i64) -> Result<(), String> {
+        self.conn()?
+            .execute(
+                "INSERT INTO server_prefs (key, value, updated_at) VALUES ('calendars', ?1, ?2) \
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, \
+                 updated_at = excluded.updated_at",
+                rusqlite::params![value, updated_at],
+            )
+            .map_err(|error| format!("définitions de calendriers non enregistrées : {error}"))?;
+        Ok(())
+    }
+
     /// Cache d'agenda, trié par nom pour que la réponse soit stable d'un
     /// rafraîchissement à l'autre.
     pub fn agenda_cache(&self) -> Result<Vec<AgendaCacheRow>, String> {
@@ -1604,6 +1631,30 @@ mod tests {
         assert_eq!(
             db.prefs().expect("lecture").as_deref(),
             Some(r#"{"theme":"clair"}"#)
+        );
+    }
+
+    #[test]
+    fn les_definitions_de_calendriers_se_remplacent_et_absent_vaut_vide() {
+        let db = ServerDb::open_in_memory().expect("base");
+        db.migrate().expect("migration");
+        assert!(db.calendar_definitions().expect("lecture").is_none());
+        db.set_calendar_definitions(r#"[{"id":"perso","name":"Perso","tone":1}]"#, 1_000)
+            .expect("écriture");
+        assert_eq!(
+            db.calendar_definitions().expect("lecture").as_deref(),
+            Some(r#"[{"id":"perso","name":"Perso","tone":1}]"#)
+        );
+        db.set_calendar_definitions("[]", 2_000)
+            .expect("écrasement");
+        assert_eq!(
+            db.calendar_definitions().expect("lecture").as_deref(),
+            Some("[]")
+        );
+        assert_eq!(
+            db.prefs().expect("lecture des préférences"),
+            None,
+            "les définitions ont leur propre clé"
         );
     }
 

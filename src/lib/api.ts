@@ -3,6 +3,7 @@ import { READ_ONLY_NOTICE, demoReadOnly } from "@/lib/demo-mode";
 import { remoteFetch } from "@/lib/fetch";
 import type { AnalyseResult } from "@/lib/analyse";
 import type { CalendarEvent } from "@/lib/calendar";
+import type { CalendarDef } from "@/lib/calendars";
 import type { CleanupReview } from "@/lib/decision-db";
 import { searchParams } from "@/lib/search-query";
 import type { SearchFilter } from "@/lib/search-query";
@@ -801,18 +802,19 @@ export type GoogleEventsInput = {
 
 /**
  * Une source du cache d'agenda du serveur : un CalDAV de `calendars.json` (son
- * identifiant) ou un calendrier Google (`google:<compte>:<calendrier>`).
+ * identifiant), un calendrier Google (`google:<compte>:<calendrier>`) ou un
+ * abonnement ICS (`ics:<id de la définition>`).
  */
 export type ServerCalendarSource = {
   id: string;
   name: string;
-  kind: "caldav" | "google";
+  kind: "caldav" | "google" | "ics";
   /** Secondes Unix de la dernière relecture réussie : le client en déduit l'âge. */
   refreshed_at: number;
   events: ExternalEvent[];
 };
 
-/** Le cache d'agenda tel que `calendar_poller` le tient : CalDAV et Google seuls, ICS reste au client. */
+/** Le cache d'agenda tel que `calendar_poller` le tient, ICS compris. */
 export type ServerCalendarCache = { sources: ServerCalendarSource[] };
 
 /**
@@ -1362,6 +1364,17 @@ export const mailApi = {
     request<{ refreshed: number }>("/calendar/refresh", {
       method: "POST",
       timeout: LONG_TIMEOUT,
+    }),
+
+  /** Les définitions que le serveur tient : `[]` sur un serveur neuf. */
+  serverCalendarDefinitionsGet: () =>
+    request<{ definitions: CalendarDef[] }>("/calendar/definitions"),
+
+  /** Remplace la liste entière : le serveur publie `calendars-updated` s'il l'a changée. */
+  serverCalendarDefinitionsPut: (definitions: CalendarDef[]) =>
+    request<{ definitions: CalendarDef[] }>("/calendar/definitions", {
+      method: "PUT",
+      body: { definitions },
     }),
 
   oauthStart: (input: OAuthStartInput) =>

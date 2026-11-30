@@ -560,3 +560,41 @@ pub async fn delete_planning(server: &Arc<ServerState>, uri: &str) -> (StatusCod
         .expect("requête");
     call_planning(server, request).await
 }
+
+// --- routes du cache d'agenda ---------------------------------------------
+
+async fn call_calendar(server: &Arc<ServerState>, request: Request<Body>) -> (StatusCode, Value) {
+    call_router(lavande_server::calendar::router(), server, request).await
+}
+
+pub async fn get_calendar(server: &Arc<ServerState>, uri: &str) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method("GET")
+        .uri(uri)
+        .body(Body::empty())
+        .expect("requête");
+    call_calendar(server, request).await
+}
+
+pub async fn put_calendar(
+    server: &Arc<ServerState>,
+    uri: &str,
+    body: Value,
+) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method("PUT")
+        .uri(uri)
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .expect("requête");
+    call_calendar(server, request).await
+}
+
+pub async fn post_calendar(server: &Arc<ServerState>, uri: &str) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method("POST")
+        .uri(uri)
+        .body(Body::empty())
+        .expect("requête");
+    call_calendar(server, request).await
+}

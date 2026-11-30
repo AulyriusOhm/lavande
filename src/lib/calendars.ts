@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { errorText, mailApi } from "@/lib/api";
 import type { CalendarEvent } from "@/lib/calendar";
+import { connectionReady, isRemote } from "@/lib/connection";
 import { PERIMETER_EVENT, perimeterOf, storedPerimeters, type AccountPerimeter } from "@/lib/prefs";
 import { demoReadOnly } from "@/lib/mail-backend";
+import { subscribeEvents } from "@/lib/sse";
 
 export type CalendarSource =
   | { kind: "local" }
@@ -97,6 +100,17 @@ export const DEFAULT_CALENDARS: CalendarDef[] = import.meta.env.VITE_DISTRIBUTIO
 
 const STORAGE_KEY = "lavande.calendars.v1";
 
+/** Le cache a changé dans cet onglet : `storage` ne prévient que les autres. */
+export const CALENDARS_CHANGE_EVENT = "lavande:calendars-changed";
+
+/** Le PUT attend la fin d'une rafale d'ajouts : une requête par frappe serait du bruit. */
+const SERVER_DEFINITIONS_DELAY = 500;
+
+/** Le serveur tient les définitions et le cache ICS : webmail et poste appairé seulement. */
+export function calendarServerMode(): boolean {
+  return mailApi.webmail || isRemote();
+}
+
 function parseSource(raw: unknown): CalendarSource | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   const { kind, url, sourceId, accountId, calendarId: googleId } = raw as {
@@ -153,6 +167,7 @@ export function saveCalendars(list: CalendarDef[]) {
   } catch {
     return;
   }
+  window.dispatchEvent(new Event(CALENDARS_CHANGE_EVENT));
 }
 
 export function useCalendars(): [CalendarDef[], (next: CalendarDef[]) => void] {
@@ -162,9 +177,11 @@ export function useCalendars(): [CalendarDef[], (next: CalendarDef[]) => void] {
     const sync = () => setState(agendaCalendars(loadCalendars()));
     window.addEventListener("storage", sync);
     window.addEventListener(PERIMETER_EVENT, sync);
+    window.addEventListener(CALENDARS_CHANGE_EVENT, sync);
     return () => {
       window.removeEventListener("storage", sync);
       window.removeEventListener(PERIMETER_EVENT, sync);
+      window.removeEventListener(CALENDARS_CHANGE_EVENT, sync);
     };
   }, []);
 
@@ -186,9 +203,11 @@ export function useCalendarDefinitions(): [CalendarDef[], (next: CalendarDef[]) 
     const sync = () => setState(loadCalendars());
     window.addEventListener("storage", sync);
     window.addEventListener(PERIMETER_EVENT, sync);
+    window.addEventListener(CALENDARS_CHANGE_EVENT, sync);
     return () => {
       window.removeEventListener("storage", sync);
       window.removeEventListener(PERIMETER_EVENT, sync);
+      window.removeEventListener(CALENDARS_CHANGE_EVENT, sync);
     };
   }, []);
 
@@ -199,6 +218,93 @@ export function useCalendarDefinitions(): [CalendarDef[], (next: CalendarDef[]) 
   }, []);
 
   return [calendars, setCalendars];
+}
+
+/**
+ * Les définitions suivent le serveur en webmail et en remote : le localStorage
+ * reste un cache local, le serveur fait foi. Monté une seule fois dans l'app ;
+ * le mode classique ne parle jamais au serveur.
+ */
+export function useCalendarServerSync(): void {
+  const [definitions, setDefinitions] = useCalendarDefinitions();
+  /** Dernier document connu du serveur : ce qui lui a été envoyé, ou ce qu'il a rendu. */
+  const serverRef = useRef<string | null>(null);
+  /** Le serveur n'apprend les définitions locales qu'une fois : pas de PUT en boucle. */
+  const seeded = useRef(false);
+  const defsRef = useRef(definitions);
+  defsRef.current = definitions;
+
+  const push = useCallback((list: CalendarDef[]) => {
+    void mailApi.serverCalendarDefinitionsPut(list).catch((error: unknown) => {
+      console.warn(`calendriers non enregistrés sur le serveur : ${errorText(error)}`);
+    });
+  }, []);
+
+  /**
+   * Remontée au serveur : seul un changement local la déclenche, et seulement
+   * si la liste a bougé. Un document reçu par SSE ne repart donc jamais.
+   */
+  useEffect(() => {
+    if (!calendarServerMode()) return;
+    const serialized = JSON.stringify(definitions);
+    if (serverRef.current === null) {
+      serverRef.current = serialized;
+      return;
+    }
+    if (serverRef.current === serialized) return;
+    const timer = window.setTimeout(() => {
+      serverRef.current = serialized;
+      push(definitions);
+    }, SERVER_DEFINITIONS_DELAY);
+    return () => window.clearTimeout(timer);
+  }, [definitions, push]);
+
+  /**
+   * Le serveur fait foi, un autre appareil peut avoir changé les calendriers :
+   * `calendars-updated` relit son document.
+   */
+  useEffect(() => {
+    if (!calendarServerMode()) return;
+    let stream: { close: () => void } | null = null;
+    let closed = false;
+
+    const adopt = (incoming: CalendarDef[]) => {
+      const serialized = JSON.stringify(incoming);
+      if (serialized === serverRef.current) return;
+      serverRef.current = serialized;
+      setDefinitions(incoming);
+    };
+
+    const reload = async () => {
+      try {
+        const { definitions: incoming } = await mailApi.serverCalendarDefinitionsGet();
+        if (closed || !Array.isArray(incoming)) return;
+        const list = parseCalendars(incoming) ?? [];
+        const local = defsRef.current;
+        if (list.length === 0 && local.length > 0) {
+          // Serveur neuf : il apprend les définitions de cet appareil, qui les garde.
+          if (seeded.current) return;
+          seeded.current = true;
+          adopt(local);
+          push(local);
+          return;
+        }
+        adopt(list);
+      } catch (error) {
+        console.warn(`calendriers du serveur illisibles : ${errorText(error)}`);
+      }
+    };
+
+    void connectionReady.then(() => {
+      if (closed || !calendarServerMode()) return;
+      void reload();
+      stream = subscribeEvents({ handlers: { "calendars-updated": () => void reload() } });
+    });
+    return () => {
+      closed = true;
+      stream?.close();
+    };
+  }, [push, setDefinitions]);
 }
 
 /** Une écriture de l'agenda ne doit pas effacer les sources mises en pause. */

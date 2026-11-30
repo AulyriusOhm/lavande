@@ -15,12 +15,13 @@ use axum::extract::State;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{Local, NaiveDate, NaiveTime, TimeZone, Utc};
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use lavande_mail::caldav::CaldavClient;
 use lavande_mail::config::{AccountConfig, AuthConfig};
 use lavande_mail::gcal::GcalClient;
-use lavande_mail::ics::ExternalEvent;
+use lavande_mail::ics::{parse_events, ExternalEvent, MAX_ICS_BYTES};
 use lavande_mail::oauth::GOOGLE_TOKEN_ENDPOINT;
 use lavande_mail_api::calendar_sources::CalendarSource;
 use lavande_mail_api::error::ApiError;
@@ -44,10 +45,30 @@ const WINDOW_AFTER_DAYS: i64 = 60;
 /// l'intérieur de Google.
 const GOOGLE_SOURCE_PREFIX: &str = "google";
 
+/// Espace de noms d'un abonnement ICS : le cache ne connaît que des sources, et
+/// l'identifiant d'une définition ne dit pas d'où elle vient.
+const ICS_SOURCE_PREFIX: &str = "ics";
+
+/// Au-delà, un compte qui collectionne les abonnements ferait durer un passage
+/// plus longtemps que l'intervalle qui les sépare.
+const MAX_ICS_SOURCES: usize = 50;
+
+/// Une URL d'abonnement répond ou ne répond pas : au-delà de vingt secondes,
+/// c'est un serveur en panne, et le cache précédent vaut mieux qu'une attente.
+const ICS_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Une liste de définitions tient dans une requête, comme les préférences : le
+/// client y décrit ses agendas, il n'y transporte pas leurs événements.
+const DEFINITIONS_MAX_BYTES: usize = 256 * 1024;
+
 pub fn router() -> Router<Arc<ServerState>> {
     Router::new()
         .route("/api/calendar/events", get(events))
         .route("/api/calendar/refresh", post(refresh))
+        .route(
+            "/api/calendar/definitions",
+            get(definitions).put(put_definitions),
+        )
 }
 
 /// Le cache tel qu'il est : chaque source avec sa date de dernière lecture
@@ -84,6 +105,109 @@ async fn refresh(State(state): State<Arc<ServerState>>) -> Json<Value> {
     Json(json!({ "refreshed": report.refreshed }))
 }
 
+/// La liste de calendriers que le client a définie, `[]` quand rien n'a encore
+/// été enregistré : un client qui arrive sur un serveur neuf reçoit une liste
+/// vide, pas une erreur.
+async fn definitions(State(state): State<Arc<ServerState>>) -> Result<Json<Value>, ApiError> {
+    let stored = state.db.calendar_definitions().map_err(store_error)?;
+    Ok(Json(json!({ "definitions": stored_definitions(stored)? })))
+}
+
+/// Les définitions relues : un document écrit par d'autres mains qu'un `PUT`
+/// valide est signalé plutôt que remplacé par une liste vide, qui ferait
+/// disparaître les calendriers du client sans raison.
+fn stored_definitions(stored: Option<String>) -> Result<Vec<Value>, ApiError> {
+    let Some(document) = stored else {
+        return Ok(Vec::new());
+    };
+    serde_json::from_str(&document).map_err(|error| {
+        ApiError::internal(
+            "store",
+            format!("définitions de calendriers illisibles : {error}"),
+        )
+    })
+}
+
+#[derive(Deserialize)]
+struct DefinitionsBody {
+    /// Facultatif au sens de `serde` : un corps sans `definitions` doit rendre
+    /// l'enveloppe `{error, kind}` du reste de l'API.
+    definitions: Option<Value>,
+}
+
+/// Remplace la liste entière : deux clients qui écrivent en même temps doivent
+/// voir le dernier gagner, pas un mélange de leurs calendriers.
+async fn put_definitions(
+    State(state): State<Arc<ServerState>>,
+    Json(body): Json<DefinitionsBody>,
+) -> Result<Json<Value>, ApiError> {
+    let (definitions, serialized) = checked_definitions(body.definitions)?;
+    state
+        .db
+        .set_calendar_definitions(&serialized, now_seconds())
+        .map_err(store_error)?;
+    state.mail.events().publish(Event {
+        kind: "calendars-updated",
+        account_id: String::new(),
+        folder_path: String::new(),
+        report: None,
+        new_mails: Vec::new(),
+    });
+    Ok(Json(json!({ "definitions": definitions })))
+}
+
+/// Définitions validées, avec leur forme sérialisée et écrite telle qu'elle : le
+/// contrôle porte sur ce qui sera réellement stocké.
+fn checked_definitions(body: Option<Value>) -> Result<(Vec<Value>, String), ApiError> {
+    let document =
+        body.ok_or_else(|| ApiError::bad_request("config", "il manque « definitions »"))?;
+    let definitions = document
+        .as_array()
+        .ok_or_else(|| ApiError::bad_request("config", "« definitions » doit être un tableau"))?
+        .clone();
+    let serialized = document.to_string();
+    if serialized.len() > DEFINITIONS_MAX_BYTES {
+        return Err(ApiError::bad_request(
+            "config",
+            format!(
+                "définitions trop volumineuses : {} octets, {DEFINITIONS_MAX_BYTES} au plus",
+                serialized.len()
+            ),
+        ));
+    }
+    for (index, definition) in definitions.iter().enumerate() {
+        checked_definition(index, definition)?;
+    }
+    Ok((definitions, serialized))
+}
+
+/// Seuls `id`, `name` et `tone` sont contrôlés : le reste de la définition
+/// (source, options d'affichage) appartient au client, et une source qui gagne
+/// un champ ne doit pas exiger un redéploiement de l'hôte.
+fn checked_definition(index: usize, definition: &Value) -> Result<(), ApiError> {
+    let position = index + 1;
+    let identifiant = definition.get("id").and_then(Value::as_str);
+    if !identifiant.is_some_and(|id| !id.trim().is_empty()) {
+        return Err(ApiError::bad_request(
+            "config",
+            format!("définition {position} : « id » absent ou vide"),
+        ));
+    }
+    if !definition.get("name").is_some_and(Value::is_string) {
+        return Err(ApiError::bad_request(
+            "config",
+            format!("définition {position} : « name » absent"),
+        ));
+    }
+    if !definition.get("tone").is_some_and(Value::is_number) {
+        return Err(ApiError::bad_request(
+            "config",
+            format!("définition {position} : « tone » absent"),
+        ));
+    }
+    Ok(())
+}
+
 /// Worker du cache d'agenda : un passage immédiat au démarrage (pour que le
 /// premier client trouve un agenda), puis toutes les [`REFRESH_INTERVAL`].
 pub fn spawn_poller(state: Arc<ServerState>) -> tokio::task::JoinHandle<()> {
@@ -111,9 +235,10 @@ struct RefreshReport {
     changed: bool,
 }
 
-/// Relit toutes les sources : CalDAV de `calendars.json`, puis les calendriers
-/// des comptes Google. Une source qui échoue est journalisée et laissée telle
-/// quelle, les autres rafraîchissent quand même.
+/// Relit toutes les sources : CalDAV de `calendars.json`, les calendriers des
+/// comptes Google, puis les abonnements ICS des définitions du client. Une
+/// source qui échoue est journalisée et laissée telle quelle, les autres
+/// rafraîchissent quand même.
 async fn refresh_all(state: &Arc<ServerState>) -> RefreshReport {
     // Sans l'état précédent, chaque source sera vue comme modifiée : le cache est
     // quand même relu (c'est ce qui compte), et l'événement SSE annonce un
@@ -154,6 +279,7 @@ async fn refresh_all(state: &Arc<ServerState>) -> RefreshReport {
             "comptes illisibles, calendriers Google non rafraîchis"
         ),
     }
+    refresh_ics_sources(state, &mut known, &mut report).await;
     if report.changed {
         state.mail.events().publish(Event {
             kind: "calendar-updated",
@@ -268,6 +394,155 @@ async fn refresh_google_account(
             report,
         );
     }
+}
+
+/// Un abonnement ICS : la définition ne porte que l'URL et le nom, que le cache
+/// reprend pour que le client lise ses agendas au même endroit.
+struct IcsSource {
+    id: String,
+    name: String,
+    url: String,
+}
+
+/// Abonnements ICS trouvés dans les définitions du client. Une définition
+/// illisible ou sans URL est ignorée : elle ne retient pas les autres, et rien
+/// n'est demandé au réseau pour un agenda que le client garde sur l'appareil.
+fn ics_sources(state: &Arc<ServerState>) -> Vec<IcsSource> {
+    let definitions = match state
+        .db
+        .calendar_definitions()
+        .map_err(store_error)
+        .and_then(stored_definitions)
+    {
+        Ok(definitions) => definitions,
+        Err(error) => {
+            tracing::warn!(
+                error = error.message(),
+                "définitions de calendriers illisibles, ICS non relus"
+            );
+            return Vec::new();
+        }
+    };
+    definitions
+        .iter()
+        .filter_map(ics_source)
+        .take(MAX_ICS_SOURCES)
+        .collect()
+}
+
+/// Une définition n'est un abonnement que si sa source le dit : une source
+/// CalDAV ou Google est déjà relue par son propre client, et une source locale
+/// vit sur l'appareil.
+fn ics_source(definition: &Value) -> Option<IcsSource> {
+    let source = definition.get("source")?;
+    if source.get("kind")?.as_str()? != "ics" {
+        return None;
+    }
+    let url = source.get("url")?.as_str()?.trim();
+    if url.is_empty() {
+        return None;
+    }
+    Some(IcsSource {
+        id: definition.get("id")?.as_str()?.to_string(),
+        name: definition
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or(url)
+            .to_string(),
+        url: url.to_string(),
+    })
+}
+
+/// Identifiant de la source dans le cache : le préfixe dit d'où elle vient, et
+/// une définition ICS ne peut pas recouvrir une source CalDAV de même nom.
+fn ics_source_id(id: &str) -> String {
+    format!("{ICS_SOURCE_PREFIX}:{id}")
+}
+
+/// Relit les abonnements ICS. L'URL vient de l'utilisateur, d'où le client HTTP
+/// borné en temps comme en taille : un calendrier au-delà de [`MAX_ICS_BYTES`]
+/// n'est pas de ceux qu'on affiche, et un serveur muet ne retient pas le cycle.
+async fn refresh_ics_sources(
+    state: &Arc<ServerState>,
+    known: &mut HashMap<String, String>,
+    report: &mut RefreshReport,
+) {
+    let sources = ics_sources(state);
+    if sources.is_empty() {
+        return;
+    }
+    let client = match reqwest::Client::builder()
+        .timeout(ICS_TIMEOUT)
+        .user_agent(concat!("Lavande/", env!("CARGO_PKG_VERSION")))
+        .build()
+    {
+        Ok(client) => client,
+        Err(error) => {
+            tracing::warn!(%error, "client HTTP des abonnements ICS impossible");
+            return;
+        }
+    };
+    for source in &sources {
+        let body = match fetch_ics(&client, &source.url).await {
+            Ok(body) => body,
+            Err(error) => {
+                tracing::warn!(
+                    source = %source.id,
+                    url = %source.url,
+                    %error,
+                    "lecture ICS en échec, cache conservé"
+                );
+                continue;
+            }
+        };
+        let events = match parse_events(&body, Some(&source.id)) {
+            Ok(events) => events,
+            Err(error) => {
+                tracing::warn!(
+                    source = %source.id,
+                    %error,
+                    "abonnement ICS illisible, cache conservé"
+                );
+                continue;
+            }
+        };
+        store_source(
+            state,
+            &ics_source_id(&source.id),
+            &source.name,
+            ICS_SOURCE_PREFIX,
+            &events,
+            known,
+            report,
+        );
+    }
+}
+
+/// Le corps d'un abonnement, lu par morceaux pour que la borne tienne même
+/// quand le serveur d'en face n'annonce pas de `Content-Length`.
+async fn fetch_ics(client: &reqwest::Client, url: &str) -> Result<String, String> {
+    let mut response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|error| format!("requête impossible : {error}"))?;
+    if !response.status().is_success() {
+        return Err(format!("réponse {}", response.status()));
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| format!("corps illisible : {error}"))?
+    {
+        if body.len() + chunk.len() > MAX_ICS_BYTES {
+            return Err(format!(
+                "calendrier trop volumineux : plus de {MAX_ICS_BYTES} octets"
+            ));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    String::from_utf8(body).map_err(|error| format!("corps non UTF-8 : {error}"))
 }
 
 /// Écrit une source relue avec succès et note si son contenu a changé. La
@@ -492,5 +767,86 @@ mod tests {
         assert!(end > start, "bornes du jour inversées");
         let (next_start, _) = today_bounds(today.succ_opt().expect("lendemain"));
         assert_eq!(next_start, end);
+    }
+
+    #[test]
+    fn une_definition_valide_se_relit_telle_quelle() {
+        let definition = json!({
+            "id": "perso",
+            "name": "Perso",
+            "tone": 2,
+            "source": { "kind": "ics", "url": "https://exemple.test/perso.ics" },
+            "inconnu": [1, 2],
+        });
+        let (definitions, serialized) =
+            checked_definitions(Some(json!([definition.clone()]))).expect("définitions valides");
+        assert_eq!(definitions, vec![definition.clone()]);
+        assert_eq!(
+            serialized,
+            json!([definition]).to_string(),
+            "le JSON du client est écrit tel quel"
+        );
+    }
+
+    #[test]
+    fn une_liste_qui_n_est_pas_un_tableau_est_refusee() {
+        for body in [None, Some(json!({ "id": "perso" })), Some(json!("perso"))] {
+            let error = checked_definitions(body).expect_err("refus");
+            assert_eq!(error.status(), axum::http::StatusCode::BAD_REQUEST);
+            assert_eq!(error.kind(), "config");
+        }
+    }
+
+    #[test]
+    fn une_definition_incomplete_est_refusee() {
+        for incomplete in [
+            json!({ "name": "Perso", "tone": 1 }),
+            json!({ "id": "  ", "name": "Perso", "tone": 1 }),
+            json!({ "id": "perso", "tone": 1 }),
+            json!({ "id": "perso", "name": "Perso" }),
+            json!({ "id": "perso", "name": "Perso", "tone": "chaud" }),
+        ] {
+            let error = checked_definitions(Some(json!([incomplete]))).expect_err("refus");
+            assert_eq!(error.status(), axum::http::StatusCode::BAD_REQUEST);
+            assert_eq!(error.kind(), "config");
+        }
+    }
+
+    #[test]
+    fn au_dela_de_256_ko_les_definitions_sont_refusees() {
+        let fitting =
+            json!([{ "id": "perso", "name": "a".repeat(DEFINITIONS_MAX_BYTES - 64), "tone": 1 }]);
+        checked_definitions(Some(fitting)).expect("juste sous la borne");
+        let oversized =
+            json!([{ "id": "perso", "name": "a".repeat(DEFINITIONS_MAX_BYTES), "tone": 1 }]);
+        let error = checked_definitions(Some(oversized)).expect_err("au-delà de la borne");
+        assert_eq!(error.status(), axum::http::StatusCode::BAD_REQUEST);
+        assert_eq!(error.kind(), "config");
+    }
+
+    #[test]
+    fn seul_un_abonnement_ics_avec_url_devient_une_source() {
+        let definition =
+            |source: Value| json!({ "id": "perso", "name": "Perso", "tone": 1, "source": source });
+        let abonnement = ics_source(&definition(
+            json!({ "kind": "ics", "url": " https://exemple.test/a.ics " }),
+        ))
+        .expect("abonnement");
+        assert_eq!(abonnement.id, "perso");
+        assert_eq!(abonnement.name, "Perso");
+        assert_eq!(abonnement.url, "https://exemple.test/a.ics");
+        assert_eq!(ics_source_id(&abonnement.id), "ics:perso");
+        for ignored in [
+            json!({ "kind": "local" }),
+            json!({ "kind": "ics" }),
+            json!({ "kind": "ics", "url": "   " }),
+            json!({ "kind": "caldav", "sourceId": "pro" }),
+            json!({ "kind": "google", "accountId": "a", "calendarId": "b" }),
+        ] {
+            assert!(
+                ics_source(&definition(ignored.clone())).is_none(),
+                "{ignored} n'est pas un abonnement ICS"
+            );
+        }
     }
 }

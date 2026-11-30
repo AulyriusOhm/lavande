@@ -18,6 +18,8 @@ import {
   icsNameFromUrl,
   importIcsContent,
   loadIcsState,
+  serverCalendarState,
+  serverSourceIdOf,
   markIcsSynced,
   parseIcsState,
   saveIcsState,
@@ -430,5 +432,45 @@ describe("ics · périmètre de l'agenda par compte", () => {
     window.localStorage.setItem("lavande.prefs", JSON.stringify({ perimeters: { gmail: { calendar: false } } }));
 
     expect(dueExternalSubscriptions([google], {}, now)).toEqual([]);
+  });
+});
+
+describe("ics · cache d'agenda du serveur", () => {
+  it("nomme la clé de chaque calendrier dans le cache", () => {
+    expect(serverSourceIdOf({ id: "pro", name: "Pro", tone: 0 })).toBeNull();
+    expect(serverSourceIdOf(google)).toBe("ics:google");
+    expect(serverSourceIdOf(file)).toBe("ics:vacances");
+    expect(serverSourceIdOf(travail)).toBe("travail");
+    expect(
+      serverSourceIdOf({
+        id: "perso",
+        name: "Perso",
+        tone: 3,
+        source: { kind: "google", accountId: "gmail", calendarId: "primary" },
+      }),
+    ).toBe("google:gmail:primary");
+  });
+
+  it("verse les événements ICS du cache dans l'état local", () => {
+    const next = serverCalendarState(EMPTY_ICS_STATE, [google], [
+      {
+        id: "ics:google",
+        name: "Google",
+        kind: "ics",
+        refreshed_at: 1_700_000_000,
+        events: [external({ uid: "abc-123" })],
+      },
+    ]);
+
+    expect(next.events.google.map((event) => event.id)).toEqual(["ics:google:abc-123"]);
+    expect(next.synced.google).toBe(1_700_000_000_000);
+    expect(next.events.google[0].calendar).toBe("Google");
+    expect(next.events.google[0].external).toBe(true);
+  });
+
+  it("laisse en place un calendrier que le serveur ne cache pas encore", () => {
+    const state = setIcsCalendarEvents(EMPTY_ICS_STATE, "google", [toCalendarEvents([external()], google)[0]]);
+
+    expect(serverCalendarState(state, [google], [])).toBe(state);
   });
 });

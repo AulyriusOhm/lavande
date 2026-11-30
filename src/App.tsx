@@ -3,6 +3,7 @@ import { MotionConfig } from "motion/react";
 import { BatteryFull, Signal, Wifi } from "lucide-react";
 import { ThemeProvider, useTheme } from "@/lib/theme";
 import { PrefsProvider } from "@/lib/prefs";
+import { useCalendarServerSync } from "@/lib/calendars";
 import { MailStoreProvider, useMailStore } from "@/lib/store";
 import { PlanningProvider } from "@/lib/planning-store";
 import { TotpPopup } from "@/components/totp-popup";
@@ -57,6 +58,7 @@ export default function App() {
   const layout = shellLayout();
 
   useExternalLinks();
+  useCalendarServerSync();
 
   return (
     <MotionConfig reducedMotion="user">

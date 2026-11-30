@@ -1,5 +1,29 @@
-import { beforeEach, describe, expect, it } from "vitest";
-import { act, renderHook } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, renderHook, waitFor } from "@testing-library/react";
+
+/** Mode servi par l'hôte et document de définitions : chaque test choisit le sien. */
+const server = vi.hoisted(() => ({
+  webmail: false,
+  get: vi.fn(async (): Promise<{ definitions: unknown[] }> => ({ definitions: [] })),
+  put: vi.fn(async (definitions: unknown[]) => ({ definitions })),
+}));
+
+vi.mock("@/lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api")>();
+  return {
+    ...actual,
+    mailApi: {
+      ...actual.mailApi,
+      get webmail() {
+        return server.webmail;
+      },
+      serverCalendarDefinitionsGet: server.get,
+      serverCalendarDefinitionsPut: server.put,
+      eventsUrl: async () => "/api/events",
+    },
+  };
+});
+
 import {
   DEFAULT_CALENDARS,
   TONE_DOT,
@@ -17,6 +41,7 @@ import {
   toneOfEvent,
   useCalendarDefinitions,
   useCalendars,
+  useCalendarServerSync,
   type CalendarDef,
 } from "@/lib/calendars";
 import type { CalendarEvent } from "@/lib/calendar";
@@ -32,8 +57,55 @@ const event = (over: Partial<CalendarEvent> = {}): CalendarEvent => ({
   ...over,
 });
 
+class FakeEventSource {
+  static current: FakeEventSource | null = null;
+  closed = false;
+  private listeners: Record<string, (() => void)[]> = {};
+
+  constructor() {
+    FakeEventSource.current = this;
+  }
+
+  addEventListener(type: string, listener: () => void) {
+    this.listeners[type] = [...(this.listeners[type] ?? []), listener];
+  }
+
+  close() {
+    this.closed = true;
+  }
+
+  emit(type: string) {
+    for (const listener of this.listeners[type] ?? []) listener();
+  }
+}
+
+const mountSync = () =>
+  renderHook(() => ({
+    definitions: useCalendarDefinitions(),
+    agenda: useCalendars(),
+    sync: useCalendarServerSync(),
+  }));
+
+/** Laisse passer le debounce du PUT (500 ms) avant de conclure à son absence. */
+const settle = async () => {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 700));
+  });
+};
+
+const FAMILLE: CalendarDef = { id: "famille", name: "Famille", tone: 4 };
+
 beforeEach(() => {
   window.localStorage.clear();
+  server.webmail = false;
+  server.get.mockReset().mockResolvedValue({ definitions: [] });
+  server.put.mockReset().mockImplementation(async (definitions) => ({ definitions }));
+  FakeEventSource.current = null;
+  vi.stubGlobal("EventSource", FakeEventSource);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 describe("calendars · tons", () => {
@@ -212,5 +284,109 @@ describe("calendars · périmètre du compte", () => {
       "gmail-prive",
       "famille",
     ]);
+  });
+});
+
+describe("calendars · définitions serveur", () => {
+  it("ne parle jamais au serveur en mode classique", async () => {
+    const { result } = mountSync();
+
+    act(() => result.current.definitions[1]([...result.current.definitions[0], FAMILLE]));
+    await settle();
+
+    expect(server.get).not.toHaveBeenCalled();
+    expect(server.put).not.toHaveBeenCalled();
+    expect(loadCalendars().map((entry) => entry.id)).toEqual(["pro", "perso", "clients", "famille"]);
+    expect(FakeEventSource.current).toBeNull();
+  });
+
+  it("relit les définitions du serveur au montage et les garde en cache local", async () => {
+    server.webmail = true;
+    server.get.mockResolvedValue({
+      definitions: [
+        { id: "bureau", name: "Bureau", tone: 1 },
+        { id: "exemple-tld", name: "exemple.tld", tone: 3, source: { kind: "ics", url: "https://exemple.tld/c.ics" } },
+      ],
+    });
+
+    const { result } = mountSync();
+
+    await waitFor(() => expect(result.current.definitions[0].map((entry) => entry.id)).toEqual(["bureau", "exemple-tld"]));
+    expect(result.current.agenda[0].map((entry) => entry.id)).toEqual(["bureau", "exemple-tld"]);
+    expect(loadCalendars().map((entry) => entry.id)).toEqual(["bureau", "exemple-tld"]);
+    await settle();
+    expect(server.put).not.toHaveBeenCalled();
+  });
+
+  it("remonte un changement local en une requête, après le debounce", async () => {
+    server.webmail = true;
+    server.get.mockResolvedValue({ definitions: DEFAULT_CALENDARS });
+    const { result } = mountSync();
+    await waitFor(() => expect(server.get).toHaveBeenCalledTimes(1));
+
+    act(() => result.current.definitions[1]([{ id: "bureau", name: "Bureau", tone: 1 }]));
+    act(() => result.current.definitions[1]([{ id: "bureau", name: "Bureau", tone: 2 }]));
+    await waitFor(() => expect(server.put).toHaveBeenCalledTimes(1), { timeout: 3000 });
+
+    expect(server.put.mock.calls[0][0]).toEqual([{ id: "bureau", name: "Bureau", tone: 2 }]);
+  });
+
+  it("adopte le document publié sans le renvoyer, donc sans boucle", async () => {
+    server.webmail = true;
+    server.get.mockResolvedValue({ definitions: DEFAULT_CALENDARS });
+    const { result } = mountSync();
+    await waitFor(() => expect(server.get).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(FakeEventSource.current).not.toBeNull());
+
+    server.get.mockResolvedValue({ definitions: [{ id: "bureau", name: "Bureau", tone: 1 }, FAMILLE] });
+    act(() => (FakeEventSource.current as FakeEventSource).emit("calendars-updated"));
+
+    await waitFor(() => expect(server.get).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(result.current.definitions[0].map((entry) => entry.id)).toEqual(["bureau", "famille"]));
+    await settle();
+
+    expect(result.current.agenda[0].map((entry) => entry.id)).toEqual(["bureau", "famille"]);
+    expect(server.put).not.toHaveBeenCalled();
+  });
+
+  it("apprend au serveur neuf les définitions de l'appareil au lieu de les effacer", async () => {
+    server.webmail = true;
+    saveCalendars([{ id: "pro", name: "Pro", tone: 0 }]);
+
+    const { result } = mountSync();
+
+    await waitFor(() => expect(server.put).toHaveBeenCalledTimes(1));
+    expect(server.put.mock.calls[0][0]).toEqual([{ id: "pro", name: "Pro", tone: 0 }]);
+    await settle();
+    expect(server.put).toHaveBeenCalledTimes(1);
+    expect(result.current.definitions[0].map((entry) => entry.id)).toEqual(["pro"]);
+    expect(loadCalendars().map((entry) => entry.id)).toEqual(["pro"]);
+  });
+
+  it("ferme le flux au démontage", async () => {
+    server.webmail = true;
+    const { unmount } = mountSync();
+    await waitFor(() => expect(FakeEventSource.current).not.toBeNull());
+
+    const source = FakeEventSource.current as FakeEventSource;
+    unmount();
+    expect(source.closed).toBe(true);
+  });
+
+  it("garde les définitions locales quand le serveur ne répond pas", async () => {
+    server.webmail = true;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    server.get.mockRejectedValue(new Error("réseau coupé"));
+    saveCalendars([{ id: "pro", name: "Pro", tone: 0 }]);
+
+    const { result } = mountSync();
+    await waitFor(() => expect(server.get).toHaveBeenCalled());
+
+    act(() => result.current.definitions[1]([{ id: "pro", name: "Pro", tone: 0 }, FAMILLE]));
+    await waitFor(() => expect(server.put).toHaveBeenCalledTimes(1), { timeout: 3000 });
+
+    expect(loadCalendars().map((entry) => entry.id)).toEqual(["pro", "famille"]);
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
 });

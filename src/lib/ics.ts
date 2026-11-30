@@ -27,6 +27,7 @@ import {
   calendarAccountId,
   calendarActivated,
   calendarId,
+  calendarServerMode,
   googleRefOf,
   icsUrlOf,
   isCaldavCalendar,
@@ -41,6 +42,7 @@ import {
 import { GOOGLE_REFRESH_MS, googleAccounts, googleAutoAttachTarget, googleWindow } from "@/lib/gcal";
 import { accountCalendarAttached, sourceCalendarName } from "@/lib/zimbra";
 import { storedPerimeters } from "@/lib/prefs";
+import { subscribeEvents } from "@/lib/sse";
 import { READ_ONLY_NOTICE, demoReadOnly } from "@/lib/mail-backend";
 
 export const ICS_STORAGE_KEY = "lavande.ics.v1";
@@ -213,19 +215,26 @@ function externalTtl(def: CalendarDef): number | null {
 
 /**
  * L'identifiant d'un calendrier dans le cache d'agenda du serveur : celui de la
- * source CalDAV rangée, ou la clé des calendriers Google. `null` pour un ICS,
- * que le serveur ne relit pas.
+ * source CalDAV rangée, la clé des calendriers Google, ou `ics:<id>` pour un
+ * abonnement que le serveur relit lui-même. `null` pour un calendrier local.
  */
-function serverSourceIdOf(def: CalendarDef): string | null {
+export function serverSourceIdOf(def: CalendarDef): string | null {
   const ref = googleRefOf(def);
   if (ref) return `google:${ref.accountId}:${ref.calendarId}`;
+  if (isIcsCalendar(def)) return `ics:${def.id}`;
   return caldavSourceIdOf(def) ?? null;
 }
 
+/** La famille d'événements d'un calendrier relu à sa source. */
+function externalKindOf(def: CalendarDef): ExternalKind {
+  if (isGoogleCalendar(def)) return "google";
+  return isCaldavCalendar(def) ? "caldav" : "ics";
+}
+
 /**
- * Le cache d'agenda du serveur vers l'état local : chaque calendrier CalDAV ou
- * Google reprend les événements de sa source et sa date de relecture, comme si
- * le client venait de l'interroger.
+ * Le cache d'agenda du serveur vers l'état local : chaque calendrier CalDAV,
+ * Google ou ICS reprend les événements de sa source et sa date de relecture,
+ * comme si le client venait de l'interroger.
  */
 export function serverCalendarState(
   state: IcsState,
@@ -241,7 +250,7 @@ export function serverCalendarState(
     next = setIcsCalendarEvents(
       next,
       def.id,
-      toCalendarEvents(source.events, def, isGoogleCalendar(def) ? "google" : "caldav"),
+      toCalendarEvents(source.events, def, externalKindOf(def)),
       source.refreshed_at * 1000,
     );
   }
@@ -250,12 +259,14 @@ export function serverCalendarState(
 
 /**
  * Premiers événements d'un calendrier qu'on vient d'attacher : le serveur relit
- * son cache en webmail, le client interroge la source lui-même ailleurs.
+ * son cache en webmail et en remote, le client interroge la source lui-même ailleurs.
  */
 async function primeCalendar(def: CalendarDef, state: IcsState): Promise<IcsState> {
-  if (!mailApi.webmail) {
+  if (!calendarServerMode()) {
     return setIcsCalendarEvents(state, def.id, await fetchExternalCalendar(def));
   }
+  // Le serveur ne relit un ICS que s'il connaît la définition qui le nomme.
+  await mailApi.serverCalendarDefinitionsPut(loadCalendars());
   await mailApi.serverCalendarRefresh();
   const { sources } = await mailApi.serverCalendarEvents();
   return serverCalendarState(state, loadCalendars(), Array.isArray(sources) ? sources : []);
@@ -497,8 +508,8 @@ export function useExternalCalendarRefresh(
   const current = useRef(ics);
   current.current = ics;
   const inFlight = useRef(new Set<string>());
-  /** En webmail le serveur tient le cache : CalDAV et Google ne se relisent pas ici. */
-  const serverCache = mailApi.webmail;
+  /** En webmail et en remote le serveur tient le cache : CalDAV, Google et ICS ne se relisent pas ici. */
+  const serverCache = calendarServerMode();
 
   /** Le cache d'agenda du serveur ; `reload` fait d'abord relire les sources au serveur. */
   const readServerCache = useCallback(
@@ -519,7 +530,7 @@ export function useExternalCalendarRefresh(
       setSyncing(true);
       let next = current.current;
       const failures: string[] = [];
-      /** En webmail, CalDAV et Google passent par le cache du serveur, jamais par un fetch. */
+      /** En mode serveur, CalDAV, Google et ICS passent par son cache, jamais par un fetch. */
       const remote = serverCache ? queue.filter((def) => serverSourceIdOf(def) !== null) : [];
       const remoteIds = new Set(remote.map((def) => def.id));
       try {
@@ -575,6 +586,27 @@ export function useExternalCalendarRefresh(
       cancelled = true;
     };
   }, [calendars, readServerCache, refresh, serverCache, setIcs]);
+
+  /** Le serveur publie après sa relecture : l'agenda relit son cache sans rien redemander. */
+  useEffect(() => {
+    if (!serverCache) return;
+    let cancelled = false;
+    const pull = async () => {
+      try {
+        const next = await readServerCache(current.current, false);
+        if (cancelled) return;
+        current.current = next;
+        setIcs(next);
+      } catch {
+        // Cache illisible : la prochaine relecture repassera par le serveur.
+      }
+    };
+    const stream = subscribeEvents({ handlers: { "calendar-updated": () => void pull() } });
+    return () => {
+      cancelled = true;
+      stream.close();
+    };
+  }, [readServerCache, serverCache, setIcs]);
 
   return { ics, setIcs, syncing, refresh };
 }

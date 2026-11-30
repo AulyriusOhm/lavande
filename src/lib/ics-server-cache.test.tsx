@@ -32,6 +32,28 @@ vi.mock("@/lib/api", async (importOriginal) => {
 
 import { ICS_STORAGE_KEY, loadIcsState, useExternalCalendarRefresh } from "@/lib/ics";
 
+class FakeEventSource {
+  static current: FakeEventSource | null = null;
+  closed = false;
+  private listeners: Record<string, (() => void)[]> = {};
+
+  constructor() {
+    FakeEventSource.current = this;
+  }
+
+  addEventListener(type: string, listener: () => void) {
+    this.listeners[type] = [...(this.listeners[type] ?? []), listener];
+  }
+
+  close() {
+    this.closed = true;
+  }
+
+  emit(type: string) {
+    for (const listener of this.listeners[type] ?? []) listener();
+  }
+}
+
 const CALDAV: CalendarDef = {
   id: "agenda-travail",
   name: "Travail",
@@ -85,6 +107,14 @@ const googleSource = (events: ExternalEvent[], refreshedAt = nowSeconds()): Serv
   events,
 });
 
+const icsSource = (events: ExternalEvent[], refreshedAt = nowSeconds()): ServerCalendarSource => ({
+  id: "ics:exemple-tld",
+  name: "exemple.tld",
+  kind: "ics",
+  refreshed_at: refreshedAt,
+  events,
+});
+
 const mount = (calendars: CalendarDef[], notify = vi.fn()) =>
   renderHook(() => useExternalCalendarRefresh(calendars, notify));
 
@@ -103,14 +133,19 @@ beforeEach(() => {
   api.googleEvents.mockResolvedValue([]);
   api.importIcs.mockReset();
   api.importIcs.mockResolvedValue([]);
+  FakeEventSource.current = null;
+  vi.stubGlobal("EventSource", FakeEventSource);
 });
 
 describe("webmail · cache d'agenda du serveur", () => {
-  it("lit CalDAV et Google dans le cache, ICS reste un fetch client", async () => {
+  it("lit CalDAV, Google et ICS dans le cache, sans aucun fetch client", async () => {
     api.serverCalendarEvents.mockResolvedValue({
-      sources: [caldavSource([payload("c1", "Point équipe")]), googleSource([payload("g1", "Déjeuner")])],
+      sources: [
+        caldavSource([payload("c1", "Point équipe")]),
+        googleSource([payload("g1", "Déjeuner")]),
+        icsSource([payload("i1", "Jour férié")]),
+      ],
     });
-    api.importIcs.mockResolvedValue([payload("i1", "Jour férié")]);
 
     const { result } = mount([CALDAV, GOOGLE, ICS]);
 
@@ -121,11 +156,9 @@ describe("webmail · cache d'agenda du serveur", () => {
     );
     expect(result.current.ics.events["mon-agenda"]?.map((event) => event.title)).toEqual(["Déjeuner"]);
     await waitFor(() => expect(titles("exemple-tld")).toEqual(["Jour férié"]));
-    expect(api.importIcs).toHaveBeenCalledWith({
-      url: "https://exemple.tld/cal.ics",
-      source: "exemple.tld",
-    });
+    expect(result.current.ics.events["exemple-tld"]?.[0].id).toBe("ics:exemple-tld:i1");
 
+    expect(api.importIcs).not.toHaveBeenCalled();
     expect(api.caldavSourceEvents).not.toHaveBeenCalled();
     expect(api.googleEvents).not.toHaveBeenCalled();
     expect(api.serverCalendarRefresh).not.toHaveBeenCalled();
@@ -182,6 +215,31 @@ describe("webmail · cache d'agenda du serveur", () => {
     expect(result.current.syncing).toBe(false);
   });
 
+  it("relit son cache quand le serveur publie calendar-updated", async () => {
+    window.localStorage.setItem(
+      ICS_STORAGE_KEY,
+      JSON.stringify({ events: {}, synced: { "agenda-travail": Date.now() } }),
+    );
+    const { result } = mount([CALDAV]);
+    await waitFor(() => expect(FakeEventSource.current).not.toBeNull());
+    await waitFor(() => expect(api.serverCalendarEvents).toHaveBeenCalledTimes(1));
+
+    api.serverCalendarEvents.mockResolvedValue({ sources: [caldavSource([payload("c5", "Réunion tardive")])] });
+    const stream = FakeEventSource.current as FakeEventSource;
+    act(() => {
+      stream.emit("calendar-updated");
+    });
+
+    await waitFor(() =>
+      expect(result.current.ics.events["agenda-travail"]?.map((event) => event.title)).toEqual([
+        "Réunion tardive",
+      ]),
+    );
+    expect(api.serverCalendarEvents).toHaveBeenCalledTimes(2);
+    expect(api.serverCalendarRefresh).not.toHaveBeenCalled();
+    expect(api.importIcs).not.toHaveBeenCalled();
+  });
+
   it("un cache illisible laisse les événements en place et n'affole pas la boucle", async () => {
     window.localStorage.setItem(
       ICS_STORAGE_KEY,
@@ -210,6 +268,27 @@ describe("mode classique · fetch client inchangé", () => {
     await waitFor(() =>
       expect(result.current.ics.events["agenda-travail"]?.map((event) => event.id)).toEqual([
         "caldav:agenda-travail:c4",
+      ]),
+    );
+    expect(api.serverCalendarEvents).not.toHaveBeenCalled();
+    expect(api.serverCalendarRefresh).not.toHaveBeenCalled();
+  });
+
+  it("relit un ICS par un fetch client, sans passer par le serveur", async () => {
+    api.mode.webmail = false;
+    api.importIcs.mockResolvedValue([payload("i4", "Jour férié local")]);
+
+    const { result } = mount([ICS]);
+
+    await waitFor(() =>
+      expect(api.importIcs).toHaveBeenCalledWith({
+        url: "https://exemple.tld/cal.ics",
+        source: "exemple.tld",
+      }),
+    );
+    await waitFor(() =>
+      expect(result.current.ics.events["exemple-tld"]?.map((event) => event.id)).toEqual([
+        "ics:exemple-tld:i4",
       ]),
     );
     expect(api.serverCalendarEvents).not.toHaveBeenCalled();
