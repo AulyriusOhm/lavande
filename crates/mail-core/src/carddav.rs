@@ -1,10 +1,12 @@
 //! CardDAV address book of a mail account (RFC 6352).
 //!
-//! The client discovers the address books of the account the way a calendar
+//! The context is the one the server announces on `/.well-known/carddav`
+//! (RFC 6764) when it announces one, the base URL the client was given
+//! otherwise. From there the address books are discovered the way a calendar
 //! client finds its collections — `current-user-principal`, then
 //! `addressbook-home-set`, then the collections announcing an `addressbook`
-//! resource type — and falls back to `<base>/<email>/Contacts`, the collection
-//! Zimbra exposes, when the discovery answers nothing.
+//! resource type — and `<base>/<email>/Contacts`, the collection Zimbra
+//! exposes, is the last resort when the discovery answers nothing.
 //!
 //! Cards are read with [`parse_card`], a deliberately small vCard reader: the
 //! display name (`FN`) and the address (`EMAIL`) are what the contact list of
@@ -117,6 +119,10 @@ impl CarddavClient {
         let http = reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(REQUEST_TIMEOUT)
+            // [`CarddavClient::send`] suit lui-même les redirections : suivies
+            // par le client HTTP, une 301 rejouerait la requête en GET et le
+            // corps DAV serait perdu.
+            .redirect(reqwest::redirect::Policy::none())
             .user_agent(concat!("Lavande/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|error| MailError::Carddav(format!("client HTTP CardDAV : {error}")))?;
@@ -169,28 +175,59 @@ impl CarddavClient {
     }
 
     async fn discover(&self) -> Result<Vec<Url>, MailError> {
+        if let Some(books) = self.discover_well_known().await? {
+            return Ok(books);
+        }
         let answer = self.propfind(&self.base, "0", PRINCIPAL_QUERY).await?;
         ensure_authorized(&answer, &self.base)?;
-        let principal = match answer.status {
-            status if status.is_success() => parse_multistatus(&answer.body)?
-                .iter()
-                .find_map(|response| response.nested_href("current-user-principal"))
-                .map(|href| resolve(&self.base, href))
-                .transpose()?,
-            _ => None,
-        };
-        let Some(principal) = principal else {
+        if !answer.status.is_success() {
+            return Ok(Vec::new());
+        }
+        let Some(principal) = principal_of(&answer, &self.base)? else {
             return Ok(Vec::new());
         };
-        let answer = self.propfind(&principal, "0", HOME_QUERY).await?;
-        ensure_authorized(&answer, &principal)?;
+        self.collections_from_principal(&principal).await
+    }
+
+    /// Contexte annoncé par `/.well-known/carddav` (RFC 6764), redirection
+    /// suivie, puis sa découverte habituelle. `None` quand le serveur n'annonce
+    /// rien : la base connue du compte reste à essayer.
+    async fn discover_well_known(&self) -> Result<Option<Vec<Url>>, MailError> {
+        let root = well_known(&self.base);
+        let answer = match self.propfind(&root, "0", PRINCIPAL_QUERY).await {
+            Ok(answer) => answer,
+            Err(error) => {
+                tracing::debug!(%error, "contexte CardDAV non annoncé");
+                return Ok(None);
+            }
+        };
+        // Un refus ou une absence ici ne dit rien des identifiants du compte :
+        // c'est la racine DAV qui les fait juger.
+        if !answer.status.is_success() {
+            tracing::debug!(
+                status = answer.status.as_u16(),
+                "pas de contexte CardDAV annoncé"
+            );
+            return Ok(None);
+        }
+        let Some(principal) = principal_of(&answer, &answer.url)? else {
+            return Ok(None);
+        };
+        self.collections_from_principal(&principal).await.map(Some)
+    }
+
+    /// Carnets d'un principal : `addressbook-home-set`, puis les collections
+    /// qui annoncent un type `addressbook`.
+    async fn collections_from_principal(&self, principal: &Url) -> Result<Vec<Url>, MailError> {
+        let answer = self.propfind(principal, "0", HOME_QUERY).await?;
+        ensure_authorized(&answer, principal)?;
         if !answer.status.is_success() {
             return Ok(Vec::new());
         }
         let home = parse_multistatus(&answer.body)?
             .iter()
             .find_map(|response| response.nested_href("addressbook-home-set"))
-            .map(|href| resolve(&principal, href))
+            .map(|href| resolve(principal, href))
             .transpose()?;
         let Some(home) = home else {
             return Ok(Vec::new());
@@ -318,7 +355,11 @@ impl CarddavClient {
                 continue;
             }
             let body = answer_body(response, MAX_DAV_BYTES).await?;
-            return Ok(Answer { status, body });
+            return Ok(Answer {
+                status,
+                body,
+                url: target,
+            });
         }
         Err(MailError::Carddav(format!(
             "trop de redirections pour {}",
@@ -354,6 +395,27 @@ fn zimbra_addressbook(base: &Url, email: &str) -> Result<Url, MailError> {
     }
     root.join(&format!("{email}/Contacts/"))
         .map_err(|error| MailError::Carddav(format!("URL de carnet invalide : {error}")))
+}
+
+/// `/.well-known/carddav` : le contexte CardDAV que le serveur annonce
+/// (RFC 6764), schéma, hôte et port de `base` gardés, requête et fragment
+/// perdus.
+fn well_known(base: &Url) -> Url {
+    let mut url = base.clone();
+    url.set_path("/.well-known/carddav");
+    url.set_query(None);
+    url.set_fragment(None);
+    url
+}
+
+/// `current-user-principal` d'une réponse, résolu contre `base` — l'adresse
+/// depuis laquelle la requête est partie.
+fn principal_of(answer: &Answer, base: &Url) -> Result<Option<Url>, MailError> {
+    parse_multistatus(&answer.body)?
+        .iter()
+        .find_map(|response| response.nested_href("current-user-principal"))
+        .map(|href| resolve(base, href))
+        .transpose()
 }
 
 /// One vCard, read for what the contact list needs: the display name and the
@@ -571,6 +633,9 @@ fn address(url: &Url) -> String {
 struct Answer {
     status: StatusCode,
     body: String,
+    /// Adresse finale, redirections suivies : les `<href>` de la réponse s'y
+    /// résolvent.
+    url: Url,
 }
 
 /// One `<response>` of a `multistatus` answer. Element names are compared on
@@ -989,11 +1054,13 @@ END:VCARD
     /// Faux serveur DAV : `answers` associe « METHODE chemin » à sa réponse,
     /// tout le reste répond 404.
     async fn serve(answers: Vec<(&'static str, &'static str)>) -> Url {
-        let answers: Vec<(&'static str, &'static str, u16)> = answers
-            .into_iter()
-            .map(|(route, body)| (route, body, 207))
-            .collect();
-        serve_status(answers).await
+        serve_status(
+            answers
+                .into_iter()
+                .map(|(route, body)| (route, body, 207, None))
+                .collect(),
+        )
+        .await
     }
 
     /// Racine DAV d'un faux serveur : la route vise `<hôte>/dav/`.
@@ -1002,7 +1069,9 @@ END:VCARD
     }
 
     /// Same server, with the status each answer carries.
-    async fn serve_status(answers: Vec<(&'static str, &'static str, u16)>) -> Url {
+    async fn serve_status(
+        answers: Vec<(&'static str, &'static str, u16, Option<&'static str>)>,
+    ) -> Url {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -1051,13 +1120,19 @@ END:VCARD
                     let method = parts.next().unwrap_or_default();
                     let path = parts.next().unwrap_or_default();
                     let key = format!("{method} {path}");
-                    let response = match answers.iter().find(|(route, _, _)| *route == key) {
-                        Some((_, body, status)) => format!(
-                            "HTTP/1.1 {status} Status\r\n\
-                             Content-Type: application/xml; charset=utf-8\r\n\
-                             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                            body.len()
-                        ),
+                    let response = match answers.iter().find(|(route, _, _, _)| *route == key) {
+                        Some((_, body, status, location)) => {
+                            let location = match location {
+                                Some(location) => format!("Location: {location}\r\n"),
+                                None => String::new(),
+                            };
+                            format!(
+                                "HTTP/1.1 {status} Status\r\n\
+                                 Content-Type: application/xml; charset=utf-8\r\n\
+                                 {location}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                                body.len()
+                            )
+                        }
                         None => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\
                                  Connection: close\r\n\r\n"
                             .to_string(),
@@ -1068,6 +1143,24 @@ END:VCARD
             }
         });
         Url::parse(&format!("http://{address}/")).expect("URL")
+    }
+
+    /// Même serveur, avec des redirections : `moves` associe « METHODE chemin »
+    /// au chemin vers lequel il renvoie, `answers` répond au reste.
+    async fn serve_redirect(
+        moves: Vec<(&'static str, &'static str)>,
+        answers: Vec<(&'static str, &'static str)>,
+    ) -> Url {
+        let mut routes = answers
+            .into_iter()
+            .map(|(route, body)| (route, body, 207, None))
+            .collect::<Vec<_>>();
+        routes.extend(
+            moves
+                .into_iter()
+                .map(|(route, location)| (route, "", 301, Some(location))),
+        );
+        serve_status(routes).await
     }
 
     #[tokio::test]
@@ -1177,8 +1270,8 @@ END:VCARD
     #[tokio::test]
     async fn a_refused_server_is_reported_without_the_secret() {
         let root = serve_status(vec![
-            ("PROPFIND /dav/", "", 401),
-            ("PROPFIND /dav/roman@lavande.mail/Contacts/", "", 401),
+            ("PROPFIND /dav/", "", 401, None),
+            ("PROPFIND /dav/roman@lavande.mail/Contacts/", "", 401, None),
         ])
         .await;
         let client =
@@ -1226,5 +1319,108 @@ END:VCARD
             parse_multistatus("pas du xml"),
             Err(MailError::Carddav(_))
         ));
+    }
+
+    #[test]
+    fn the_well_known_url_keeps_the_host_and_the_port_of_the_base() {
+        let base = Url::parse("https://mail.exemple.tld:8443/dav/roman/?page=2#haut").expect("URL");
+        let url = well_known(&base);
+
+        assert_eq!(url.scheme(), "https");
+        assert_eq!(url.host_str(), Some("mail.exemple.tld"));
+        assert_eq!(url.port(), Some(8443));
+        assert_eq!(url.path(), "/.well-known/carddav");
+        assert_eq!(url.query(), None);
+        assert_eq!(url.fragment(), None);
+        assert_eq!(
+            url.as_str(),
+            "https://mail.exemple.tld:8443/.well-known/carddav"
+        );
+        assert_eq!(
+            well_known(&Url::parse("http://dav.exemple.tld").expect("URL")).as_str(),
+            "http://dav.exemple.tld/.well-known/carddav"
+        );
+    }
+
+    /// Principal annoncé en href relatif : il ne se résout que contre l'adresse
+    /// finale de la redirection de `/.well-known/carddav`.
+    const PRINCIPAL_AFTER_REDIRECT: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<D:multistatus xmlns:D="DAV:">
+  <D:response>
+    <D:href>/carddav/</D:href>
+    <D:propstat>
+      <D:prop><D:current-user-principal><D:href>principals/roman/</D:href></D:current-user-principal></D:prop>
+      <D:status>HTTP/1.1 200 OK</D:status>
+    </D:propstat>
+  </D:response>
+</D:multistatus>"#;
+
+    /// Un contexte annoncé mais muet sur le principal : rien à en tirer.
+    const CONTEXT_WITHOUT_PRINCIPAL: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<D:multistatus xmlns:D="DAV:">
+  <D:response>
+    <D:href>/.well-known/carddav</D:href>
+    <D:propstat>
+      <D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop>
+      <D:status>HTTP/1.1 200 OK</D:status>
+    </D:propstat>
+  </D:response>
+</D:multistatus>"#;
+
+    #[tokio::test]
+    async fn a_redirect_leaves_the_final_url_on_the_answer() {
+        let root = serve_redirect(
+            vec![("PROPFIND /.well-known/carddav", "/carddav/")],
+            vec![("PROPFIND /carddav/", PRINCIPAL)],
+        )
+        .await;
+        let client = CarddavClient::new(&dav_base(&root), "roman", "secret").expect("client");
+        let answer = client
+            .propfind(&well_known(&client.base), "0", PRINCIPAL_QUERY)
+            .await
+            .expect("réponse");
+
+        assert_eq!(answer.status, StatusCode::MULTI_STATUS);
+        assert_eq!(answer.url, root.join("carddav/").expect("URL"));
+    }
+
+    #[tokio::test]
+    async fn the_well_known_context_carries_the_discovery_and_its_redirect() {
+        let root = serve_redirect(
+            vec![("PROPFIND /.well-known/carddav", "/carddav/")],
+            vec![
+                ("PROPFIND /carddav/", PRINCIPAL_AFTER_REDIRECT),
+                ("PROPFIND /carddav/principals/roman/", HOME),
+                ("PROPFIND /dav/roman/", COLLECTIONS),
+            ],
+        )
+        .await;
+        let client = CarddavClient::new(&dav_base(&root), "roman", "secret").expect("client");
+        let books = client
+            .addressbooks("roman@lavande.mail")
+            .await
+            .expect("carnet");
+
+        assert_eq!(books.len(), 1);
+        assert_eq!(books[0], root.join("dav/roman/Contacts/").expect("URL"));
+    }
+
+    #[tokio::test]
+    async fn a_well_known_without_a_principal_still_tries_the_given_base() {
+        let root = serve(vec![
+            ("PROPFIND /.well-known/carddav", CONTEXT_WITHOUT_PRINCIPAL),
+            ("PROPFIND /dav/", PRINCIPAL),
+            ("PROPFIND /principals/users/roman/", HOME),
+            ("PROPFIND /dav/roman/", COLLECTIONS),
+        ])
+        .await;
+        let client = CarddavClient::new(&dav_base(&root), "roman", "secret").expect("client");
+        let books = client
+            .addressbooks("roman@lavande.mail")
+            .await
+            .expect("carnet");
+
+        assert_eq!(books.len(), 1);
+        assert_eq!(books[0], root.join("dav/roman/Contacts/").expect("URL"));
     }
 }
