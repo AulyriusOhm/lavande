@@ -1,7 +1,17 @@
-# Ticket — Synchro mobile : « Failed to fetch » (téléphone → GammaSync)
+# Ticket — Synchro mobile : le téléphone ne joint pas le serveur LAN (mode remote) — ex-GammaSync
 
-> **Ticket Gitea : [#3](https://git.lanro.eu/Roman/lavande/issues/3)** — ouvert le 28/11/2026.
-> Statut : ouvert, en attente de diagnostic côté téléphone (le serveur et le PC fonctionnent).
+> **Ticket Gitea : [#3](https://git.lanro.eu/Roman/lavande/issues/3)** — ouvert le 28/11/2026, **requalifié le 30/11/2026**.
+> Statut : ouvert, requalifié « mode remote lavande-server » — validation sur appareil réel à faire (APK 0.6.5).
+
+## Requalification 30/11/2026 (transition client-serveur)
+
+`lavande-sync` (GammaSync, `synchrolavande.int.lanro.eu`) + PostgreSQL ont été **arrêtés et désactivés** sur le CT 150 (transition Phase 6) ; nginx `synchrolavande.conf` désactivé. La cible d'origine (sync E2EE classique vers GammaSync) **n'existe plus**. Le mobile passe en **mode remote** sur `lavande-server` (`https://lavande.int.lanro.eu`) : appairage QR/code, jeton `lvd_…`, synchro HTTP + UnifiedPush/ntfy.
+
+Le problème de fond (« le téléphone ne joint pas le serveur LAN en WiFi Grenoble ») **n'est pas résolu**, seule la cible a changé. Les hypothèses client ci-dessous (DNS/Private DNS, isolation WiFi, cleartext Android, état local périmé) restent pertinentes pour `lavande.int.lanro.eu`. Prochaines étapes adaptées : ouvrir `https://lavande.int.lanro.eu` dans le navigateur du téléphone (webmail + login Authentik), puis appairer l'app 0.6.5 (Réglages → Serveur) et vérifier la synchro. Commentaire de requalification sur Gitea #3 (id 875).
+
+---
+
+## Diagnostic d'origine (28/11, cible GammaSync — archivé)
 
 ## Contexte
 
