@@ -1,7 +1,17 @@
 # Ticket — Synchro mobile : le téléphone ne joint pas le serveur LAN (mode remote) — ex-GammaSync
 
-> **Ticket Gitea : [#3](https://git.lanro.eu/Roman/lavande/issues/3)** — ouvert le 28/11/2026, **requalifié le 30/11/2026**.
-> Statut : ouvert, requalifié « mode remote lavande-server » — validation sur appareil réel à faire (APK 0.6.5).
+> **Ticket Gitea : [#3](https://git.lanro.eu/Roman/lavande/issues/3)** — ouvert le 28/11/2026, requalifié le 30/11/2026, **résolu le 02/12/2026**.
+> Statut : résolu — cause racine = config AdGuard du téléphone (DNS). Correctif UX erreur réseau commit `12bd498`.
+
+## Résolution 02/12/2026 (config AdGuard)
+
+Roman a trouvé la cause : **sa config AdGuard** (filtrage DNS du téléphone) bloquait/misrésolvait `lavande.int.lanro.eu` pour le plugin HTTP de l'app (reqwest), alors que le navigateur du téléphone passait par un chemin DNS fonctionnel (cache/DoT). La requête d'appairage ne partait jamais → aucune trace à nginx → « Une erreur inconnue » (échec DNS masqué). Config AdGuard corrigée par Roman → l'appairage remote passe.
+
+Diagnostic confirmé : webmail ouvert dans le navigateur du téléphone (réseau OK), URL `https://lavande.int.lanro.eu` correcte, APK 0.6.6, chaîne TLS complète, scope HTTP `https://**` + permission INTERNET OK ; aucune requête du téléphone à nginx (le PC filaire 192.168.5.75 créait bien le code). Le plugin échouait avant d'atteindre le serveur.
+
+**Correctif UX** (commit `12bd498`) : `errorText` gère les chaînes/objets à message, `remoteFetch` wrap l'erreur du plugin en `Error` « requête réseau impossible : <détail> » → à l'avenir un échec DNS/TLS/connexion s'affiche explicitement au lieu de « erreur inconnue ». 35 tests.
+
+---
 
 ## Requalification 30/11/2026 (transition client-serveur)
 
