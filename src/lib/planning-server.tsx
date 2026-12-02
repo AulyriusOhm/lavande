@@ -35,7 +35,7 @@ import { sortTasks, taskFromSuggestion, type MailSuggestion, type Task } from "@
 const NO_READ_ONLY_IDS: Set<string> = new Set();
 
 const NO_E2E =
-  "la synchronisation chiffrée n'existe pas en webmail : le serveur tient déjà la planification";
+  "la synchronisation chiffrée n'existe pas en mode serveur : le serveur tient déjà la planification";
 
 /**
  * État de synchronisation d'un Webmail : un appareil sans compte ni clés, aucun

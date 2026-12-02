@@ -1,4 +1,5 @@
 import { ApiError, mailApi } from "@/lib/api";
+import { aiServerMode } from "@/lib/ai-server";
 import type { MailDecision } from "@/lib/decision";
 import { fromApiDecision, toApiDecision } from "@/lib/triage";
 
@@ -525,7 +526,7 @@ export function createServerDecisionDb(): DecisionCacheStore {
 let sharedDb: DecisionCacheStore | null = null;
 
 export function decisionDb(): DecisionCacheStore {
-  // Webmail : le serveur tient le cache multi-appareils ; IndexedDB reste au mode classique.
-  sharedDb ??= mailApi.webmail ? createServerDecisionDb() : createIndexedDecisionDb();
+  // Mode serveur : le cache est multi-appareils chez lui ; IndexedDB reste au mode classique.
+  sharedDb ??= aiServerMode() ? createServerDecisionDb() : createIndexedDecisionDb();
   return sharedDb;
 }

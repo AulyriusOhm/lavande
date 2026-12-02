@@ -16,6 +16,7 @@ use crate::copilot::{
 };
 use crate::dto::ApiJson;
 use crate::error::ApiError;
+use crate::events::Event;
 use crate::llm::{self, LlmChatRequest, LlmModel, ProbeResponse, PublicLlmConfig, UpdateLlmConfig};
 use crate::state::AppState;
 
@@ -87,6 +88,13 @@ async fn put_llm_config(
     {
         llm::set_api_key(&state, key).await?;
     }
+    state.events().publish(Event {
+        kind: "llm-config-updated",
+        account_id: String::new(),
+        folder_path: String::new(),
+        report: None,
+        new_mails: Vec::new(),
+    });
     llm::public_config(&state, config).await.map(Json)
 }
 

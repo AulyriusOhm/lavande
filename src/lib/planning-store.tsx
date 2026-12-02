@@ -10,7 +10,7 @@ import {
 import type { Dispatch, ReactNode, SetStateAction } from "react";
 import { MAIL_SUGGESTIONS, TASKS, TASK_STATES, sortTasks, taskFromSuggestion } from "@/lib/tasks";
 import { EVENTS, type CalendarEvent } from "@/lib/calendar";
-import { mailApi } from "@/lib/api";
+import { aiServerMode } from "@/lib/ai-server";
 import { useCalendarReminders } from "@/lib/calendar-reminders";
 import { demoReadOnly, mailMode } from "@/lib/mail-backend";
 import { ServerPlanningProvider } from "@/lib/planning-server";
@@ -571,10 +571,10 @@ export function usePlanning(): PlanningValue {
 }
 
 /**
- * Le Webmail tient sa planification du serveur (`/api/planning/*` + SSE) : le
- * moteur CRDT n'y est pas instancié, faute de coffre et de paire de clés. Le
- * mode classique (coquille Tauri) et la démo gardent le CRDT chiffré, à
- * l'identique.
+ * Le mode serveur (Webmail, poste appairé) tient sa planification du serveur
+ * (`/api/planning/*` + SSE) : le moteur CRDT n'y est pas instancié, faute de
+ * coffre et de paire de clés. Le mode classique (coquille Tauri) et la démo
+ * gardent le CRDT chiffré, à l'identique — la synchronisation IA y passe par lui.
  */
 export function PlanningProvider({
   children,
@@ -583,6 +583,6 @@ export function PlanningProvider({
   children: ReactNode;
   storage?: SyncStorage;
 }) {
-  if (mailApi.webmail) return <ServerPlanningProvider>{children}</ServerPlanningProvider>;
+  if (aiServerMode()) return <ServerPlanningProvider>{children}</ServerPlanningProvider>;
   return <ClassicPlanningProvider storage={storage}>{children}</ClassicPlanningProvider>;
 }

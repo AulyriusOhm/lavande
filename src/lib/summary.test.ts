@@ -1,4 +1,31 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
+
+/** Réponses du serveur, mutables : chaque test choisit la sienne. */
+const server = vi.hoisted(() => ({
+  remote: false,
+  webmail: false,
+  summary: vi.fn(),
+}));
+
+vi.mock("@/lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api")>();
+  return {
+    ...actual,
+    mailApi: {
+      ...actual.mailApi,
+      get webmail() {
+        return server.webmail;
+      },
+      serverSummary: server.summary,
+    },
+  };
+});
+
+vi.mock("@/lib/connection", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/connection")>();
+  return { ...actual, isRemote: () => server.remote };
+});
+
 import {
   DEFAULT_AI_TASKS,
   DEFAULT_SUMMARY,
@@ -264,6 +291,41 @@ describe("generateSummary", () => {
     const old = [mail("old", now.getTime() - 48 * 3_600_000)];
     const result = await generateSummary({ ...DEFAULT_SUMMARY, llmConsent: true }, llm, old, now);
     expect(result.mailCount).toBe(0);
+    expect(llmChat).not.toHaveBeenCalled();
+  });
+});
+
+describe("mode remote (poste appairé)", () => {
+  const llm = { endpoint: "https://x/v1", apiKey: "k", model: "m" };
+  const now = at(8);
+  const result = fallbackSummary([mail("1", now.getTime() - 3_600_000)], {
+    id: "morning",
+    label: "Résumé du matin",
+  });
+
+  beforeEach(() => {
+    server.remote = true;
+    server.webmail = false;
+    server.summary.mockReset().mockResolvedValue(result);
+  });
+
+  afterEach(() => {
+    server.remote = false;
+  });
+
+  it("délègue le résumé au serveur", async () => {
+    const reply = await generateSummary({ ...DEFAULT_SUMMARY, llmConsent: true }, llm, [mail("1", now.getTime() - 3_600_000)], now);
+
+    expect(reply).toBe(result);
+    expect(server.summary).toHaveBeenCalledWith({});
+    expect(llmChat).not.toHaveBeenCalled();
+  });
+
+  it("n'extrait ni tâches ni rendez-vous sur l'appareil", async () => {
+    const mails = [mail("1", now.getTime() - 3_600_000)];
+
+    await expect(suggestTasks({ windowHours: 48 }, llm, mails, now)).resolves.toEqual([]);
+    await expect(suggestEvents({ windowHours: 48 }, llm, mails, now)).resolves.toEqual([]);
     expect(llmChat).not.toHaveBeenCalled();
   });
 });

@@ -19,6 +19,7 @@ use crate::decision::{
 };
 use crate::dto::ApiJson;
 use crate::error::ApiError;
+use crate::events::Event;
 use crate::state::AppState;
 
 /// Un lot de triage ne dépasse jamais le plafond du réglage « mails récents
@@ -68,6 +69,13 @@ async fn put_config(
     {
         state.set_decision_api_key(key).await?;
     }
+    state.events().publish(Event {
+        kind: "decision-config-updated",
+        account_id: String::new(),
+        folder_path: String::new(),
+        report: None,
+        new_mails: Vec::new(),
+    });
     let has_api_key = state.decision_api_key().await?.is_some();
     let ready = config.is_ready(has_api_key);
     Ok(Json(PublicDecisionConfig {

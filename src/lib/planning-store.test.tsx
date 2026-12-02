@@ -1,6 +1,20 @@
 import { StrictMode, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
+
+/** Mode de connexion de la coquille : chaque test choisit son camp. */
+const conn = vi.hoisted(() => ({ remote: false }));
+
+vi.mock("@/lib/connection", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/connection")>();
+  return { ...actual, isRemote: () => conn.remote };
+});
+
+vi.mock("@/lib/planning-server", () => ({
+  ServerPlanningProvider: ({ children }: { children: ReactNode }) => (
+    <div data-testid="planning-serveur">{children}</div>
+  ),
+}));
 import { PlanningProvider, suggestionsInWindow, usePlanning } from "@/lib/planning-store";
 import { PrefsProvider, usePrefs } from "@/lib/prefs";
 import { MAIL_SUGGESTIONS, TASKS } from "@/lib/tasks";
@@ -585,5 +599,24 @@ describe("PlanningProvider · interrupteurs de synchronisation", () => {
     });
     expect(result.current.planning.events.some((event) => event.id === "ev-new")).toBe(true);
     vi.unstubAllGlobals();
+  });
+});
+
+describe("PlanningProvider · mode remote (poste appairé)", () => {
+  it("rend la planification du serveur au lieu du CRDT", () => {
+    conn.remote = true;
+    try {
+      render(
+        <PrefsProvider>
+          <PlanningProvider storage={createMemoryStorage()}>
+            <span data-testid="contenu">ok</span>
+          </PlanningProvider>
+        </PrefsProvider>,
+      );
+      expect(screen.getByTestId("planning-serveur")).toBeTruthy();
+      expect(screen.getByTestId("contenu")).toBeTruthy();
+    } finally {
+      conn.remote = false;
+    }
   });
 });

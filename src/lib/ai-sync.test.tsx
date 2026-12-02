@@ -1,5 +1,43 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor } from "@testing-library/react";
+
+/** Routes du serveur et mode de connexion, mutables : chaque test choisit les siens. */
+const server = vi.hoisted(() => ({
+  remote: false,
+  aiStats: vi.fn(),
+  tasks: vi.fn(),
+  suggestions: vi.fn(),
+  events: vi.fn(),
+  prefsGet: vi.fn(),
+  prefsPut: vi.fn(),
+}));
+
+vi.mock("@/lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api")>();
+  return {
+    ...actual,
+    mailApi: {
+      ...actual.mailApi,
+      get webmail() {
+        return false;
+      },
+      serverAiStats: server.aiStats,
+      planningTasks: server.tasks,
+      planningSuggestions: server.suggestions,
+      planningEvents: server.events,
+      serverPrefsGet: server.prefsGet,
+      serverPrefsPut: server.prefsPut,
+    },
+  };
+});
+
+vi.mock("@/lib/connection", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/connection")>();
+  return { ...actual, isRemote: () => server.remote };
+});
+
+vi.mock("@/lib/sse", () => ({ subscribeEvents: () => ({ close: () => undefined }) }));
+
 import { recordUsage } from "@/lib/ai-stats";
 import { useAiSync, useAiUsage, usageDocId } from "@/lib/ai-sync";
 import { PlanningProvider } from "@/lib/planning-store";
@@ -65,6 +103,7 @@ function AiProbe() {
   return (
     <div>
       <span data-testid="calls">{usage.combined.total.calls}</span>
+      <span data-testid="prompt">{usage.combined.total.prompt}</span>
       <span data-testid="devices">{usage.devices}</span>
       <span data-testid="model">{llm.model}</span>
       <span data-testid="spam">{String(decision.spamEnabled)}</span>
@@ -92,6 +131,13 @@ function remoteDoc(id: string, raw: Record<string, unknown>, updatedAt = new Dat
 beforeEach(() => {
   window.localStorage.clear();
   window.localStorage.setItem("lavande.prefs", JSON.stringify({ llm: LLM }));
+  server.remote = false;
+  server.aiStats.mockReset().mockResolvedValue({ prompt: 0, completion: 0, since_restart: true });
+  server.tasks.mockReset().mockResolvedValue({ tasks: [] });
+  server.suggestions.mockReset().mockResolvedValue({ suggestions: [] });
+  server.events.mockReset().mockResolvedValue({ events: [] });
+  server.prefsGet.mockReset().mockResolvedValue({ prefs: {} });
+  server.prefsPut.mockReset().mockImplementation(async (prefs: Record<string, unknown>) => ({ prefs }));
 });
 
 afterEach(() => {
@@ -302,5 +348,31 @@ describe("useAiSync", () => {
     expect(stored.llm?.endpoint).toBe("https://opencode.ai/inference/go/openai/v1");
     expect(stored.llm?.apiKey).toBe(LLM.apiKey);
     expect(storage.read().docs[settingsKey]?.fields).toEqual(fieldsBefore);
+  });
+});
+
+describe("useAiSync · mode remote (poste appairé)", () => {
+  it("laisse le CRDT inerte et affiche la consommation du serveur", async () => {
+    server.remote = true;
+    try {
+      server.aiStats.mockResolvedValue({ prompt: 900, completion: 300, since_restart: false });
+      stubServer();
+      const storage = await configuredStorage();
+      const deviceId = storage.read().device.id;
+      await act(async () => {
+        recordUsage(LLM.model, "api.exemple.fr", { prompt: 2, completion: 1 });
+      });
+
+      mount(storage);
+
+      await waitFor(() => expect(server.aiStats).toHaveBeenCalled());
+      await waitFor(() => expect(screen.getByTestId("prompt").textContent).toBe("900"));
+      expect(screen.getByTestId("calls").textContent).toBe("1");
+      expect(screen.getByTestId("devices").textContent).toBe("1");
+      expect(storage.read().docs[docKey("ai", usageDocId(deviceId))]).toBeUndefined();
+      expect(storage.read().docs[settingsKey]).toBeUndefined();
+    } finally {
+      server.remote = false;
+    }
   });
 });

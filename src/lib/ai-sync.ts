@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { mergeAiStats, readAiStats, statsFromDoc, subscribeAiStats, type AiStats } from "@/lib/ai-stats";
+import { aiServerMode } from "@/lib/ai-server";
+import { mailApi } from "@/lib/api";
+import { connectionReady } from "@/lib/connection";
+import { emptyAiStats, mergeAiStats, readAiStats, statsFromDoc, subscribeAiStats, type AiStats } from "@/lib/ai-stats";
 import type { MailDecision } from "@/lib/decision";
 import { demoReadOnly } from "@/lib/mail-backend";
 import { usePlanning } from "@/lib/planning-store";
 import { asDecision, usePrefs } from "@/lib/prefs";
+import { subscribeEvents } from "@/lib/sse";
 import { docKey, visibleDocs, type Doc } from "@/lib/sync/merge";
 
 export const AI_SETTINGS_DOC_ID = "settings";
@@ -75,11 +79,49 @@ export function syncedDecisionDocs(docs: Record<string, Doc>): MailDecision[] {
 
 export type AiUsageView = { local: AiStats; combined: AiStats; devices: number };
 
-/** Consommation locale + celle des autres appareils (docs `ai` synchronisés). */
+/**
+ * Consommation : en mode classique, la valeur locale et celle des autres
+ * appareils (docs `ai` synchronisés) ; en mode serveur, les compteurs du worker,
+ * seuls détenteurs de l'IA. `local` reste toujours celle de l'appareil.
+ */
 export function useAiUsage(): AiUsageView {
+  const server = aiServerMode();
   const { engine } = usePlanning();
   const [local, setLocal] = useState(readAiStats);
   useEffect(() => subscribeAiStats(() => setLocal(readAiStats())), []);
+  const [serverStats, setServerStats] = useState<{ prompt: number; completion: number } | null>(null);
+
+  useEffect(() => {
+    if (!server) return;
+    let alive = true;
+    const reload = () => {
+      void mailApi
+        .serverAiStats()
+        .then((stats) => {
+          if (alive) setServerStats({ prompt: stats.prompt, completion: stats.completion });
+        })
+        .catch(() => undefined);
+    };
+    void connectionReady.then(() => {
+      if (alive) reload();
+    });
+    const stream = subscribeEvents({ handlers: { "summary-updated": reload, "decision-updated": reload } });
+    return () => {
+      alive = false;
+      stream.close();
+    };
+  }, [server]);
+
+  if (server) {
+    // Le serveur compte les jetons depuis son dernier démarrage, pas les appels :
+    // ceux-ci viennent des compteurs de l'appareil, seuls à les connaître.
+    const combined =
+      serverStats === null
+        ? local
+        : { ...emptyAiStats(), total: { ...serverStats, calls: local.total.calls } };
+    return { local, combined, devices: 1 };
+  }
+
   const own = usageDocId(engine.getState().device.id);
   const remote = usageDocs(engine.getState().docs).filter((doc) => doc.id !== own);
   const combined = mergeAiStats([local, ...remote.map((doc) => statsFromDoc(doc.raw))]);
@@ -94,7 +136,8 @@ export function useAiSync(): void {
   const { engine } = usePlanning();
   const { llm, setLlm, decision, setDecision, sync } = usePrefs();
   const deviceId = engine.getState().device.id;
-  const active = sync.enabled && !demoReadOnly && engine.canEmit();
+  // En mode serveur, le serveur fait foi : ni consommation ni réglages ne passent par le CRDT.
+  const active = sync.enabled && !demoReadOnly && engine.canEmit() && !aiServerMode();
   const settingsKey = docKey("ai", AI_SETTINGS_DOC_ID);
   const settingsUpdatedAt = engine.getState().docs[settingsKey]?.updatedAt ?? null;
   const seen = useRef<string | null>(null);

@@ -267,6 +267,35 @@ async fn clear_api_key_forgets_the_key() {
     assert_eq!(cleared["ready"], false);
 }
 
+/// Un PUT réussi prévient les autres appareils : la trame porte son propre
+/// type, sans compte ni dossier.
+#[tokio::test]
+async fn saving_the_llm_config_publishes_its_event() {
+    let (_dir, state, router, token) = setup().await;
+    let mut receiver = state.events().subscribe();
+
+    configure(
+        &router,
+        &token,
+        json!({
+            "config": {
+                "endpoint": "https://api.exemple.test/v1",
+                "model": "modele-1",
+                "provider": "custom"
+            }
+        }),
+    )
+    .await;
+
+    let (_, event) = receiver.try_recv().expect("événement");
+    assert_eq!(event.kind, "llm-config-updated");
+    assert_eq!(event.sse_name(), "llm-config-updated");
+    assert!(event.account_id.is_empty());
+    assert!(event.folder_path.is_empty());
+    assert!(event.report.is_none());
+    assert!(event.new_mails.is_empty());
+}
+
 /// Un fournisseur `copilot` n'est prêt que si le compte GitHub est branché.
 #[tokio::test]
 async fn the_copilot_provider_is_ready_only_once_connected() {

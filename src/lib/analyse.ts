@@ -1,4 +1,5 @@
 import { mailApi } from "@/lib/api";
+import { aiServerMode } from "@/lib/ai-server";
 import { isoDay, overlappingEvents, type CalendarEvent } from "@/lib/calendar";
 import { minutesOf } from "@/lib/calendar-views";
 import { mailKeyParts } from "@/lib/decision-db";
@@ -382,7 +383,7 @@ export async function analyseMail(
     thresholds?: DecisionThresholds;
   } = {},
 ): Promise<AnalyseResult> {
-  if (mailApi.webmail) {
+  if (aiServerMode()) {
     // Le serveur relit le mail, son cache d'agenda et sa décision Système 1, puis
     // fait tourner le même moteur : seul l'identifiant est traduit en la cible de
     // la route. Sans clé exploitable, rien ne part — le mail vient d'un état que

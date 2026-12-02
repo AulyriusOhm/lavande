@@ -1,6 +1,7 @@
 import { isTauriShell } from "@/lib/open-external";
 import { READ_ONLY_NOTICE, demoReadOnly } from "@/lib/mail-backend";
 import { ApiError, mailApi } from "@/lib/api";
+import { aiServerMode } from "@/lib/ai-server";
 import { endpointHost } from "@/lib/ai-stats";
 import {
   NOT_CONNECTED,
@@ -98,7 +99,7 @@ export async function refreshServerLlmReady(): Promise<boolean> {
 }
 
 export function llmReady(config: LlmConfig | null | undefined): boolean {
-  if (mailApi.webmail) {
+  if (aiServerMode()) {
     if (serverReady === null && Date.now() - serverReadyAt > SERVER_READY_RETRY) {
       serverReadyAt = Date.now();
       void refreshServerLlmReady();
@@ -135,7 +136,7 @@ export async function llmChat(
   signal?: AbortSignal,
 ): Promise<string> {
   if (demoReadOnly) throw new Error(READ_ONLY_NOTICE);
-  if (mailApi.webmail) {
+  if (aiServerMode()) {
     // Tous les fournisseurs passent par le serveur : c'est lui qui détient la
     // configuration et la clé. Le front ne transmet que le dialogue et le modèle
     // qu'il affiche, et mappe la réponse OpenAI comme celle du proxy Copilot.
@@ -220,7 +221,7 @@ export async function llmModels(
   config: Pick<LlmConfig, "endpoint" | "apiKey" | "provider">,
 ): Promise<string[]> {
   if (demoReadOnly) throw new Error(READ_ONLY_NOTICE);
-  if (mailApi.webmail) {
+  if (aiServerMode()) {
     // Le serveur interroge l'endpoint de ses réglages : une liste vide ou une
     // route muette laisse la saisie libre, comme le repli Copilot du classique.
     const listed = await mailApi.serverLlmModels().catch(() => []);
@@ -277,7 +278,7 @@ export async function llmProbe(config: LlmConfig): Promise<string> {
     if (!session.connected) throw new Error(NOT_CONNECTED);
     return session.login ? `Compte GitHub connecté · ${session.login}` : "Compte GitHub connecté";
   }
-  if (mailApi.webmail) {
+  if (aiServerMode()) {
     // L'aller-retour se fait depuis le serveur, avec ses réglages et sa clé.
     const reply = await mailApi.serverLlmProbe();
     if (!reply.ok) throw new Error(reply.error?.trim() || "le serveur n'a pas joint le modèle");

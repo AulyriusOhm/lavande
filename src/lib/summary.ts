@@ -1,4 +1,5 @@
 import { ALL_ACCOUNTS } from "@/lib/accounts";
+import { aiServerMode } from "@/lib/ai-server";
 import { recordLlmSaved } from "@/lib/ai-stats";
 import { mailApi } from "@/lib/api";
 import {
@@ -408,10 +409,10 @@ export async function suggestTasks(
   context = "",
   options?: SummaryHybridOptions,
 ): Promise<SummaryTask[] | null> {
-  // Webmail : les suggestions naissent du worker `ai_pipeline` du serveur et se
-  // lisent par `/api/planning/suggestions` — aucune extraction à la demande
-  // n'existe côté serveur, donc aucun appel de modèle ne part d'ici.
-  if (mailApi.webmail) return [];
+  // Webmail et poste appairé : les suggestions naissent du worker `ai_pipeline` du
+  // serveur et se lisent par `/api/planning/suggestions` — aucune extraction à la
+  // demande n'existe côté serveur, donc aucun appel de modèle ne part d'ici.
+  if (aiServerMode()) return [];
   const recent = recentMails(mails, config.windowHours, now.getTime());
   if (recent.length === 0) return [];
 
@@ -506,9 +507,9 @@ export async function suggestEvents(
   context = "",
   options?: SummaryHybridOptions,
 ): Promise<SummaryEvent[] | null> {
-  // Même choix que `suggestTasks` : en webmail le worker du serveur produit les
+  // Même choix que `suggestTasks` : en mode serveur le worker produit les
   // rendez-vous, le front ne sollicite pas le modèle pour les extraire.
-  if (mailApi.webmail) return [];
+  if (aiServerMode()) return [];
   const recent = recentMails(mails, config.windowHours, now.getTime());
   if (recent.length === 0) return [];
 
@@ -993,7 +994,7 @@ export async function generateSummary(
   context = "",
   options?: SummaryHybridOptions,
 ): Promise<SummaryResult> {
-  if (mailApi.webmail) {
+  if (aiServerMode()) {
     // Le serveur mène la passe entière (hybride, LLM, décisions, repli) et garde
     // son cache : la portée se déduit des mails reçus, et le signal d'abandon
     // reste sans effet — la passe serveur va jusqu'au bout de toute façon.

@@ -196,6 +196,40 @@ async fn send_json(
     (status, json)
 }
 
+/// Un PUT réussi prévient les autres appareils : la trame porte son propre
+/// type, sans compte ni dossier.
+#[tokio::test]
+async fn saving_the_decision_config_publishes_its_event() {
+    let (_dir, state, router, token) = setup_daemon().await;
+    let mut receiver = state.events().subscribe();
+
+    let (status, _saved) = send_json(
+        &router,
+        &token,
+        Method::PUT,
+        "/api/ai/decision/config",
+        Some(json!({
+            "enabled": true,
+            "provider": "neuralwatt",
+            "protocol": "systemone",
+            "endpoint": "http://127.0.0.1:1/v1/systemone",
+            "model": "mammoth-1",
+            "auth_header": "bearer",
+            "api_key": "nw-secret-key"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (_, event) = receiver.try_recv().expect("événement");
+    assert_eq!(event.kind, "decision-config-updated");
+    assert_eq!(event.sse_name(), "decision-config-updated");
+    assert!(event.account_id.is_empty());
+    assert!(event.folder_path.is_empty());
+    assert!(event.report.is_none());
+    assert!(event.new_mails.is_empty());
+}
+
 #[tokio::test]
 async fn config_probe_triage_cache_and_sync_import() {
     let mock = start_mock().await;

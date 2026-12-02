@@ -1,4 +1,31 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+/** Routes du serveur, mutables : chaque test choisit ses réponses. */
+const server = vi.hoisted(() => ({
+  remote: false,
+  webmail: false,
+  analyse: vi.fn(),
+}));
+
+vi.mock("@/lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api")>();
+  return {
+    ...actual,
+    mailApi: {
+      ...actual.mailApi,
+      get webmail() {
+        return server.webmail;
+      },
+      serverAnalyse: server.analyse,
+    },
+  };
+});
+
+vi.mock("@/lib/connection", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/connection")>();
+  return { ...actual, isRemote: () => server.remote };
+});
+
 import {
   ANALYSE_CACHE_KEY,
   analyseCacheKey,
@@ -158,6 +185,53 @@ describe("analyse · extraction validée", () => {
     const result = await analyseMail(EMPTY_LLM, MAIL, []);
 
     expect(mock).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      mailId: "m1",
+      tasks: [],
+      events: [],
+      conflicts: [],
+      slots: [],
+      generatedAt: expect.any(Number),
+      source: "local",
+    });
+  });
+});
+
+describe("analyse · mode remote (poste appairé)", () => {
+  const REMOTE_MAIL = { ...MAIL, mailId: "perso:INBOX:7" };
+  const RESULT: AnalyseResult = {
+    mailId: "perso:INBOX:7",
+    tasks: [],
+    events: [],
+    conflicts: [],
+    slots: [],
+    generatedAt: 1_700_000_000_000,
+    source: "llm",
+  };
+
+  beforeEach(() => {
+    server.remote = true;
+    server.webmail = false;
+    server.analyse.mockReset().mockResolvedValue(RESULT);
+  });
+
+  afterEach(() => {
+    server.remote = false;
+  });
+
+  it("délègue l'analyse au serveur avec la cible du mail", async () => {
+    const { mock } = stubFetch([EXTRACTION]);
+
+    await expect(analyseMail(LLM, REMOTE_MAIL, [])).resolves.toBe(RESULT);
+
+    expect(server.analyse).toHaveBeenCalledWith({ account: "perso", folder: "INBOX", uid: 7 });
+    expect(mock).not.toHaveBeenCalled();
+  });
+
+  it("garde le résultat local quand le mail n'a pas de cible serveur", async () => {
+    const result = await analyseMail(LLM, MAIL, []);
+
+    expect(server.analyse).not.toHaveBeenCalled();
     expect(result).toEqual({
       mailId: "m1",
       tasks: [],

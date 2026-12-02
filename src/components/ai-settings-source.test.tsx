@@ -4,11 +4,30 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 /** Réponses du serveur, mutables : chaque test choisit la sienne. */
 const server = vi.hoisted(() => ({
   webmail: false,
+  remote: false,
   llmConfig: vi.fn(),
   llmPut: vi.fn(),
   decisionConfig: vi.fn(),
   decisionPut: vi.fn(),
 }));
+
+/** Abonnement SSE capturé : chaque test peut déclencher un événement du serveur. */
+const sse = vi.hoisted(() => ({
+  handlers: {} as Record<string, (data: string) => void>,
+  close: vi.fn(),
+}));
+
+vi.mock("@/lib/sse", () => ({
+  subscribeEvents: ({ handlers }: { handlers: Record<string, (data: string) => void> }) => {
+    Object.assign(sse.handlers, handlers);
+    return { close: sse.close };
+  },
+}));
+
+vi.mock("@/lib/connection", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/connection")>();
+  return { ...actual, isRemote: () => server.remote };
+});
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
@@ -38,7 +57,11 @@ const REMOTE_LLM = {
   copilotClientId: "",
 };
 
-const publicLlm = (hasKey = true) => ({ config: REMOTE_LLM, has_api_key: hasKey, ready: hasKey });
+const publicLlm = (hasKey = true, model = REMOTE_LLM.model) => ({
+  config: { ...REMOTE_LLM, model },
+  has_api_key: hasKey,
+  ready: hasKey,
+});
 
 const REMOTE_DECISION = {
   enabled: true,
@@ -95,6 +118,9 @@ const settle = async () => {
 
 beforeEach(() => {
   server.webmail = false;
+  server.remote = false;
+  sse.handlers = {};
+  sse.close.mockReset();
   server.llmConfig.mockReset();
   server.llmPut.mockReset();
   server.decisionConfig.mockReset();
@@ -226,6 +252,59 @@ describe("réglages IA · webmail", () => {
     await waitFor(() => expect(server.decisionPut).toHaveBeenCalledTimes(2));
     expect(server.decisionPut.mock.calls[1][0]).toMatchObject({ api_key: "nw-neuve" });
     await waitFor(() => expect(result.current.decision.apiKey).toBe(""));
+  });
+});
+
+describe("réglages IA · mode remote (poste appairé)", () => {
+  beforeEach(() => {
+    server.remote = true;
+  });
+
+  it("lit et écrit la configuration du serveur", async () => {
+    const { result, setLlm } = mount();
+
+    await waitFor(() => expect(result.current.llm.model).toBe("gpt-4o-mini"));
+    expect(result.current.webmail).toBe(true);
+    expect(server.llmConfig).toHaveBeenCalledTimes(1);
+    expect(server.decisionConfig).toHaveBeenCalledTimes(1);
+
+    act(() => result.current.patchLlm({ model: "gpt-4o" }));
+    await waitFor(() => expect(server.llmPut).toHaveBeenCalledTimes(1));
+    expect(server.llmPut.mock.calls[0][0]).toMatchObject({ config: { model: "gpt-4o" } });
+    expect(setLlm).not.toHaveBeenCalled();
+
+    act(() => result.current.patchDecision({ model: "mammoth-2" }));
+    await waitFor(() => expect(server.decisionPut).toHaveBeenCalledTimes(1));
+    expect(server.decisionPut.mock.calls[0][0]).toMatchObject({ model: "mammoth-2" });
+  });
+
+  it("relit les deux configs sur les événements du serveur", async () => {
+    const { result } = mount();
+    await waitFor(() => expect(result.current.llm.model).toBe("gpt-4o-mini"));
+    await waitFor(() => expect(Object.keys(sse.handlers)).toEqual(["llm-config-updated", "decision-config-updated"]));
+
+    server.llmConfig.mockResolvedValue(publicLlm(false, "gpt-4o"));
+    server.decisionConfig.mockResolvedValue({ ...REMOTE_DECISION, model: "mammoth-3" });
+
+    act(() => sse.handlers["llm-config-updated"](""));
+    act(() => sse.handlers["decision-config-updated"](""));
+
+    await waitFor(() => expect(result.current.llm).toMatchObject({ model: "gpt-4o", apiKey: "" }));
+    await waitFor(() => expect(result.current.decision.model).toBe("mammoth-3"));
+    expect(result.current.llmHasKey).toBe(false);
+  });
+
+  it("garde la saisie en cours quand un événement du serveur arrive", async () => {
+    const { result } = mount();
+    await waitFor(() => expect(result.current.llm.model).toBe("gpt-4o-mini"));
+    await waitFor(() => expect(sse.handlers["llm-config-updated"]).toBeTypeOf("function"));
+
+    act(() => result.current.patchLlm({ model: "gpt-4o" }));
+    server.llmConfig.mockResolvedValue(publicLlm(true, "gpt-4-turbo"));
+    act(() => sse.handlers["llm-config-updated"](""));
+    await settle();
+
+    expect(result.current.llm.model).toBe("gpt-4o");
   });
 });
 

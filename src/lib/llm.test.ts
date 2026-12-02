@@ -1,5 +1,38 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { llmChat, llmModels, llmProbe, llmReady, setUsageSink } from "@/lib/llm";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+/** Réponses du serveur, mutables : chaque test choisit la sienne. */
+const server = vi.hoisted(() => ({
+  remote: false,
+  webmail: false,
+  aiChat: vi.fn(),
+  llmConfig: vi.fn(),
+  llmProbe: vi.fn(),
+  llmModels: vi.fn(),
+}));
+
+vi.mock("@/lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api")>();
+  return {
+    ...actual,
+    mailApi: {
+      ...actual.mailApi,
+      get webmail() {
+        return server.webmail;
+      },
+      aiChat: server.aiChat,
+      serverLlmConfig: server.llmConfig,
+      serverLlmProbe: server.llmProbe,
+      serverLlmModels: server.llmModels,
+    },
+  };
+});
+
+vi.mock("@/lib/connection", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/connection")>();
+  return { ...actual, isRemote: () => server.remote };
+});
+
+import { refreshServerLlmReady, llmChat, llmModels, llmProbe, llmReady, setUsageSink } from "@/lib/llm";
 
 const CONFIG = {
   endpoint: "https://opencode.ai/inference/go/openai/v1/",
@@ -182,5 +215,69 @@ describe("llmReady", () => {
     expect(llmReady({ ...CONFIG, apiKey: "  " })).toBe(false);
     expect(llmReady({ ...CONFIG, model: "" })).toBe(false);
     expect(llmReady(null)).toBe(false);
+  });
+});
+
+describe("mode remote (poste appairé)", () => {
+  beforeEach(async () => {
+    server.remote = true;
+    server.webmail = false;
+    server.aiChat.mockReset().mockResolvedValue({
+      choices: [{ message: { content: " Réponse du serveur " } }],
+      usage: { prompt_tokens: 12, completion_tokens: 3 },
+    });
+    server.llmConfig.mockReset().mockResolvedValue({
+      config: { endpoint: "https://llm.example/v1", model: "gpt-4o-mini", provider: "openai", copilot_client_id: "" },
+      has_api_key: true,
+      ready: true,
+    });
+    server.llmProbe.mockReset().mockResolvedValue({ ok: true, model: "gpt-4o-mini" });
+    server.llmModels.mockReset().mockResolvedValue([
+      { id: "gpt-4o", name: "gpt-4o" },
+      { id: "gpt-4o-mini", name: "gpt-4o-mini" },
+    ]);
+    vi.stubGlobal("fetch", vi.fn(async () => response({ choices: [{ message: { content: "local" } }] })));
+    await refreshServerLlmReady();
+  });
+
+  afterEach(() => {
+    server.remote = false;
+  });
+
+  it("envoie le dialogue au serveur au lieu de l'endpoint réglé", async () => {
+    await expect(llmChat(CONFIG, "système", "utilisateur")).resolves.toBe("Réponse du serveur");
+
+    expect(server.aiChat).toHaveBeenCalledWith(
+      expect.objectContaining({ system: "système", user: "utilisateur", model: "qwen3-coder" }),
+      undefined,
+    );
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+
+  it("lit la disponibilité du modèle chez le serveur", async () => {
+    expect(llmReady(CONFIG)).toBe(true);
+
+    server.llmConfig.mockResolvedValue({
+      config: { endpoint: "", model: "", provider: "custom", copilot_client_id: "" },
+      has_api_key: false,
+      ready: false,
+    });
+    await refreshServerLlmReady();
+    await expect(Promise.resolve(llmReady(CONFIG))).resolves.toBe(false);
+  });
+
+  it("demande modèles et test de connexion au serveur", async () => {
+    await expect(llmModels(CONFIG)).resolves.toEqual(["gpt-4o", "gpt-4o-mini"]);
+    await expect(llmProbe(CONFIG)).resolves.toBe("Modèle joignable · gpt-4o-mini");
+
+    expect(server.llmModels).toHaveBeenCalled();
+    expect(server.llmProbe).toHaveBeenCalled();
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+
+  it("relaie l'échec du test de connexion serveur", async () => {
+    server.llmProbe.mockResolvedValue({ ok: false, error: "clé refusée" });
+
+    await expect(llmProbe(CONFIG)).rejects.toThrow("clé refusée");
   });
 });

@@ -1,8 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { errorText, mailApi } from "@/lib/api";
 import type { ApiDecisionPublicConfig, ApiLlmConfig } from "@/lib/api";
+import { aiServerMode } from "@/lib/ai-server";
 import { refreshServerLlmReady, providerOf, type LlmConfig } from "@/lib/llm";
 import type { DecisionConfig } from "@/lib/decision";
+import { connectionReady } from "@/lib/connection";
+import { subscribeEvents } from "@/lib/sse";
 import { toApiDecisionConfig } from "@/lib/triage";
 
 /**
@@ -13,10 +16,11 @@ import { toApiDecisionConfig } from "@/lib/triage";
  * préférences de l'appareil (`prefs.llm`, `prefs.decision`) et le démon local
  * garde sa propre copie de la config décision.
  *
- * Webmail : le serveur fait foi (`/api/ai/llm/config`, `/api/ai/decision/config`)
- * — c'est lui qui appelle le modèle. Il garde la clé API au coffre et ne la
- * renvoie jamais : l'écran n'affiche qu'un drapeau, la saisie reste un
- * brouillon qui part au prochain enregistrement.
+ * Webmail et poste appairé (mode remote) : le serveur fait foi
+ * (`/api/ai/llm/config`, `/api/ai/decision/config`) — c'est lui qui appelle le
+ * modèle. Il garde la clé API au coffre et ne la renvoie jamais : l'écran
+ * n'affiche qu'un drapeau, la saisie reste un brouillon qui part au prochain
+ * enregistrement.
  */
 
 /** Le PUT attend la fin d'une rafale de frappe : une requête par caractère serait du bruit. */
@@ -108,7 +112,7 @@ export function useAiSettingsSource({
   setDecision,
   daemon,
 }: Options): AiSettingsSource {
-  const webmail = mailApi.webmail;
+  const webmail = aiServerMode();
   /** Copie serveur en cours d'édition : `null` tant que le serveur n'a pas répondu. */
   const [remoteLlm, setRemoteLlm] = useState<LlmConfig | null>(null);
   const [llmHasKey, setLlmHasKey] = useState(false);
@@ -119,6 +123,12 @@ export function useAiSettingsSource({
   const [remoteDecision, setRemoteDecision] = useState<DecisionConfig | null>(null);
   const [decisionVersion, setDecisionVersion] = useState(0);
   const [decisionSavedVersion, setDecisionSavedVersion] = useState(0);
+  /** Saisie non encore partie : un document reçu par SSE ne l'écrase pas. */
+  const pending = useRef({ llm: false, decision: false });
+  pending.current = {
+    llm: llmVersion !== llmSavedVersion,
+    decision: decisionVersion !== decisionSavedVersion,
+  };
 
   // Le serveur fait foi : ses réglages remplacent ceux de l'appareil au montage.
   useEffect(() => {
@@ -145,6 +155,57 @@ export function useAiSettingsSource({
       });
     return () => {
       alive = false;
+    };
+  }, [webmail]);
+
+  // Le serveur peut réécrire sa config (autre appareil, route serveur) : les deux
+  // routes préviennent par SSE et l'écran relit. Une saisie en cours garde la main,
+  // elle repart par le PUT et le prochain événement la remplacera.
+  useEffect(() => {
+    if (!webmail) return;
+    let stream: { close: () => void } | null = null;
+    let closed = false;
+
+    const reloadLlm = () => {
+      if (closed || pending.current.llm) return;
+      void mailApi
+        .serverLlmConfig()
+        .then((remote) => {
+          if (closed || pending.current.llm) return;
+          setLlmHasKey(remote.has_api_key);
+          setRemoteLlm(llmFromServer(remote.config));
+          void refreshServerLlmReady();
+        })
+        .catch((error: unknown) => {
+          console.warn(`réglages IA illisibles sur le serveur : ${errorText(error)}`);
+        });
+    };
+
+    const reloadDecision = () => {
+      if (closed || pending.current.decision) return;
+      void mailApi
+        .decisionConfig()
+        .then((remote) => {
+          if (closed || pending.current.decision) return;
+          setRemoteDecision(decisionFromServer(remote));
+        })
+        .catch((error: unknown) => {
+          console.warn(`config décision illisible sur le serveur : ${errorText(error)}`);
+        });
+    };
+
+    void connectionReady.then(() => {
+      if (closed) return;
+      stream = subscribeEvents({
+        handlers: {
+          "llm-config-updated": reloadLlm,
+          "decision-config-updated": reloadDecision,
+        },
+      });
+    });
+    return () => {
+      closed = true;
+      stream?.close();
     };
   }, [webmail]);
 
