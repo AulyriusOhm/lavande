@@ -120,15 +120,22 @@ pub fn spawn_ai_pipeline(state: Arc<ServerState>) -> JoinHandle<()> {
     })
 }
 
-/// Attend la fin d'une rafale : rend la main quand plus rien n'arrive pendant
-/// [`ARRIVAL_DEBOUNCE`], `false` quand le flux se ferme (le serveur s'arrête).
+/// Attend la fin d'une rafale : rend la main quand plus aucune arrivée de
+/// courrier n'a eu lieu pendant [`ARRIVAL_DEBOUNCE`], `false` quand le flux se
+/// ferme (le serveur s'arrête). Les autres événements (préfs, planif…) ne
+/// repoussent pas l'échéance.
 async fn settle(receiver: &mut broadcast::Receiver<(u64, Event)>) -> bool {
+    let mut deadline = tokio::time::Instant::now() + ARRIVAL_DEBOUNCE;
     loop {
-        match timeout(ARRIVAL_DEBOUNCE, receiver.recv()).await {
+        match tokio::time::timeout_at(deadline, receiver.recv()).await {
             Err(_) => return true,
-            Ok(Ok((_, event))) if arrival(&event) => continue,
+            Ok(Ok((_, event))) if arrival(&event) => {
+                deadline = tokio::time::Instant::now() + ARRIVAL_DEBOUNCE;
+            }
             Ok(Ok(_)) => continue,
-            Ok(Err(broadcast::error::RecvError::Lagged(_))) => continue,
+            Ok(Err(broadcast::error::RecvError::Lagged(_))) => {
+                deadline = tokio::time::Instant::now() + ARRIVAL_DEBOUNCE;
+            }
             Ok(Err(broadcast::error::RecvError::Closed)) => return false,
         }
     }

@@ -264,7 +264,6 @@ export function useCalendarServerSync(): void {
    * `calendars-updated` relit son document.
    */
   useEffect(() => {
-    if (!calendarServerMode()) return;
     let stream: { close: () => void } | null = null;
     let closed = false;
 

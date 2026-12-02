@@ -34,6 +34,11 @@ RestartSec=3
 # les attendrait jusqu'au TimeoutStopSec par défaut (90 s) à chaque restart
 # avec un onglet ouvert. 15 s couvrent les requêtes REST en vol, puis SIGKILL.
 TimeoutStopSec=15
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/lavande-server
 
 [Install]
 WantedBy=multi-user.target

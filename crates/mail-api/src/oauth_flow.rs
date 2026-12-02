@@ -145,7 +145,9 @@ struct Session {
     verifier: String,
     provider: Provider,
     config: AccountConfig,
-    created: Instant,
+    /// Échéance de la session : `SESSION_TTL` en flux code, ou `expires_in`
+    /// négocié par le fournisseur en flux appareil (souvent 900 s chez Microsoft).
+    expires_at: Instant,
     attempts: u32,
     outcome: Outcome,
     /// `true` quand la session réautorise un compte existant : l'échange
@@ -161,8 +163,9 @@ pub struct Sessions {
 impl Sessions {
     fn insert(&self, session: Session) -> String {
         let id = token(24);
+        let now = Instant::now();
         let mut sessions = self.inner.lock().unwrap_or_else(|error| error.into_inner());
-        sessions.retain(|_, entry| entry.created.elapsed() < SESSION_TTL);
+        sessions.retain(|_, entry| now < entry.expires_at);
         sessions.insert(id.clone(), session);
         id
     }
@@ -171,8 +174,9 @@ impl Sessions {
     where
         F: FnOnce(&mut Session) -> Option<T>,
     {
+        let now = Instant::now();
         let mut sessions = self.inner.lock().unwrap_or_else(|error| error.into_inner());
-        sessions.retain(|_, entry| entry.created.elapsed() < SESSION_TTL);
+        sessions.retain(|_, entry| now < entry.expires_at);
         sessions.get_mut(id).and_then(apply)
     }
 
@@ -180,8 +184,9 @@ impl Sessions {
     where
         F: FnOnce(&mut Session) -> Option<T>,
     {
+        let now = Instant::now();
         let mut sessions = self.inner.lock().unwrap_or_else(|error| error.into_inner());
-        sessions.retain(|_, entry| entry.created.elapsed() < SESSION_TTL);
+        sessions.retain(|_, entry| now < entry.expires_at);
         sessions
             .values_mut()
             .find(|session| session.state == state)
@@ -246,7 +251,8 @@ pub async fn device_start(
         verifier: String::new(),
         provider,
         config,
-        created: Instant::now(),
+        expires_at: Instant::now()
+            + Duration::from_secs(device.expires_in.max(SESSION_TTL.as_secs())),
         attempts: 0,
         outcome: Outcome::DevicePending {
             device_code: device.device_code,
@@ -328,7 +334,16 @@ pub async fn device_poll(state: &AppState, session: &str) -> Result<StatusRespon
                 attempt = attempts + 1,
                 "flux appareil interrompu : nouvelle tentative au prochain appel"
             );
-            (device_pending(&device_code, 0), attempts + 1)
+            // On autorise un réessai immédiat sans écraser l'intervalle négocié :
+            // dès que le fournisseur répond `Pending`, la cadence initiale reprend.
+            (
+                Outcome::DevicePending {
+                    device_code,
+                    interval,
+                    next_poll: Instant::now(),
+                },
+                attempts + 1,
+            )
         }
         Err(error) => (Outcome::Failed(error.message().to_string()), attempts),
     };
@@ -514,13 +529,11 @@ fn account_config(request: &StartRequest, provider: &Provider) -> AccountConfig 
     }
 }
 
-/// Réautorise un compte déjà présent : le fournisseur est déduit du point de
-/// jeton enregistré, les serveurs et l'identité sont repris tels quels, et rien
-/// du compte n'est recréé — seul le refresh token du coffre changera.
-pub async fn start_reconnect(
+/// Charge la configuration OAuth2 existante d'un compte pour une réautorisation.
+async fn load_stored_oauth(
     state: &AppState,
     account_id: &str,
-) -> Result<StartResponse, ApiError> {
+) -> Result<(Provider, AccountConfig), ApiError> {
     // Un identifiant inconnu est une faute de la demande, pas du stockage : le
     // front distingue les deux par `kind`.
     let stored = state
@@ -569,9 +582,66 @@ pub async fn start_reconnect(
         synced_folders: stored.synced_folders,
         ai_folders: stored.ai_folders,
     };
+    Ok((provider, config))
+}
+
+/// Réautorise un compte déjà présent : le fournisseur est déduit du point de
+/// jeton enregistré, les serveurs et l'identité sont repris tels quels, et rien
+/// du compte n'est recréé — seul le refresh token du coffre changera.
+pub async fn start_reconnect(
+    state: &AppState,
+    account_id: &str,
+) -> Result<StartResponse, ApiError> {
+    let (provider, config) = load_stored_oauth(state, account_id).await?;
     let response = begin(state, provider, config, true)?;
     tracing::info!(session = %response.session, account = %account_id, "reconnexion OAuth2 demandée");
     Ok(response)
+}
+
+/// Réautorise un compte Microsoft par flux appareil : indispensable pour les
+/// comptes ouverts via le client public Thunderbird (aucune redirect URI web).
+pub async fn device_reconnect(
+    state: &AppState,
+    account_id: &str,
+    device_endpoint: Option<&str>,
+) -> Result<DeviceStartResponse, ApiError> {
+    let (provider, config) = load_stored_oauth(state, account_id).await?;
+    let endpoint_lower = provider.token_endpoint.to_ascii_lowercase();
+    if device_endpoint.is_none()
+        && !endpoint_lower.contains("microsoftonline.com")
+        && !endpoint_lower.contains("live.com")
+    {
+        return Err(ApiError::bad_request(
+            "config",
+            "la reconnexion par flux appareil n'est disponible que pour Microsoft",
+        ));
+    }
+    let device =
+        request_device_code(&provider, device_endpoint.unwrap_or(MICROSOFT_DEVICE)).await?;
+    let session = Session {
+        state: token(24),
+        verifier: String::new(),
+        provider,
+        config,
+        expires_at: Instant::now()
+            + Duration::from_secs(device.expires_in.max(SESSION_TTL.as_secs())),
+        attempts: 0,
+        outcome: Outcome::DevicePending {
+            device_code: device.device_code,
+            interval: device.interval,
+            next_poll: Instant::now(),
+        },
+        reauth: true,
+    };
+    let id = state.sessions().insert(session);
+    tracing::info!(session = %id, account = %account_id, "reconnexion OAuth2 par code d'appareil demandée");
+    Ok(DeviceStartResponse {
+        session: id,
+        user_code: device.user_code,
+        verification_uri: device.verification_uri,
+        expires_in: device.expires_in,
+        interval: device.interval,
+    })
 }
 
 /// Ouvre une session de consentement (PKCE + `state`) pour une configuration
@@ -593,7 +663,7 @@ fn begin(
         verifier,
         provider,
         config,
-        created: Instant::now(),
+        expires_at: Instant::now() + SESSION_TTL,
         attempts: 0,
         outcome: Outcome::Pending,
         reauth,

@@ -142,7 +142,24 @@ export type ReauthAlert = {
   accountId: string;
   label: string;
   email: string;
+  deviceCode?: {
+    userCode: string;
+    verificationUri: string;
+    expiresAt: number;
+  };
 };
+
+/** Reconnaît un compte Microsoft (flux appareil sans redirect URI). */
+function isMicrosoftAccount(account: Account | undefined): boolean {
+  if (!account) return false;
+  const provider = account.provider.toLowerCase();
+  return (
+    provider.includes("office365.com") ||
+    provider.includes("outlook.com") ||
+    provider.includes("live.com") ||
+    provider.includes("hotmail.com")
+  );
+}
 
 /** Analyse à la demande du mail ouvert : un seul mail à la fois, cache par mail. */
 export type MailAnalyse = {
@@ -645,7 +662,11 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   );
   const dismissTotpAlert = useCallback(() => setTotpAlert(null), []);
   const [reauthAlert, setReauthAlert] = useState<ReauthAlert | null>(null);
-  const dismissReauthAlert = useCallback(() => setReauthAlert(null), []);
+  const reauthRunRef = useRef(0);
+  const dismissReauthAlert = useCallback(() => {
+    reauthRunRef.current += 1;
+    setReauthAlert(null);
+  }, []);
   const decisionIndex = useMemo(() => indexDecisions(decisions), [decisions]);
   const decisionPrefsRef = useRef(prefs.decision);
   decisionPrefsRef.current = prefs.decision;
@@ -2951,11 +2972,60 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
 
   /**
    * Rejoue le consentement du compte : le démon remplace le refresh token, le
-   * compte et sa copie locale restent en place.
+   * compte et sa copie locale restent en place. Les comptes Microsoft passent par
+   * le flux appareil (sans redirect URI), les autres par Authorization Code.
    */
   const reconnectAccount = useCallback(
     async (target: Pick<Account, "id" | "label">) => {
       if (readOnlyBlocked()) return;
+      const apiAccount = mailAccounts.find((entry) => entry.id === target.id);
+      if (isMicrosoftAccount(apiAccount)) {
+        const run = ++reauthRunRef.current;
+        try {
+          const started = await mailApi.oauthDeviceReconnect(target.id);
+          if (reauthRunRef.current !== run) return;
+          const expiresAt = Date.now() + started.expires_in * 1000;
+          setReauthAlert({
+            accountId: target.id,
+            label: target.label,
+            email: apiAccount?.email ?? "",
+            deviceCode: {
+              userCode: started.user_code,
+              verificationUri: started.verification_uri,
+              expiresAt,
+            },
+          });
+          openExternal(started.verification_uri);
+          const intervalMs = Math.max(1000, started.interval * 1000);
+          for (;;) {
+            await new Promise((resolve) => setTimeout(resolve, intervalMs));
+            if (reauthRunRef.current !== run) return;
+            if (Date.now() > expiresAt) {
+              setReauthAlert(null);
+              notify(`Code expiré · relance la reconnexion de « ${target.label} »`);
+              return;
+            }
+            const status = await mailApi.oauthDevicePoll(started.session);
+            if (reauthRunRef.current !== run) return;
+            if (status.status === "pending") continue;
+            if (status.status === "done") {
+              dismissReauthAlert();
+              notify(`Compte « ${target.label} » reconnecté`);
+              await bootstrap();
+              return;
+            }
+            setReauthAlert(null);
+            notify(status.error?.trim() || `Reconnexion de « ${target.label} » interrompue`);
+            return;
+          }
+        } catch (error: unknown) {
+          if (reauthRunRef.current !== run) return;
+          setReauthAlert(null);
+          notify(errorText(error));
+        }
+        return;
+      }
+
       const tab = isTauriShell() ? null : window.open("", "_blank");
       try {
         const started = await mailApi.oauthReconnect(target.id);
@@ -2978,7 +3048,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         notify(errorText(error));
       }
     },
-    [bootstrap, dismissReauthAlert, notify, readOnlyBlocked],
+    [bootstrap, dismissReauthAlert, mailAccounts, notify, readOnlyBlocked],
   );
 
   /**

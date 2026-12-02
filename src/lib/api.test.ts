@@ -362,6 +362,6 @@ describe("errorText", () => {
   it("garde le rendu des ApiError", () => {
     expect(errorText(new ApiError("délai dépassé", "network", 0))).toBe("délai dépassé");
     expect(errorText(new ApiError("délai dépassé", "timeout", 0))).toBe("délai dépassé");
-    expect(errorText(new ApiError("introuvable", "server", 404))).toBe("server · introuvable");
+    expect(errorText(new ApiError("introuvable", "store", 404))).toBe("store · introuvable");
   });
 });

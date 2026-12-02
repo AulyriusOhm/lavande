@@ -832,6 +832,19 @@ impl ServerDb {
         Ok(())
     }
 
+    /// Retire une source supprimée du cache d'agenda ; rend `true` si une ligne
+    /// existait, afin de signaler le changement sur le flux SSE.
+    pub fn delete_agenda_source(&self, source_id: &str) -> Result<bool, String> {
+        let rows = self
+            .conn()?
+            .execute(
+                "DELETE FROM external_calendar_cache WHERE source_id = ?1",
+                [source_id],
+            )
+            .map_err(|error| format!("cache d'agenda non purgé : {error}"))?;
+        Ok(rows > 0)
+    }
+
     /// Extraction LLM déjà calculée pour ce mail, `None` tant qu'aucune passe ne
     /// l'a produite. Le contenu est relu tel quel : c'est l'appelant qui compare
     /// `content_hash` au mail du moment, parce que lui seul connaît l'empreinte

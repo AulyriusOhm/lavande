@@ -98,6 +98,7 @@ for path in ("package.json", "package-lock.json", "site-vitrine/package.json"):
 for path in (
     "crates/mail-core/Cargo.toml",
     "crates/mail-api/Cargo.toml",
+    "crates/lavande-server/Cargo.toml",
     "src-tauri/Cargo.toml",
     "server/Cargo.toml",
 ):

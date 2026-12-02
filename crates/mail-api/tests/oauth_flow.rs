@@ -983,3 +983,52 @@ async fn an_unknown_device_session_is_a_404() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{payload}");
 }
+
+#[tokio::test]
+async fn device_reconnect_starts_a_device_session_for_microsoft_account() {
+    let (_directory, state) = state().await;
+    let (base, _calls) = device_provider(5, |_| {
+        (400, r#"{"error":"authorization_pending"}"#.to_string())
+    })
+    .await;
+    let id = seed_oauth_account(
+        &state,
+        "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+        "roman@outlook.com",
+    )
+    .await;
+
+    let (status, payload) = post(
+        &state,
+        "/api/oauth/device/reconnect",
+        json!({
+            "account_id": id,
+            "device_endpoint": format!("{base}/devicecode"),
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{payload}");
+    assert_eq!(payload["user_code"], "ABCD-EFGH");
+    assert_eq!(payload["interval"], 5);
+    assert!(payload["session"].as_str().is_some_and(|s| !s.is_empty()));
+}
+
+#[tokio::test]
+async fn device_reconnect_refuses_non_microsoft_account() {
+    let (_directory, state) = state().await;
+    let id = seed_oauth_account(
+        &state,
+        "https://oauth2.googleapis.com/token",
+        "roman@gmail.com",
+    )
+    .await;
+
+    let (status, payload) = post(
+        &state,
+        "/api/oauth/device/reconnect",
+        json!({ "account_id": id }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{payload}");
+    assert_eq!(payload["kind"], "config");
+}

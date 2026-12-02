@@ -24,6 +24,9 @@ pub struct SessionRequest {
 #[derive(Deserialize)]
 pub struct ReconnectRequest {
     pub account_id: String,
+    /// Surcharge réservée aux tests du flux appareil.
+    #[serde(default)]
+    pub device_endpoint: Option<String>,
 }
 
 pub fn router() -> Router<Arc<AppState>> {
@@ -34,6 +37,7 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/api/oauth/complete", post(complete))
         .route("/api/oauth/status", get(status))
         .route("/api/oauth/device/start", post(device_start))
+        .route("/api/oauth/device/reconnect", post(device_reconnect))
         .route("/api/oauth/device/poll", post(device_poll))
 }
 
@@ -86,6 +90,19 @@ async fn device_start(
     ApiJson(request): ApiJson<StartRequest>,
 ) -> Result<(axum::http::StatusCode, Json<DeviceStartResponse>), ApiError> {
     let response = oauth_flow::device_start(&state, request).await?;
+    Ok((axum::http::StatusCode::CREATED, Json(response)))
+}
+
+async fn device_reconnect(
+    State(state): State<Arc<AppState>>,
+    ApiJson(request): ApiJson<ReconnectRequest>,
+) -> Result<(axum::http::StatusCode, Json<DeviceStartResponse>), ApiError> {
+    let response = oauth_flow::device_reconnect(
+        &state,
+        &request.account_id,
+        request.device_endpoint.as_deref(),
+    )
+    .await?;
     Ok((axum::http::StatusCode::CREATED, Json(response)))
 }
 

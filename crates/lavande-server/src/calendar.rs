@@ -7,7 +7,7 @@
 //! Une source en échec n'écrase pas sa ligne — le client lit du cache daté plutôt
 //! qu'un agenda vide, qui lui ferait croire à une journée libre.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -205,7 +205,30 @@ fn checked_definition(index: usize, definition: &Value) -> Result<(), ApiError> 
             format!("définition {position} : « tone » absent"),
         ));
     }
+    if let Some(source) = definition.get("source") {
+        if source.get("kind").and_then(Value::as_str) == Some(ICS_SOURCE_PREFIX) {
+            if let Some(url) = source
+                .get("url")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|url| !url.is_empty())
+            {
+                if !is_http_url(url) {
+                    return Err(ApiError::bad_request(
+                        "config",
+                        format!("définition {position} : URL ICS invalide (http ou https attendu)"),
+                    ));
+                }
+            }
+        }
+    }
     Ok(())
+}
+
+fn is_http_url(raw: &str) -> bool {
+    url::Url::parse(raw)
+        .map(|parsed| matches!(parsed.scheme(), "http" | "https") && parsed.has_host())
+        .unwrap_or(false)
 }
 
 /// Worker du cache d'agenda : un passage immédiat au démarrage (pour que le
@@ -238,30 +261,43 @@ struct RefreshReport {
 /// Relit toutes les sources : CalDAV de `calendars.json`, les calendriers des
 /// comptes Google, puis les abonnements ICS des définitions du client. Une
 /// source qui échoue est journalisée et laissée telle quelle, les autres
-/// rafraîchissent quand même.
+/// rafraîchissent quand même ; une source retirée de la configuration est purgée
+/// du cache pour ne pas survivre dans l'agenda ni le widget.
 async fn refresh_all(state: &Arc<ServerState>) -> RefreshReport {
+    let _guard = state.calendar_refresh_lock.lock().await;
     // Sans l'état précédent, chaque source sera vue comme modifiée : le cache est
     // quand même relu (c'est ce qui compte), et l'événement SSE annonce un
     // changement qui a bien eu lieu.
-    let mut known: HashMap<String, String> = match state.db.agenda_cache() {
-        Ok(rows) => rows
-            .into_iter()
-            .map(|row| (row.source_id, row.events))
-            .collect(),
+    let mut known: HashMap<String, String> = HashMap::new();
+    let mut cached_kinds: Vec<(String, String)> = Vec::new();
+    match state.db.agenda_cache() {
+        Ok(rows) => {
+            for row in rows {
+                cached_kinds.push((row.source_id.clone(), row.kind));
+                known.insert(row.source_id, row.events);
+            }
+        }
         Err(error) => {
             tracing::warn!(%error, "cache d'agenda illisible, comparaison impossible");
-            HashMap::new()
         }
-    };
+    }
     let mut report = RefreshReport {
         refreshed: 0,
         changed: false,
     };
     match state.mail.calendar_sources() {
         Ok(sources) => {
+            let active: HashSet<&str> = sources.iter().map(|source| source.id.as_str()).collect();
             for source in &sources {
                 refresh_caldav_source(state, source, &mut known, &mut report).await;
             }
+            purge_missing(
+                state,
+                &cached_kinds,
+                "caldav",
+                |id| active.contains(id),
+                &mut report,
+            );
         }
         Err(error) => tracing::warn!(
             error = error.message(),
@@ -270,16 +306,49 @@ async fn refresh_all(state: &Arc<ServerState>) -> RefreshReport {
     }
     match state.mail.accounts().await {
         Ok(accounts) => {
-            for account in accounts.iter().filter(|account| google_account(account)) {
-                refresh_google_account(state, account, &mut known, &mut report).await;
+            let google: Vec<&AccountConfig> = accounts
+                .iter()
+                .filter(|account| google_account(account))
+                .collect();
+            let active_accounts: HashSet<&str> =
+                google.iter().map(|account| account.id.as_str()).collect();
+            let mut active_google_ids: HashMap<String, HashSet<String>> = HashMap::new();
+            for account in &google {
+                if let Some(ids) =
+                    refresh_google_account(state, account, &mut known, &mut report).await
+                {
+                    active_google_ids.insert(account.id.clone(), ids);
+                }
             }
+            purge_missing(
+                state,
+                &cached_kinds,
+                GOOGLE_SOURCE_PREFIX,
+                |id| {
+                    let Some(rest) = id.strip_prefix("google:") else {
+                        return false;
+                    };
+                    let Some((account_id, _)) = rest.split_once(':') else {
+                        return false;
+                    };
+                    if !active_accounts.contains(account_id) {
+                        return false;
+                    }
+                    // Si le listing du compte a échoué, on conserve son cache daté.
+                    match active_google_ids.get(account_id) {
+                        Some(ids) => ids.contains(id),
+                        None => true,
+                    }
+                },
+                &mut report,
+            );
         }
         Err(error) => tracing::warn!(
             error = error.message(),
             "comptes illisibles, calendriers Google non rafraîchis"
         ),
     }
-    refresh_ics_sources(state, &mut known, &mut report).await;
+    refresh_ics_sources(state, &cached_kinds, &mut known, &mut report).await;
     if report.changed {
         state.mail.events().publish(Event {
             kind: "calendar-updated",
@@ -290,6 +359,27 @@ async fn refresh_all(state: &Arc<ServerState>) -> RefreshReport {
         });
     }
     report
+}
+
+/// Purge les sources d'un `kind` qui ne figurent plus dans la configuration
+/// active (seulement quand le listing correspondant a réussi).
+fn purge_missing(
+    state: &ServerState,
+    cached_kinds: &[(String, String)],
+    kind: &str,
+    keep: impl Fn(&str) -> bool,
+    report: &mut RefreshReport,
+) {
+    for (source_id, row_kind) in cached_kinds {
+        if row_kind != kind || keep(source_id) {
+            continue;
+        }
+        match state.db.delete_agenda_source(source_id) {
+            Ok(true) => report.changed = true,
+            Ok(false) => {}
+            Err(error) => tracing::warn!(source = %source_id, %error, "source obsolète non purgée"),
+        }
+    }
 }
 
 /// Une source CalDAV de `calendars.json` : identifiants du coffre (ou du compte
@@ -338,33 +428,37 @@ async fn refresh_caldav_source(
 }
 
 /// Les calendriers d'un compte Google : chaque calendrier listé devient une
-/// source du cache, relue sur la fenêtre `now-30j … now+60j`.
+/// source du cache, relue sur la fenêtre `now-30j … now+60j`. Rend les
+/// identifiants encore présents chez Google quand le listing a réussi.
 async fn refresh_google_account(
     state: &Arc<ServerState>,
     account: &AccountConfig,
     known: &mut HashMap<String, String>,
     report: &mut RefreshReport,
-) {
+) -> Option<HashSet<String>> {
     let mut client = match GcalClient::new(account) {
         Ok(client) => client,
         Err(error) => {
             tracing::warn!(account = %account.id, %error, "client Google Calendar impossible");
-            return;
+            return None;
         }
     };
     let calendars = match client.calendars().await {
         Ok(calendars) => calendars,
         Err(error) => {
             tracing::warn!(account = %account.id, %error, "calendriers Google illisibles");
-            return;
+            return None;
         }
     };
+    let mut active_ids = HashSet::with_capacity(calendars.len());
     let now = Utc::now();
     let time_min = (now - chrono::Duration::days(WINDOW_BEFORE_DAYS))
         .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     let time_max = (now + chrono::Duration::days(WINDOW_AFTER_DAYS))
         .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     for calendar in &calendars {
+        let source_id = format!("{GOOGLE_SOURCE_PREFIX}:{}:{}", account.id, calendar.id);
+        active_ids.insert(source_id.clone());
         let events = match client
             .events(&calendar.id, Some(&time_min), Some(&time_max))
             .await
@@ -384,16 +478,9 @@ async fn refresh_google_account(
             "" => calendar.id.clone(),
             summary => summary.to_string(),
         };
-        store_source(
-            state,
-            &format!("{GOOGLE_SOURCE_PREFIX}:{}:{}", account.id, calendar.id),
-            &name,
-            "google",
-            &events,
-            known,
-            report,
-        );
+        store_source(state, &source_id, &name, "google", &events, known, report);
     }
+    Some(active_ids)
 }
 
 /// Un abonnement ICS : la définition ne porte que l'URL et le nom, que le cache
@@ -404,10 +491,9 @@ struct IcsSource {
     url: String,
 }
 
-/// Abonnements ICS trouvés dans les définitions du client. Une définition
-/// illisible ou sans URL est ignorée : elle ne retient pas les autres, et rien
-/// n'est demandé au réseau pour un agenda que le client garde sur l'appareil.
-fn ics_sources(state: &Arc<ServerState>) -> Vec<IcsSource> {
+/// Abonnements ICS trouvés dans les définitions du client. Rend `None` si les
+/// définitions sont illisibles (dans ce cas on ne purge pas le cache).
+fn ics_sources(state: &Arc<ServerState>) -> Option<Vec<IcsSource>> {
     let definitions = match state
         .db
         .calendar_definitions()
@@ -420,14 +506,16 @@ fn ics_sources(state: &Arc<ServerState>) -> Vec<IcsSource> {
                 error = error.message(),
                 "définitions de calendriers illisibles, ICS non relus"
             );
-            return Vec::new();
+            return None;
         }
     };
-    definitions
-        .iter()
-        .filter_map(ics_source)
-        .take(MAX_ICS_SOURCES)
-        .collect()
+    Some(
+        definitions
+            .iter()
+            .filter_map(ics_source)
+            .take(MAX_ICS_SOURCES)
+            .collect(),
+    )
 }
 
 /// Une définition n'est un abonnement que si sa source le dit : une source
@@ -439,7 +527,7 @@ fn ics_source(definition: &Value) -> Option<IcsSource> {
         return None;
     }
     let url = source.get("url")?.as_str()?.trim();
-    if url.is_empty() {
+    if url.is_empty() || !is_http_url(url) {
         return None;
     }
     Some(IcsSource {
@@ -464,10 +552,24 @@ fn ics_source_id(id: &str) -> String {
 /// n'est pas de ceux qu'on affiche, et un serveur muet ne retient pas le cycle.
 async fn refresh_ics_sources(
     state: &Arc<ServerState>,
+    cached_kinds: &[(String, String)],
     known: &mut HashMap<String, String>,
     report: &mut RefreshReport,
 ) {
-    let sources = ics_sources(state);
+    let Some(sources) = ics_sources(state) else {
+        return;
+    };
+    let active: HashSet<String> = sources
+        .iter()
+        .map(|source| ics_source_id(&source.id))
+        .collect();
+    purge_missing(
+        state,
+        cached_kinds,
+        ICS_SOURCE_PREFIX,
+        |id| active.contains(id),
+        report,
+    );
     if sources.is_empty() {
         return;
     }

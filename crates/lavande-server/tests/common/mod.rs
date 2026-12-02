@@ -316,6 +316,8 @@ pub async fn server_state() -> (TempDir, Arc<ServerState>) {
         webmail: false,
         oidc: None,
         ntfy: None,
+        pairing_failures: Mutex::new(VecDeque::new()),
+        calendar_refresh_lock: tokio::sync::Mutex::new(()),
     });
     (dir, server)
 }

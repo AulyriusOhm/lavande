@@ -21,8 +21,23 @@ type RawConnection = {
 
 const LOCAL: ConnectionState = { mode: "local", serverUrl: null, hasToken: false };
 
+export type ConnectionChangeReason = "init" | "change";
+
 let state: ConnectionState = LOCAL;
 let loading: Promise<void> | null = null;
+const listeners = new Set<(reason: ConnectionChangeReason) => void>();
+
+/** Abonne un consommateur aux changements de connexion (`init` au démarrage, `change` sur appairage/déconnexion). */
+export function subscribeConnection(listener: (reason: ConnectionChangeReason) => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function notifyConnection(reason: ConnectionChangeReason): void {
+  for (const listener of listeners) listener(reason);
+}
 
 /** Coquille Tauri (bureau ou Android), par opposition au navigateur. */
 export function inTauriShell(): boolean {
@@ -49,7 +64,13 @@ async function invokeConnection(): Promise<RawConnection> {
 /** Relit l'état côté coquille ; sans coquille, le mode local est immuable. */
 export async function readConnection(): Promise<ConnectionState> {
   if (!inTauriShell()) return LOCAL;
-  state = effective(await invokeConnection());
+  const next = effective(await invokeConnection());
+  const changed =
+    next.mode !== state.mode ||
+    next.serverUrl !== state.serverUrl ||
+    next.hasToken !== state.hasToken;
+  state = next;
+  if (changed) notifyConnection("init");
   return state;
 }
 
@@ -167,6 +188,7 @@ export async function pairWithServer(serverUrl: string, code: string): Promise<C
   const { invoke } = await import("@tauri-apps/api/core");
   await invoke("store_connection", { serverUrl: url, deviceToken: token });
   state = { mode: "remote", serverUrl: url, hasToken: true };
+  notifyConnection("change");
   return state;
 }
 
@@ -176,4 +198,5 @@ export async function disconnectFromServer(): Promise<void> {
   const { invoke } = await import("@tauri-apps/api/core");
   await invoke("disconnect_server");
   state = LOCAL;
+  notifyConnection("change");
 }

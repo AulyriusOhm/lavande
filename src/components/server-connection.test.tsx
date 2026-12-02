@@ -17,6 +17,7 @@ vi.mock("@/lib/connection", () => ({
   isRemote: () => false,
   remoteServerUrl: () => null,
   inTauriShell: () => shell.on,
+  subscribeConnection: () => () => {},
   readConnection,
   pairWithServer,
   disconnectFromServer,

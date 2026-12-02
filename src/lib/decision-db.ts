@@ -1,5 +1,6 @@
 import { ApiError, mailApi } from "@/lib/api";
 import { aiServerMode } from "@/lib/ai-server";
+import { subscribeConnection } from "@/lib/connection";
 import type { MailDecision } from "@/lib/decision";
 import { fromApiDecision, toApiDecision } from "@/lib/triage";
 
@@ -524,6 +525,12 @@ export function createServerDecisionDb(): DecisionCacheStore {
 }
 
 let sharedDb: DecisionCacheStore | null = null;
+
+// Un changement de mode (résolution tardive de connectionReady, appairage,
+// déconnexion) invalide le singleton pour basculer entre serveur et IndexedDB.
+subscribeConnection(() => {
+  sharedDb = null;
+});
 
 export function decisionDb(): DecisionCacheStore {
   // Mode serveur : le cache est multi-appareils chez lui ; IndexedDB reste au mode classique.

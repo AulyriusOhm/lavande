@@ -5,7 +5,9 @@
 //! Séparer les deux plutôt que gonfler `AppState` garde `lavande-maild` et la
 //! coquille Tauri sur un état qui ne connaît ni session ni Authentik.
 
-use std::sync::Arc;
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use lavande_mail_api::state::AppState;
 
@@ -27,6 +29,12 @@ pub struct ServerState {
     /// `LAVANDE_NTFY_URL` est vide : le répartiteur n'est alors pas lancé, et
     /// un topic enregistré reste sans effet.
     pub ntfy: Option<String>,
+    /// Fenêtre glissante des échecs d'appairage (`POST /auth/pairing/redeem`)
+    /// pour bloquer la force brute sur les codes à 6 caractères.
+    pub pairing_failures: Mutex<VecDeque<Instant>>,
+    /// Sérialise les rafraîchissements du cache d'agenda (`POST /api/calendar/refresh`
+    /// et worker périodique) pour éviter les lectures concurrentes en double.
+    pub calendar_refresh_lock: tokio::sync::Mutex<()>,
 }
 
 impl ServerState {

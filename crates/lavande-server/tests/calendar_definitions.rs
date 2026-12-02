@@ -198,3 +198,62 @@ async fn un_abonnement_injoignable_laisse_le_cache_intact() {
     let (_, body) = get_calendar(&server, "/api/calendar/events").await;
     assert_eq!(body, json!({ "sources": [] }));
 }
+
+/// Retirer un abonnement ICS des définitions purge son entrée du cache au
+/// rafraîchissement suivant : un calendrier supprimé ne survit pas à vie.
+#[tokio::test]
+async fn un_abonnement_ics_supprime_est_purge_du_cache() {
+    let (_dir, server) = server_state().await;
+    let url = start_ics(ics_body("Séminaire")).await;
+    let definitions = vec![definition(
+        "equipe",
+        "Équipe",
+        json!({ "kind": "ics", "url": url }),
+    )];
+    let (status, _) = put_calendar(
+        &server,
+        "/api/calendar/definitions",
+        json!({ "definitions": definitions }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = post_calendar(&server, "/api/calendar/refresh").await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, body) = get_calendar(&server, "/api/calendar/events").await;
+    assert_eq!(body["sources"].as_array().expect("sources").len(), 1);
+
+    // Suppression de la définition : le refresh suivant doit purger le cache.
+    let (status, _) = put_calendar(
+        &server,
+        "/api/calendar/definitions",
+        json!({ "definitions": [] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = post_calendar(&server, "/api/calendar/refresh").await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, body) = get_calendar(&server, "/api/calendar/events").await;
+    assert_eq!(body, json!({ "sources": [] }));
+}
+
+/// Une URL ICS doit utiliser http(s) : file:// ou javascript: sont refusées.
+#[tokio::test]
+async fn une_url_ics_non_http_est_refusee() {
+    let (_dir, server) = server_state().await;
+    for bad in [
+        "file:///etc/passwd",
+        "ftp://exemple.test/a.ics",
+        "javascript:alert(1)",
+    ] {
+        let (status, body) = put_calendar(
+            &server,
+            "/api/calendar/definitions",
+            json!({
+                "definitions": [definition("bad", "Mauvais", json!({ "kind": "ics", "url": bad }))]
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad} → {body}");
+        assert_eq!(body["kind"], "config");
+    }
+}

@@ -69,19 +69,36 @@ fn get_connection(app: tauri::AppHandle) -> Result<ConnectionInfo, String> {
 
 /// Appairage : l'URL du serveur et le jeton rendu par `/auth/pairing/redeem`.
 #[tauri::command]
-fn store_connection(
+async fn store_connection(
     app: tauri::AppHandle,
     server_url: String,
     device_token: String,
 ) -> Result<(), String> {
     let data_dir = app_data_dir(&app)?;
-    connection::store(&data_dir, &server_url, &device_token)
+    connection::store(&data_dir, &server_url, &device_token)?;
+    #[cfg(target_os = "android")]
+    if let Some(sync) = app.try_state::<SyncPluginHandle>() {
+        let _ = sync
+            .0
+            .run_mobile_plugin_async::<serde_json::Value>("enrolPush", serde_json::Value::Null)
+            .await;
+    }
+    Ok(())
 }
 
 /// Retour au mode local ; le démon embarqué repart au prochain démarrage.
 #[tauri::command]
-fn disconnect_server(app: tauri::AppHandle) -> Result<(), String> {
+async fn disconnect_server(app: tauri::AppHandle) -> Result<(), String> {
     let data_dir = app_data_dir(&app)?;
+    // Désinscrire UnifiedPush et effacer le topic côté serveur tant que le jeton
+    // d'appareil est encore présent sur disque.
+    #[cfg(target_os = "android")]
+    if let Some(sync) = app.try_state::<SyncPluginHandle>() {
+        let _ = sync
+            .0
+            .run_mobile_plugin_async::<serde_json::Value>("disarmPush", serde_json::Value::Null)
+            .await;
+    }
     connection::disconnect(&data_dir)
 }
 

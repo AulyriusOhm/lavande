@@ -1,4 +1,4 @@
-import { connectionReady, isRemote, remoteServerUrl } from "@/lib/connection";
+import { connectionReady, isRemote, remoteServerUrl, subscribeConnection } from "@/lib/connection";
 import { READ_ONLY_NOTICE, demoReadOnly } from "@/lib/demo-mode";
 import { remoteFetch } from "@/lib/fetch";
 import type { AnalyseResult } from "@/lib/analyse";
@@ -952,6 +952,9 @@ const AI_TIMEOUT = 90_000;
  * nginx) s'en charge et la session vit dans un cookie.
  */
 let tokenCache: { command: string; token: Promise<string> } | null = null;
+subscribeConnection(() => {
+  tokenCache = null;
+});
 export async function apiToken(): Promise<string> {
   await connectionReady;
   const remote = isRemote();
@@ -1019,7 +1022,8 @@ async function envelope(response: Response): Promise<ApiError> {
 function transport(error: unknown): ApiError {
   if (error instanceof ApiError) return error;
   if (error instanceof DOMException && error.name === "AbortError") {
-    return new ApiError("délai dépassé : le service mail local ne répond pas", "timeout", 0);
+    const label = isRemote() || isWebmail ? "le serveur mail" : "le service mail local";
+    return new ApiError(`délai dépassé : ${label} ne répond pas`, "timeout", 0);
   }
   return new ApiError(error instanceof Error ? error.message : "échec réseau", "network", 0);
 }
@@ -1391,6 +1395,13 @@ export const mailApi = {
   /** Nouveau consentement pour un compte déjà connecté : le refresh token est remplacé. */
   oauthReconnect: (accountId: string) =>
     request<ApiOAuthStart>("/oauth/reconnect", { method: "POST", body: { account_id: accountId } }),
+
+  /** Réautorisation par flux appareil (Microsoft, sans redirect URI). */
+  oauthDeviceReconnect: (accountId: string) =>
+    request<DeviceStartResponse>("/oauth/device/reconnect", {
+      method: "POST",
+      body: { account_id: accountId },
+    }),
 
   syncDeviceKey: () => request<SyncDeviceKey>("/sync/secrets/device"),
 

@@ -121,7 +121,7 @@ async fn ping(client: &reqwest::Client, base: &str, topic: &str) -> Result<(), S
         .body(PING_BODY)
         .send()
         .await
-        .map_err(|error| format!("ping vers ntfy : {error}"))?;
+        .map_err(|error| format!("ping vers ntfy : {}", error.without_url()))?;
     if !response.status().is_success() {
         // Pas de rejeu : un ntfy en panne rattrapera au mail suivant.
         return Err(format!("ntfy a répondu {}", response.status()));
@@ -193,5 +193,23 @@ mod tests {
         assert!(!valid_topic("lavande/topic"));
         assert!(!valid_topic("lavande topic"));
         assert!(!valid_topic("lavande.topic"));
+    }
+
+    /// Une erreur réseau lors d'un ping ne doit jamais recopier l'URL contenant
+    /// le topic secret dans le message journalisé.
+    #[tokio::test]
+    async fn une_erreur_de_ping_ne_divulgue_jamais_le_topic() {
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(2))
+            .build()
+            .expect("client");
+        let secret = "topic_super_secret_987654321";
+        let error = super::ping(&client, "http://127.0.0.1:9", secret)
+            .await
+            .expect_err("port fermé");
+        assert!(
+            !error.contains(secret),
+            "le topic secret a fuité dans le journal : {error}"
+        );
     }
 }

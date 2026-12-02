@@ -90,7 +90,7 @@ pub fn router() -> Router<Arc<ServerState>> {
     Router::new()
         .route("/auth/login", get(login))
         .route("/auth/callback", get(callback))
-        .route("/auth/logout", get(logout))
+        .route("/auth/logout", post(logout))
         .route("/auth/pairing/redeem", post(crate::devices::redeem))
 }
 
@@ -278,6 +278,14 @@ async fn callback(
 }
 
 async fn logout(State(state): State<Arc<ServerState>>, headers: HeaderMap) -> Response {
+    if !pkce::csrf_allows(&axum::http::Method::POST, &headers, &state.public_url) {
+        return ApiError::new(
+            StatusCode::FORBIDDEN,
+            "csrf",
+            "déconnexion refusée : origine différente de celle du Webmail",
+        )
+        .into_response();
+    }
     if let Some(token) = cookie(&headers, SESSION_COOKIE) {
         if let Err(error) = state.db.delete_session(&pkce::sha256_hex(&token)) {
             tracing::warn!(error = %error, "session non supprimée en base");

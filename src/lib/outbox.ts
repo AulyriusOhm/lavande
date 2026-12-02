@@ -10,6 +10,7 @@ import {
   type MoveInput,
   type PurgeInput,
 } from "@/lib/api";
+import { subscribeConnection } from "@/lib/connection";
 
 /**
  * File des mutations mail refusées par le réseau. L'interface a déjà appliqué
@@ -106,12 +107,31 @@ function readEntries(): OutboxEntry[] {
   }
 }
 
+/** Initialise le compteur au-dessus des IDs persistés pour éviter toute collision après reload. */
+function initialCounter(entries: OutboxEntry[]): number {
+  let max = -1;
+  for (const entry of entries) {
+    const match = /^op-(\d+)$/.exec(entry.id);
+    if (match) {
+      const n = Number(match[1]);
+      if (Number.isSafeInteger(n) && n > max) max = n;
+    }
+  }
+  return max + 1;
+}
+
 let queue: OutboxEntry[] = readEntries();
 let timer: number | null = null;
 let running = false;
 let listener: OutboxListener | null = null;
-let counter = 0;
+let counter = initialCounter(queue);
 const countListeners = new Set<() => void>();
+
+// Changer explicitement d'environnement (appairage / déconnexion) vide la file
+// pour ne jamais rejouer des mutations locales contre un serveur distant ou l'inverse.
+subscribeConnection((reason) => {
+  if (reason === "change") discardOutbox();
+});
 
 function notifyCount(): void {
   for (const cb of countListeners) cb();
@@ -128,7 +148,13 @@ function persist(): void {
   }
 }
 
-const nextId = (): string => `op-${counter++}`;
+const nextId = (): string => {
+  let id = `op-${counter++}`;
+  while (queue.some((entry) => entry.id === id)) {
+    id = `op-${counter++}`;
+  }
+  return id;
+};
 
 /** Deux opérations identiques en attente ne font qu'une : la seconde est un doublon. */
 const signatureOf = (job: OutboxJob): string =>

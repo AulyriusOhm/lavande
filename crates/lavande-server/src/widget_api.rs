@@ -73,6 +73,10 @@ fn decision_config(state: &ServerState) -> DecisionConfig {
 /// aucun triage ne l'a encore examiné. La décision se retrouve par `Message-ID` :
 /// le résumé ne porte que des fils, il n'a plus le dossier ni l'uid du message.
 fn should_notify(store: &Store, config: &DecisionConfig, mail: &WidgetMail) -> Option<bool> {
+    // Un mail déjà lu ne notifie jamais, cohérent avec `widget::summarize`.
+    if !mail.unread {
+        return Some(false);
+    }
     let message_id = mail.message_id.as_deref()?;
     let mut decision = store
         .get_decision_by_message_id(message_id)
@@ -191,5 +195,30 @@ mod tests {
         let rows = vec![row("Perso", json!("pas un tableau"))];
         let error = cached_events(&rows).expect_err("refus");
         assert_eq!(error.kind(), "store");
+    }
+
+    /// Un mail déjà lu ne notifie jamais, même si sa décision Système 1 le
+    /// recommande : cohérence stricte avec `widget::summarize`.
+    #[test]
+    fn un_mail_lu_ne_notifie_jamais_dans_le_widget_serveur() {
+        let store = Store::open_in_memory().expect("store");
+        store.migrate().expect("migration");
+        let config = DecisionConfig::default();
+        let read_mail = WidgetMail {
+            id: "perso:INBOX:1".to_string(),
+            account: "perso".to_string(),
+            label: "Perso".to_string(),
+            subject: "Urgent".to_string(),
+            from: "Marc".to_string(),
+            date: Some(1_731_000_000),
+            unread: false,
+            message_id: Some("<m1@x>".to_string()),
+            category: None,
+            urgency: None,
+            totp_code: None,
+            totp_service: None,
+            should_notify: None,
+        };
+        assert_eq!(should_notify(&store, &config, &read_mail), Some(false));
     }
 }

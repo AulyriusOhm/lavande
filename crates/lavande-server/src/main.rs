@@ -80,6 +80,8 @@ async fn run() -> Result<(), String> {
         webmail: webmail.is_some(),
         oidc,
         ntfy: config.ntfy.clone(),
+        pairing_failures: std::sync::Mutex::new(std::collections::VecDeque::new()),
+        calendar_refresh_lock: tokio::sync::Mutex::new(()),
     });
 
     // Deux étages : `/auth/*` hors authentification (c'est le point d'entrée),

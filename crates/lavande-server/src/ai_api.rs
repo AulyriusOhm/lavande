@@ -212,8 +212,8 @@ pub async fn summarize(
                 now_millis(),
             )
             .map_err(store_error)?;
+        publish(state, "summary-updated");
     }
-    publish(state, "summary-updated");
     if cache.written() {
         publish(state, "decision-updated");
     }

@@ -42,9 +42,14 @@ if [ ! -f "$KEY" ]; then
   echo "lavande-backup : clé absente ($KEY), abandon" >&2
   exit 1
 fi
-bundle=(configs.tar.gz)
-[ -f "$WORK/server.db" ] && bundle=(server.db "${bundle[@]}")
-[ -f "$WORK/mail.db" ] && bundle=(mail.db "${bundle[@]}")
+bundle=()
+[ -f "$WORK/server.db" ] && bundle+=(server.db)
+[ -f "$WORK/mail.db" ] && bundle+=(mail.db)
+[ -f "$WORK/configs.tar.gz" ] && bundle+=(configs.tar.gz)
+if [ "${#bundle[@]}" -eq 0 ]; then
+  echo "lavande-backup : aucune donnée à sauvegarder dans $DATA_DIR" >&2
+  exit 1
+fi
 tar czf - -C "$WORK" "${bundle[@]}" | \
   gpg --batch --yes --symmetric --cipher-algo AES256 --passphrase-file "$KEY" \
     -o "$DEST/lavande-$STAMP.tar.gz.gpg"

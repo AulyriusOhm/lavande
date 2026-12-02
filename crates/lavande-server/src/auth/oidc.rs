@@ -286,11 +286,26 @@ fn verify(
         .ok_or_else(|| OidcError::Identity(format!("clé « {kid} » absente du JWKS")))?;
     let key = DecodingKey::from_jwk(jwk)
         .map_err(|error| OidcError::Identity(format!("clé « {kid} » inutilisable : {error}")))?;
+    let alg = match header.alg {
+        Algorithm::RS256
+        | Algorithm::RS384
+        | Algorithm::RS512
+        | Algorithm::ES256
+        | Algorithm::ES384
+        | Algorithm::PS256
+        | Algorithm::PS384
+        | Algorithm::PS512 => header.alg,
+        other => {
+            return Err(OidcError::Identity(format!(
+                "algorithme d'id_token non autorisé ({other:?}) : signature asymétrique requise"
+            )));
+        }
+    };
     let issuers = [
         config.issuer.clone(),
         config.issuer.trim_end_matches('/').to_string(),
     ];
-    let mut validation = Validation::new(Algorithm::RS256);
+    let mut validation = Validation::new(alg);
     validation.set_audience(&[config.client_id.as_str()]);
     validation.set_issuer(&issuers);
     validation.leeway = CLOCK_LEEWAY;

@@ -8,6 +8,7 @@
 //! révocation ferme.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use axum::extract::{Path, Request, State};
 use axum::http::StatusCode;
@@ -48,6 +49,11 @@ const DEVICE_KINDS: [&str; 2] = ["pc", "android"];
 /// Un corps de requête d'appareil tient dans cette taille : un topic de réveil ou
 /// quelques champs d'appairage, jamais davantage.
 const BODY_LIMIT: usize = 8 * 1024;
+
+/// Plafond d'échecs d'appairage tolérés sur la fenêtre glissante : empêche la
+/// force brute sur les codes à 6 caractères sans gêner une faute de frappe.
+const PAIRING_MAX_FAILURES: usize = 10;
+const PAIRING_WINDOW: Duration = Duration::from_secs(60);
 
 pub fn router() -> Router<Arc<ServerState>> {
     Router::new()
@@ -111,6 +117,14 @@ pub(crate) async fn redeem(
     State(state): State<Arc<ServerState>>,
     Json(body): Json<RedeemBody>,
 ) -> Response {
+    if pairing_rate_limited(&state) {
+        return ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "auth",
+            "trop de tentatives d'appairage : patientez une minute avant de réessayer",
+        )
+        .into_response();
+    }
     let code = body.code.as_deref().map(str::trim).unwrap_or_default();
     if code.is_empty() {
         return code_refused("code d'appairage manquant");
@@ -135,7 +149,10 @@ pub(crate) async fn redeem(
         Ok(true) => {}
         // Un seul message pour trois causes : inconnu, expiré, déjà consommé.
         // Distinguer dirait à qui essaie au hasard qu'un code a existé.
-        Ok(false) => return code_refused("code d'appairage inconnu, expiré ou déjà utilisé"),
+        Ok(false) => {
+            record_pairing_failure(&state);
+            return code_refused("code d'appairage inconnu, expiré ou déjà utilisé");
+        }
         Err(error) => {
             return ApiError::internal("auth", format!("code d'appairage illisible : {error}"))
                 .into_response()
@@ -384,6 +401,36 @@ async fn json_body(request: Request) -> Result<Value, ApiError> {
 /// affiche directement à l'utilisateur.
 fn code_refused(message: impl Into<String>) -> Response {
     ApiError::bad_request("config", message).into_response()
+}
+
+fn pairing_rate_limited(state: &ServerState) -> bool {
+    let now = Instant::now();
+    let mut attempts = state
+        .pairing_failures
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    while attempts
+        .front()
+        .is_some_and(|at| now.duration_since(*at) >= PAIRING_WINDOW)
+    {
+        attempts.pop_front();
+    }
+    attempts.len() >= PAIRING_MAX_FAILURES
+}
+
+fn record_pairing_failure(state: &ServerState) {
+    let now = Instant::now();
+    let mut attempts = state
+        .pairing_failures
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    while attempts
+        .front()
+        .is_some_and(|at| now.duration_since(*at) >= PAIRING_WINDOW)
+    {
+        attempts.pop_front();
+    }
+    attempts.push_back(now);
 }
 
 #[cfg(test)]

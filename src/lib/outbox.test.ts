@@ -74,6 +74,32 @@ describe("outbox · file persistée", () => {
     expect(move).toHaveBeenCalledWith("alpha", MOVE.payload);
     expect(outbox.pendingCount()).toBe(0);
   });
+
+  it("ne collisionne pas les IDs après rechargement et conserve les deux opérations", async () => {
+    const first = await fresh();
+    first.enqueue(MOVE);
+    expect(stored()).toHaveLength(1);
+
+    vi.resetModules();
+    const api = await import("@/lib/api");
+    const outbox = await import("@/lib/outbox");
+    const SECOND = { ...MOVE, payload: { ...MOVE.payload, uid: 99 } };
+    // La 1re échoue (réseau), la 2e réussit : si leurs IDs entraient en collision,
+    // le succès de la 2e supprimerait aussi la 1re.
+    const move = vi
+      .spyOn(api.mailApi, "move")
+      .mockRejectedValueOnce(new api.ApiError("hors-ligne", "network", 0))
+      .mockResolvedValueOnce(undefined);
+
+    outbox.enqueue(SECOND);
+    expect(outbox.pendingCount()).toBe(2);
+
+    await outbox.flush();
+
+    expect(move).toHaveBeenCalledTimes(2);
+    expect(outbox.pendingCount()).toBe(1);
+    expect(stored()).toHaveLength(1);
+  });
 });
 
 describe("outbox · rejeu", () => {

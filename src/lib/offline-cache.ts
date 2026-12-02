@@ -1,4 +1,5 @@
 import type { FolderId, Mail } from "@/lib/mail";
+import { subscribeConnection } from "@/lib/connection";
 
 /**
  * Cache de lecture : la dernière liste vue pour un dossier, bornée et sans les
@@ -90,3 +91,19 @@ export function readListCache(key: string): CachedList | null {
     return null;
   }
 }
+
+/** Purge toutes les listes en cache (changement de serveur, déconnexion). */
+export function clearListCache(): void {
+  const store = storage();
+  if (!store) return;
+  try {
+    for (const key of indexOf(store)) store.removeItem(ENTRY_PREFIX + key);
+    store.removeItem(INDEX_KEY);
+  } catch {
+    /* stockage indisponible */
+  }
+}
+
+subscribeConnection((reason) => {
+  if (reason === "change") clearListCache();
+});

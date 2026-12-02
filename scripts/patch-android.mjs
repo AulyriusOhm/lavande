@@ -906,17 +906,24 @@ class LavandeSyncWorker(context: Context, params: WorkerParameters) :
   /**
    * Mode distant : le serveur rend \`{mail, agenda}\`, et \`mail\` est le même
    * \`WidgetSummary\` que le pont natif — filtrage, stockage et notifications
-   * restent donc communs aux deux modes.
+   * restent donc communs aux deux modes. \`agenda\` met aussi à jour le widget
+   * Agenda sans ouvrir l'application.
    */
   private suspend fun remote(context: Context): Result {
-    val summary = try {
+    val payload = try {
       withContext(Dispatchers.IO) { remoteSummary(context) }
     } catch (error: IOException) {
       return failed("résumé du serveur injoignable : \${error.message}")
     } catch (error: JSONException) {
       return failed("réponse du serveur illisible : \${error.message}")
     }
-    publish(context, summary)
+    val mail = payload.optJSONObject("mail")
+      ?: return failed("réponse du serveur sans résumé de mails")
+    publish(context, mail)
+    payload.optJSONObject("agenda")?.let { agenda ->
+      LavandeBgPrefs.setAgendaSummary(context, agenda.toString())
+      LavandeAgendaWidgetProvider.refresh(context)
+    }
     return Result.success()
   }
 
@@ -927,8 +934,7 @@ class LavandeSyncWorker(context: Context, params: WorkerParameters) :
       val status = connection.responseCode
       if (status != HttpURLConnection.HTTP_OK) throw IOException("le serveur a répondu \$status")
       val body = connection.inputStream.bufferedReader().use { it.readText() }
-      return JSONObject(body).optJSONObject("mail")
-        ?: throw IOException("réponse du serveur sans résumé de mails")
+      return JSONObject(body)
     } finally {
       connection.disconnect()
     }
@@ -1162,6 +1168,18 @@ class BackgroundSyncPlugin(private val activity: Activity) : Plugin(activity) {
     val result = JSObject()
     result.put("ok", true)
     invoke.resolve(result)
+  }
+
+  @Command
+  fun enrolPush(invoke: Invoke) {
+    LavandePushReceiver.enrol(activity)
+    invoke.resolve(JSObject())
+  }
+
+  @Command
+  fun disarmPush(invoke: Invoke) {
+    LavandePushReceiver.disarm(activity)
+    invoke.resolve(JSObject())
   }
 }
 `;
