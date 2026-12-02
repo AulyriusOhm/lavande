@@ -988,6 +988,7 @@ class LavandeSyncWorker(context: Context, params: WorkerParameters) :
     val keys = mutableListOf<String>()
     for (index in 0 until mails.length()) {
       val mail = mails.optJSONObject(index) ?: continue
+      if (!notifiable(mail)) continue
       keys.add(keyOf(mail))
     }
     if (!LavandeBgPrefs.hasNotified(context)) {
@@ -1001,6 +1002,7 @@ class LavandeSyncWorker(context: Context, params: WorkerParameters) :
     val fresh = mutableListOf<JSONObject>()
     for (index in 0 until mails.length()) {
       val mail = mails.optJSONObject(index) ?: continue
+      if (!notifiable(mail)) continue
       val key = keyOf(mail)
       if (!seen.add(key)) continue
       known.add(key)
@@ -1040,6 +1042,15 @@ class LavandeSyncWorker(context: Context, params: WorkerParameters) :
         .build(),
     )
   }
+
+  /**
+   * Un mail déjà lu ne notifie jamais, et le triage écarte le spam et les
+   * promotions (\`should_notify\`) : le filtre sert aussi à semer les clés, sinon
+   * un mail lu ou filtré reviendrait en notification à la synchro suivante.
+   */
+  private fun notifiable(mail: JSONObject): Boolean =
+    mail.optBoolean("unread", false) &&
+      (!mail.has("should_notify") || mail.optBoolean("should_notify", true))
 
   /** \`id\` du fil ne bouge pas quand un nouveau message s'y ajoute : \`message_id\` prime. */
   private fun keyOf(mail: JSONObject): String {

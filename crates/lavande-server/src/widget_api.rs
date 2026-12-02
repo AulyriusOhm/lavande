@@ -41,7 +41,7 @@ async fn summary(State(state): State<Arc<ServerState>>) -> Result<Json<Value>, A
         .iter()
         .map(|account| (account.id.clone(), account.label.clone()))
         .collect();
-    let mut mail = widget::summarize(state.mail.store(), &labels, MAIL_LIMIT)
+    let mut mail = widget::summarize(state.mail.store(), &labels, MAIL_LIMIT, None)
         .map_err(|error| ApiError::internal("store", format!("résumé du widget : {error}")))?;
     let config = decision_config(&state);
     for entry in &mut mail.mails {

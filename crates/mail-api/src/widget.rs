@@ -13,6 +13,7 @@ use lavande_mail::store::Store;
 use lavande_mail::sync as mail_sync;
 use serde::{Deserialize, Serialize};
 
+use crate::decision::{should_notify, DecisionConfig};
 use crate::state::AppState;
 
 /// Dossier retenu quand le serveur n'a annoncé aucun rôle `inbox`.
@@ -72,10 +73,16 @@ impl WidgetSummary {
 /// Lit le store déjà synchronisé : INBOX de chaque compte (id, label fournis par
 /// l'appelant). Un compte dont une lecture échoue est signalé et sauté, mais les
 /// autres restent dans le résumé : le widget affiche ce qu'il peut.
+///
+/// `should_notify` est rendu pour le seul chemin de notification (synchro de
+/// fond) : un mail lu ne notifie jamais, un mail non lu suit le filtre de triage
+/// (`decision::should_notify`) et notifie tant qu'aucune décision ne l'a examiné.
+/// Sans `decision_config`, le champ reste `None` et l'appelant décide.
 pub fn summarize(
     store: &Store,
     accounts: &[(String, String)],
     mail_limit: usize,
+    decision_config: Option<&DecisionConfig>,
 ) -> Result<WidgetSummary, MailError> {
     let mut summary = WidgetSummary::empty();
     for (id, label) in accounts {
@@ -120,6 +127,12 @@ pub fn summarize(
                 .get_decision(id, &thread.primary.folder_path, thread.primary.uid)
                 .ok()
                 .flatten();
+            let notify = decision_config.map(|config| {
+                thread.unread > 0
+                    && decision
+                        .as_ref()
+                        .is_none_or(|decision| should_notify(config, decision))
+            });
             summary.mails.push(WidgetMail {
                 id: thread.id.clone(),
                 account: id.clone(),
@@ -136,7 +149,7 @@ pub fn summarize(
                 urgency: decision.as_ref().map(|d| d.urgency),
                 totp_code: decision.as_ref().and_then(|d| d.totp_code.clone()),
                 totp_service: decision.as_ref().and_then(|d| d.totp_service.clone()),
-                should_notify: None,
+                should_notify: notify,
             });
         }
         summary.accounts.push(WidgetAccount {
@@ -200,7 +213,14 @@ pub async fn sync_and_summarize(
         .iter()
         .map(|config| (config.id.clone(), config.label.clone()))
         .collect();
-    let summary = match summarize(state.store(), &accounts, mail_limit) {
+    let decision_config = match state.decision_config() {
+        Ok(config) => config,
+        Err(error) => {
+            tracing::warn!(%error, "réglages de triage illisibles, notifications sans filtre");
+            DecisionConfig::default()
+        }
+    };
+    let summary = match summarize(state.store(), &accounts, mail_limit, Some(&decision_config)) {
         Ok(summary) => summary,
         Err(error) => {
             tracing::warn!(%error, "résumé du widget indisponible");
@@ -216,6 +236,10 @@ mod tests {
     use super::*;
     use chrono::TimeZone;
     use lavande_mail::model::{Address, Flags, Folder, Message, PgpState};
+    use lavande_mail::store::MailDecision;
+    use std::collections::HashMap;
+
+    use crate::decision::NotifFilterMode;
 
     fn store() -> Store {
         let store = Store::open_in_memory().expect("ouverture");
@@ -285,6 +309,62 @@ mod tests {
         vec![("perso".to_string(), "Perso".to_string())]
     }
 
+    fn decision(category: &str, uid: u32, urgency: f64) -> MailDecision {
+        MailDecision {
+            account_id: "perso".to_string(),
+            folder_path: "INBOX".to_string(),
+            uid,
+            message_id: Some(format!("<m{uid}@x>")),
+            content_hash: "h".to_string(),
+            schema_version: 1,
+            model: "mammoth-1".to_string(),
+            description: None,
+            category: category.to_string(),
+            category_conf: 0.9,
+            category_probs: HashMap::new(),
+            urgency,
+            needs_reply: 0.1,
+            has_task: 0.0,
+            has_event: 0.0,
+            security: "safe".to_string(),
+            security_conf: 0.99,
+            cleanup_score: 0.1,
+            assignee: None,
+            assignee_conf: None,
+            totp_code: None,
+            totp_service: None,
+            suggested_folder: None,
+            suggested_folder_conf: None,
+            decided_at: 1,
+            source: "local".to_string(),
+        }
+    }
+
+    fn smart_config() -> DecisionConfig {
+        DecisionConfig {
+            notif_mode: NotifFilterMode::Smart,
+            spam_enabled: true,
+            ..Default::default()
+        }
+    }
+
+    fn one_mail(store: &Store, unread: bool) {
+        store
+            .upsert_folder(&folder("perso", "INBOX", FolderRole::Inbox))
+            .expect("boîte");
+        store
+            .upsert_message(&message(
+                "perso",
+                "INBOX",
+                1,
+                "Planning",
+                Some("Marc"),
+                Some(1_731_000_000),
+                unread,
+            ))
+            .expect("mail");
+    }
+
     #[test]
     fn unread_is_counted_from_inbox_only() {
         let store = store();
@@ -319,7 +399,8 @@ mod tests {
             ))
             .expect("envoyé");
 
-        let summary = summarize(&store, &accounts(), 5).expect("résumé");
+        let summary =
+            summarize(&store, &accounts(), 5, Some(&DecisionConfig::default())).expect("résumé");
         assert_eq!(summary.accounts.len(), 1);
         assert_eq!(summary.accounts[0].id, "perso");
         assert_eq!(summary.accounts[0].label, "Perso");
@@ -348,7 +429,8 @@ mod tests {
                 .expect("mail");
         }
 
-        let summary = summarize(&store, &accounts(), 2).expect("résumé");
+        let summary =
+            summarize(&store, &accounts(), 2, Some(&DecisionConfig::default())).expect("résumé");
         let subjects: Vec<&str> = summary
             .mails
             .iter()
@@ -378,7 +460,8 @@ mod tests {
             ))
             .expect("mail");
 
-        let summary = summarize(&store, &accounts(), 5).expect("résumé");
+        let summary =
+            summarize(&store, &accounts(), 5, Some(&DecisionConfig::default())).expect("résumé");
         assert_eq!(summary.mails[0].from, "marc@mail.fr");
         assert!(!summary.mails[0].unread);
         assert_eq!(summary.mails[0].account, "perso");
@@ -388,7 +471,8 @@ mod tests {
     #[test]
     fn empty_store_still_lists_the_account() {
         let store = store();
-        let summary = summarize(&store, &accounts(), 3).expect("résumé");
+        let summary =
+            summarize(&store, &accounts(), 3, Some(&DecisionConfig::default())).expect("résumé");
         assert_eq!(
             summary.accounts,
             vec![WidgetAccount {
@@ -421,7 +505,8 @@ mod tests {
             ))
             .expect("mail");
 
-        let summary = summarize(&store, &accounts(), 3).expect("résumé");
+        let summary =
+            summarize(&store, &accounts(), 3, Some(&DecisionConfig::default())).expect("résumé");
         let value = serde_json::to_value(&summary).expect("json");
         assert_eq!(
             value,
@@ -436,11 +521,60 @@ mod tests {
                     "date": 1_731_000_000i64,
                     "unread": true,
                     "message_id": "<m1@x>",
+                    "should_notify": true,
                 }],
                 "unread": 1,
                 "updated_at": value["updated_at"],
             })
         );
         assert!(value["updated_at"].as_i64().expect("horodatage") > 0);
+    }
+
+    /// Un mail lu ne notifie jamais, même sans décision de triage : la synchro
+    /// de fond notifiait les mails déjà lus au premier passage.
+    #[test]
+    fn read_mail_never_notifies() {
+        let store = store();
+        one_mail(&store, false);
+
+        let summary =
+            summarize(&store, &accounts(), 5, Some(&DecisionConfig::default())).expect("résumé");
+        assert!(!summary.mails[0].unread);
+        assert_eq!(summary.mails[0].should_notify, Some(false));
+    }
+
+    /// Sans décision, le triage n'a rien examiné : un mail non lu notifie.
+    #[test]
+    fn unread_without_decision_notifies() {
+        let store = store();
+        one_mail(&store, true);
+
+        let summary = summarize(&store, &accounts(), 5, Some(&smart_config())).expect("résumé");
+        assert_eq!(summary.mails[0].should_notify, Some(true));
+    }
+
+    /// Le triage a classé le mail en spam : le filtre Smart le rend muet.
+    #[test]
+    fn unread_spam_stays_quiet() {
+        let store = store();
+        one_mail(&store, true);
+        store
+            .upsert_decision(&decision("spam", 1, 1.0))
+            .expect("décision");
+
+        let summary = summarize(&store, &accounts(), 5, Some(&smart_config())).expect("résumé");
+        assert_eq!(summary.mails[0].category.as_deref(), Some("spam"));
+        assert_eq!(summary.mails[0].should_notify, Some(false));
+    }
+
+    /// Sans réglages de triage, le champ reste absent : le pont JNI et
+    /// `widget_api.rs` (qui retrouve la décision par `Message-ID`) décident.
+    #[test]
+    fn without_config_should_notify_is_unknown() {
+        let store = store();
+        one_mail(&store, true);
+
+        let summary = summarize(&store, &accounts(), 5, None).expect("résumé");
+        assert_eq!(summary.mails[0].should_notify, None);
     }
 }
