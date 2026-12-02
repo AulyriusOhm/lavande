@@ -1049,11 +1049,13 @@ le démon (`http://127.0.0.1:8790/api/oauth/callback`, surchargeable par `LAVAND
 Sessions en mémoire, TTL 10 minutes, `state` à usage unique.
 
 L'identifiant d'application Microsoft est **livré dans le build** (`.env.production`,
-`VITE_OAUTH_CLIENT_ID`) : inscription « Lavande », comptes « Any Entra ID Tenant + Personal Microsoft
-accounts », plateforme *Public client/native*, redirection
-`http://127.0.0.1:8790/api/oauth/callback`, *public client flows* autorisés, permissions déléguées
-`IMAP.AccessAsUser.All` + `SMTP.Send`. Un client public PKCE n'a pas de secret : l'identifiant est
-visible sur l'écran de consentement, seul le `refresh_token` reste dans le démon.
+`VITE_OAUTH_CLIENT_ID`) : le client public **« Mozilla Thunderbird »**
+(`9e5f94bc-e8a4-4e73-b8be-63364c29d753`), réutilisé pour le **device flow** — aucune inscription
+Azure à créer. Comptes « Any Entra ID Tenant + Personal Microsoft accounts », *public client flows*
+autorisés, permissions déléguées `IMAP.AccessAsUser.All` + `SMTP.Send`. Le device flow n'utilise
+**pas de redirect URI** ; l'écran de consentement affiche « Mozilla Thunderbird ». Un client public
+n'a pas de secret : l'identifiant est visible sur l'écran de consentement, seul le `refresh_token`
+reste dans le démon.
 
 Google est livré aussi, client « Application de bureau » (installed) : `VITE_GOOGLE_CLIENT_ID` et le
 secret du client `VITE_GOOGLE_CLIENT_SECRET`, que Google **exige** à l'échange de jetons (sans lui, il
