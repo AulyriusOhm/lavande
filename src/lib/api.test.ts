@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { mailApi } from "@/lib/api";
+import { ApiError, errorText, mailApi } from "@/lib/api";
 
 const response = (payload: unknown, status = 200): Response =>
   ({
@@ -331,5 +331,37 @@ describe("mailApi · appareils du serveur", () => {
 
     const [url] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("/api/server/me");
+  });
+});
+
+describe("errorText", () => {
+  it("rend le message d'une erreur", () => {
+    expect(errorText(new Error("connexion refusée"))).toBe("connexion refusée");
+  });
+
+  it("rend la chaîne levée par le plugin HTTP", () => {
+    expect(errorText("error sending request for url (https://lavande.exemple/api/health)")).toBe(
+      "error sending request for url (https://lavande.exemple/api/health)",
+    );
+  });
+
+  it("rend le message d'un objet non-Error", () => {
+    expect(errorText({ message: "error trying to connect: dns error" })).toBe(
+      "error trying to connect: dns error",
+    );
+  });
+
+  it("rend « erreur inconnue » pour une valeur sans message", () => {
+    expect(errorText(null)).toBe("erreur inconnue");
+    expect(errorText(undefined)).toBe("erreur inconnue");
+    expect(errorText({})).toBe("erreur inconnue");
+    expect(errorText("   ")).toBe("erreur inconnue");
+    expect(errorText({ message: 42 })).toBe("erreur inconnue");
+  });
+
+  it("garde le rendu des ApiError", () => {
+    expect(errorText(new ApiError("délai dépassé", "network", 0))).toBe("délai dépassé");
+    expect(errorText(new ApiError("délai dépassé", "timeout", 0))).toBe("délai dépassé");
+    expect(errorText(new ApiError("introuvable", "server", 404))).toBe("server · introuvable");
   });
 });

@@ -48,4 +48,27 @@ describe("remoteFetch", () => {
       "connection refused",
     );
   });
+
+  it("surface le message d'une chaîne levée par le plugin", async () => {
+    httpFetchMock.mockImplementation(async () => {
+      throw "error trying to connect: dns error: failed to lookup address information";
+    });
+
+    const error = await remoteFetch("https://lavande.exemple/api/health", {}).catch(
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain("dns error");
+    expect((error as Error).message).toContain("requête réseau impossible");
+  });
+
+  it("nomme la panne quand le plugin ne dit rien", async () => {
+    httpFetchMock.mockImplementation(async () => {
+      throw { code: 0 };
+    });
+
+    await expect(remoteFetch("https://lavande.exemple/api/health", {})).rejects.toThrow(
+      "requête réseau impossible (plugin HTTP)",
+    );
+  });
 });

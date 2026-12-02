@@ -1763,5 +1763,11 @@ export function errorText(error: unknown): string {
     if (error.kind === "network" || error.kind === "timeout") return error.message;
     return `${error.kind} · ${error.message}`;
   }
-  return error instanceof Error ? error.message : "erreur inconnue";
+  if (error instanceof Error) return error.message;
+  if (typeof error === "string" && error.trim() !== "") return error;
+  if (error && typeof error === "object" && "message" in error) {
+    const m = (error as { message?: unknown }).message;
+    if (typeof m === "string" && m.trim() !== "") return m;
+  }
+  return "erreur inconnue";
 }

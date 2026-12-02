@@ -17,6 +17,12 @@ export async function remoteFetch(url: string, init: RequestInit): Promise<Respo
     // Le plugin signale une annulation par une erreur simple ; le webview rend
     // un `AbortError`, que `transport` traduit en délai dépassé.
     if (init.signal?.aborted) throw new DOMException("requête annulée", "AbortError");
-    throw error;
+    const detail =
+      typeof error === "string" ? error : error instanceof Error ? error.message : "";
+    throw new Error(
+      detail.trim() !== ""
+        ? `requête réseau impossible : ${detail}`
+        : "requête réseau impossible (plugin HTTP)",
+    );
   }
 }
