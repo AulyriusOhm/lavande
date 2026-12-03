@@ -129,7 +129,7 @@ pub fn summarize(
                 .flatten();
             let notify = decision_config.map(|config| {
                 thread.unread > 0
-                    && !crate::rspamd::is_spam(thread.primary.spam_score, config.rspamd_threshold)
+                    && !crate::rspamd::blocks_notification(config, &thread.primary)
                     && decision
                         .as_ref()
                         .is_none_or(|decision| should_notify(config, decision))
@@ -197,7 +197,7 @@ pub async fn sync_and_summarize(
                 continue;
             }
         };
-        if let Err(error) = mail_sync::sync_account_selected(
+        match mail_sync::sync_account_selected(
             state.store(),
             config,
             &mapping,
@@ -206,8 +206,16 @@ pub async fn sync_and_summarize(
         )
         .await
         {
-            tracing::warn!(account = %config.id, %error, "synchro de fond incomplète");
-            errors.push(format!("{} : {error}", config.label));
+            Ok(synced) => {
+                for (folder_path, report) in &synced {
+                    crate::rspamd::score_new_uids(state, config, folder_path, &report.new_uids)
+                        .await;
+                }
+            }
+            Err(error) => {
+                tracing::warn!(account = %config.id, %error, "synchro de fond incomplète");
+                errors.push(format!("{} : {error}", config.label));
+            }
         }
     }
     let accounts: Vec<(String, String)> = configs
@@ -570,7 +578,7 @@ mod tests {
         assert_eq!(summary.mails[0].should_notify, Some(false));
     }
 
-    /// Rspamd a scoré le mail au-dessus du seuil : muet même sans décision LLM.
+    /// Rspamd activé et score au-dessus du seuil : muet même sans décision LLM.
     #[test]
     fn unread_rspamd_spam_stays_quiet() {
         let store = store();
@@ -579,8 +587,25 @@ mod tests {
             .set_spam_score("perso", "INBOX", 1, 12.0, "reject")
             .expect("score");
 
-        let summary = summarize(&store, &accounts(), 5, Some(&smart_config())).expect("résumé");
+        let config = DecisionConfig {
+            rspamd_enabled: true,
+            ..smart_config()
+        };
+        let summary = summarize(&store, &accounts(), 5, Some(&config)).expect("résumé");
         assert_eq!(summary.mails[0].should_notify, Some(false));
+    }
+
+    /// Rspamd désactivé : un ancien score en base ne coupe pas la notification.
+    #[test]
+    fn disabled_rspamd_does_not_silence_existing_scores() {
+        let store = store();
+        one_mail(&store, true);
+        store
+            .set_spam_score("perso", "INBOX", 1, 12.0, "reject")
+            .expect("score");
+
+        let summary = summarize(&store, &accounts(), 5, Some(&smart_config())).expect("résumé");
+        assert_eq!(summary.mails[0].should_notify, Some(true));
     }
 
     /// Un score Rspamd sous le seuil ne coupe pas la notification.
@@ -592,7 +617,11 @@ mod tests {
             .set_spam_score("perso", "INBOX", 1, 2.0, "no action")
             .expect("score");
 
-        let summary = summarize(&store, &accounts(), 5, Some(&smart_config())).expect("résumé");
+        let config = DecisionConfig {
+            rspamd_enabled: true,
+            ..smart_config()
+        };
+        let summary = summarize(&store, &accounts(), 5, Some(&config)).expect("résumé");
         assert_eq!(summary.mails[0].should_notify, Some(true));
     }
 

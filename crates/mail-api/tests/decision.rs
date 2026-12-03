@@ -1017,3 +1017,42 @@ async fn a_triage_batch_carries_more_than_fifty_targets() {
     assert_eq!(reply["errors"].as_array().expect("erreurs").len(), 120);
     assert!(reply["results"].as_array().expect("résultats").is_empty());
 }
+
+/// Un client qui ne connaît pas encore les champs `rspamd_*` (comme l'UI)
+/// ne doit pas les réinitialiser en sauvegardant un autre réglage IA.
+#[tokio::test]
+async fn put_config_without_rspamd_fields_preserves_existing_rspamd_settings() {
+    let (_dir, state, router, token) = setup_daemon().await;
+    state
+        .save_decision_config(&lavande_mail_api::decision::DecisionConfig {
+            rspamd_enabled: true,
+            rspamd_url: "http://127.0.0.1:11334".to_string(),
+            rspamd_threshold: 8.5,
+            ..Default::default()
+        })
+        .expect("seed config");
+
+    let (status, reply) = send_json(
+        &router,
+        &token,
+        Method::PUT,
+        "/api/ai/decision/config",
+        Some(json!({
+            "enabled": true,
+            "provider": "neuralwatt",
+            "protocol": "systemone",
+            "endpoint": "https://api.neuralwatt.com/v1/decision",
+            "model": "systemone-v1",
+            "auth_header": "bearer",
+            "notif_mode": "smart",
+            "trusted_senders": ["alice@lavande.fr"]
+        })),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(reply["rspamd_enabled"], true);
+    assert_eq!(reply["rspamd_url"], "http://127.0.0.1:11334");
+    assert_eq!(reply["rspamd_threshold"], 8.5);
+    assert_eq!(reply["trusted_senders"], json!(["alice@lavande.fr"]));
+}

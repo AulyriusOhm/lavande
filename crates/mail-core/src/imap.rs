@@ -1114,13 +1114,10 @@ pub async fn fetch_raw(
     raw_message(session, folder_path, uid).await
 }
 
-/// The RFC 5322 bytes of one message, as the server holds them.
-async fn raw_message(
-    session: &mut ImapSession,
-    folder_path: &str,
-    uid: u32,
-) -> Result<Vec<u8>, MailError> {
-    session.select(folder_path).await.map_err(imap_error)?;
+/// Les octets RFC 5322 d'un message dans le dossier déjà sélectionné sur la
+/// session (`BODY.PEEK[]`, ne pose pas `\Seen`). Évite un `SELECT` par message
+/// lors d'un parcours en lot.
+pub async fn fetch_raw_selected(session: &mut ImapSession, uid: u32) -> Result<Vec<u8>, MailError> {
     let fetches: Vec<Fetch> = session
         .uid_fetch(uid.to_string(), RAW_QUERY)
         .await
@@ -1132,6 +1129,16 @@ async fn raw_message(
         .into_iter()
         .find_map(|fetch| fetch.body().map(<[u8]>::to_vec))
         .ok_or_else(|| MailError::Imap(format!("uid {uid} carries no body")))
+}
+
+/// The RFC 5322 bytes of one message, as the server holds them.
+async fn raw_message(
+    session: &mut ImapSession,
+    folder_path: &str,
+    uid: u32,
+) -> Result<Vec<u8>, MailError> {
+    session.select(folder_path).await.map_err(imap_error)?;
+    fetch_raw_selected(session, uid).await
 }
 
 /// Reads the flags one message carries on the server.

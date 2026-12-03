@@ -136,6 +136,7 @@ pub fn new_mail_notices_with_config(
                     decision::neutralize_spam(cfg, &mut d);
                     d
                 });
+            let rspamd_spam = crate::rspamd::blocks_notification(cfg, &message);
             WidgetMail {
                 id: format!("{account}:{folder}:{}", message.uid),
                 account: account.to_string(),
@@ -150,9 +151,17 @@ pub fn new_mail_notices_with_config(
                 message_id: message.message_id.clone(),
                 category: decision.as_ref().map(|d| d.category.clone()),
                 urgency: decision.as_ref().map(|d| d.urgency),
-                totp_code: decision.as_ref().and_then(|d| d.totp_code.clone()),
-                totp_service: decision.as_ref().and_then(|d| d.totp_service.clone()),
-                should_notify: if crate::rspamd::is_spam(message.spam_score, cfg.rspamd_threshold) {
+                totp_code: if rspamd_spam {
+                    None
+                } else {
+                    decision.as_ref().and_then(|d| d.totp_code.clone())
+                },
+                totp_service: if rspamd_spam {
+                    None
+                } else {
+                    decision.as_ref().and_then(|d| d.totp_service.clone())
+                },
+                should_notify: if rspamd_spam {
                     Some(false)
                 } else {
                     decision.as_ref().map(|d| decision::should_notify(cfg, d))
@@ -218,6 +227,7 @@ pub async fn triage_selection_uids(
                 .ok()
                 .flatten()
         })
+        .filter(|msg| !crate::rspamd::blocks_notification(&config, msg))
         .collect();
     if messages.is_empty() {
         return;

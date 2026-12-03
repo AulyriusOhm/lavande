@@ -55,8 +55,24 @@ async fn get_config(
 
 async fn put_config(
     State(state): State<Arc<AppState>>,
-    ApiJson(payload): ApiJson<UpdateDecisionConfig>,
+    ApiJson(raw): ApiJson<serde_json::Value>,
 ) -> Result<Json<PublicDecisionConfig>, ApiError> {
+    let existing = state.decision_config().unwrap_or_default();
+    let has_rspamd_enabled = raw.get("rspamd_enabled").is_some();
+    let has_rspamd_url = raw.get("rspamd_url").is_some();
+    let has_rspamd_threshold = raw.get("rspamd_threshold").is_some();
+    let mut payload: UpdateDecisionConfig = serde_json::from_value(raw).map_err(|error| {
+        ApiError::bad_request("decision", format!("corps JSON invalide : {error}"))
+    })?;
+    if !has_rspamd_enabled {
+        payload.config.rspamd_enabled = existing.rspamd_enabled;
+    }
+    if !has_rspamd_url {
+        payload.config.rspamd_url = existing.rspamd_url;
+    }
+    if !has_rspamd_threshold {
+        payload.config.rspamd_threshold = existing.rspamd_threshold;
+    }
     let config = payload.config.normalized();
     state.save_decision_config(&config)?;
     if payload.clear_api_key {

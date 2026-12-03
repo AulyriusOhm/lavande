@@ -144,6 +144,9 @@ async fn sync(
                 Ok(synced) => synced,
                 Err(error) => return Err(revoked(&state, &id, error).await),
             };
+            for (folder_path, report) in &synced {
+                crate::rspamd::score_new_uids(&state, &config, folder_path, &report.new_uids).await;
+            }
             synced
                 .into_iter()
                 .map(|(folder_path, report)| FolderReport::new(folder_path, report))

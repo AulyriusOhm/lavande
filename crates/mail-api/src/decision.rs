@@ -373,7 +373,7 @@ impl DecisionConfig {
             .recent_mail_count
             .clamp(RECENT_MAILS_MIN, RECENT_MAILS_MAX);
         self.rspamd_url = self.rspamd_url.trim().to_string();
-        if self.rspamd_url.is_empty() {
+        if !self.rspamd_url.starts_with("http://") && !self.rspamd_url.starts_with("https://") {
             self.rspamd_url = default_rspamd_url();
         }
         if !self.rspamd_threshold.is_finite() {
