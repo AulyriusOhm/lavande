@@ -175,9 +175,10 @@ describe("boîte de réception · actions au clavier", () => {
 
     fireEvent.keyDown(window, { key: "Delete" });
 
-    await waitFor(() => expect(readerOpen()).toBe(false));
     await waitFor(() => expect(groupOf(id)).toBeNull());
     await waitFor(() => expect(selected()?.dataset.mailRow).toBe(ids[index + 1]));
+    // #101 : le lecteur ne reste pas vide — le mail suivant du dossier s'ouvre.
+    await waitFor(() => expect(readerOpen()).toBe(true));
   });
 
   it("liste les actions du message dans l'aide, même sans sélection", async () => {

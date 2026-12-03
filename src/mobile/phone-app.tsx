@@ -699,7 +699,7 @@ export function PhoneApp({ native }: { native?: boolean }) {
       <AnimatePresence>
         {openMail && openThread && (
             <motion.div
-              key="message"
+              key={openMail.id}
               className="absolute inset-0 z-[36] bg-canvas will-change-transform [contain:layout_style_paint]"
               initial={{ x: "100%" }}
               animate={{ x: 0 }}
@@ -721,22 +721,10 @@ export function PhoneApp({ native }: { native?: boolean }) {
                 selfEmail={accountById(openMail.account)?.email}
                 onAnalyse={(mail) => void runAnalyse(mail)}
                 onResume={resumeDraft}
-                onArchive={(mail) => {
-                  mailAction("archive", mail);
-                  closeMessage();
-                }}
-                onDelete={(mail) => {
-                  mailAction("delete", mail);
-                  closeMessage();
-                }}
-                onNotSpam={(mail) => {
-                  moveToInbox(mail);
-                  closeMessage();
-                }}
-                onRestore={(mail) => {
-                  restoreMail(mail);
-                  closeMessage();
-                }}
+                onArchive={(mail) => mailAction("archive", mail)}
+                onDelete={(mail) => mailAction("delete", mail)}
+                onNotSpam={(mail) => moveToInbox(mail)}
+                onRestore={(mail) => restoreMail(mail)}
                 onOpenPgp={() => {
                   closeMessage();
                   openPgp();

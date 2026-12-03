@@ -31,7 +31,7 @@ import { MAILS, UNIFIED_FOLDERS, folderLabel, mailMatches, normalize } from "@/l
 import type { FolderId, Mail, MailSource } from "@/lib/mail";
 import { hasCriteria, mergeCriteria, parseSearchQuery } from "@/lib/search-query";
 import type { SearchCriteria, SearchFilter } from "@/lib/search-query";
-import { threadOf } from "@/lib/threads";
+import { threadOf, threadsInFolder } from "@/lib/threads";
 import type { Thread } from "@/lib/threads";
 import type { MailSuggestion, Task, TaskState } from "@/lib/tasks";
 import { dueToneFor, formatDueDate, isoToday, sortTasks } from "@/lib/tasks";
@@ -687,6 +687,8 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   const sendDraftRef = useRef<(draft: ComposeDraft) => void>(() => {});
   const composeSendingRef = useRef(false);
   const resumeDraftRef = useRef<(mail: Mail) => void>(() => {});
+  const advanceOpenMailRef = useRef<(removed: Mail) => void>(() => {});
+  const advanceOpenMail = useCallback((removed: Mail) => advanceOpenMailRef.current(removed), []);
   const noticeId = useRef(0);
 
   const setComposeDraft = useCallback((value: ComposeDraft | null) => {
@@ -1690,6 +1692,8 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       }
       const source = mail.source;
       setMails((current) => current.filter((entry) => entry.id !== mail.id));
+      setOpenMail((current) => (current && current.id === mail.id ? null : current));
+      advanceOpenMail(mail);
       adjustCounts(source.accountId, source.folderPath, -1, mail.unread ? -1 : 0);
       adjustCounts(source.accountId, target, 1, mail.unread ? 1 : 0);
       commit(
@@ -1704,7 +1708,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         },
       );
     },
-    [adjustCounts, commit, folderRecords, notify, readOnlyBlocked],
+    [adjustCounts, advanceOpenMail, commit, folderRecords, notify, readOnlyBlocked],
   );
 
   const addSuggestion = useCallback(
@@ -1752,6 +1756,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
           const source = mail.source;
           setMails((current) => current.filter((entry) => entry.id !== mail.id));
           setOpenMail((current) => (current && current.id === mail.id ? null : current));
+          advanceOpenMail(mail);
           adjustCounts(source.accountId, source.folderPath, -1, mail.unread ? -1 : 0);
           commit(
             {
@@ -1776,6 +1781,8 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
 
       if (kind === "delete" && mail.folder === "trash") {
         setMails((current) => current.filter((entry) => entry.id !== mail.id));
+        setOpenMail((current) => (current && current.id === mail.id ? null : current));
+        advanceOpenMail(mail);
         notify("Message supprimé", {
           label: "Annuler",
           run: () =>
@@ -1793,6 +1800,8 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
           entry.id === mail.id ? { ...entry, folder: target, previousFolder: previous } : entry,
         ),
       );
+      setOpenMail((current) => (current && current.id === mail.id ? null : current));
+      advanceOpenMail(mail);
       notify(target === "trash" ? "Message déplacé vers la corbeille" : "Message archivé", {
         label: "Annuler",
         run: () =>
@@ -1803,7 +1812,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
           ),
       });
     },
-    [adjustCounts, commit, flagsFor, mails, mode, moveTo, notify, readOnlyBlocked],
+    [adjustCounts, advanceOpenMail, commit, flagsFor, mails, mode, moveTo, notify, readOnlyBlocked],
   );
 
   const fetchBody = useCallback(
@@ -1870,6 +1879,23 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
 
   const closeMessage = useCallback(() => setOpenMail(null), []);
 
+  // Un mail ouvert qui quitte le dossier ne laisse pas le lecteur vide : le
+  // corps sort et le fil suivant de la liste affichée se charge (s'il en reste
+  // un). Même dérivation que les listes PC et mobile (`threadsInFolder`).
+  advanceOpenMailRef.current = (removed) => {
+    if (openMail?.id !== removed.id) return;
+    const threads = threadsInFolder(mails, folder, account);
+    const index = threads.findIndex((thread) =>
+      thread.messages.some((message) => message.id === removed.id),
+    );
+    if (index < 0) return;
+    const remaining = threads.filter(
+      (thread) => !thread.messages.some((message) => message.id === removed.id),
+    );
+    const next = remaining.length === 0 ? null : remaining[Math.min(index, remaining.length - 1)];
+    if (next) openMessage(next.primary);
+  };
+
   // Vitrine : la démo desktop s'ouvre sur un fil lu, pas sur un panneau vide.
   const demoOpened = useRef(false);
   useEffect(() => {
@@ -1893,6 +1919,8 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
           entry.id === mail.id ? { ...entry, folder: "inbox", previousFolder: undefined } : entry,
         ),
       );
+      setOpenMail((current) => (current && current.id === mail.id ? null : current));
+      advanceOpenMail(mail);
       notify("Message déplacé vers la boîte de réception", {
         label: "Annuler",
         run: () =>
@@ -1901,7 +1929,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
           ),
       });
     },
-    [mode, moveTo, notify, readOnlyBlocked],
+    [advanceOpenMail, mode, moveTo, notify, readOnlyBlocked],
   );
 
   const moveToFolder = useCallback(
@@ -1920,6 +1948,8 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
               : entry,
           ),
         );
+        setOpenMail((current) => (current && current.id === mail.id ? null : current));
+        advanceOpenMail(mail);
         notify(`Message rangé dans ${targetLabel}`);
         return;
       }
@@ -1931,6 +1961,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       const source = mail.source;
       setMails((current) => current.filter((entry) => entry.id !== mail.id));
       setOpenMail((current) => (current && current.id === mail.id ? null : current));
+      advanceOpenMail(mail);
       adjustCounts(source.accountId, source.folderPath, -1, mail.unread ? -1 : 0);
       adjustCounts(source.accountId, targetPath, 1, mail.unread ? 1 : 0);
       commit(
@@ -1945,7 +1976,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         },
       );
     },
-    [adjustCounts, commit, folderRecords, mode, notify, readOnlyBlocked],
+    [adjustCounts, advanceOpenMail, commit, folderRecords, mode, notify, readOnlyBlocked],
   );
 
   const restoreMail = useCallback(
@@ -1962,6 +1993,8 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
           entry.id === mail.id ? { ...entry, folder: target, previousFolder: undefined } : entry,
         ),
       );
+      setOpenMail((current) => (current && current.id === mail.id ? null : current));
+      advanceOpenMail(mail);
       notify(`Message restauré · ${folderLabel(target)}`, {
         label: "Annuler",
         run: () =>
@@ -1974,7 +2007,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
           ),
       });
     },
-    [mode, moveTo, notify, readOnlyBlocked],
+    [advanceOpenMail, mode, moveTo, notify, readOnlyBlocked],
   );
 
   const bulkMailAction = useCallback(

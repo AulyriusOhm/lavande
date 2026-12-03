@@ -8,6 +8,7 @@ import { MAIL_SUGGESTIONS, TASKS } from "@/lib/tasks";
 import { NOTICE_EVENT } from "@/lib/open-external";
 import { promotedTaskId } from "@/lib/sync/merge";
 import { createMemoryStorage } from "@/lib/sync/storage";
+import { threadsInFolder } from "@/lib/threads";
 
 // Ce fichier teste les tâches et suggestions semées : il tourne en mode démo.
 vi.stubEnv("VITE_MAIL_BACKEND", "demo");
@@ -106,5 +107,84 @@ describe("MailStoreProvider branché sur la planification", () => {
     expect(result.current.suggestions).toHaveLength(MAIL_SUGGESTIONS.length - 1);
     expect(result.current.tasks).toHaveLength(TASKS.length);
     expect(result.current.notices.at(-1)?.message).toBe("Suggestion masquée");
+  });
+});
+
+describe("suppression d'un mail ouvert (#101)", () => {
+  function openedThreads() {
+    const mounted = mount();
+    const { result } = mounted;
+    const threads = threadsInFolder(result.current.mails, result.current.folder, result.current.account);
+    return { ...mounted, threads };
+  }
+
+  it("supprimer le mail ouvert charge le fil suivant de la liste", () => {
+    const { result, threads } = openedThreads();
+    const target = threads[0].primary;
+    const next = threads[1].primary;
+
+    act(() => result.current.openMessage(target));
+    act(() => result.current.mailAction("delete", target));
+
+    expect(result.current.openMail?.id).toBe(next.id);
+  });
+
+  it("archiver le mail ouvert charge le fil suivant", () => {
+    const { result, threads } = openedThreads();
+    const target = threads[0].primary;
+    const next = threads[1].primary;
+
+    act(() => result.current.openMessage(target));
+    act(() => result.current.mailAction("archive", target));
+
+    expect(result.current.openMail?.id).toBe(next.id);
+  });
+
+  it("supprimer le dernier fil ouvert charge le précédent", () => {
+    const { result, threads } = openedThreads();
+    const target = threads[threads.length - 1].primary;
+    const previous = threads[threads.length - 2].primary;
+
+    act(() => result.current.openMessage(target));
+    act(() => result.current.mailAction("delete", target));
+
+    expect(result.current.openMail?.id).toBe(previous.id);
+  });
+
+  it("supprimer le dernier fil restant ferme le lecteur", () => {
+    const { result, threads } = openedThreads();
+    for (const thread of threads.slice(1)) {
+      for (const message of thread.messages) {
+        act(() => result.current.mailAction("delete", message));
+      }
+    }
+    const target = threads[0].primary;
+
+    act(() => result.current.openMessage(target));
+    act(() => result.current.mailAction("delete", target));
+
+    expect(result.current.openMail).toBeNull();
+  });
+
+  it("supprimer un mail non ouvert laisse le lecteur intact", () => {
+    const { result, threads } = openedThreads();
+    const opened = threads[0].primary;
+    const other = threads[1].primary;
+
+    act(() => result.current.openMessage(opened));
+    act(() => result.current.mailAction("delete", other));
+
+    expect(result.current.openMail?.id).toBe(opened.id);
+  });
+
+  it("le corps du mail supprimé ne reste pas résolu", () => {
+    const { result, threads } = openedThreads();
+    const target = threads[0].primary;
+
+    act(() => result.current.openMessage(target));
+    act(() => result.current.mailAction("delete", target));
+
+    expect(result.current.openMail?.id).not.toBe(target.id);
+    expect(result.current.openThread?.messages.some((message) => message.id === target.id)).toBe(false);
   });
 });

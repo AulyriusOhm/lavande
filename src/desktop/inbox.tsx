@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   AlertTriangle,
   Archive,
@@ -1374,6 +1374,7 @@ export function DesktopInbox({
   onOpenNewTask?: (draft: NewTaskDraft) => void;
   onOpenNewEvent?: (draft: NewEventInit) => void;
 }) {
+  const reduceMotion = useReducedMotion();
   const {
     mails,
     account,
@@ -1939,7 +1940,6 @@ export function DesktopInbox({
       const remaining = state.visible.filter((thread) => thread.id !== removed).length;
       setCursor(remaining === 0 ? null : Math.min(index, remaining - 1));
       pendingFocus.current = "list";
-      if (state.mail) closeMessage();
     };
 
     const guarded = (run: (mail: Mail) => void) => {
@@ -2022,7 +2022,6 @@ export function DesktopInbox({
   }, [
     navigationRef,
     openMessage,
-    closeMessage,
     mailAction,
     bulkMailAction,
     toggleStar,
@@ -2220,35 +2219,23 @@ export function DesktopInbox({
           ? {
               label: "Non spam",
               icon: ShieldCheck,
-              run: () => {
-                moveToInbox(mail);
-                closeMessage();
-              },
+              run: () => moveToInbox(mail),
             }
           : mail.folder === "archive" || mail.folder === "trash"
             ? {
                 label: "Restaurer",
                 icon: RotateCcw,
-                run: () => {
-                  restoreMail(mail);
-                  closeMessage();
-                },
+                run: () => restoreMail(mail),
               }
             : {
                 label: "Archiver",
                 icon: Archive,
-                run: () => {
-                  mailAction("archive", mail);
-                  closeMessage();
-                },
+                run: () => mailAction("archive", mail),
               },
         {
           label: mail.folder === "trash" ? "Supprimer définitivement" : "Supprimer",
           icon: Trash2,
-          run: () => {
-            mailAction("delete", mail);
-            closeMessage();
-          },
+          run: () => mailAction("delete", mail),
         },
       ]
     : [];
@@ -2886,8 +2873,16 @@ export function DesktopInbox({
             tier === "narrow" && !mail && "hidden",
           )}
         >
-          {mail ? (
-            <>
+          <AnimatePresence mode="popLayout" initial={false}>
+            {mail ? (
+              <motion.div
+                key="reader"
+                className="flex min-h-0 flex-1 flex-col"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: reduceMotion ? 0 : 0.15 }}
+              >
               <div className="sticky top-0 z-20 shrink-0">
                 <header
                   className={cn(
@@ -3287,16 +3282,24 @@ export function DesktopInbox({
                   )}
                 </BlurFade>
               </div>
-            </>
-          ) : (
-            <div className="min-h-0 flex-1">
-              <EmptyState
-                icon={<MailIcon className="size-5" />}
-                title="Sélectionne un message"
-                hint="La conversation s'ouvre ici, sans quitter ta boîte."
-              />
-            </div>
-          )}
+              </motion.div>
+            ) : (
+              <motion.div
+                key="empty"
+                className="min-h-0 flex-1"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: reduceMotion ? 0 : 0.12 }}
+              >
+                <EmptyState
+                  icon={<MailIcon className="size-5" />}
+                  title="Sélectionne un message"
+                  hint="La conversation s'ouvre ici, sans quitter ta boîte."
+                />
+              </motion.div>
+            )}
+          </AnimatePresence>
         </section>
 
         {tier === "wide" && draggingPane ? (
