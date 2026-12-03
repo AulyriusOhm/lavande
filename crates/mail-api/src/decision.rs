@@ -228,9 +228,21 @@ pub struct DecisionConfig {
     #[serde(default = "default_rspamd_url")]
     pub rspamd_url: String,
     /// Score à partir duquel un message est tenu pour du spam : il coupe sa
-    /// notification, sans jamais le supprimer ni le déplacer.
+    /// notification, le catégorise en spam et peut le déplacer vers le dossier
+    /// Spam (sans jamais le supprimer).
     #[serde(default = "default_rspamd_threshold")]
     pub rspamd_threshold: f64,
+    /// Déplace automatiquement les spams détectés par Rspamd dans le dossier
+    /// Spam (sans jamais supprimer aucun mail).
+    #[serde(default = "default_true")]
+    pub rspamd_move_to_spam: bool,
+    /// Remonte les symboles phishing Rspamd en alerte sécurité dans l'UI.
+    #[serde(default = "default_true")]
+    pub rspamd_phishing_alerts: bool,
+    /// Entraîne Rspamd (`/learnspam` / `/learnham`) lors des déplacements vers
+    /// ou hors du dossier Spam.
+    #[serde(default = "default_true")]
+    pub rspamd_learn_on_move: bool,
 }
 
 impl Default for DecisionConfig {
@@ -255,6 +267,9 @@ impl Default for DecisionConfig {
             rspamd_enabled: false,
             rspamd_url: default_rspamd_url(),
             rspamd_threshold: default_rspamd_threshold(),
+            rspamd_move_to_spam: true,
+            rspamd_phishing_alerts: true,
+            rspamd_learn_on_move: true,
         }
     }
 }
@@ -343,7 +358,8 @@ pub fn apply_trust_rules(config: &DecisionConfig, sender_email: &str, decision: 
 /// En lecture seulement : les décisions stockées ne sont jamais réécrites, donc
 /// réactiver la catégorisation rend les libellés d'origine.
 pub fn neutralize_spam(config: &DecisionConfig, decision: &mut MailDecision) {
-    if config.spam_enabled || decision.category != "spam" {
+    let keep_spam = config.spam_enabled || (config.rspamd_enabled && decision.source == "rspamd");
+    if keep_spam || decision.category != "spam" {
         return;
     }
     decision.category = "info".to_string();
@@ -1251,7 +1267,10 @@ pub async fn triage_message_with_timeout(
         source: "local".to_string(),
     };
 
-    if config.rspamd_enabled && crate::rspamd::is_phishing(&message.spam_symbols) {
+    if config.rspamd_enabled
+        && config.rspamd_phishing_alerts
+        && crate::rspamd::is_phishing(&message.spam_symbols)
+    {
         decision.security = "phishing".to_string();
         decision.security_conf = decision.security_conf.max(0.95);
     }
@@ -1290,7 +1309,8 @@ pub async fn triage_message_with_timeout(
 /// `UrgentOnly` ne garde que le TOTP, `auth_totp`, `login_alert` (seule alerte
 /// pouvant signaler une intrusion) et `urgency >= 2.0`. `All` notifie tout.
 pub fn should_notify(config: &DecisionConfig, decision: &MailDecision) -> bool {
-    let category = if !config.spam_enabled && decision.category == "spam" {
+    let keep_spam = config.spam_enabled || (config.rspamd_enabled && decision.source == "rspamd");
+    let category = if !keep_spam && decision.category == "spam" {
         "info"
     } else {
         decision.category.as_str()

@@ -6,16 +6,16 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use lavande_mail::config::AccountConfig;
 use lavande_mail::imap::{self, ImapSession};
 use lavande_mail::model::{FolderRole, Message};
-use lavande_mail::store::MailDecision;
+use lavande_mail::store::{MailDecision, Store};
 use reqwest::header::CONTENT_TYPE;
 use reqwest::Client;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::decision::{self, DecisionConfig};
 use crate::error::ApiError;
@@ -84,6 +84,85 @@ struct CheckReply {
     symbols: HashMap<String, serde_json::Value>,
 }
 
+/// Résultat d'une sonde `/api/ai/rspamd/probe` : état des workers normal
+/// (`:11333`) et contrôleur (`:11334`), latence et compteurs en base.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RspamdProbeResponse {
+    pub ok: bool,
+    pub url: String,
+    pub controller_ok: bool,
+    pub controller_url: String,
+    pub latency_ms: Option<u64>,
+    pub scored_count: u64,
+    pub spam_count: u64,
+    pub phishing_count: u64,
+    pub error: Option<String>,
+}
+
+/// Teste la connectivité Rspamd (`GET /ping` sur le worker normal et le worker
+/// contrôleur) et renvoie les compteurs de mails scorés en base.
+pub async fn probe(store: &Store, url: &str, threshold: f64) -> RspamdProbeResponse {
+    let base = url.trim().trim_end_matches('/').to_string();
+    let ctrl = controller_url(&base);
+    let (scored_count, spam_count, phishing_count) =
+        store.spam_stats(threshold).unwrap_or((0, 0, 0));
+
+    let Ok(client) = http_client() else {
+        return RspamdProbeResponse {
+            ok: false,
+            url: base,
+            controller_ok: false,
+            controller_url: ctrl,
+            latency_ms: None,
+            scored_count,
+            spam_count,
+            phishing_count,
+            error: Some("Client HTTP indisponible".to_string()),
+        };
+    };
+
+    let started = Instant::now();
+    let (ok, error) = match ping_worker(&client, &base).await {
+        Ok(()) => (true, None),
+        Err(err) => (false, Some(err)),
+    };
+    let latency_ms = ok.then(|| u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
+    let controller_ok = ping_worker(&client, &ctrl).await.is_ok();
+
+    RspamdProbeResponse {
+        ok,
+        url: base,
+        controller_ok,
+        controller_url: ctrl,
+        latency_ms,
+        scored_count,
+        spam_count,
+        phishing_count,
+        error,
+    }
+}
+
+async fn ping_worker(client: &Client, base: &str) -> Result<(), String> {
+    let endpoint = format!("{}/ping", base.trim_end_matches('/'));
+    let response = client
+        .get(&endpoint)
+        .send()
+        .await
+        .map_err(|err| format!("{endpoint} injoignable : {err}"))?;
+    if !response.status().is_success() {
+        return Err(format!("{endpoint} a répondu {}", response.status()));
+    }
+    let body = response
+        .text()
+        .await
+        .map_err(|err| format!("réponse interrompue : {err}"))?;
+    if body.trim().eq_ignore_ascii_case("pong") {
+        Ok(())
+    } else {
+        Err(format!("réponse inattendue de {endpoint}"))
+    }
+}
+
 /// Client du scoring et de l'apprentissage.
 pub fn http_client() -> Result<Client, ApiError> {
     Client::builder()
@@ -138,14 +217,16 @@ pub async fn check(client: &Client, url: &str, raw: &[u8]) -> Result<RspamdVerdi
 }
 
 /// Envoie un message brut à `/learnspam` ou `/learnham` pour entraîner le
-/// classifieur bayésien de Rspamd.
+/// classifieur bayésien de Rspamd. Sur une installation standard, le worker
+/// contrôleur écoute sur `:11334` quand le worker normal est sur `:11333`.
 pub async fn learn(
     client: &Client,
     url: &str,
     kind: LearnKind,
     raw: &[u8],
 ) -> Result<(), ApiError> {
-    let endpoint = format!("{}{}", url.trim_end_matches('/'), kind.path());
+    let base = controller_url(url);
+    let endpoint = format!("{}{}", base.trim_end_matches('/'), kind.path());
     let response = client
         .post(&endpoint)
         .header(CONTENT_TYPE, "message/rfc822")
@@ -161,6 +242,18 @@ pub async fn learn(
         ));
     }
     Ok(())
+}
+
+/// Dérive l'URL du worker contrôleur Rspamd (`:11334`) depuis l'URL du worker
+/// normal (`:11333`). Toute autre URL/port (proxy inverse, mock de test) est
+/// conservée telle quelle.
+pub(crate) fn controller_url(url: &str) -> String {
+    let trimmed = url.trim().trim_end_matches('/');
+    if let Some(prefix) = trimmed.strip_suffix(":11333") {
+        format!("{prefix}:11334")
+    } else {
+        trimmed.to_string()
+    }
 }
 
 /// Détermine si un déplacement de dossier doit déclencher un apprentissage
@@ -196,7 +289,7 @@ pub async fn fetch_raw_for_learning(
         return None;
     }
     let settings = state.decision_config().ok()?;
-    if !settings.rspamd_enabled {
+    if !settings.rspamd_enabled || !settings.rspamd_learn_on_move {
         return None;
     }
     let url = settings.rspamd_url.trim().to_string();
@@ -412,6 +505,17 @@ pub async fn score_new_uids(
         return;
     }
 
+    let spam_folder = state
+        .store()
+        .list_folders(&config.id)
+        .ok()
+        .and_then(|folders| {
+            folders
+                .into_iter()
+                .find(|folder| folder.role == FolderRole::Spam)
+                .map(|folder| folder.path)
+        });
+
     let Ok(client) = http_client() else {
         return;
     };
@@ -488,8 +592,48 @@ pub async fn score_new_uids(
                 );
                 continue;
             }
-            if is_phishing(&verdict.symbols) {
-                record_phishing_decision(state, &settings, &message, verdict.score);
+            let spam = is_spam(Some(verdict.score), settings.rspamd_threshold);
+            let phishing = settings.rspamd_phishing_alerts && is_phishing(&verdict.symbols);
+            if spam || phishing {
+                record_rspamd_decision(state, &settings, &message, spam, phishing);
+            }
+            if spam && settings.rspamd_move_to_spam {
+                if let Some(ref target_spam) = spam_folder {
+                    if target_spam != folder_path {
+                        match imap::move_message(
+                            &mut session,
+                            state.store(),
+                            &config.id,
+                            folder_path,
+                            uid,
+                            target_spam,
+                        )
+                        .await
+                        {
+                            Ok(()) => {
+                                tracing::info!(
+                                    account = %config.id,
+                                    folder = folder_path,
+                                    uid,
+                                    target = %target_spam,
+                                    score = verdict.score,
+                                    "message déplacé vers Spam par Rspamd"
+                                );
+                                let _ = session.select(folder_path).await;
+                            }
+                            Err(error) => {
+                                tracing::warn!(
+                                    account = %config.id,
+                                    folder = folder_path,
+                                    uid,
+                                    target = %target_spam,
+                                    error = %error,
+                                    "déplacement Rspamd vers Spam impossible"
+                                );
+                            }
+                        }
+                    }
+                }
             }
         }
         if let Err(error) = session.logout().await {
@@ -504,14 +648,16 @@ pub async fn score_new_uids(
     }
 }
 
-/// Enregistre (ou élève) une décision `"phishing"` dans le store dès qu'Rspamd
-/// détecte un phishing caractérisé, afin que tous les clients (desktop, mobile,
-/// webmail, briefings serveur) affichent immédiatement l'alerte sécurité.
-fn record_phishing_decision(
+/// Enregistre (ou élève) une décision Rspamd (`category = "spam"` et/ou
+/// `security = "phishing"`) dans le store afin que tous les clients (desktop,
+/// mobile, webmail, briefings serveur) catégorisent le spam et affichent
+/// immédiatement l'alerte phishing.
+fn record_rspamd_decision(
     state: &AppState,
     settings: &DecisionConfig,
     message: &Message,
-    score: f64,
+    spam: bool,
+    phishing: bool,
 ) {
     let mut decision = match state
         .store()
@@ -520,45 +666,53 @@ fn record_phishing_decision(
         .flatten()
     {
         Some(mut existing) => {
-            existing.security = "phishing".to_string();
-            existing.security_conf = existing.security_conf.max(RSPAMD_PHISHING_CONF);
+            if spam {
+                existing.category = "spam".to_string();
+                existing.category_conf = existing.category_conf.max(RSPAMD_PHISHING_CONF);
+                existing.source = "rspamd".to_string();
+            }
+            if phishing {
+                existing.security = "phishing".to_string();
+                existing.security_conf = existing.security_conf.max(RSPAMD_PHISHING_CONF);
+            }
             existing
         }
-        None => {
-            let category = if is_spam(Some(score), settings.rspamd_threshold) {
+        None => MailDecision {
+            account_id: message.account_id.clone(),
+            folder_path: message.folder_path.clone(),
+            uid: message.uid,
+            message_id: message.message_id.clone(),
+            content_hash: String::new(),
+            schema_version: decision::TRIAGE_SCHEMA_VERSION,
+            model: "rspamd".to_string(),
+            description: None,
+            category: if spam {
                 "spam".to_string()
             } else {
                 "info".to_string()
-            };
-            MailDecision {
-                account_id: message.account_id.clone(),
-                folder_path: message.folder_path.clone(),
-                uid: message.uid,
-                message_id: message.message_id.clone(),
-                content_hash: String::new(),
-                schema_version: decision::TRIAGE_SCHEMA_VERSION,
-                model: "rspamd".to_string(),
-                description: None,
-                category,
-                category_conf: RSPAMD_PHISHING_CONF,
-                category_probs: HashMap::new(),
-                urgency: 0.0,
-                needs_reply: 0.0,
-                has_task: 0.0,
-                has_event: 0.0,
-                security: "phishing".to_string(),
-                security_conf: RSPAMD_PHISHING_CONF,
-                cleanup_score: 1.0,
-                assignee: None,
-                assignee_conf: None,
-                totp_code: None,
-                totp_service: None,
-                suggested_folder: None,
-                suggested_folder_conf: None,
-                decided_at: Utc::now().timestamp(),
-                source: "rspamd".to_string(),
-            }
-        }
+            },
+            category_conf: RSPAMD_PHISHING_CONF,
+            category_probs: HashMap::new(),
+            urgency: 0.0,
+            needs_reply: 0.0,
+            has_task: 0.0,
+            has_event: 0.0,
+            security: if phishing {
+                "phishing".to_string()
+            } else {
+                "safe".to_string()
+            },
+            security_conf: if phishing { RSPAMD_PHISHING_CONF } else { 1.0 },
+            cleanup_score: if spam { 1.0 } else { 0.0 },
+            assignee: None,
+            assignee_conf: None,
+            totp_code: None,
+            totp_service: None,
+            suggested_folder: None,
+            suggested_folder_conf: None,
+            decided_at: Utc::now().timestamp(),
+            source: "rspamd".to_string(),
+        },
     };
     decision::apply_trust_rules(settings, &message.from.email, &mut decision);
     if let Err(error) = state.store().upsert_decision(&decision) {
@@ -566,7 +720,7 @@ fn record_phishing_decision(
             account = %message.account_id,
             uid = message.uid,
             error = %error,
-            "décision phishing Rspamd non enregistrée"
+            "décision Rspamd non enregistrée"
         );
     }
 }
@@ -737,6 +891,22 @@ mod tests {
             spam_symbols: Vec::new(),
             attachments: Vec::new(),
         }
+    }
+
+    #[test]
+    fn controller_url_remaps_default_rspamd_port() {
+        assert_eq!(
+            controller_url("http://127.0.0.1:11333"),
+            "http://127.0.0.1:11334"
+        );
+        assert_eq!(
+            controller_url("http://127.0.0.1:11333/"),
+            "http://127.0.0.1:11334"
+        );
+        assert_eq!(
+            controller_url("http://127.0.0.1:19999"),
+            "http://127.0.0.1:19999"
+        );
     }
 
     #[test]

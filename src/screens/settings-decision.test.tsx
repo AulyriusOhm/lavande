@@ -147,25 +147,40 @@ describe("Réglages IA · segmentation Modèle de décision (Système 1) vs LLM"
     await waitFor(() => expect(stored().decision).toMatchObject({ recentMailCount: 200 }));
   });
 
-  it("laisse la catégorisation spam coupée par défaut et persiste la bascule", async () => {
+  it("expose la catégorie Anti-spam & phishing hors IA et persiste les bascules Rspamd", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => response([])),
+      vi.fn(async (input: unknown) => {
+        if (String(input).endsWith("/ai/rspamd/probe")) {
+          return response({
+            ok: true,
+            url: "http://127.0.0.1:11333",
+            controller_ok: true,
+            controller_url: "http://127.0.0.1:11334",
+            latency_ms: 4,
+            scored_count: 5,
+            spam_count: 1,
+            phishing_count: 0,
+            error: null,
+          });
+        }
+        return response([]);
+      }),
     );
 
     mount();
+    // Revenir au menu principal des réglages puis ouvrir Anti-spam & phishing.
+    fireEvent.click(screen.getByRole("button", { name: /Retour/i }));
+    fireEvent.click(screen.getByText("Anti-spam & phishing"));
 
-    const toggle = screen.getByRole("switch", { name: /Catégorisation spam/ });
+    const toggle = screen.getByRole("switch", { name: /Activer la protection Rspamd/ });
     expect(toggle.getAttribute("aria-checked")).toBe("false");
-    await waitFor(() => expect(stored().decision).toMatchObject({ spamEnabled: false }));
+    await waitFor(() => expect(stored().decision).toMatchObject({ rspamdEnabled: false }));
 
     fireEvent.click(toggle);
-    await waitFor(() => expect(stored().decision).toMatchObject({ spamEnabled: true }));
-    expect(screen.getByRole("switch", { name: /Catégorisation spam/ }).getAttribute("aria-checked")).toBe(
-      "true",
-    );
-
-    fireEvent.click(screen.getByRole("switch", { name: /Catégorisation spam/ }));
-    await waitFor(() => expect(stored().decision).toMatchObject({ spamEnabled: false }));
+    await waitFor(() => expect(stored().decision).toMatchObject({ rspamdEnabled: true }));
+    expect(
+      screen.getByRole("switch", { name: /Activer la protection Rspamd/ }).getAttribute("aria-checked"),
+    ).toBe("true");
   });
 });

@@ -963,6 +963,15 @@ export function toApiDecisionConfig(
     ...(typeof config.rspamdThreshold === "number" && Number.isFinite(config.rspamdThreshold)
       ? { rspamd_threshold: config.rspamdThreshold }
       : {}),
+    ...(typeof config.rspamdMoveToSpam === "boolean"
+      ? { rspamd_move_to_spam: config.rspamdMoveToSpam }
+      : {}),
+    ...(typeof config.rspamdPhishingAlerts === "boolean"
+      ? { rspamd_phishing_alerts: config.rspamdPhishingAlerts }
+      : {}),
+    ...(typeof config.rspamdLearnOnMove === "boolean"
+      ? { rspamd_learn_on_move: config.rspamdLearnOnMove }
+      : {}),
     ...(options?.apiKey ? { api_key: options.apiKey } : {}),
     ...(options?.clearApiKey ? { clear_api_key: true } : {}),
   };

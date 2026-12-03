@@ -99,6 +99,9 @@ const decisionFromServer = (remote: ApiDecisionPublicConfig): DecisionConfig => 
   rspamdEnabled: remote.rspamd_enabled ?? false,
   rspamdUrl: remote.rspamd_url ?? "http://127.0.0.1:11333",
   rspamdThreshold: remote.rspamd_threshold ?? 6,
+  rspamdMoveToSpam: remote.rspamd_move_to_spam ?? true,
+  rspamdPhishingAlerts: remote.rspamd_phishing_alerts ?? true,
+  rspamdLearnOnMove: remote.rspamd_learn_on_move ?? true,
 });
 
 /** Ce que le serveur attend pour un PUT : la config entière, la clé à part. */

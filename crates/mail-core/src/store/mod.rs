@@ -567,6 +567,25 @@ impl Store {
         )
     }
 
+    /// Compteurs Rspamd en base : `(total_scores, spams_au_dessus_du_seuil, alertes_phishing)`.
+    pub fn spam_stats(&self, threshold: f64) -> Result<(u64, u64, u64), MailError> {
+        let conn = self.conn()?;
+        let (scored, spam, phishing): (i64, i64, i64) = conn.query_row(
+            "SELECT \
+                COUNT(spam_score), \
+                COALESCE(SUM(CASE WHEN spam_score >= ?1 THEN 1 ELSE 0 END), 0), \
+                COALESCE(SUM(CASE WHEN spam_symbols IS NOT NULL AND spam_symbols != '' AND spam_symbols != '[]' THEN 1 ELSE 0 END), 0) \
+             FROM messages",
+            params![threshold],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
+        Ok((
+            u64::try_from(scored).unwrap_or(0),
+            u64::try_from(spam).unwrap_or(0),
+            u64::try_from(phishing).unwrap_or(0),
+        ))
+    }
+
     /// Folder and uid of the message carrying this `Message-ID`, if stored.
     pub fn find_by_message_id(
         &self,

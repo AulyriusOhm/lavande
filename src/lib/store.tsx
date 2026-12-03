@@ -878,7 +878,8 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   const mergeDecisions = useCallback((items: MailDecision[]) => {
     if (items.length === 0) return;
     const spamEnabled = decisionPrefsRef.current.spamEnabled;
-    const incoming = items.map((item) => withoutSpamCategory(item, spamEnabled));
+    const rspamdEnabled = Boolean(decisionPrefsRef.current.rspamdEnabled);
+    const incoming = items.map((item) => withoutSpamCategory(item, spamEnabled, rspamdEnabled));
     setDecisions((current) => {
       let changed = false;
       const next = { ...current };
@@ -905,7 +906,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       let changed = false;
       const next = { ...current };
       for (const [key, item] of Object.entries(next)) {
-        const normalized = withoutSpamCategory(item, false);
+        const normalized = withoutSpamCategory(item, false, Boolean(prefs.decision.rspamdEnabled));
         if (normalized !== item) {
           next[key] = normalized;
           changed = true;

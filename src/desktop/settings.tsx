@@ -154,6 +154,7 @@ import { FolderRow } from "@/components/folder-row";
 import { SignatureEditor } from "@/components/signature-editor";
 import { SyncSettings } from "@/components/sync-settings";
 import { DevicesSettings } from "@/components/devices-settings";
+import { AntispamSettings } from "@/components/antispam-settings";
 import { ServerConnection } from "@/components/server-connection";
 import { connectionMode, inTauriShell } from "@/lib/connection";
 import { ShortcutList } from "@/components/shortcut-list";
@@ -227,6 +228,11 @@ const SECTION_GROUPS = [
     sections: [{ id: "securite", label: "Sécurité & PGP" }, ...WEBMAIL_SECTIONS],
   },
   {
+    id: "antispam",
+    label: "Anti-spam",
+    sections: [{ id: "antispam", label: "Anti-spam & phishing" }],
+  },
+  {
     id: "ia",
     label: "IA",
     sections: [
@@ -269,6 +275,7 @@ const SECTION_ICONS: Record<SectionId, LucideIcon> = {
   notifications: Bell,
   securite: ShieldCheck,
   appareils: MonitorSmartphone,
+  antispam: ShieldOff,
   ia: Sparkles,
   resumes: FileText,
   "taches-ia": ListChecks,
@@ -291,6 +298,7 @@ const SECTION_KEYWORDS: Record<SectionId, string> = {
   notifications: "notification rappel son alerte",
   securite: "pgp cle chiffrement openpgp empreinte confiance images",
   appareils: "appareil appairage qr code device jeton revoquer ordinateur telephone pc android",
+  antispam: "spam rspamd phishing whitelist liste blanche indesirable filtre bayesien",
   ia: "llm copilot openai modele decision triage providers",
   resumes: "resume digest matin midi soir",
   "taches-ia": "taches suggestions planif",
@@ -2562,6 +2570,14 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                 </Block>
               ) : null}
 
+              <Block
+                id="antispam"
+                label="Anti-spam & phishing"
+                hint={decision.rspamdEnabled ? "Rspamd actif" : "Rspamd désactivé"}
+              >
+                <AntispamSettings decision={decision} onUpdate={updateDecision} />
+              </Block>
+
               <Block id="ia" label="Intelligence artificielle" hint="suggestions & réécriture">
                 <Surface className="space-y-3 p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2923,51 +2939,6 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                       checked={decision.preSendGuard}
                       onChange={(value) => updateDecision({ preSendGuard: value })}
                     />
-                    <ToggleRow
-                      icon={<ShieldOff className="size-4" />}
-                      label="Catégorisation spam"
-                      hint="Autoriser le modèle à classer des mails en spam (désactivé : moins de faux positifs)"
-                      checked={decision.spamEnabled}
-                      onChange={(value) => updateDecision({ spamEnabled: value })}
-                    />
-                    <ToggleRow
-                      icon={<ShieldOff className="size-4" />}
-                      label="Anti-spam & phishing Rspamd"
-                      hint="Score les mails entrants via le démon local Rspamd (SPF, DKIM, DMARC, phishing) et apprend lors des déplacements vers/hors Spam"
-                      checked={Boolean(decision.rspamdEnabled)}
-                      onChange={(value) => updateDecision({ rspamdEnabled: value })}
-                    />
-                    {decision.rspamdEnabled && (
-                      <div className="grid gap-3 rounded-xl border border-line/70 bg-paper-soft/50 p-3 sm:grid-cols-[1fr_140px]">
-                        <label className="space-y-1">
-                          <span className="text-[11px] font-semibold text-ink-muted">URL Rspamd</span>
-                          <input
-                            type="url"
-                            value={decision.rspamdUrl ?? "http://127.0.0.1:11333"}
-                            onChange={(e) => updateDecision({ rspamdUrl: e.target.value })}
-                            placeholder="http://127.0.0.1:11333"
-                            className="w-full rounded-lg border border-line bg-paper px-2.5 py-1.5 text-[12px] text-ink outline-none focus:border-accent"
-                          />
-                        </label>
-                        <label className="space-y-1">
-                          <span className="text-[11px] font-semibold text-ink-muted">Seuil spam (0–50)</span>
-                          <input
-                            type="number"
-                            min={0}
-                            max={50}
-                            step={0.5}
-                            value={decision.rspamdThreshold ?? 6}
-                            onChange={(e) => {
-                              const parsed = Number.parseFloat(e.target.value);
-                              if (Number.isFinite(parsed)) {
-                                updateDecision({ rspamdThreshold: Math.min(50, Math.max(0, parsed)) });
-                              }
-                            }}
-                            className="w-full rounded-lg border border-line bg-paper px-2.5 py-1.5 text-[12px] text-ink outline-none focus:border-accent"
-                          />
-                        </label>
-                      </div>
-                    )}
                   </div>
                   <div className="space-y-2 border-t border-line/70 pt-3">
                     <div className="flex items-center justify-between gap-2">

@@ -249,6 +249,9 @@ describe("réglages IA · webmail", () => {
       rspamd_enabled: false,
       rspamd_url: "http://127.0.0.1:11333",
       rspamd_threshold: 6,
+      rspamd_move_to_spam: true,
+      rspamd_phishing_alerts: true,
+      rspamd_learn_on_move: true,
     });
 
     act(() => result.current.patchDecision({ apiKey: "nw-neuve" }));

@@ -31,6 +31,7 @@ pub fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/ai/decision/config", get(get_config).put(put_config))
         .route("/api/ai/decision/probe", post(probe))
+        .route("/api/ai/rspamd/probe", post(probe_rspamd))
         .route("/api/ai/decision/decide", post(decide))
         .route(
             "/api/ai/decisions",
@@ -61,6 +62,9 @@ async fn put_config(
     let has_rspamd_enabled = raw.get("rspamd_enabled").is_some();
     let has_rspamd_url = raw.get("rspamd_url").is_some();
     let has_rspamd_threshold = raw.get("rspamd_threshold").is_some();
+    let has_rspamd_move_to_spam = raw.get("rspamd_move_to_spam").is_some();
+    let has_rspamd_phishing_alerts = raw.get("rspamd_phishing_alerts").is_some();
+    let has_rspamd_learn_on_move = raw.get("rspamd_learn_on_move").is_some();
     let mut payload: UpdateDecisionConfig = serde_json::from_value(raw).map_err(|error| {
         ApiError::bad_request("decision", format!("corps JSON invalide : {error}"))
     })?;
@@ -72,6 +76,15 @@ async fn put_config(
     }
     if !has_rspamd_threshold {
         payload.config.rspamd_threshold = existing.rspamd_threshold;
+    }
+    if !has_rspamd_move_to_spam {
+        payload.config.rspamd_move_to_spam = existing.rspamd_move_to_spam;
+    }
+    if !has_rspamd_phishing_alerts {
+        payload.config.rspamd_phishing_alerts = existing.rspamd_phishing_alerts;
+    }
+    if !has_rspamd_learn_on_move {
+        payload.config.rspamd_learn_on_move = existing.rspamd_learn_on_move;
     }
     let config = payload.config.normalized();
     state.save_decision_config(&config)?;
@@ -106,6 +119,45 @@ async fn probe(
     ApiJson(payload): ApiJson<ProbeRequest>,
 ) -> Result<Json<ProbeResponse>, ApiError> {
     decision::probe(&state, payload).await.map(Json)
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct RspamdProbeRequest {
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    threshold: Option<f64>,
+}
+
+async fn probe_rspamd(
+    State(state): State<Arc<AppState>>,
+    body: axum::body::Bytes,
+) -> Result<Json<crate::rspamd::RspamdProbeResponse>, ApiError> {
+    let request: RspamdProbeRequest = if body.is_empty() {
+        RspamdProbeRequest::default()
+    } else {
+        serde_json::from_slice(&body).map_err(|error| {
+            ApiError::bad_request("rspamd", format!("corps JSON invalide : {error}"))
+        })?
+    };
+    let config = state.decision_config().unwrap_or_default();
+    let url = request
+        .url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+        .unwrap_or(&config.rspamd_url);
+    let threshold = request
+        .threshold
+        .filter(|t| t.is_finite())
+        .unwrap_or(config.rspamd_threshold)
+        .clamp(
+            decision::RSPAMD_THRESHOLD_MIN,
+            decision::RSPAMD_THRESHOLD_MAX,
+        );
+    Ok(Json(
+        crate::rspamd::probe(state.store(), url, threshold).await,
+    ))
 }
 
 #[derive(Deserialize)]

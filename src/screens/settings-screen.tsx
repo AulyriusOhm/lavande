@@ -115,6 +115,7 @@ import { CaldavCollectionPicker } from "@/components/caldav-collection-picker";
 import { FolderRow } from "@/components/folder-row";
 import { SyncSettings } from "@/components/sync-settings";
 import { DevicesSettings } from "@/components/devices-settings";
+import { AntispamSettings } from "@/components/antispam-settings";
 import { ServerConnection } from "@/components/server-connection";
 import { connectionMode, inTauriShell } from "@/lib/connection";
 import { ZimbraFiltersPanel } from "@/components/zimbra-filters";
@@ -165,6 +166,7 @@ type GroupId =
   | "apparence"
   | "synchronisation"
   | "securite"
+  | "antispam"
   | "ia"
   | "mcp"
   | "application";
@@ -175,6 +177,7 @@ const GROUPS: { id: GroupId; label: string; hint: string; icon: typeof Sun }[] =
   { id: "apparence", label: "Apparence", hint: "Thème, couleur d'accent, modules", icon: Palette },
   { id: "synchronisation", label: "Synchronisation", hint: "Appareils, calendriers, notifications", icon: RefreshCw },
   { id: "securite", label: "Sécurité & PGP", hint: "Clés et chiffrement de bout en bout", icon: KeyRound },
+  { id: "antispam", label: "Anti-spam & phishing", hint: "Rspamd, dossier Spam et apprentissage", icon: ShieldOff },
   { id: "ia", label: "IA", hint: "Modèle, résumés, suggestions de tâches", icon: Sparkles },
   { id: "mcp", label: "MCP", hint: "Serveurs et outils de l'assistant", icon: Blocks },
   { id: "application", label: "Application", hint: "Gestes, raccourcis clavier, version", icon: Keyboard },
@@ -1396,6 +1399,19 @@ export function SettingsScreen({
         </>
       ) : null}
 
+      {openGroup === "antispam" ? (
+        <>
+          <SectionTitle hint={decision.rspamdEnabled ? "Rspamd actif" : "Rspamd désactivé"}>
+            Anti-spam &amp; phishing
+          </SectionTitle>
+          <BlurFade delay={0.06}>
+            <div className="mx-5">
+              <AntispamSettings decision={decision} onUpdate={updateDecision} />
+            </div>
+          </BlurFade>
+        </>
+      ) : null}
+
       {openGroup === "ia" ? (
         <>
           <SectionTitle hint={decisionReady(decision) ? "actif · rapide" : "inactif"}>
@@ -1745,51 +1761,6 @@ export function SettingsScreen({
                   checked={decision.preSendGuard}
                   onChange={(value) => updateDecision({ preSendGuard: value })}
                 />
-                <ToggleRow
-                  icon={<ShieldOff className="size-4" />}
-                  label="Catégorisation spam"
-                  hint="Autoriser le modèle à classer des mails en spam (désactivé : moins de faux positifs)"
-                  checked={decision.spamEnabled}
-                  onChange={(value) => updateDecision({ spamEnabled: value })}
-                />
-                <ToggleRow
-                  icon={<ShieldOff className="size-4" />}
-                  label="Anti-spam & phishing Rspamd"
-                  hint="Score les mails entrants via le démon local Rspamd (SPF, DKIM, DMARC, phishing) et apprend lors des déplacements vers/hors Spam"
-                  checked={Boolean(decision.rspamdEnabled)}
-                  onChange={(value) => updateDecision({ rspamdEnabled: value })}
-                />
-                {decision.rspamdEnabled && (
-                  <div className="grid gap-3 rounded-xl border border-line/70 bg-paper-soft/50 p-3 sm:grid-cols-[1fr_140px]">
-                    <label className="space-y-1">
-                      <span className="text-[11px] font-semibold text-ink-muted">URL Rspamd</span>
-                      <input
-                        type="url"
-                        value={decision.rspamdUrl ?? "http://127.0.0.1:11333"}
-                        onChange={(e) => updateDecision({ rspamdUrl: e.target.value })}
-                        placeholder="http://127.0.0.1:11333"
-                        className="w-full rounded-lg border border-line bg-paper px-2.5 py-1.5 text-[12px] text-ink outline-none focus:border-accent"
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span className="text-[11px] font-semibold text-ink-muted">Seuil spam (0–50)</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={50}
-                        step={0.5}
-                        value={decision.rspamdThreshold ?? 6}
-                        onChange={(e) => {
-                          const parsed = Number.parseFloat(e.target.value);
-                          if (Number.isFinite(parsed)) {
-                            updateDecision({ rspamdThreshold: Math.min(50, Math.max(0, parsed)) });
-                          }
-                        }}
-                        className="w-full rounded-lg border border-line bg-paper px-2.5 py-1.5 text-[12px] text-ink outline-none focus:border-accent"
-                      />
-                    </label>
-                  </div>
-                )}
               </div>
               <div className="space-y-2 border-t border-line/70 pt-3">
                 <div className="flex items-center justify-between gap-2">

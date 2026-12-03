@@ -65,6 +65,9 @@ export type DecisionConfig = {
   rspamdEnabled?: boolean;
   rspamdUrl?: string;
   rspamdThreshold?: number;
+  rspamdMoveToSpam?: boolean;
+  rspamdPhishingAlerts?: boolean;
+  rspamdLearnOnMove?: boolean;
 };
 
 export type DecisionQuestion =
@@ -138,7 +141,7 @@ export type MailDecision = {
   suggestedFolder?: string;
   suggestedFolderConf?: number;
   decidedAt: number;
-  source: "local" | "synced";
+  source: "local" | "synced" | "rspamd";
 };
 
 export const NEURALWATT_ENDPOINT = "https://api.neuralwatt.com/v1/systemone";
@@ -237,6 +240,9 @@ export const DEFAULT_DECISION: DecisionConfig = {
   rspamdEnabled: false,
   rspamdUrl: "http://127.0.0.1:11333",
   rspamdThreshold: 6,
+  rspamdMoveToSpam: true,
+  rspamdPhishingAlerts: true,
+  rspamdLearnOnMove: true,
 };
 
 /** Bornes du seuil anti-spam Rspamd. */
@@ -396,8 +402,14 @@ export function isExcludedFromPriority(
  * Rend la décision inchangée (même référence) hors du cas concerné, pour que
  * `mergeDecisions` continue d'ignorer les éléments sans changement.
  */
-export function withoutSpamCategory(decision: MailDecision, spamEnabled: boolean): MailDecision {
-  if (spamEnabled || decision.category !== "spam") return decision;
+export function withoutSpamCategory(
+  decision: MailDecision,
+  spamEnabled: boolean,
+  rspamdEnabled = false,
+): MailDecision {
+  if (spamEnabled || (rspamdEnabled && decision.source === "rspamd") || decision.category !== "spam") {
+    return decision;
+  }
   const categoryProbs = { ...decision.categoryProbs };
   const spam = categoryProbs.spam;
   delete categoryProbs.spam;

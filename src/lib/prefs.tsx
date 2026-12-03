@@ -498,6 +498,9 @@ export const asDecision = (value: unknown): DecisionConfig => {
       typeof raw.rspamdThreshold === "number" && Number.isFinite(raw.rspamdThreshold)
         ? Math.min(50, Math.max(0, raw.rspamdThreshold))
         : (DEFAULT_DECISION.rspamdThreshold ?? 6),
+    rspamdMoveToSpam: asBoolean(raw.rspamdMoveToSpam, true),
+    rspamdPhishingAlerts: asBoolean(raw.rspamdPhishingAlerts, true),
+    rspamdLearnOnMove: asBoolean(raw.rspamdLearnOnMove, true),
   };
 };
 

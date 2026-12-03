@@ -564,6 +564,21 @@ export type ApiDecisionConfig = {
   rspamd_enabled?: boolean;
   rspamd_url?: string;
   rspamd_threshold?: number;
+  rspamd_move_to_spam?: boolean;
+  rspamd_phishing_alerts?: boolean;
+  rspamd_learn_on_move?: boolean;
+};
+
+export type ApiRspamdProbeReply = {
+  ok: boolean;
+  url: string;
+  controller_ok: boolean;
+  controller_url: string;
+  latency_ms: number | null;
+  scored_count: number;
+  spam_count: number;
+  phishing_count: number;
+  error: string | null;
 };
 
 export type ApiDecisionPublicConfig = ApiDecisionConfig & {
@@ -1523,6 +1538,12 @@ export const mailApi = {
       method: "POST",
       body: input,
       timeout: AI_TIMEOUT,
+    }),
+
+  rspamdProbe: (input: { url?: string; threshold?: number } = {}) =>
+    request<ApiRspamdProbeReply>("/ai/rspamd/probe", {
+      method: "POST",
+      body: input,
     }),
 
   decisionDecide: (input: ApiDecisionDecideInput, signal?: AbortSignal) =>
