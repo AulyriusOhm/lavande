@@ -113,10 +113,12 @@ import {
 } from "@/lib/llm";
 import {
   DECISION_PROVIDERS,
+  PRELOAD_BODY_MAX,
   RECENT_MAILS_MAX,
   RECENT_MAILS_MIN,
   THRESHOLD_PRESETS,
   applyDecisionProvider,
+  clampPreloadBodyCount,
   clampRecentMailCount,
   decisionProbeDirect,
   decisionProviderPreset,
@@ -2147,6 +2149,30 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                 }
               >
                 <SyncSettings variant="desktop" />
+                <Surface className="mt-3 p-4">
+                  <label className="grid gap-1">
+                    <span className="text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">
+                      Corps des mails récents
+                    </span>
+                    <TextInput
+                      aria-label="Nombre de mails récents dont le corps est préchargé"
+                      type="number"
+                      min={0}
+                      max={PRELOAD_BODY_MAX}
+                      value={decision.preloadBodyCount}
+                      onChange={(event) =>
+                        updateDecision({
+                          preloadBodyCount: clampPreloadBodyCount(Number(event.target.value)),
+                        })
+                      }
+                    />
+                  </label>
+                  <p className="mt-1.5 text-[10.5px] font-semibold text-ink-muted">
+                    {decision.preloadBodyCount === 0
+                      ? "Préchargement coupé : le corps est relu à l'ouverture."
+                      : `Le corps des ${decision.preloadBodyCount} mails les plus récents est chargé après la synchro : ouverture instantanée (0–${PRELOAD_BODY_MAX}).`}
+                  </p>
+                </Surface>
               </Block>
 
               <Block id="calendriers" label="Calendriers">

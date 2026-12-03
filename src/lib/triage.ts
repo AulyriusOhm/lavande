@@ -956,6 +956,7 @@ export function toApiDecisionConfig(
     trusted_senders: config.trustedSenders ?? [],
     trusted_domains: config.trustedDomains ?? [],
     recent_mail_count: config.recentMailCount,
+    preload_body_count: config.preloadBodyCount,
     ...(typeof config.rspamdEnabled === "boolean" ? { rspamd_enabled: config.rspamdEnabled } : {}),
     ...(typeof config.rspamdUrl === "string" && config.rspamdUrl.trim()
       ? { rspamd_url: config.rspamdUrl.trim() }

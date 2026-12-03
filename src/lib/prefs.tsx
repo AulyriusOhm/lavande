@@ -61,6 +61,7 @@ import { recordDecisionUsage, recordUsage } from "@/lib/ai-stats";
 import { refreshCopilotSession } from "@/lib/copilot";
 import {
   DEFAULT_DECISION,
+  clampPreloadBodyCount,
   clampRecentMailCount,
   clampThresholds,
   setDecisionUsageSink,
@@ -469,6 +470,10 @@ export const asDecision = (value: unknown): DecisionConfig => {
     typeof raw.recentMailCount === "number"
       ? clampRecentMailCount(raw.recentMailCount)
       : DEFAULT_DECISION.recentMailCount;
+  const preloadBodyCount =
+    typeof raw.preloadBodyCount === "number"
+      ? clampPreloadBodyCount(raw.preloadBodyCount)
+      : DEFAULT_DECISION.preloadBodyCount;
 
   return {
     enabled: asBoolean(raw.enabled, DEFAULT_DECISION.enabled),
@@ -489,6 +494,7 @@ export const asDecision = (value: unknown): DecisionConfig => {
     trustedSenders: asTrustedList(raw.trustedSenders, false),
     trustedDomains: asTrustedList(raw.trustedDomains, true),
     recentMailCount,
+    preloadBodyCount,
     rspamdEnabled: asBoolean(raw.rspamdEnabled, DEFAULT_DECISION.rspamdEnabled ?? false),
     rspamdUrl:
       typeof raw.rspamdUrl === "string" && raw.rspamdUrl.trim()

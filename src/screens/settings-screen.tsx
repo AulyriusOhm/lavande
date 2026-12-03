@@ -45,10 +45,12 @@ import {
 } from "@/lib/llm";
 import {
   DECISION_PROVIDERS,
+  PRELOAD_BODY_MAX,
   RECENT_MAILS_MAX,
   RECENT_MAILS_MIN,
   THRESHOLD_PRESETS,
   applyDecisionProvider,
+  clampPreloadBodyCount,
   clampRecentMailCount,
   decisionProbeDirect,
   decisionProviderPreset,
@@ -1204,6 +1206,32 @@ export function SettingsScreen({
             <div className="mx-5">
               <SyncSettings variant="mobile" />
             </div>
+          </BlurFade>
+
+          <BlurFade delay={0.1}>
+            <Card className="mx-5 space-y-1.5 p-3.5">
+              <label className="grid gap-1">
+                <span className={MOBILE_LABEL}>Corps des mails récents</span>
+                <input
+                  aria-label="Nombre de mails récents dont le corps est préchargé"
+                  type="number"
+                  min={0}
+                  max={PRELOAD_BODY_MAX}
+                  value={decision.preloadBodyCount}
+                  onChange={(event) =>
+                    updateDecision({
+                      preloadBodyCount: clampPreloadBodyCount(Number(event.target.value)),
+                    })
+                  }
+                  className={MOBILE_FIELD}
+                />
+              </label>
+              <p className="text-[12px] leading-relaxed font-medium text-ink-muted">
+                {decision.preloadBodyCount === 0
+                  ? "Préchargement coupé : le corps est relu à l'ouverture."
+                  : `Le corps des ${decision.preloadBodyCount} mails les plus récents est chargé après la synchro : ouverture instantanée (0–${PRELOAD_BODY_MAX}).`}
+              </p>
+            </Card>
           </BlurFade>
 
           <CalendarsSettings />

@@ -1041,4 +1041,14 @@ describe("préférences · modèle de décision", () => {
     expect(asDecision({ recentMailCount: 900 }).recentMailCount).toBe(200);
     expect(asDecision({ recentMailCount: 42.4 }).recentMailCount).toBe(42);
   });
+
+  it("borne le préchargement des corps récents entre 0 et 500", () => {
+    expect(asDecision({}).preloadBodyCount).toBe(50);
+    expect(asDecision({ preloadBodyCount: "beaucoup" }).preloadBodyCount).toBe(50);
+    expect(asDecision({ preloadBodyCount: 120 }).preloadBodyCount).toBe(120);
+    expect(asDecision({ preloadBodyCount: 0 }).preloadBodyCount).toBe(0);
+    expect(asDecision({ preloadBodyCount: -5 }).preloadBodyCount).toBe(0);
+    expect(asDecision({ preloadBodyCount: 900 }).preloadBodyCount).toBe(500);
+    expect(asDecision({ preloadBodyCount: 42.4 }).preloadBodyCount).toBe(42);
+  });
 });

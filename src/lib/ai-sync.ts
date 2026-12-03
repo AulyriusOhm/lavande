@@ -217,6 +217,7 @@ export function useAiSync(): void {
     trustedSenders: decision.trustedSenders,
     trustedDomains: decision.trustedDomains,
     recentMailCount: decision.recentMailCount,
+    preloadBodyCount: decision.preloadBodyCount,
   });
 
   useEffect(() => {
@@ -246,6 +247,7 @@ export function useAiSync(): void {
         trustedSenders: parsed.trustedSenders,
         trustedDomains: parsed.trustedDomains,
         recentMailCount: parsed.recentMailCount,
+        preloadBodyCount: parsed.preloadBodyCount,
       });
     };
     const pushLocal = () => {
@@ -289,6 +291,7 @@ export function useAiSync(): void {
       trustedSenders: doc?.raw.trustedSenders,
       trustedDomains: doc?.raw.trustedDomains,
       recentMailCount: doc?.raw.recentMailCount,
+      preloadBodyCount: doc?.raw.preloadBodyCount,
     });
     if (remoteStr === decisionPayload) return;
     pushLocal();

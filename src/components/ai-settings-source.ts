@@ -3,7 +3,7 @@ import { errorText, mailApi } from "@/lib/api";
 import type { ApiDecisionPublicConfig, ApiLlmConfig } from "@/lib/api";
 import { aiServerMode } from "@/lib/ai-server";
 import { refreshServerLlmReady, providerOf, type LlmConfig } from "@/lib/llm";
-import type { DecisionConfig } from "@/lib/decision";
+import { DEFAULT_DECISION, type DecisionConfig } from "@/lib/decision";
 import { connectionReady } from "@/lib/connection";
 import { subscribeEvents } from "@/lib/sse";
 import { toApiDecisionConfig } from "@/lib/triage";
@@ -96,6 +96,7 @@ const decisionFromServer = (remote: ApiDecisionPublicConfig): DecisionConfig => 
   trustedSenders: remote.trusted_senders,
   trustedDomains: remote.trusted_domains,
   recentMailCount: remote.recent_mail_count,
+  preloadBodyCount: remote.preload_body_count ?? DEFAULT_DECISION.preloadBodyCount,
   rspamdEnabled: remote.rspamd_enabled ?? false,
   rspamdUrl: remote.rspamd_url ?? "http://127.0.0.1:11333",
   rspamdThreshold: remote.rspamd_threshold ?? 6,

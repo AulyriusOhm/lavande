@@ -61,6 +61,8 @@ export type DecisionConfig = {
   trustedDomains: string[];
   /** Nombre de mails les plus récents passés au modèle de décision (10–200). */
   recentMailCount: number;
+  /** Nombre de mails récents dont le corps est préchargé après la synchro (0–500, 0 = jamais). */
+  preloadBodyCount: number;
   /** Anti-spam & phishing Rspamd local (opt-in). */
   rspamdEnabled?: boolean;
   rspamdUrl?: string;
@@ -237,6 +239,7 @@ export const DEFAULT_DECISION: DecisionConfig = {
   trustedSenders: [],
   trustedDomains: [],
   recentMailCount: 40,
+  preloadBodyCount: 50,
   rspamdEnabled: false,
   rspamdUrl: "http://127.0.0.1:11333",
   rspamdThreshold: 6,
@@ -262,6 +265,15 @@ export const RECENT_MAILS_MAX = 200;
 export function clampRecentMailCount(value: number): number {
   if (!Number.isFinite(value)) return DEFAULT_DECISION.recentMailCount;
   return Math.min(RECENT_MAILS_MAX, Math.max(RECENT_MAILS_MIN, Math.round(value)));
+}
+
+/** Borne haute du préchargement des corps récents (0 = coupé). */
+export const PRELOAD_BODY_MAX = 500;
+
+/** Ramène la valeur saisie dans les bornes ; une saisie illisible garde le défaut. */
+export function clampPreloadBodyCount(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_DECISION.preloadBodyCount;
+  return Math.min(PRELOAD_BODY_MAX, Math.max(0, Math.round(value)));
 }
 
 export function decisionProviderPreset(provider: DecisionProvider) {

@@ -534,6 +534,7 @@ async fn sync_and_publish(
                 "nouveau courrier détecté"
             );
             triage_selection_uids(state, &config.id, folder_path, &report.preview_uids).await;
+            crate::routes::mail::spawn_preload_recent_bodies(state, config, folder_path);
             let decision_config = state.decision_config().ok();
             let new_mails = new_mail_notices_with_config(
                 state.store(),

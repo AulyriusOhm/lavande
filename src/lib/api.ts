@@ -560,6 +560,8 @@ export type ApiDecisionConfig = {
   trusted_domains: string[];
   /** Mails les plus récents passés au modèle de décision (10 à 200). */
   recent_mail_count: number;
+  /** Corps des mails récents préchargés après la synchro (0 à 500, 0 = jamais). */
+  preload_body_count?: number;
   /** Anti-spam & phishing Rspamd local (opt-in). */
   rspamd_enabled?: boolean;
   rspamd_url?: string;

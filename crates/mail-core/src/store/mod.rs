@@ -896,6 +896,27 @@ impl Store {
         messages_in_folder_on(&conn, account_id, folder_path, limit, offset)
     }
 
+    /// Les `limit` mails les plus récents du dossier dont le corps n'est pas
+    /// stocké : la file du préchargement des corps récents.
+    pub fn recent_uids_without_body(
+        &self,
+        account_id: &str,
+        folder_path: &str,
+        limit: usize,
+    ) -> Result<Vec<u32>, MailError> {
+        let conn = self.conn()?;
+        let mut statement = conn.prepare(
+            "SELECT uid FROM messages \
+             WHERE account_id = ?1 AND folder_path = ?2 \
+             AND body_text IS NULL AND body_html IS NULL \
+             ORDER BY date DESC, uid DESC LIMIT ?3",
+        )?;
+        let rows = statement.query_map(params![account_id, folder_path, limit as i64], |row| {
+            row.get::<_, u32>(0)
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
     /// The contact list, every account merged: the counters of an address add
     /// up, the most recent name that is not empty wins, `last_seen` is the
     /// latest. The accounts' own addresses never come back. `query` is a

@@ -872,6 +872,71 @@ async fn recent_mail_count_defaults_clamps_and_persists() {
     assert_eq!(low["recent_mail_count"], 10);
 }
 
+/// Le préchargement des corps récents : défaut 50, borné à 500, 0 le coupe.
+#[tokio::test]
+async fn preload_body_count_defaults_clamps_and_persists() {
+    let (_dir, state, router, token) = setup_daemon().await;
+
+    let (status, initial) = send_json(
+        &router,
+        &token,
+        Method::GET,
+        "/api/ai/decision/config",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(initial["preload_body_count"], 50);
+
+    let (status, saved) = send_json(
+        &router,
+        &token,
+        Method::PUT,
+        "/api/ai/decision/config",
+        Some(json!({ "preload_body_count": 120 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(saved["preload_body_count"], 120);
+
+    let (_, reread) = send_json(
+        &router,
+        &token,
+        Method::GET,
+        "/api/ai/decision/config",
+        None,
+    )
+    .await;
+    assert_eq!(reread["preload_body_count"], 120);
+    assert_eq!(
+        state
+            .decision_config()
+            .expect("config relue")
+            .preload_body_count,
+        120
+    );
+
+    let (_, high) = send_json(
+        &router,
+        &token,
+        Method::PUT,
+        "/api/ai/decision/config",
+        Some(json!({ "preload_body_count": 5000 })),
+    )
+    .await;
+    assert_eq!(high["preload_body_count"], 500);
+
+    let (_, zero) = send_json(
+        &router,
+        &token,
+        Method::PUT,
+        "/api/ai/decision/config",
+        Some(json!({ "preload_body_count": 0 })),
+    )
+    .await;
+    assert_eq!(zero["preload_body_count"], 0);
+}
+
 /// À l'arrivée IMAP IDLE, le nombre de mails triés suit le réglage de la config
 /// décision : l'ancien plafond fixe de 10 est remplacé par `recent_mail_count`.
 #[tokio::test]

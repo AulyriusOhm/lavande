@@ -163,6 +163,9 @@ fn default_model() -> String {
 pub const RECENT_MAILS_MIN: usize = 10;
 pub const RECENT_MAILS_MAX: usize = 200;
 
+/// Bornes du préchargement des corps récents : 0 coupe le préchargement.
+pub const PRELOAD_BODY_MAX: usize = 500;
+
 /// Bornes du seuil Rspamd : 0 note tout comme spam, au-delà de 50 aucun score
 /// courant n'atteint le seuil et le réglage ne veut plus rien dire.
 pub const RSPAMD_THRESHOLD_MIN: f64 = 0.0;
@@ -170,6 +173,10 @@ pub const RSPAMD_THRESHOLD_MAX: f64 = 50.0;
 
 fn default_recent_mail_count() -> usize {
     40
+}
+
+fn default_preload_body_count() -> usize {
+    50
 }
 
 /// Adresse du Rspamd local : son écouteur normal, en clair sur la boucle
@@ -221,6 +228,10 @@ pub struct DecisionConfig {
     /// Nombre de mails les plus récents passés au modèle de décision (10 à 200).
     #[serde(default = "default_recent_mail_count")]
     pub recent_mail_count: usize,
+    /// Nombre de mails les plus récents dont le corps est préchargé après la
+    /// synchro (0 à 500, 0 = jamais) : le lecteur s'ouvre sans relecture IMAP.
+    #[serde(default = "default_preload_body_count")]
+    pub preload_body_count: usize,
     /// Scoring anti-spam Rspamd sur les mails qui arrivent. Désactivé par
     /// défaut : c'est l'hôte qui a un Rspamd à joindre, pas le poste.
     #[serde(default)]
@@ -264,6 +275,7 @@ impl Default for DecisionConfig {
             trusted_senders: Vec::new(),
             trusted_domains: Vec::new(),
             recent_mail_count: default_recent_mail_count(),
+            preload_body_count: default_preload_body_count(),
             rspamd_enabled: false,
             rspamd_url: default_rspamd_url(),
             rspamd_threshold: default_rspamd_threshold(),
@@ -388,6 +400,7 @@ impl DecisionConfig {
         self.recent_mail_count = self
             .recent_mail_count
             .clamp(RECENT_MAILS_MIN, RECENT_MAILS_MAX);
+        self.preload_body_count = self.preload_body_count.min(PRELOAD_BODY_MAX);
         self.rspamd_url = self.rspamd_url.trim().to_string();
         if !self.rspamd_url.starts_with("http://") && !self.rspamd_url.starts_with("https://") {
             self.rspamd_url = default_rspamd_url();

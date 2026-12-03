@@ -2180,3 +2180,68 @@ fn a_directory_sync_leaves_the_mail_contacts_alone() {
         .expect("synchronisation vide");
     assert_eq!(store.contacts("jean@mail.fr", 5).expect("carnet").len(), 1);
 }
+
+#[test]
+fn recent_uids_without_body_lists_the_newest_missing_bodies() {
+    let store = open();
+    store
+        .upsert_folder(&Folder {
+            account_id: "perso".to_string(),
+            path: "Archive".to_string(),
+            name: "Archive".to_string(),
+            role: FolderRole::Archive,
+            uidvalidity: 7,
+            uidnext: 10,
+            last_sync_at: None,
+            modseq: None,
+            delimiter: None,
+        })
+        .expect("archive");
+    let parsed = mime::parse_message(RAW_BODY).expect("parse");
+    for (uid, day, with_body) in [
+        (1, 1, true),
+        (2, 2, false),
+        (3, 3, false),
+        (4, 4, true),
+        (5, 5, false),
+    ] {
+        let mut mail = message(uid, &format!("t{uid}"), "Marc", "Sujet", day);
+        if !with_body {
+            mail.body_text = None;
+            mail.body_html = None;
+        }
+        store.upsert_message(&mail).expect("en-têtes");
+        if with_body {
+            store
+                .set_body("perso", "INBOX", uid, &parsed)
+                .expect("corps");
+        }
+    }
+    let mut other = message(9, "t9", "Marc", "Autre", 6);
+    other.folder_path = "Archive".to_string();
+    other.body_text = None;
+    store.upsert_message(&other).expect("en-têtes");
+
+    assert_eq!(
+        store
+            .recent_uids_without_body("perso", "INBOX", 10)
+            .expect("uids"),
+        vec![5, 3, 2]
+    );
+    assert_eq!(
+        store
+            .recent_uids_without_body("perso", "INBOX", 2)
+            .expect("uids"),
+        vec![5, 3]
+    );
+    assert_eq!(
+        store
+            .recent_uids_without_body("perso", "Archive", 10)
+            .expect("uids"),
+        vec![9]
+    );
+    assert!(store
+        .recent_uids_without_body("perso", "INBOX", 0)
+        .expect("uids")
+        .is_empty());
+}

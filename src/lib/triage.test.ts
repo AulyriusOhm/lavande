@@ -870,12 +870,13 @@ describe("triage · configuration de décision envoyée au démon", () => {
 
   it("garde les autres champs du contrat intacts", () => {
     const api = toApiDecisionConfig(
-      config({ provider: "baseten", recentMailCount: 120 }),
+      config({ provider: "baseten", recentMailCount: 120, preloadBodyCount: 80 }),
     );
 
     expect(api.provider).toBe("baseten");
     expect(api.endpoint).toBe(DEFAULT_DECISION.endpoint);
     expect(api.recent_mail_count).toBe(120);
+    expect(api.preload_body_count).toBe(80);
     expect(api).not.toHaveProperty("api_key");
     expect(toApiDecisionConfig(config(), { apiKey: "nw-key" }).api_key).toBe("nw-key");
   });

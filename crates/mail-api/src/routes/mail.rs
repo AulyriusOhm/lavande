@@ -146,6 +146,7 @@ async fn sync(
             };
             for (folder_path, report) in &synced {
                 crate::rspamd::score_new_uids(&state, &config, folder_path, &report.new_uids).await;
+                spawn_preload_recent_bodies(&state, &config, folder_path);
             }
             synced
                 .into_iter()
@@ -162,7 +163,7 @@ async fn sync(
 /// dossier nommé) et par la synchro douce de fond, qui n'a pas d'autre session
 /// à réutiliser que la sienne.
 pub(crate) async fn sync_folder(
-    state: &AppState,
+    state: &Arc<AppState>,
     config: &AccountConfig,
     folder_path: &str,
 ) -> Result<SyncReport, MailError> {
@@ -186,9 +187,96 @@ pub(crate) async fn sync_folder(
         )
         .await;
         crate::rspamd::score_new_uids(state, config, folder_path, &report.new_uids).await;
+        spawn_preload_recent_bodies(state, config, folder_path);
     }
     logout(session).await;
     report
+}
+
+/// Précharge le corps des mails récents qui ne l'ont pas encore : le lecteur
+/// s'ouvre instantanément au lieu de relire l'IMAP. Détaché de la synchro pour
+/// ne retarder ni le SSE ni la réponse ; sans corps manquant, ne fait rien.
+pub(crate) fn spawn_preload_recent_bodies(
+    state: &Arc<AppState>,
+    config: &AccountConfig,
+    folder_path: &str,
+) {
+    let count = state
+        .decision_config()
+        .map(|cfg| cfg.preload_body_count)
+        .unwrap_or(0);
+    if count == 0 {
+        return;
+    }
+    let state = Arc::clone(state);
+    let config = config.clone();
+    let folder_path = folder_path.to_string();
+    tokio::spawn(async move {
+        preload_recent_bodies(&state, &config, &folder_path).await;
+    });
+}
+
+async fn preload_recent_bodies(state: &AppState, config: &AccountConfig, folder_path: &str) {
+    let count = match state.decision_config() {
+        Ok(cfg) => cfg.preload_body_count,
+        Err(_) => return,
+    };
+    if count == 0 {
+        return;
+    }
+    let uids = match state
+        .store()
+        .recent_uids_without_body(&config.id, folder_path, count)
+    {
+        Ok(uids) => uids,
+        Err(error) => {
+            tracing::debug!(%error, "préchargement : uids illisibles");
+            return;
+        }
+    };
+    if uids.is_empty() {
+        return;
+    }
+    let keys = match state.keyring_for(&config.id).await {
+        Ok(keys) => keys,
+        Err(error) => {
+            tracing::debug!(%error, "préchargement : trousseau illisible");
+            return;
+        }
+    };
+    let mut session = match imap::connect_with(config, state.tls()).await {
+        Ok(session) => session,
+        Err(error) => {
+            tracing::debug!(%error, "préchargement : connexion impossible");
+            return;
+        }
+    };
+    if let Err(error) = session.select(folder_path).await {
+        tracing::debug!(%error, "préchargement : dossier inaccessible");
+        logout(session).await;
+        return;
+    }
+    let mut fetched = 0usize;
+    for uid in uids {
+        if let Err(error) = imap::fetch_body(
+            &mut session,
+            state.store(),
+            &config.id,
+            folder_path,
+            uid,
+            &keys,
+        )
+        .await
+        {
+            tracing::debug!(account = %config.id, uid, %error, "préchargement : corps illisible");
+            break;
+        }
+        fetched += 1;
+    }
+    logout(session).await;
+    if fetched > 0 {
+        tracing::debug!(account = %config.id, folder = folder_path, fetched, "corps récents préchargés");
+    }
 }
 
 async fn threads(
