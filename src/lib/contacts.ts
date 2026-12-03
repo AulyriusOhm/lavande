@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
 import { mailApi, type ZimbraGalEntry } from "@/lib/api";
-import type { Account } from "@/lib/accounts";
 import { TONES, frequentContacts, normalize } from "@/lib/mail";
 import type { Mail } from "@/lib/mail";
 import { zimbraAccountOf } from "@/lib/zimbra";
@@ -67,7 +66,7 @@ export function useContacts(query: string | null, limit = 6): ContactSuggestion[
   const { mode, mails, accounts = [], account = "" } = useMailStore();
   const demo = mode !== "api";
   const [found, setFound] = useState<ContactSuggestion[]>([]);
-  const galAccount = galAccountOf(accounts, account);
+  const galAccount = zimbraAccountOf(accounts, account);
 
   useEffect(() => {
     if (demo || query === null) {
@@ -111,11 +110,3 @@ export function useContacts(query: string | null, limit = 6): ContactSuggestion[
   return contacts;
 }
 
-/**
- * Le compte dont l'annuaire répond : le compte ouvert s'il est à mot de passe,
- * sinon l'unique compte à mot de passe du produit. Deux serveurs possibles =
- * pas d'annuaire, plutôt qu'un annuaire au hasard.
- */
-function galAccountOf(accounts: Account[], current: string): Account | null {
-  return zimbraAccountOf(accounts, current);
-}
