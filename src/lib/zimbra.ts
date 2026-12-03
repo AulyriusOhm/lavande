@@ -7,8 +7,26 @@
 
 import { useEffect, useRef } from "react";
 import { mailApi, type ApiAccount, type CaldavSource } from "@/lib/api";
+import type { Account } from "@/lib/accounts";
 import type { CalendarDef } from "@/lib/calendars";
 import { demoReadOnly } from "@/lib/mail-backend";
+
+/**
+ * Le compte dont les réglages Zimbra vivent sur le serveur : celui qui est
+ * ouvert s'il est à mot de passe, sinon l'unique compte à mot de passe du
+ * produit. Deux serveurs possibles = rien, plutôt qu'un serveur au hasard.
+ */
+export function zimbraAccountOf(accounts: Account[], current = ""): Account | null {
+  const zimbra = accounts.filter((account) => !account.oauth);
+  const opened = zimbra.find((account) => account.id === current);
+  if (opened) return opened;
+  return zimbra.length === 1 ? zimbra[0] : null;
+}
+
+/** L'UI Zimbra n'a de sens que si au moins un compte à mot de passe est connecté. */
+export function hasZimbraAccount(accounts: Account[]): boolean {
+  return accounts.some((account) => !account.oauth);
+}
 
 /** Un calendrier déjà lié à ce compte mail : son agenda n'est pas rattaché deux fois. */
 export function accountCalendarAttached(accountId: string, existing: CalendarDef[]): boolean {
@@ -89,6 +107,7 @@ export function useZimbraContactsAutoSync(): void {
       if (cancelled || !Array.isArray(accounts)) return;
       const synced = syncedAccounts();
       for (const account of accounts) {
+        if (account.auth_kind === "oauth2") continue;
         if (synced.has(account.id)) continue;
         try {
           await mailApi.syncCarddav(account.id);

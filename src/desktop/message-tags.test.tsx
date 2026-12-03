@@ -159,4 +159,13 @@ describe("lecteur · étiquettes Zimbra", () => {
     await waitFor(() => expect(within(screen.getByTestId("message-tags")).getByRole("status").textContent).toContain("service failure"));
     expect(chips()).toHaveLength(1);
   });
+
+  it("n'affiche rien et n'appelle pas le serveur pour un compte OAuth (#92)", async () => {
+    const fetchMock = stubDaemon();
+    render(<MessageTags source={SOURCE} oauth />);
+
+    expect(screen.queryByTestId("message-tags")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Étiqueter le message" })).toBeNull();
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/zimbra/"))).toBe(false);
+  });
 });

@@ -3088,7 +3088,7 @@ export function DesktopInbox({
                   </div>
 
                   <MailRecipients mail={mail} className="mt-2" />
-                  <MessageTags source={mail.source} />
+                  <MessageTags source={mail.source} oauth={accountById(mail.account)?.oauth} />
 
                   {mail.pgp !== "none" ? (
                     <div className="mt-3.5 flex items-center gap-2.5 rounded-[14px] border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-2.5 text-emerald-700 dark:text-emerald-300">

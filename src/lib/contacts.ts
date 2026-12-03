@@ -3,6 +3,7 @@ import { mailApi, type ZimbraGalEntry } from "@/lib/api";
 import type { Account } from "@/lib/accounts";
 import { TONES, frequentContacts, normalize } from "@/lib/mail";
 import type { Mail } from "@/lib/mail";
+import { zimbraAccountOf } from "@/lib/zimbra";
 import { useMailStore } from "@/lib/store";
 
 /** Un contact proposé à la saisie, ou listé par la recherche. */
@@ -116,8 +117,5 @@ export function useContacts(query: string | null, limit = 6): ContactSuggestion[
  * pas d'annuaire, plutôt qu'un annuaire au hasard.
  */
 function galAccountOf(accounts: Account[], current: string): Account | null {
-  const zimbra = accounts.filter((entry) => !entry.oauth);
-  const opened = zimbra.find((entry) => entry.id === current);
-  if (opened) return opened;
-  return zimbra.length === 1 ? zimbra[0] : null;
+  return zimbraAccountOf(accounts, current);
 }

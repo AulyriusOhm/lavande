@@ -139,6 +139,7 @@ import { CaldavCollectionPicker } from "@/components/caldav-collection-picker";
 import { ContactsSyncRow } from "@/components/contacts-sync-row";
 import { ZimbraFiltersPanel } from "@/components/zimbra-filters";
 import { ZimbraTagsPanel } from "@/components/zimbra-tags";
+import { hasZimbraAccount } from "@/lib/zimbra";
 import { TrustedWhitelistSection } from "@/components/trusted-whitelist";
 import { ImagesAllowedSection } from "@/components/images-allowed";
 import { DEFAULT_COPILOT_CLIENT_ID, copilotModels, useCopilotSession } from "@/lib/copilot";
@@ -262,8 +263,6 @@ type SectionEntry = { id: SectionId; label: string };
 
 const NAV_GROUPS: readonly { id: string; label: string; sections: readonly SectionEntry[] }[] =
   SECTION_GROUPS.filter((group) => group.sections.length > 0);
-
-const SECTIONS: readonly SectionEntry[] = NAV_GROUPS.flatMap((group) => group.sections);
 
 const SECTION_ICONS: Record<SectionId, LucideIcon> = {
   comptes: Mail,
@@ -901,7 +900,7 @@ function CalendarsSection() {
         Le nom et le ton saisis ci-dessus s'appliquent aussi aux sources externes ; sans nom, l'URL, le fichier ou le
         calendrier fait foi. Les identifiants CalDAV partent une seule fois au démon, qui les garde dans son coffre : ils
         ne sont jamais enregistrés ici. Un agenda Google se lit avec le jeton du compte connecté, aucun identifiant ne
-        passe par ici ; celui d'un compte mail (Zimbra) avec le mot de passe du compte, sans le ressaisir. Aucun compte
+        passe par ici ; celui d'un compte mail{sources.accounts.length > 0 ? " (Zimbra)" : ""} avec le mot de passe du compte, sans le ressaisir. Aucun compte
         mail n'est requis pour CalDAV, ICS ou un agenda Google.
       </p>
 
@@ -1399,7 +1398,14 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
   };
 
   const needle = normalize(query.trim());
-  const visibleGroups = NAV_GROUPS.map((group) => ({
+  const zimbraPresent = hasZimbraAccount(accounts);
+  const baseGroups = zimbraPresent
+    ? NAV_GROUPS
+    : NAV_GROUPS.map((group) => ({
+        ...group,
+        sections: group.sections.filter((section) => section.id !== "messagerie"),
+      })).filter((group) => group.sections.length > 0);
+  const visibleGroups = baseGroups.map((group) => ({
     ...group,
     sections: group.sections.filter((section) => sectionMatches(section, needle)),
   })).filter((group) => group.sections.length > 0);
@@ -1490,7 +1496,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
             aria-label="Sections des réglages · compact"
             className="-mx-4 mt-4 flex gap-1.5 overflow-x-auto no-scrollbar px-4 pb-1 min-[900px]:hidden"
           >
-            {SECTIONS.map((section) => {
+            {baseGroups.flatMap((group) => group.sections).map((section) => {
               const Icon = SECTION_ICONS[section.id];
               return (
                 <button
@@ -1686,7 +1692,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                               checked={perimeterOf(perimeters, item.id).calendar}
                               onChange={(value) => setAccountPerimeter(item.id, { calendar: value })}
                             />
-                            <ContactsSyncRow accountId={item.id} />
+                            {!item.oauth ? <ContactsSyncRow accountId={item.id} /> : null}
                           </div>
                         ) : null}
                       </Surface>
@@ -1737,12 +1743,14 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                 )}
               </Block>
 
-              <Block id="messagerie" label="Filtres & absence" hint="sur le serveur Zimbra">
-                <ZimbraFiltersPanel />
-                <div className="mt-3">
-                  <ZimbraTagsPanel />
-                </div>
-              </Block>
+              {zimbraPresent ? (
+                <Block id="messagerie" label="Filtres & absence" hint="sur le serveur Zimbra">
+                  <ZimbraFiltersPanel />
+                  <div className="mt-3">
+                    <ZimbraTagsPanel />
+                  </div>
+                </Block>
+              ) : null}
 
               <Block id="moi-equipe" label="Moi et mon équipe" hint="identité, rôle, équipe par boîte">
                 {teamTarget ? (

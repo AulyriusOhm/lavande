@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { DesktopSettings } from "@/desktop/settings";
 import { MailStoreProvider } from "@/lib/store";
 import { PlanningProvider } from "@/lib/planning-store";
@@ -8,6 +8,18 @@ import { ThemeProvider } from "@/lib/theme";
 import { createMemoryStorage } from "@/lib/sync/storage";
 
 vi.stubEnv("VITE_MAIL_BACKEND", "local");
+
+/** Un compte à mot de passe : sans lui, l'UI Zimbra (Filtres & absence) est masquée (#92). */
+const PASSWORD_ACCOUNT = {
+  id: "pro",
+  label: "Pro",
+  email: "roman@exemple.tld",
+  username: "roman@exemple.tld",
+  imap: { host: "mail.exemple.tld", port: 993, encryption: "tls" },
+  smtp: { host: "mail.exemple.tld", port: 465, encryption: "tls" },
+  folders: 1,
+  auth_kind: "password",
+};
 
 const GROUPS = [
   "Comptes",
@@ -64,7 +76,20 @@ beforeEach(() => {
   };
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => ({ ok: true, status: 204, text: async () => "", json: async () => ({}) }) as unknown as Response),
+    vi.fn(async (input: RequestInfo | URL) => {
+      const { pathname } = new URL(String(input), "http://localhost");
+      const known = pathname.endsWith("/api/accounts")
+        ? [PASSWORD_ACCOUNT]
+        : pathname.endsWith("/folders") || pathname.endsWith("/folder-counts")
+          ? []
+          : null;
+      return {
+        ok: true,
+        status: known === null ? 204 : 200,
+        text: async () => (known === null ? "" : JSON.stringify(known)),
+        json: async () => known ?? {},
+      } as unknown as Response;
+    }),
   );
 });
 
@@ -98,27 +123,31 @@ describe("Réglages · sommaire groupé", () => {
     });
   });
 
-  it("rattache chaque section à son groupe", () => {
+  it("rattache chaque section à son groupe", async () => {
     renderSettings();
 
-    const groups = within(nav()).getAllByRole("group");
-    const mapping = Object.fromEntries(
-      groups.map((group) => [
-        group.getAttribute("aria-label"),
-        within(group)
-          .getAllByRole("button")
-          .map((button) => button.textContent),
-      ]),
-    );
-
-    expect(mapping).toEqual(GROUP_SECTIONS);
+    await waitFor(() => {
+      const groups = within(nav()).getAllByRole("group");
+      const mapping = Object.fromEntries(
+        groups.map((group) => [
+          group.getAttribute("aria-label"),
+          within(group)
+            .getAllByRole("button")
+            .map((button) => button.textContent),
+        ]),
+      );
+      expect(mapping).toEqual(GROUP_SECTIONS);
+    });
   });
 
-  it("garde toutes les sous-sections, dans l'ordre des groupes", () => {
+  it("garde toutes les sous-sections, dans l'ordre des groupes", async () => {
     renderSettings();
 
-    const buttons = within(nav()).getAllByRole("button");
-    expect(buttons.map((button) => button.textContent)).toEqual(SECTIONS.map((section) => section.label));
+    await waitFor(() =>
+      expect(within(nav()).getAllByRole("button").map((button) => button.textContent)).toEqual(
+        SECTIONS.map((section) => section.label),
+      ),
+    );
   });
 });
 
@@ -141,11 +170,14 @@ describe("Réglages · une page à la fois", () => {
     expect(scrolled).toEqual([]);
   });
 
-  it("offre les mêmes pages en chips compactes", () => {
+  it("offre les mêmes pages en chips compactes", async () => {
     renderSettings();
 
-    const chips = within(compactNav()).getAllByRole("button");
-    expect(chips.map((chip) => chip.textContent)).toEqual(SECTIONS.map((section) => section.label));
+    await waitFor(() =>
+      expect(within(compactNav()).getAllByRole("button").map((chip) => chip.textContent)).toEqual(
+        SECTIONS.map((section) => section.label),
+      ),
+    );
 
     fireEvent.click(within(compactNav()).getByRole("button", { name: "Mise à jour" }));
     expect(mountedAnchors()).toEqual(["reglages-mise-a-jour"]);
@@ -163,7 +195,7 @@ describe("Réglages · recherche", () => {
     expect(within(nav()).getAllByRole("button").map((button) => button.textContent)).toEqual(["Sécurité & PGP"]);
   });
 
-  it("ouvre la première correspondance avec Entrée et vide la recherche", () => {
+  it("ouvre la première correspondance avec Entrée et vide la recherche", async () => {
     renderSettings();
 
     fireEvent.change(search(), { target: { value: "caldav" } });
@@ -171,10 +203,10 @@ describe("Réglages · recherche", () => {
 
     expect(mountedAnchors()).toEqual(["reglages-calendriers"]);
     expect((search() as HTMLInputElement).value).toBe("");
-    expect(within(nav()).getAllByRole("button")).toHaveLength(SECTIONS.length);
+    await waitFor(() => expect(within(nav()).getAllByRole("button")).toHaveLength(SECTIONS.length));
   });
 
-  it("dit quand rien ne correspond et restaure le sommaire avec Échap", () => {
+  it("dit quand rien ne correspond et restaure le sommaire avec Échap", async () => {
     renderSettings();
 
     fireEvent.change(search(), { target: { value: "zzz" } });
@@ -182,6 +214,6 @@ describe("Réglages · recherche", () => {
     expect(within(nav()).getByText("Aucun réglage ne correspond.")).toBeTruthy();
 
     fireEvent.keyDown(search(), { key: "Escape" });
-    expect(within(nav()).getAllByRole("button")).toHaveLength(SECTIONS.length);
+    await waitFor(() => expect(within(nav()).getAllByRole("button")).toHaveLength(SECTIONS.length));
   });
 });

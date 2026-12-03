@@ -122,6 +122,7 @@ import { ServerConnection } from "@/components/server-connection";
 import { connectionMode, inTauriShell } from "@/lib/connection";
 import { ZimbraFiltersPanel } from "@/components/zimbra-filters";
 import { ZimbraTagsPanel } from "@/components/zimbra-tags";
+import { hasZimbraAccount } from "@/lib/zimbra";
 import { AiFoldersPicker } from "@/components/ai-folders-picker";
 import { ShortcutList } from "@/components/shortcut-list";
 import { detectModKey } from "@/lib/shortcuts";
@@ -656,7 +657,7 @@ export function SettingsScreen({
                       checked={perimeterOf(perimeters, item.id).calendar}
                       onChange={(value) => setAccountPerimeter(item.id, { calendar: value })}
                     />
-                    <ContactsSyncRow accountId={item.id} variant="mobile" />
+                    {!item.oauth ? <ContactsSyncRow accountId={item.id} variant="mobile" /> : null}
                   </div>
                 </Card>
               ))}
@@ -723,15 +724,19 @@ export function SettingsScreen({
             </>
           ) : null}
 
-          <SectionTitle hint="serveur Zimbra">Filtres & absence</SectionTitle>
-          <BlurFade delay={0.12}>
-            <div className="mx-5">
-              <ZimbraFiltersPanel variant="mobile" />
-              <div className="mt-3">
-                <ZimbraTagsPanel variant="mobile" />
-              </div>
-            </div>
-          </BlurFade>
+          {hasZimbraAccount(accounts) ? (
+            <>
+              <SectionTitle hint="serveur Zimbra">Filtres & absence</SectionTitle>
+              <BlurFade delay={0.12}>
+                <div className="mx-5">
+                  <ZimbraFiltersPanel variant="mobile" />
+                  <div className="mt-3">
+                    <ZimbraTagsPanel variant="mobile" />
+                  </div>
+                </div>
+              </BlurFade>
+            </>
+          ) : null}
         </>
       ) : null}
 
@@ -2978,7 +2983,7 @@ function CalendarsSettings() {
             ) : null}
             <p className="text-[11.5px] leading-relaxed font-medium text-ink-muted">
               Aucun compte mail n'est requis. Les identifiants CalDAV partent au démon, qui les garde dans son
-              coffre ; ils ne sont jamais rangés ici. L'agenda d'un compte mail (Zimbra) se lit avec le mot de passe
+              coffre ; ils ne sont jamais rangés ici. L'agenda d'un compte mail{sources.accounts.length > 0 ? " (Zimbra)" : ""} se lit avec le mot de passe
               du compte, sans le ressaisir.
             </p>
           </div>

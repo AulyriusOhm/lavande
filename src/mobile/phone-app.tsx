@@ -719,6 +719,7 @@ export function PhoneApp({ native }: { native?: boolean }) {
                 onOpen={openMessage}
                 onOpenMenu={setContextMail}
                 selfEmail={accountById(openMail.account)?.email}
+                accountOauth={accountById(openMail.account)?.oauth}
                 onAnalyse={(mail) => void runAnalyse(mail)}
                 onResume={resumeDraft}
                 onArchive={(mail) => mailAction("archive", mail)}

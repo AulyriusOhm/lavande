@@ -704,6 +704,7 @@ export function useZimbraCalendarAutoAttach(notify: (message: string) => void): 
       let next = loadIcsState();
       let added = false;
       for (const account of accounts) {
+        if (account.auth_kind === "oauth2") continue;
         if (processed.has(account.id)) continue;
         if (accountCalendarAttached(account.id, loadCalendars())) {
           processed.add(account.id);
@@ -845,7 +846,9 @@ export function useCalendarSources(notify: (message: string) => void): CalendarS
       .accounts()
       .then((list) => {
         if (!alive || !Array.isArray(list)) return;
-        setAccounts(list);
+        // Seuls les comptes à mot de passe portent un agenda Zimbra lisible en
+        // Basic : le sélecteur « Agenda d'un compte mail » ne les montre qu'eux.
+        setAccounts(list.filter((account) => account.auth_kind !== "oauth2"));
         setGoogleConnected(googleAccounts(list));
       })
       .catch(() => undefined);

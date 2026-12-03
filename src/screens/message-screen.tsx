@@ -64,6 +64,7 @@ export function MessageScreen({
   onOpen,
   onOpenMenu,
   selfEmail,
+  accountOauth = false,
   bodyFetching = null,
   readOnly = false,
   decision = null,
@@ -98,6 +99,8 @@ export function MessageScreen({
   onOpenMenu?: (mail: Mail) => void;
   /** Adresse du compte : elle ne compte pas comme un autre destinataire. */
   selfEmail?: string;
+  /** Compte OAuth : pas d'étiquettes Zimbra sur ce lecteur. */
+  accountOauth?: boolean;
   /** Message dont le corps est en cours de lecture sur le serveur. */
   bodyFetching?: string | null;
   /** Démo vitrine : le lecteur affiche, il ne modifie rien. */
@@ -678,7 +681,7 @@ export function MessageScreen({
           </div>
 
           <MailRecipients mail={mail} className="mt-2" />
-          <MessageTags source={mail.source} />
+          <MessageTags source={mail.source} oauth={accountOauth} />
 
           {detailsOpen && (
             <dl className="mt-2 space-y-1 rounded-2xl bg-surface-2/70 px-3 py-2 text-[11.5px] font-medium text-ink-soft">

@@ -16,9 +16,12 @@ import { cn } from "@/lib/utils";
 export function MessageTags({
   source,
   className,
+  oauth = false,
 }: {
   source?: MailSource;
   className?: string;
+  /** Compte OAuth (Google, Microsoft) : aucune étiquette Zimbra à lire. */
+  oauth?: boolean;
 }) {
   const readOnly = demoReadOnly || mailMode() !== "api";
   const accountId = source?.accountId ?? null;
@@ -39,7 +42,7 @@ export function MessageTags({
     setFailed(null);
     setOpen(false);
     setName("");
-    if (accountId === null || folder === null || uid === null || readOnly) return;
+    if (accountId === null || folder === null || uid === null || readOnly || oauth) return;
     let cancelled = false;
     void mailApi.zimbraMessageTags(accountId, folder, uid).then(
       (loaded) => {
@@ -52,7 +55,7 @@ export function MessageTags({
     return () => {
       cancelled = true;
     };
-  }, [accountId, folder, uid, readOnly]);
+  }, [accountId, folder, uid, readOnly, oauth]);
 
   const togglePicker = async () => {
     setOpen((current) => !current);
@@ -115,7 +118,7 @@ export function MessageTags({
     }
   };
 
-  if (!source || readOnly) return null;
+  if (!source || readOnly || oauth) return null;
   const current = tags ?? [];
 
   return (
