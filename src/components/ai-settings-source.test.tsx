@@ -247,6 +247,7 @@ describe("réglages IA · webmail", () => {
       trusted_domains: ["exemple.fr"],
       recent_mail_count: 80,
       preload_body_count: 50,
+      notif_tags: {},
       rspamd_enabled: false,
       rspamd_url: "http://127.0.0.1:11333",
       rspamd_threshold: 6,

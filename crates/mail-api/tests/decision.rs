@@ -937,6 +937,44 @@ async fn preload_body_count_defaults_clamps_and_persists() {
     assert_eq!(zero["preload_body_count"], 0);
 }
 
+/// Le réglage de notification par tag persiste et les clés inconnues sautent.
+#[tokio::test]
+async fn notif_tags_persist_and_drop_unknown_keys() {
+    let (_dir, state, router, token) = setup_daemon().await;
+
+    let (status, saved) = send_json(
+        &router,
+        &token,
+        Method::PUT,
+        "/api/ai/decision/config",
+        Some(json!({ "notif_tags": { "newsletter_digest": false, "login_alert": true, "junk": true } })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        saved["notif_tags"],
+        json!({ "newsletter_digest": false, "login_alert": true })
+    );
+
+    let (_, reread) = send_json(
+        &router,
+        &token,
+        Method::GET,
+        "/api/ai/decision/config",
+        None,
+    )
+    .await;
+    assert_eq!(reread["notif_tags"]["newsletter_digest"], false);
+    assert_eq!(
+        state
+            .decision_config()
+            .expect("config relue")
+            .notif_tags
+            .get("newsletter_digest"),
+        Some(&false)
+    );
+}
+
 /// À l'arrivée IMAP IDLE, le nombre de mails triés suit le réglage de la config
 /// décision : l'ancien plafond fixe de 10 est remplacé par `recent_mail_count`.
 #[tokio::test]

@@ -53,6 +53,8 @@ export type DecisionConfig = {
   /** Vue par défaut à l'ouverture de la boîte : `"all"` par défaut, configurable. */
   defaultInboxFilter: string;
   notifMode: NotifFilterMode;
+  /** Réglage explicite de notification par tag ; absent = le mode décide. */
+  notifTags: Record<string, boolean>;
   preSendGuard: boolean;
   totpPopup: boolean;
   /** Autorise le modèle à classer un mail en `spam` ; coupé par défaut (faux positifs). */
@@ -233,6 +235,7 @@ export const DEFAULT_DECISION: DecisionConfig = {
   customCategories: [],
   defaultInboxFilter: "all",
   notifMode: "all",
+  notifTags: {},
   preSendGuard: true,
   totpPopup: true,
   spamEnabled: false,
@@ -383,6 +386,44 @@ export const TAG_LABELS: Record<string, string> = {
 
 export function isNoiseCategory(category: string): boolean {
   return NOISE_CATEGORIES.has(category);
+}
+
+/** Les 13 tags de décision réglables un par un pour les notifications (#90). */
+export const NOTIFIABLE_TAGS = [
+  "order_confirmation",
+  "login_alert",
+  "delivery_tracking",
+  "account_notice",
+  "dev_activity",
+  "invoice_receipt",
+  "social_digest",
+  "newsletter_digest",
+  "messaging_notice",
+  "system_alert",
+  "survey_request",
+  "finance_activity",
+  "calendar_invite",
+] as const;
+
+/**
+ * Baseline d'affichage d'un interrupteur par tag : ce que le mode décide sans
+ * réglage explicite (miroir de `should_notify`, urgence et TOTP en plus).
+ */
+export function tagNotificationDefault(tag: string, mode: NotifFilterMode): boolean {
+  if (mode === "all") return true;
+  if (mode === "urgent_only") return tag === "login_alert";
+  return ["login_alert", "messaging_notice", "system_alert", "calendar_invite"].includes(tag);
+}
+
+/** Nettoie un réglage par tag : seuls les tags connus et les booléens passent. */
+export function asNotifTags(raw: unknown): Record<string, boolean> {
+  if (!raw || typeof raw !== "object") return {};
+  const out: Record<string, boolean> = {};
+  for (const tag of NOTIFIABLE_TAGS) {
+    const value = (raw as Record<string, unknown>)[tag];
+    if (typeof value === "boolean") out[tag] = value;
+  }
+  return out;
 }
 
 /** Une catégorie custom se stocke en `custom:<id>` ; l'id nu reste accepté. */

@@ -1051,4 +1051,11 @@ describe("préférences · modèle de décision", () => {
     expect(asDecision({ preloadBodyCount: 900 }).preloadBodyCount).toBe(500);
     expect(asDecision({ preloadBodyCount: 42.4 }).preloadBodyCount).toBe(42);
   });
+
+  it("nettoie le réglage de notification par tag (#90)", () => {
+    expect(asDecision({}).notifTags).toEqual({});
+    expect(
+      asDecision({ notifTags: { newsletter_digest: true, login_alert: false, junk: "x", promo: true } }).notifTags,
+    ).toEqual({ newsletter_digest: true, login_alert: false });
+  });
 });

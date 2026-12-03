@@ -113,9 +113,11 @@ import {
 } from "@/lib/llm";
 import {
   DECISION_PROVIDERS,
+  NOTIFIABLE_TAGS,
   PRELOAD_BODY_MAX,
   RECENT_MAILS_MAX,
   RECENT_MAILS_MIN,
+  TAG_LABELS,
   THRESHOLD_PRESETS,
   applyDecisionProvider,
   clampPreloadBodyCount,
@@ -124,6 +126,7 @@ import {
   decisionProviderPreset,
   decisionReady,
   detectThresholdPreset,
+  tagNotificationDefault,
   type DecisionAuthHeader,
   type DecisionConfig,
   type DecisionProtocol,
@@ -2934,6 +2937,29 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                         </button>
                       ))}
                     </div>
+                  </div>
+                  <div className="space-y-1.5 border-t border-line/70 pt-3">
+                    <span className="text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">
+                      Notifications par catégorie
+                    </span>
+                    <div className="divide-y divide-line/70 overflow-hidden rounded-2xl border border-line">
+                      {NOTIFIABLE_TAGS.map((tag) => (
+                        <ToggleRow
+                          key={tag}
+                          icon={<Bell className="size-4" />}
+                          label={TAG_LABELS[tag]}
+                          hint=""
+                          checked={decision.notifTags[tag] ?? tagNotificationDefault(tag, decision.notifMode)}
+                          onChange={(value) =>
+                            updateDecision({ notifTags: { ...decision.notifTags, [tag]: value } })
+                          }
+                        />
+                      ))}
+                    </div>
+                    <p className="text-[10.5px] font-semibold text-ink-muted">
+                      Un réglage explicite l'emporte sur le mode ; sinon le mode et l'urgence décident.
+                      Codes TOTP toujours notifiés, spam jamais.
+                    </p>
                   </div>
                   <div className="space-y-1.5 border-t border-line/70 pt-3">
                     <label className="grid gap-1">

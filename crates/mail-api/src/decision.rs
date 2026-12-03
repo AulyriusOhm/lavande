@@ -213,6 +213,11 @@ pub struct DecisionConfig {
     pub default_inbox_filter: String,
     #[serde(default)]
     pub notif_mode: NotifFilterMode,
+    /// Réglage explicite par tag de décision : vrai = notifie, faux = muet.
+    /// Une entrée l'emporte sur le mode ; absente, le mode (et l'urgence)
+    /// décident. Garde-fous non overridables : TOTP toujours, spam jamais.
+    #[serde(default)]
+    pub notif_tags: BTreeMap<String, bool>,
     #[serde(default = "default_true")]
     pub pre_send_guard: bool,
     #[serde(default = "default_true")]
@@ -269,6 +274,7 @@ impl Default for DecisionConfig {
             custom_categories: Vec::new(),
             default_inbox_filter: default_inbox_filter(),
             notif_mode: NotifFilterMode::All,
+            notif_tags: BTreeMap::new(),
             pre_send_guard: true,
             totp_popup: true,
             spam_enabled: false,
@@ -401,6 +407,8 @@ impl DecisionConfig {
             .recent_mail_count
             .clamp(RECENT_MAILS_MIN, RECENT_MAILS_MAX);
         self.preload_body_count = self.preload_body_count.min(PRELOAD_BODY_MAX);
+        self.notif_tags
+            .retain(|tag, _| NOTIFICATION_CRITERIA.iter().any(|(id, _)| id == tag));
         self.rspamd_url = self.rspamd_url.trim().to_string();
         if !self.rspamd_url.starts_with("http://") && !self.rspamd_url.starts_with("https://") {
             self.rspamd_url = default_rspamd_url();
@@ -1328,6 +1336,17 @@ pub fn should_notify(config: &DecisionConfig, decision: &MailDecision) -> bool {
     } else {
         decision.category.as_str()
     };
+    // Garde-fous non overridables : un code TOTP notifie toujours, le spam
+    // jamais. Au-delà, un réglage explicite par tag l'emporte sur le mode.
+    if decision.totp_code.is_some() || category == "auth_totp" {
+        return true;
+    }
+    if category == "spam" {
+        return false;
+    }
+    if let Some(&allow) = config.notif_tags.get(category) {
+        return allow;
+    }
     match config.notif_mode {
         NotifFilterMode::All => true,
         NotifFilterMode::UrgentOnly => {
@@ -1593,6 +1612,54 @@ mod tests {
 
         dev.urgency = 2.1;
         assert!(should_notify(&config, &dev));
+    }
+
+    #[test]
+    fn notif_tags_override_the_mode_but_not_the_guardrails() {
+        let mut config = DecisionConfig {
+            notif_mode: NotifFilterMode::Smart,
+            ..Default::default()
+        };
+        config.notif_tags.insert("login_alert".to_string(), false);
+        config.notif_tags.insert("promo".to_string(), true);
+
+        let mut login = mail_decision("login_alert");
+        login.urgency = 0.0;
+        assert!(
+            !should_notify(&config, &login),
+            "login_alert coupé explicitement"
+        );
+
+        let mut promo = mail_decision("promo");
+        promo.urgency = 0.0;
+        assert!(should_notify(&config, &promo), "promo forcé explicitement");
+
+        // Le réglage explicite l'emporte aussi dans les autres modes.
+        config.notif_mode = NotifFilterMode::All;
+        assert!(!should_notify(&config, &login));
+        config.notif_mode = NotifFilterMode::UrgentOnly;
+        assert!(should_notify(&config, &promo));
+
+        // Garde-fous : un code TOTP notifie toujours, le spam jamais.
+        let mut totp = mail_decision("promo");
+        totp.totp_code = Some("123456".to_string());
+        assert!(should_notify(&config, &totp));
+        config.spam_enabled = true;
+        config.notif_tags.insert("spam".to_string(), true);
+        let mut spam = mail_decision("spam");
+        spam.urgency = 3.0;
+        assert!(!should_notify(&config, &spam), "le spam ne notifie jamais");
+    }
+
+    #[test]
+    fn normalized_drops_unknown_notif_tags() {
+        let mut config = DecisionConfig::default();
+        config.notif_tags.insert("login_alert".to_string(), false);
+        config.notif_tags.insert("n_importe_quoi".to_string(), true);
+        config.notif_tags.insert("auth_totp".to_string(), false);
+        let clean = config.normalized();
+        assert_eq!(clean.notif_tags.len(), 1);
+        assert_eq!(clean.notif_tags.get("login_alert"), Some(&false));
     }
 
     #[test]

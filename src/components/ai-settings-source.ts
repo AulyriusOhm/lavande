@@ -97,6 +97,7 @@ const decisionFromServer = (remote: ApiDecisionPublicConfig): DecisionConfig => 
   trustedDomains: remote.trusted_domains,
   recentMailCount: remote.recent_mail_count,
   preloadBodyCount: remote.preload_body_count ?? DEFAULT_DECISION.preloadBodyCount,
+  notifTags: remote.notif_tags ?? {},
   rspamdEnabled: remote.rspamd_enabled ?? false,
   rspamdUrl: remote.rspamd_url ?? "http://127.0.0.1:11333",
   rspamdThreshold: remote.rspamd_threshold ?? 6,

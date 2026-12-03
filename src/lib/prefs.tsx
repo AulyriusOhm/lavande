@@ -61,6 +61,7 @@ import { recordDecisionUsage, recordUsage } from "@/lib/ai-stats";
 import { refreshCopilotSession } from "@/lib/copilot";
 import {
   DEFAULT_DECISION,
+  asNotifTags,
   clampPreloadBodyCount,
   clampRecentMailCount,
   clampThresholds,
@@ -454,6 +455,7 @@ export const asDecision = (value: unknown): DecisionConfig => {
     raw.notifMode === "smart" || raw.notifMode === "urgent_only" || raw.notifMode === "all"
       ? raw.notifMode
       : DEFAULT_DECISION.notifMode;
+  const notifTags = asNotifTags(raw.notifTags);
   const thresholds =
     raw.thresholds && typeof raw.thresholds === "object"
       ? clampThresholds(raw.thresholds as Record<string, unknown>)
@@ -488,6 +490,7 @@ export const asDecision = (value: unknown): DecisionConfig => {
     customCategories,
     defaultInboxFilter,
     notifMode,
+    notifTags,
     preSendGuard: asBoolean(raw.preSendGuard, DEFAULT_DECISION.preSendGuard),
     totpPopup: asBoolean(raw.totpPopup, DEFAULT_DECISION.totpPopup),
     spamEnabled: asBoolean(raw.spamEnabled, DEFAULT_DECISION.spamEnabled),

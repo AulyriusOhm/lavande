@@ -950,6 +950,7 @@ export function toApiDecisionConfig(
     })),
     default_inbox_filter: config.defaultInboxFilter,
     notif_mode: config.notifMode,
+    notif_tags: config.notifTags,
     pre_send_guard: config.preSendGuard,
     totp_popup: config.totpPopup,
     spam_enabled: config.spamEnabled,
