@@ -163,8 +163,24 @@ fn default_model() -> String {
 pub const RECENT_MAILS_MIN: usize = 10;
 pub const RECENT_MAILS_MAX: usize = 200;
 
+/// Bornes du seuil Rspamd : 0 note tout comme spam, au-delà de 50 aucun score
+/// courant n'atteint le seuil et le réglage ne veut plus rien dire.
+pub const RSPAMD_THRESHOLD_MIN: f64 = 0.0;
+pub const RSPAMD_THRESHOLD_MAX: f64 = 50.0;
+
 fn default_recent_mail_count() -> usize {
     40
+}
+
+/// Adresse du Rspamd local : son écouteur normal, en clair sur la boucle
+/// locale.
+fn default_rspamd_url() -> String {
+    "http://127.0.0.1:11333".to_string()
+}
+
+/// Seuil Rspamd « add header » par défaut.
+fn default_rspamd_threshold() -> f64 {
+    6.0
 }
 
 /// Configuration persistée dans `decision.json` (sans clé API).
@@ -205,6 +221,16 @@ pub struct DecisionConfig {
     /// Nombre de mails les plus récents passés au modèle de décision (10 à 200).
     #[serde(default = "default_recent_mail_count")]
     pub recent_mail_count: usize,
+    /// Scoring anti-spam Rspamd sur les mails qui arrivent. Désactivé par
+    /// défaut : c'est l'hôte qui a un Rspamd à joindre, pas le poste.
+    #[serde(default)]
+    pub rspamd_enabled: bool,
+    #[serde(default = "default_rspamd_url")]
+    pub rspamd_url: String,
+    /// Score à partir duquel un message est tenu pour du spam : il coupe sa
+    /// notification, sans jamais le supprimer ni le déplacer.
+    #[serde(default = "default_rspamd_threshold")]
+    pub rspamd_threshold: f64,
 }
 
 impl Default for DecisionConfig {
@@ -226,6 +252,9 @@ impl Default for DecisionConfig {
             trusted_senders: Vec::new(),
             trusted_domains: Vec::new(),
             recent_mail_count: default_recent_mail_count(),
+            rspamd_enabled: false,
+            rspamd_url: default_rspamd_url(),
+            rspamd_threshold: default_rspamd_threshold(),
         }
     }
 }
@@ -343,6 +372,16 @@ impl DecisionConfig {
         self.recent_mail_count = self
             .recent_mail_count
             .clamp(RECENT_MAILS_MIN, RECENT_MAILS_MAX);
+        self.rspamd_url = self.rspamd_url.trim().to_string();
+        if self.rspamd_url.is_empty() {
+            self.rspamd_url = default_rspamd_url();
+        }
+        if !self.rspamd_threshold.is_finite() {
+            self.rspamd_threshold = default_rspamd_threshold();
+        }
+        self.rspamd_threshold = self
+            .rspamd_threshold
+            .clamp(RSPAMD_THRESHOLD_MIN, RSPAMD_THRESHOLD_MAX);
         self
     }
 

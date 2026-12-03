@@ -81,6 +81,8 @@ fn message(
     day: u32,
 ) -> Message {
     Message {
+        spam_score: None,
+        spam_action: None,
         account_id: account_id.to_string(),
         folder_path: folder_path.to_string(),
         uid,

@@ -1216,6 +1216,8 @@ fn text_message() -> lavande_mail::model::Message {
         email: "camille@studio-lilas.fr".to_string(),
     };
     lavande_mail::model::Message {
+        spam_score: None,
+        spam_action: None,
         account_id: "perso".to_string(),
         folder_path: "INBOX".to_string(),
         uid: 7,
@@ -1723,6 +1725,8 @@ async fn saving_a_draft_without_a_drafts_folder_is_a_400() {
 
 fn encrypted_message(uid: u32) -> lavande_mail::model::Message {
     lavande_mail::model::Message {
+        spam_score: None,
+        spam_action: None,
         account_id: "perso".to_string(),
         folder_path: "INBOX".to_string(),
         uid,

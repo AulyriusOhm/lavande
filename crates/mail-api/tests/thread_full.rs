@@ -42,6 +42,8 @@ fn seed(directory: &Path) {
 
 fn message(uid: u32, folder: &str, thread: &str, day: u32, name: &str) -> Message {
     Message {
+        spam_score: None,
+        spam_action: None,
         account_id: "perso".to_string(),
         folder_path: folder.to_string(),
         uid,

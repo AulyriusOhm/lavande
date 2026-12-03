@@ -182,6 +182,7 @@ pub(crate) async fn sync_folder(
             &report.preview_uids,
         )
         .await;
+        crate::rspamd::score_new_uids(state, config, folder_path, &report.new_uids).await;
     }
     logout(session).await;
     report

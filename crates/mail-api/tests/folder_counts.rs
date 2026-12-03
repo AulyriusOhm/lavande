@@ -68,6 +68,8 @@ fn message(uid: u32, folder: &str, unread: bool) -> Message {
         preview: String::new(),
         body_text: None,
         body_html: None,
+        spam_score: None,
+        spam_action: None,
         attachments: Vec::new(),
     }
 }

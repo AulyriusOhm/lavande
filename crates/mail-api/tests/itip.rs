@@ -387,6 +387,8 @@ fn seed_message(state: &Arc<AppState>) {
         preview: "Tu viens ?".to_string(),
         body_text: Some("Tu viens ?".to_string()),
         body_html: None,
+        spam_score: None,
+        spam_action: None,
         attachments: vec![AttachmentMeta {
             filename: "invitation.ics".to_string(),
             mime: "text/calendar".to_string(),

@@ -47,9 +47,18 @@ pub struct SyncReport {
     pub uidnext: u32,
     /// Uids dont l'aperçu reste à charger, du plus récent au plus ancien.
     pub preview_uids: Vec<u32>,
+    /// Uids insérés par cette synchronisation, du plus récent au plus ancien
+    /// et plafonnés à `SCORING_BATCH` : ce que le scoring anti-spam a à
+    /// récupérer et à noter.
+    pub new_uids: Vec<u32>,
 }
 
 const IMPORT_BATCH: usize = 500;
+
+/// Combien de messages insérés une synchronisation laisse au scoring anti-spam :
+/// une première synchronisation d'un gros dossier ne doit pas déclencher un
+/// fetch RFC 5322 par message.
+const SCORING_BATCH: usize = 200;
 
 /// Combien des messages les plus récents d'un dossier reçoivent un aperçu dès
 /// la synchronisation, sans que leur corps soit stocké.
@@ -423,6 +432,7 @@ async fn reconcile(
         report.inserted += import_metadata(session, store, &target, batch, &server).await?;
     }
     report.preview_uids = newest(&new_uids).to_vec();
+    report.new_uids = scoring_uids(&new_uids);
 
     record_sync(
         store,
@@ -583,6 +593,7 @@ async fn incremental(
         report.inserted += import_metadata(session, store, target, batch, &touched).await?;
     }
     report.preview_uids = newest(&plan.new_uids).to_vec();
+    report.new_uids = scoring_uids(&plan.new_uids);
     Ok(Some(report))
 }
 
@@ -725,6 +736,8 @@ fn store_header(
         preview: parsed.preview,
         body_text: parsed.body_text,
         body_html: parsed.body_html,
+        spam_score: None,
+        spam_action: None,
         attachments: parsed.attachments,
     };
     store.upsert_message_with_attachment(&message, mime::announces_attachments(raw))?;
@@ -942,6 +955,12 @@ fn newest(uids: &[u32]) -> &[u32] {
     &uids[..uids.len().min(SNIPPET_BATCH)]
 }
 
+/// Les uids que le scoring anti-spam reçoit : les plus récents d'une liste
+/// décroissante, plafonnés à `SCORING_BATCH`.
+fn scoring_uids(uids: &[u32]) -> Vec<u32> {
+    uids[..uids.len().min(SCORING_BATCH)].to_vec()
+}
+
 /// Fills the aperçu of `uids` from the first kilobyte of their body, which is
 /// never stored: the body itself still arrives with `fetch_body`. Best-effort
 /// by design — a server that refuses the partial fetch, or answers it in a
@@ -1080,6 +1099,21 @@ pub async fn fetch_html_with_images(
     mime::html_with_images(&raw, keys)
 }
 
+/// La requête d'un message entier : `BODY.PEEK[]` ne pose pas le drapeau
+/// `\Seen`, un message lu pour le scorer ou pour ses images reste non lu.
+const RAW_QUERY: &str = "(BODY.PEEK[])";
+
+/// Les octets RFC 5322 d'un message, tels que le serveur les détient. Le
+/// scoring en a besoin à la demande : le store ne garde ni le brut ni les
+/// en-têtes complets.
+pub async fn fetch_raw(
+    session: &mut ImapSession,
+    folder_path: &str,
+    uid: u32,
+) -> Result<Vec<u8>, MailError> {
+    raw_message(session, folder_path, uid).await
+}
+
 /// The RFC 5322 bytes of one message, as the server holds them.
 async fn raw_message(
     session: &mut ImapSession,
@@ -1088,7 +1122,7 @@ async fn raw_message(
 ) -> Result<Vec<u8>, MailError> {
     session.select(folder_path).await.map_err(imap_error)?;
     let fetches: Vec<Fetch> = session
-        .uid_fetch(uid.to_string(), "(BODY.PEEK[])")
+        .uid_fetch(uid.to_string(), RAW_QUERY)
         .await
         .map_err(imap_error)?
         .try_collect()
@@ -1863,6 +1897,27 @@ mod tests {
             changes_since_query(90060115205545359),
             "(UID FLAGS RFC822.SIZE) (CHANGEDSINCE 90060115205545359)"
         );
+    }
+
+    #[test]
+    fn the_raw_fetch_never_sets_the_seen_flag() {
+        assert_eq!(RAW_QUERY, "(BODY.PEEK[])");
+    }
+
+    /// Le scoring reçoit les uids les plus récents d'une synchronisation, jamais
+    /// plus de `SCORING_BATCH` : une première synchronisation d'un gros dossier
+    /// ne se transforme pas en milliers de fetch.
+    #[test]
+    fn the_scoring_uids_are_the_newest_and_bounded() {
+        assert_eq!(scoring_uids(&[9, 8, 7]), vec![9, 8, 7]);
+        assert_eq!(scoring_uids(&[]), Vec::<u32>::new());
+        let all: Vec<u32> = (1..=u32::try_from(SCORING_BATCH + 5).expect("taille"))
+            .rev()
+            .collect();
+        let scored = scoring_uids(&all);
+        assert_eq!(scored.len(), SCORING_BATCH);
+        assert_eq!(scored.first().copied(), Some((SCORING_BATCH + 5) as u32));
+        assert_eq!(scored.last().copied(), Some(6));
     }
 
     #[test]

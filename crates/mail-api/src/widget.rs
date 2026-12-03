@@ -129,6 +129,7 @@ pub fn summarize(
                 .flatten();
             let notify = decision_config.map(|config| {
                 thread.unread > 0
+                    && !crate::rspamd::is_spam(thread.primary.spam_score, config.rspamd_threshold)
                     && decision
                         .as_ref()
                         .is_none_or(|decision| should_notify(config, decision))
@@ -301,6 +302,8 @@ mod tests {
             preview: String::new(),
             body_text: None,
             body_html: None,
+            spam_score: None,
+            spam_action: None,
             attachments: Vec::new(),
         }
     }
@@ -565,6 +568,32 @@ mod tests {
         let summary = summarize(&store, &accounts(), 5, Some(&smart_config())).expect("résumé");
         assert_eq!(summary.mails[0].category.as_deref(), Some("spam"));
         assert_eq!(summary.mails[0].should_notify, Some(false));
+    }
+
+    /// Rspamd a scoré le mail au-dessus du seuil : muet même sans décision LLM.
+    #[test]
+    fn unread_rspamd_spam_stays_quiet() {
+        let store = store();
+        one_mail(&store, true);
+        store
+            .set_spam_score("perso", "INBOX", 1, 12.0, "reject")
+            .expect("score");
+
+        let summary = summarize(&store, &accounts(), 5, Some(&smart_config())).expect("résumé");
+        assert_eq!(summary.mails[0].should_notify, Some(false));
+    }
+
+    /// Un score Rspamd sous le seuil ne coupe pas la notification.
+    #[test]
+    fn low_rspamd_score_still_notifies() {
+        let store = store();
+        one_mail(&store, true);
+        store
+            .set_spam_score("perso", "INBOX", 1, 2.0, "no action")
+            .expect("score");
+
+        let summary = summarize(&store, &accounts(), 5, Some(&smart_config())).expect("résumé");
+        assert_eq!(summary.mails[0].should_notify, Some(true));
     }
 
     /// Sans réglages de triage, le champ reste absent : le pont JNI et

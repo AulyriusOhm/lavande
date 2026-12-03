@@ -15,7 +15,7 @@ use crate::mime::ParsedMessage;
 use crate::model::{Address, AttachmentMeta, Flags, Folder, FolderRole, Message, PgpState, Thread};
 
 const SCHEMA: &str = include_str!("schema.sql");
-const SCHEMA_VERSION: i64 = 10;
+const SCHEMA_VERSION: i64 = 11;
 
 /// Rows reindexed per statement when `migrate` fills the FTS index of a
 /// database written before it existed: a big mailbox must not hold the daemon
@@ -30,7 +30,7 @@ const EVICTABLE: &str = "account_id = ?1 AND date < ?2 AND starred = 0 \
      (SELECT path FROM folders WHERE account_id = ?1 AND role = ?3)";
 const MESSAGE_COLUMNS: &str = "account_id, folder_path, uid, uidvalidity, thread_id, message_id, \
      in_reply_to, references_json, from_json, to_json, cc_json, subject, date, unread, starred, \
-     answered, size, pgp, preview, body_text, body_html, pgp_detail";
+     answered, size, pgp, preview, body_text, body_html, pgp_detail, spam_score, spam_action";
 
 /// How long a uid the store just dropped stays tombstoned. Exchange applies a
 /// `MOVE` asynchronously: the IDLE watcher of the source folder wakes on the
@@ -522,6 +522,29 @@ impl Store {
             params![account_id, folder_path, uid, flags.unread, flags.starred],
         )?;
         require_one(updated, "message")
+    }
+
+    /// Verdict Rspamd d'un message, écrit après son insertion : l'upsert d'une
+    /// resynchronisation ne touche jamais ces colonnes, le score survit donc à
+    /// un re-sync. Le score et l'action sont écrits ensemble, jamais l'un sans
+    /// l'autre.
+    pub fn set_spam_score(
+        &self,
+        account_id: &str,
+        folder_path: &str,
+        uid: u32,
+        score: f64,
+        action: &str,
+    ) -> Result<(), MailError> {
+        let conn = self.conn()?;
+        require_one(
+            conn.execute(
+                "UPDATE messages SET spam_score = ?4, spam_action = ?5 \
+                 WHERE account_id = ?1 AND folder_path = ?2 AND uid = ?3",
+                params![account_id, folder_path, uid, score, action],
+            )?,
+            "message",
+        )
     }
 
     /// Folder and uid of the message carrying this `Message-ID`, if stored.
@@ -1409,6 +1432,8 @@ struct MessageRow {
     body_text: Option<String>,
     body_html: Option<String>,
     pgp_detail: Option<String>,
+    spam_score: Option<f64>,
+    spam_action: Option<String>,
 }
 
 impl MessageRow {
@@ -1436,6 +1461,8 @@ impl MessageRow {
             body_text: row.get(19)?,
             body_html: row.get(20)?,
             pgp_detail: row.get(21)?,
+            spam_score: row.get(22)?,
+            spam_action: row.get(23)?,
         })
     }
 
@@ -1465,6 +1492,8 @@ impl MessageRow {
             preview: self.preview,
             body_text: self.body_text,
             body_html: self.body_html,
+            spam_score: self.spam_score,
+            spam_action: self.spam_action,
             attachments: Vec::new(),
         })
     }
@@ -1916,6 +1945,12 @@ fn add_missing_columns(conn: &Connection) -> Result<(), MailError> {
             [],
         )?;
     }
+    if !column_exists(conn, "messages", "spam_score")? {
+        conn.execute("ALTER TABLE messages ADD COLUMN spam_score REAL", [])?;
+    }
+    if !column_exists(conn, "messages", "spam_action")? {
+        conn.execute("ALTER TABLE messages ADD COLUMN spam_action TEXT", [])?;
+    }
     if !column_exists(conn, "accounts", "pgp")? {
         conn.execute(
             "ALTER TABLE accounts ADD COLUMN pgp INTEGER NOT NULL DEFAULT 1",
@@ -2276,6 +2311,8 @@ mod tests {
                 preview: String::new(),
                 body_text: None,
                 body_html: None,
+                spam_score: None,
+                spam_action: None,
                 attachments: vec![AttachmentMeta {
                     filename: "a.png".to_string(),
                     mime: "image/png".to_string(),
@@ -2419,6 +2456,38 @@ mod tests {
             )
             .expect("décision");
         assert_eq!(description, None);
+
+        add_missing_columns(&conn).expect("migrate again");
+    }
+
+    /// A database written before the Rspamd verdict keeps its messages and
+    /// gains the two columns, empty: a message never scored reads back as
+    /// `spam_score: None`.
+    #[test]
+    fn migrate_adds_the_spam_columns_to_an_older_database() {
+        let conn = legacy_database();
+        conn.execute(
+            "INSERT INTO messages (account_id, folder_path, uid, thread_id, references_json, \
+             from_json, to_json, cc_json, subject) \
+             VALUES ('perso', 'INBOX', 7, 't1', '[]', '{}', '[]', '[]', 'Planning')",
+            [],
+        )
+        .expect("message");
+        assert!(!column_exists(&conn, "messages", "spam_score").expect("probe"));
+        assert!(!column_exists(&conn, "messages", "spam_action").expect("probe"));
+
+        add_missing_columns(&conn).expect("migrate");
+        assert!(column_exists(&conn, "messages", "spam_score").expect("probe"));
+        assert!(column_exists(&conn, "messages", "spam_action").expect("probe"));
+        let (score, action): (Option<f64>, Option<String>) = conn
+            .query_row(
+                "SELECT spam_score, spam_action FROM messages WHERE uid = 7",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("message");
+        assert_eq!(score, None);
+        assert_eq!(action, None);
 
         add_missing_columns(&conn).expect("migrate again");
     }

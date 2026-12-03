@@ -302,6 +302,8 @@ fn seed_mail_contact(state: &Arc<AppState>) {
         preview: "Planning".to_string(),
         body_text: Some("Planning".to_string()),
         body_html: None,
+        spam_score: None,
+        spam_action: None,
         attachments: Vec::new(),
     };
     state

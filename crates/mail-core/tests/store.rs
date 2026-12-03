@@ -68,6 +68,8 @@ fn message(uid: u32, thread: &str, name: &str, subject: &str, day: u32) -> Messa
         preview: format!("preview {uid}"),
         body_text: Some("corps".to_string()),
         body_html: None,
+        spam_score: None,
+        spam_action: None,
         attachments: Vec::new(),
     }
 }
@@ -103,6 +105,52 @@ fn upsert_is_idempotent() {
         .get_message("perso", "INBOX", 99)
         .expect("get")
         .is_none());
+}
+
+/// Le score Rspamd est écrit après l'insertion du message et relu par
+/// `get_message` ; une resynchronisation du même message ne l'efface pas, sinon
+/// chaque passage du démon relancerait le scoring de tout le dossier.
+#[test]
+fn a_spam_score_survives_a_resync() {
+    let store = open();
+    let mut mail = message(1, "t1", "Marc", "Planning", 10);
+    store.upsert_message(&mail).expect("insert");
+
+    let unscored = store
+        .get_message("perso", "INBOX", 1)
+        .expect("get")
+        .expect("present");
+    assert_eq!(unscored.spam_score, None);
+    assert_eq!(unscored.spam_action, None);
+
+    store
+        .set_spam_score("perso", "INBOX", 1, 12.5, "add header")
+        .expect("score");
+    let scored = store
+        .get_message("perso", "INBOX", 1)
+        .expect("get")
+        .expect("present");
+    assert_eq!(scored.spam_score, Some(12.5));
+    assert_eq!(scored.spam_action.as_deref(), Some("add header"));
+
+    mail.subject = "Planning v2".to_string();
+    store.upsert_message(&mail).expect("re-sync");
+    let resynced = store
+        .get_message("perso", "INBOX", 1)
+        .expect("get")
+        .expect("present");
+    assert_eq!(resynced.subject, "Planning v2");
+    assert_eq!(resynced.spam_score, Some(12.5));
+    assert_eq!(resynced.spam_action.as_deref(), Some("add header"));
+}
+
+/// Un message absent ne se score pas en silence : l'appelant doit le savoir.
+#[test]
+fn scoring_an_unknown_message_fails() {
+    let store = open();
+    assert!(store
+        .set_spam_score("perso", "INBOX", 404, 1.0, "no action")
+        .is_err());
 }
 
 #[test]

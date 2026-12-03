@@ -132,6 +132,12 @@ pub struct Message {
     pub preview: String,
     pub body_text: Option<String>,
     pub body_html: Option<String>,
+    /// Verdict Rspamd du message, écrit par `Store::set_spam_score` après le
+    /// scoring : `None` tant que le message n'a pas été scoré.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spam_score: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spam_action: Option<String>,
     pub attachments: Vec<AttachmentMeta>,
 }
 

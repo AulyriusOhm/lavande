@@ -17,6 +17,7 @@ pub mod oauth_flow;
 pub mod pgp_keys;
 pub mod private_file;
 pub mod routes;
+pub mod rspamd;
 pub mod secrets;
 pub mod state;
 pub mod sync_secrets;

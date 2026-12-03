@@ -697,6 +697,8 @@ fn stored_message(account: &str, uid: u32, message_id: Option<&str>) -> Message 
         preview: "aperçu".to_string(),
         body_text: None,
         body_html: None,
+        spam_score: None,
+        spam_action: None,
         attachments: Vec::new(),
     }
 }

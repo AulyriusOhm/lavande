@@ -42,6 +42,8 @@ CREATE TABLE IF NOT EXISTS messages (
     body_html TEXT,
     pgp_detail TEXT,
     has_attachment INTEGER NOT NULL DEFAULT 0,
+    spam_score REAL,
+    spam_action TEXT,
     PRIMARY KEY (account_id, folder_path, uid)
 );
 

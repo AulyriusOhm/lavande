@@ -152,7 +152,11 @@ pub fn new_mail_notices_with_config(
                 urgency: decision.as_ref().map(|d| d.urgency),
                 totp_code: decision.as_ref().and_then(|d| d.totp_code.clone()),
                 totp_service: decision.as_ref().and_then(|d| d.totp_service.clone()),
-                should_notify: decision.as_ref().map(|d| decision::should_notify(cfg, d)),
+                should_notify: if crate::rspamd::is_spam(message.spam_score, cfg.rspamd_threshold) {
+                    Some(false)
+                } else {
+                    decision.as_ref().map(|d| decision::should_notify(cfg, d))
+                },
             }
         })
         .collect();
@@ -512,6 +516,7 @@ async fn sync_and_publish(
                 &report.preview_uids,
             )
             .await;
+            crate::rspamd::score_new_uids(state, config, folder_path, &report.new_uids).await;
             tracing::info!(
                 account = %config.id,
                 inserted = report.inserted,
@@ -826,6 +831,8 @@ mod tests {
             preview: String::new(),
             body_text: None,
             body_html: None,
+            spam_score: None,
+            spam_action: None,
             attachments: Vec::new(),
         }
     }

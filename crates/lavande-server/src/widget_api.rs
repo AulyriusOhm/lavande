@@ -78,6 +78,13 @@ fn should_notify(store: &Store, config: &DecisionConfig, mail: &WidgetMail) -> O
         return Some(false);
     }
     let message_id = mail.message_id.as_deref()?;
+    if let Ok(Some((account, folder, uid))) = store.find_message_by_message_id(message_id) {
+        if let Ok(Some(message)) = store.get_message(&account, &folder, uid) {
+            if lavande_mail_api::rspamd::is_spam(message.spam_score, config.rspamd_threshold) {
+                return Some(false);
+            }
+        }
+    }
     let mut decision = store
         .get_decision_by_message_id(message_id)
         .ok()
