@@ -15,6 +15,7 @@ const GROUPS = [
   "Apparence",
   "Synchronisation",
   "Sécurité",
+  "Anti-spam",
   "IA",
   "MCP",
   "Application",
@@ -26,6 +27,7 @@ const GROUP_SECTIONS: Record<string, string[]> = {
   Apparence: ["Apparence", "Modules"],
   Synchronisation: ["Synchronisation", "Calendriers", "Notifications"],
   Sécurité: ["Sécurité & PGP"],
+  "Anti-spam": ["Anti-spam & phishing"],
   IA: ["Intelligence artificielle", "Résumés", "Suggestions de tâches"],
   MCP: ["Serveurs MCP"],
   Application: ["Raccourcis clavier", "Mise à jour", "À propos"],
@@ -42,6 +44,7 @@ const SECTIONS = [
   { label: "Calendriers", anchor: "reglages-calendriers" },
   { label: "Notifications", anchor: "reglages-notifications" },
   { label: "Sécurité & PGP", anchor: "reglages-securite" },
+  { label: "Anti-spam & phishing", anchor: "reglages-antispam" },
   { label: "Intelligence artificielle", anchor: "reglages-ia" },
   { label: "Résumés", anchor: "reglages-resumes" },
   { label: "Suggestions de tâches", anchor: "reglages-taches-ia" },
@@ -85,7 +88,7 @@ const search = () => screen.getByRole("textbox", { name: "Rechercher un réglage
 const mountedAnchors = () => Array.from(document.querySelectorAll("[id^='reglages-']")).map((node) => node.id);
 
 describe("Réglages · sommaire groupé", () => {
-  it("range les sections en huit groupes nommés, dans l'ordre acté", () => {
+  it("range les sections en neuf groupes nommés, dans l'ordre acté", () => {
     renderSettings();
 
     const groups = within(nav()).getAllByRole("group");
