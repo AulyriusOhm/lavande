@@ -48,7 +48,7 @@ while [ $# -gt 0 ]; do
       [ -d "$2" ] || die "dossier absent : $2"
       while IFS= read -r -d '' found; do files+=("$found"); done < <(
         find "$2" -maxdepth 1 -type f \
-          \( -name '*.rpm' -o -name '*.deb' -o -name '*.AppImage' -o -name '*.tar.gz' \) -print0 | sort -z
+          \( -name '*.rpm' -o -name '*.deb' -o -name '*.AppImage' -o -name '*.tar.gz' -o -name '*.exe' \) -print0 | sort -z
       )
       shift 2
       ;;
@@ -140,12 +140,12 @@ for file in "${files[@]}"; do
       gpg "${gpg_args[@]}" --armor --detach-sign --output "$file.asc" "$file"
       echo "signé (gpg) : $file.asc"
       ;;
-    *.tar.gz | *.deb)
+    *.tar.gz | *.deb | *.exe)
       gpg "${gpg_args[@]}" --armor --detach-sign --output "$file.asc" "$file"
       echo "signé (gpg) : $file.asc"
       ;;
     *)
-      die "type non signable : $file (attendu .rpm, .deb, .AppImage, .tar.gz)"
+      die "type non signable : $file (attendu .rpm, .deb, .AppImage, .tar.gz, .exe)"
       ;;
   esac
   signed=$((signed + 1))

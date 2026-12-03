@@ -137,6 +137,16 @@ echo "== étape 4 : APK Android (artifacts/apk/Lavande.apk)"
 bash -lc 'source scripts/android-env.sh && export LAVANDE_KEYSTORE_PASSWORD="$(cat "$HOME/.android/lavande-keystore.pass")" && bash scripts/build-android-release.sh'
 [ -f artifacts/apk/Lavande.apk ] || die "artifacts/apk/Lavande.apk absent après le build Android"
 
+echo "== étape 4b : installeur Windows (GitHub Actions)"
+if [ ! -f "artifacts/windows/Lavande_${VERSION}_x64-setup.exe" ]; then
+  if [ -n "${GITHUB_TOKEN:-}" ] || [ -r "${LAVANDE_GITHUB_TOKEN_FILE:-$HOME/.config/lavande/github-token}" ]; then
+    bash scripts/fetch-windows-artifact.sh "$VERSION" || \
+      echo "release : installeur Windows $VERSION pas encore disponible sur GitHub Actions (pousser le bump puis relancer fetch-windows-artifact.sh $VERSION --wait)" >&2
+  else
+    echo "release : aucun token GitHub configuré, installeur Windows ignoré" >&2
+  fi
+fi
+
 echo "== étape 5 : paquets $VERSION dans le bundle lu par release-updater.mjs"
 # release-updater.mjs cherche dans src-tauri/target/release/bundle/ : on y laisse la
 # version courante et on archive les anciennes pour qu'il n'y ait aucun doute.
@@ -171,6 +181,11 @@ shopt -u nullglob
 for signature in "${deb_signatures[@]}" "${appimage_signatures[@]}"; do
   gpg --batch --verify "$signature" "${signature%.asc}"
 done
+if [ -f "artifacts/updater/Lavande_${VERSION}_x64-setup.exe.asc" ]; then
+  gpg --batch --verify \
+    "artifacts/updater/Lavande_${VERSION}_x64-setup.exe.asc" \
+    "artifacts/updater/Lavande_${VERSION}_x64-setup.exe"
+fi
 # rpm -K de l'hôte n'est pas fiable (wrappers partiels) : vérification dans le conteneur.
 public_key="$(mktemp)"
 gpg --batch --yes --armor --export "$LAVANDE_GPG_KEY_ID" >"$public_key"

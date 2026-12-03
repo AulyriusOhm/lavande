@@ -173,6 +173,20 @@ if (appimage) {
   bundles["linux-x86_64-appimage"] = archive;
 }
 
+const windowsDir = path.join(ROOT, "artifacts/windows");
+const windowsExe = newest(windowsDir, "-setup.exe");
+if (windowsExe) {
+  fs.copyFileSync(path.join(windowsDir, windowsExe), path.join(outDir, windowsExe));
+  bundles["windows-x86_64"] = windowsExe;
+} else {
+  console.warn(
+    [
+      `release-updater : artifacts/windows/Lavande_${version}_x64-setup.exe absent — AUCUN installeur Windows publié.`,
+      `  Lancez \`bash scripts/fetch-windows-artifact.sh ${version} --wait\` après le push du bump.`,
+    ].join("\n"),
+  );
+}
+
 // GPG avant minisign : rpmsign réécrit le paquet, une signature minisign posée
 // avant porterait sur d'autres octets et serait rejetée à l'installation.
 const gpgKey = (process.env.LAVANDE_GPG_KEY_ID ?? "").trim();
