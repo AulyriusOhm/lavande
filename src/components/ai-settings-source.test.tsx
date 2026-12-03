@@ -246,6 +246,9 @@ describe("réglages IA · webmail", () => {
       trusted_senders: ["banque@exemple.fr"],
       trusted_domains: ["exemple.fr"],
       recent_mail_count: 80,
+      rspamd_enabled: false,
+      rspamd_url: "http://127.0.0.1:11333",
+      rspamd_threshold: 6,
     });
 
     act(() => result.current.patchDecision({ apiKey: "nw-neuve" }));

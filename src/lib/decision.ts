@@ -61,6 +61,10 @@ export type DecisionConfig = {
   trustedDomains: string[];
   /** Nombre de mails les plus récents passés au modèle de décision (10–200). */
   recentMailCount: number;
+  /** Anti-spam & phishing Rspamd local (opt-in). */
+  rspamdEnabled?: boolean;
+  rspamdUrl?: string;
+  rspamdThreshold?: number;
 };
 
 export type DecisionQuestion =
@@ -230,7 +234,19 @@ export const DEFAULT_DECISION: DecisionConfig = {
   trustedSenders: [],
   trustedDomains: [],
   recentMailCount: 40,
+  rspamdEnabled: false,
+  rspamdUrl: "http://127.0.0.1:11333",
+  rspamdThreshold: 6,
 };
+
+/** Bornes du seuil anti-spam Rspamd. */
+export const RSPAMD_THRESHOLD_MIN = 0;
+export const RSPAMD_THRESHOLD_MAX = 50;
+
+export function clampRspamdThreshold(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_DECISION.rspamdThreshold ?? 6;
+  return Math.min(RSPAMD_THRESHOLD_MAX, Math.max(RSPAMD_THRESHOLD_MIN, Math.round(value * 10) / 10));
+}
 
 /** Bornes du nombre de mails récents passés au modèle de décision. */
 export const RECENT_MAILS_MIN = 10;

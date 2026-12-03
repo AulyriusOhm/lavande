@@ -2930,6 +2930,44 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                       checked={decision.spamEnabled}
                       onChange={(value) => updateDecision({ spamEnabled: value })}
                     />
+                    <ToggleRow
+                      icon={<ShieldOff className="size-4" />}
+                      label="Anti-spam & phishing Rspamd"
+                      hint="Score les mails entrants via le démon local Rspamd (SPF, DKIM, DMARC, phishing) et apprend lors des déplacements vers/hors Spam"
+                      checked={Boolean(decision.rspamdEnabled)}
+                      onChange={(value) => updateDecision({ rspamdEnabled: value })}
+                    />
+                    {decision.rspamdEnabled && (
+                      <div className="grid gap-3 rounded-xl border border-line/70 bg-paper-soft/50 p-3 sm:grid-cols-[1fr_140px]">
+                        <label className="space-y-1">
+                          <span className="text-[11px] font-semibold text-ink-muted">URL Rspamd</span>
+                          <input
+                            type="url"
+                            value={decision.rspamdUrl ?? "http://127.0.0.1:11333"}
+                            onChange={(e) => updateDecision({ rspamdUrl: e.target.value })}
+                            placeholder="http://127.0.0.1:11333"
+                            className="w-full rounded-lg border border-line bg-paper px-2.5 py-1.5 text-[12px] text-ink outline-none focus:border-accent"
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <span className="text-[11px] font-semibold text-ink-muted">Seuil spam (0–50)</span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={50}
+                            step={0.5}
+                            value={decision.rspamdThreshold ?? 6}
+                            onChange={(e) => {
+                              const parsed = Number.parseFloat(e.target.value);
+                              if (Number.isFinite(parsed)) {
+                                updateDecision({ rspamdThreshold: Math.min(50, Math.max(0, parsed)) });
+                              }
+                            }}
+                            className="w-full rounded-lg border border-line bg-paper px-2.5 py-1.5 text-[12px] text-ink outline-none focus:border-accent"
+                          />
+                        </label>
+                      </div>
+                    )}
                   </div>
                   <div className="space-y-2 border-t border-line/70 pt-3">
                     <div className="flex items-center justify-between gap-2">

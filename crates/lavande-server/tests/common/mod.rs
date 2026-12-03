@@ -420,6 +420,7 @@ impl SeedMail {
         Message {
             spam_score: None,
             spam_action: None,
+            spam_symbols: Vec::new(),
             account_id: account.to_string(),
             folder_path: "INBOX".to_string(),
             uid: self.uid,

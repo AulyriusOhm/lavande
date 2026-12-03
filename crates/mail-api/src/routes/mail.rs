@@ -696,6 +696,15 @@ async fn move_message(
     imap::drop_locally(state.store(), &id, &request.from_path, &[request.uid])?;
     let mut session =
         session_after_drop(&state, &id, &config, &request.from_path, &[request.uid]).await?;
+    let learn_job = crate::rspamd::fetch_raw_for_learning(
+        &state,
+        &mut session,
+        &id,
+        &request.from_path,
+        &request.to_path,
+        &[request.uid],
+    )
+    .await;
     imap::move_message(
         &mut session,
         state.store(),
@@ -706,6 +715,9 @@ async fn move_message(
     )
     .await?;
     logout(session).await;
+    if let Some((kind, url, raws)) = learn_job {
+        crate::rspamd::spawn_learn(kind, url, raws);
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -779,6 +791,15 @@ async fn move_bulk(
     imap::drop_locally(state.store(), &id, &request.from_path, &request.uids)?;
     let mut session =
         session_after_drop(&state, &id, &config, &request.from_path, &request.uids).await?;
+    let learn_job = crate::rspamd::fetch_raw_for_learning(
+        &state,
+        &mut session,
+        &id,
+        &request.from_path,
+        &request.to_path,
+        &request.uids,
+    )
+    .await;
     imap::move_messages(
         &mut session,
         state.store(),
@@ -789,6 +810,9 @@ async fn move_bulk(
     )
     .await?;
     logout(session).await;
+    if let Some((kind, url, raws)) = learn_job {
+        crate::rspamd::spawn_learn(kind, url, raws);
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

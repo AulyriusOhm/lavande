@@ -70,6 +70,7 @@ fn message(uid: u32, folder: &str, unread: bool) -> Message {
         body_html: None,
         spam_score: None,
         spam_action: None,
+        spam_symbols: Vec::new(),
         attachments: Vec::new(),
     }
 }

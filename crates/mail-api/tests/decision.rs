@@ -297,6 +297,7 @@ async fn config_probe_triage_cache_and_sync_import() {
         .upsert_message(&Message {
             spam_score: None,
             spam_action: None,
+            spam_symbols: Vec::new(),
             account_id: "perso".into(),
             folder_path: "INBOX".into(),
             uid: 10,
@@ -544,6 +545,7 @@ async fn trusted_senders_and_domains_override_phishing_and_spam_in_triage() {
         .upsert_message(&Message {
             spam_score: None,
             spam_action: None,
+            spam_symbols: Vec::new(),
             account_id: "perso".into(),
             folder_path: "INBOX".into(),
             uid: 20,
@@ -670,6 +672,7 @@ async fn spam_category_is_offered_and_kept_only_when_enabled() {
         .upsert_message(&Message {
             spam_score: None,
             spam_action: None,
+            spam_symbols: Vec::new(),
             account_id: "perso".into(),
             folder_path: "INBOX".into(),
             uid: 30,
@@ -925,6 +928,7 @@ async fn idle_triage_follows_the_configured_recent_mail_count() {
             .upsert_message(&Message {
                 spam_score: None,
                 spam_action: None,
+                spam_symbols: Vec::new(),
                 account_id: "perso".into(),
                 folder_path: "INBOX".into(),
                 uid,

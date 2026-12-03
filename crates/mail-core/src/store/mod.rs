@@ -15,7 +15,7 @@ use crate::mime::ParsedMessage;
 use crate::model::{Address, AttachmentMeta, Flags, Folder, FolderRole, Message, PgpState, Thread};
 
 const SCHEMA: &str = include_str!("schema.sql");
-const SCHEMA_VERSION: i64 = 11;
+const SCHEMA_VERSION: i64 = 12;
 
 /// Rows reindexed per statement when `migrate` fills the FTS index of a
 /// database written before it existed: a big mailbox must not hold the daemon
@@ -30,7 +30,8 @@ const EVICTABLE: &str = "account_id = ?1 AND date < ?2 AND starred = 0 \
      (SELECT path FROM folders WHERE account_id = ?1 AND role = ?3)";
 const MESSAGE_COLUMNS: &str = "account_id, folder_path, uid, uidvalidity, thread_id, message_id, \
      in_reply_to, references_json, from_json, to_json, cc_json, subject, date, unread, starred, \
-     answered, size, pgp, preview, body_text, body_html, pgp_detail, spam_score, spam_action";
+     answered, size, pgp, preview, body_text, body_html, pgp_detail, spam_score, spam_action, \
+     spam_symbols";
 
 /// How long a uid the store just dropped stays tombstoned. Exchange applies a
 /// `MOVE` asynchronously: the IDLE watcher of the source folder wakes on the
@@ -536,12 +537,31 @@ impl Store {
         score: f64,
         action: &str,
     ) -> Result<(), MailError> {
+        self.set_spam_verdict(account_id, folder_path, uid, score, action, &[])
+    }
+
+    /// Verdict Rspamd complet d'un message : score, action et symboles de
+    /// sécurité/phishing retenus.
+    pub fn set_spam_verdict(
+        &self,
+        account_id: &str,
+        folder_path: &str,
+        uid: u32,
+        score: f64,
+        action: &str,
+        symbols: &[String],
+    ) -> Result<(), MailError> {
+        let symbols_json = if symbols.is_empty() {
+            None
+        } else {
+            Some(serde_json::to_string(symbols)?)
+        };
         let conn = self.conn()?;
         require_one(
             conn.execute(
-                "UPDATE messages SET spam_score = ?4, spam_action = ?5 \
+                "UPDATE messages SET spam_score = ?4, spam_action = ?5, spam_symbols = ?6 \
                  WHERE account_id = ?1 AND folder_path = ?2 AND uid = ?3",
-                params![account_id, folder_path, uid, score, action],
+                params![account_id, folder_path, uid, score, action, symbols_json],
             )?,
             "message",
         )
@@ -1434,6 +1454,7 @@ struct MessageRow {
     pgp_detail: Option<String>,
     spam_score: Option<f64>,
     spam_action: Option<String>,
+    spam_symbols: Option<String>,
 }
 
 impl MessageRow {
@@ -1463,6 +1484,7 @@ impl MessageRow {
             pgp_detail: row.get(21)?,
             spam_score: row.get(22)?,
             spam_action: row.get(23)?,
+            spam_symbols: row.get(24)?,
         })
     }
 
@@ -1494,6 +1516,11 @@ impl MessageRow {
             body_html: self.body_html,
             spam_score: self.spam_score,
             spam_action: self.spam_action,
+            spam_symbols: self
+                .spam_symbols
+                .as_deref()
+                .and_then(|json| serde_json::from_str(json).ok())
+                .unwrap_or_default(),
             attachments: Vec::new(),
         })
     }
@@ -1951,6 +1978,9 @@ fn add_missing_columns(conn: &Connection) -> Result<(), MailError> {
     if !column_exists(conn, "messages", "spam_action")? {
         conn.execute("ALTER TABLE messages ADD COLUMN spam_action TEXT", [])?;
     }
+    if !column_exists(conn, "messages", "spam_symbols")? {
+        conn.execute("ALTER TABLE messages ADD COLUMN spam_symbols TEXT", [])?;
+    }
     if !column_exists(conn, "accounts", "pgp")? {
         conn.execute(
             "ALTER TABLE accounts ADD COLUMN pgp INTEGER NOT NULL DEFAULT 1",
@@ -2313,6 +2343,7 @@ mod tests {
                 body_html: None,
                 spam_score: None,
                 spam_action: None,
+                spam_symbols: Vec::new(),
                 attachments: vec![AttachmentMeta {
                     filename: "a.png".to_string(),
                     mime: "image/png".to_string(),

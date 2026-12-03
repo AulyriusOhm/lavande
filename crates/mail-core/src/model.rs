@@ -138,6 +138,10 @@ pub struct Message {
     pub spam_score: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spam_action: Option<String>,
+    /// Symboles sécurité/phishing Rspamd retenus lors du scoring (vide tant que
+    /// aucun signal critique n'a été relevé).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spam_symbols: Vec<String>,
     pub attachments: Vec<AttachmentMeta>,
 }
 

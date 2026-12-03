@@ -1,14 +1,18 @@
-//! Client Rspamd : le verdict anti-spam d'un message, calculé sur ses octets
-//! RFC 5322 avant tout triage. Rspamd vit sur la boucle locale, en clair :
-//! aucun TLS ni authentification, et un délai si court qu'un Rspamd muet ne
-//! retarde jamais la synchro.
+//! Client Rspamd : le verdict anti-spam et phishing d'un message, calculé sur
+//! ses octets RFC 5322 avant tout triage, ainsi que l'apprentissage bayésien
+//! (`/learnspam` / `/learnham`) lors des déplacements vers ou depuis Spam.
+//! Rspamd vit sur la boucle locale, en clair : aucun TLS ni authentification,
+//! et un délai si court qu'un Rspamd muet ne retarde jamais la synchro.
 
+use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::Duration;
 
+use chrono::Utc;
 use lavande_mail::config::AccountConfig;
-use lavande_mail::imap;
+use lavande_mail::imap::{self, ImapSession};
 use lavande_mail::model::{FolderRole, Message};
+use lavande_mail::store::MailDecision;
 use reqwest::header::CONTENT_TYPE;
 use reqwest::Client;
 use serde::Deserialize;
@@ -24,9 +28,16 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(2);
 /// pas retenir la veille plus longtemps que le triage ne le fait.
 const SCORING_BATCH_TIMEOUT: Duration = Duration::from_secs(8);
 
-/// Taille maximale d'un message téléchargé pour le scoring (2 Mio) : inutile
-/// de rapatrier des pièces jointes massives sur IMAP juste pour noter le spam.
+/// Taille maximale d'un message téléchargé pour le scoring ou l'apprentissage
+/// (2 Mio) : inutile de rapatrier des pièces jointes massives sur IMAP.
 const MAX_SCORING_BYTES: u32 = 2 * 1024 * 1024;
+
+/// Nombre maximal de messages envoyés à `/learnspam` ou `/learnham` sur un
+/// déplacement en lot.
+const MAX_LEARN_BATCH: usize = 10;
+
+/// Confiance attribuée à un verdict phishing remonté par les symboles Rspamd.
+const RSPAMD_PHISHING_CONF: f64 = 0.95;
 
 const KIND: &str = "rspamd";
 
@@ -34,6 +45,24 @@ const KIND: &str = "rspamd";
 pub struct RspamdVerdict {
     pub score: f64,
     pub action: String,
+    /// Symboles sécurité/phishing retenus parmi ceux renvoyés par `/checkv2`.
+    pub symbols: Vec<String>,
+}
+
+/// Direction d'apprentissage Rspamd lors d'un déplacement vers ou hors Spam.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LearnKind {
+    Spam,
+    Ham,
+}
+
+impl LearnKind {
+    fn path(self) -> &'static str {
+        match self {
+            LearnKind::Spam => "/learnspam",
+            LearnKind::Ham => "/learnham",
+        }
+    }
 }
 
 /// En-têtes SMTP reconstruits depuis le brut RFC 5322 pour que Rspamd puisse
@@ -46,16 +75,16 @@ struct CheckHeaders {
     rcpt: Option<String>,
 }
 
-/// Réponse `checkv2` : les champs utiles seulement, le reste (symboles,
-/// explications) n'est pas stocké.
+/// Réponse `checkv2` : score, action et table des symboles déclenchés.
 #[derive(Debug, Deserialize)]
 struct CheckReply {
     score: f64,
     action: String,
+    #[serde(default)]
+    symbols: HashMap<String, serde_json::Value>,
 }
 
-/// Client du scoring. Un client par lot suffit : il porte le délai court et
-/// ne garde aucun état.
+/// Client du scoring et de l'apprentissage.
 pub fn http_client() -> Result<Client, ApiError> {
     Client::builder()
         .timeout(CHECK_TIMEOUT)
@@ -100,16 +129,202 @@ pub async fn check(client: &Client, url: &str, raw: &[u8]) -> Result<RspamdVerdi
     let reply: CheckReply = serde_json::from_slice(&bytes).map_err(|error| {
         ApiError::gateway(KIND, format!("verdict illisible sur {endpoint} : {error}"))
     })?;
+    let symbols = extract_security_symbols(&reply.symbols);
     Ok(RspamdVerdict {
         score: reply.score,
         action: reply.action,
+        symbols,
     })
+}
+
+/// Envoie un message brut à `/learnspam` ou `/learnham` pour entraîner le
+/// classifieur bayésien de Rspamd.
+pub async fn learn(
+    client: &Client,
+    url: &str,
+    kind: LearnKind,
+    raw: &[u8],
+) -> Result<(), ApiError> {
+    let endpoint = format!("{}{}", url.trim_end_matches('/'), kind.path());
+    let response = client
+        .post(&endpoint)
+        .header(CONTENT_TYPE, "message/rfc822")
+        .body(raw.to_vec())
+        .send()
+        .await
+        .map_err(|error| ApiError::transport(KIND, format!("{endpoint} injoignable : {error}")))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(ApiError::gateway(
+            KIND,
+            format!("{endpoint} a répondu {status}"),
+        ));
+    }
+    Ok(())
+}
+
+/// Détermine si un déplacement de dossier doit déclencher un apprentissage
+/// Rspamd : vers `Spam` -> `LearnKind::Spam`, depuis `Spam` vers un dossier
+/// sain (hors `Trash`/`Spam`) -> `LearnKind::Ham`.
+pub fn learn_direction(
+    from_role: Option<FolderRole>,
+    to_role: Option<FolderRole>,
+) -> Option<LearnKind> {
+    match (from_role, to_role) {
+        (from, Some(FolderRole::Spam)) if from != Some(FolderRole::Spam) => Some(LearnKind::Spam),
+        (
+            Some(FolderRole::Spam),
+            Some(FolderRole::Inbox | FolderRole::Other | FolderRole::Archive),
+        ) => Some(LearnKind::Ham),
+        _ => None,
+    }
+}
+
+/// Prépare un lot d'apprentissage en relisant les octets bruts sur la session
+/// IMAP déjà ouverte (avant le `MOVE`), uniquement si Rspamd est activé et que
+/// le déplacement correspond à un signal spam/ham. Best-effort : une erreur ne
+/// bloque jamais le déplacement.
+pub async fn fetch_raw_for_learning(
+    state: &AppState,
+    session: &mut ImapSession,
+    account_id: &str,
+    from_path: &str,
+    to_path: &str,
+    uids: &[u32],
+) -> Option<(LearnKind, String, Vec<Vec<u8>>)> {
+    if uids.is_empty() {
+        return None;
+    }
+    let settings = state.decision_config().ok()?;
+    if !settings.rspamd_enabled {
+        return None;
+    }
+    let url = settings.rspamd_url.trim().to_string();
+    if url.is_empty() {
+        return None;
+    }
+    let from_role = state
+        .store()
+        .get_folder(account_id, from_path)
+        .ok()
+        .flatten()
+        .map(|f| f.role);
+    let to_role = state
+        .store()
+        .get_folder(account_id, to_path)
+        .ok()
+        .flatten()
+        .map(|f| f.role);
+    let kind = learn_direction(from_role, to_role)?;
+
+    if session.select(from_path).await.is_err() {
+        return None;
+    }
+    let mut raws = Vec::new();
+    for &uid in uids.iter().take(MAX_LEARN_BATCH) {
+        if let Ok(raw) = imap::fetch_raw_selected(session, uid).await {
+            if raw.len() <= MAX_SCORING_BYTES as usize {
+                raws.push(raw);
+            }
+        }
+    }
+    if raws.is_empty() {
+        None
+    } else {
+        Some((kind, url, raws))
+    }
+}
+
+/// Lance l'apprentissage Rspamd en tâche de fond (sans jamais retarder la
+/// réponse HTTP d'un déplacement).
+pub fn spawn_learn(kind: LearnKind, url: String, raws: Vec<Vec<u8>>) {
+    if raws.is_empty() {
+        return;
+    }
+    tokio::spawn(async move {
+        let Ok(client) = http_client() else {
+            return;
+        };
+        for raw in raws {
+            if let Err(error) = learn(&client, &url, kind, &raw).await {
+                if error.is_transient() {
+                    tracing::warn!(
+                        url = %url,
+                        kind = ?kind,
+                        error = %error.message(),
+                        "Rspamd injoignable pour l'apprentissage"
+                    );
+                    break;
+                }
+                tracing::debug!(
+                    url = %url,
+                    kind = ?kind,
+                    error = %error.message(),
+                    "apprentissage Rspamd ignoré"
+                );
+            }
+        }
+    });
 }
 
 /// `true` quand le verdict atteint le seuil de la configuration : un message
 /// jamais noté (`None`) n'est jamais du spam.
 pub fn is_spam(verdict_score: Option<f64>, threshold: f64) -> bool {
     verdict_score.is_some_and(|score| score >= threshold)
+}
+
+/// Symboles sécurité/phishing pertinents à conserver depuis la réponse
+/// `/checkv2`. Triés pour un stockage et des tests déterministes.
+fn extract_security_symbols(symbols: &HashMap<String, serde_json::Value>) -> Vec<String> {
+    let mut kept: Vec<String> = symbols
+        .keys()
+        .filter(|name| is_security_symbol(name))
+        .cloned()
+        .collect();
+    kept.sort();
+    kept
+}
+
+fn is_security_symbol(name: &str) -> bool {
+    name.contains("PHISH")
+        || matches!(
+            name,
+            "DMARC_POLICY_REJECT"
+                | "DMARC_POLICY_QUARANTINE"
+                | "FORGED_SENDER"
+                | "SPOOF_DISPLAY_NAME"
+                | "SPOOF_REPLYTO"
+                | "R_DKIM_REJECT"
+                | "R_SPF_FAIL"
+                | "URIBL_BLACK"
+                | "SEM_URIBL"
+                | "SURBL_MULTI"
+                | "RSPAMD_URIBL"
+        )
+}
+
+/// `true` quand les symboles Rspamd indiquent un phishing caractérisé :
+/// - hit phishing direct (`*PHISH*`, `DMARC_POLICY_REJECT`)
+/// - ou usurpation d'identité (`FORGED_SENDER`, `SPOOF_DISPLAY_NAME`,
+///   `SPOOF_REPLYTO`) combinée à un échec d'authentification (`R_SPF_FAIL` ou
+///   `R_DKIM_REJECT`).
+pub fn is_phishing(symbols: &[String]) -> bool {
+    if symbols
+        .iter()
+        .any(|s| s.contains("PHISH") || s == "DMARC_POLICY_REJECT")
+    {
+        return true;
+    }
+    let spoofed = symbols.iter().any(|s| {
+        matches!(
+            s.as_str(),
+            "FORGED_SENDER" | "SPOOF_DISPLAY_NAME" | "SPOOF_REPLYTO"
+        )
+    });
+    let auth_failed = symbols
+        .iter()
+        .any(|s| matches!(s.as_str(), "R_SPF_FAIL" | "R_DKIM_REJECT"));
+    spoofed && auth_failed
 }
 
 /// `true` quand Rspamd doit couper la notification d'un message : le scoring
@@ -140,9 +355,9 @@ pub(crate) fn is_scorable_folder(role: Option<FolderRole>, folder_path: &str) ->
 /// confiance, messages trop volumineux exclus), puis lus dans un unique
 /// `SELECT` (`BODY.PEEK[]`, aucun `\Seen` posé) et persistés au fil de l'eau.
 ///
-/// Silencieux et borné : si Rspamd est injoignable, le lot s'arrête dès le
-/// premier échec transport avec un unique `warn` ; un timeout de lot conserve
-/// tous les messages déjà notés.
+/// Lorsqu'un message présente des symboles de phishing Rspamd, une décision
+/// sécurité `"phishing"` est immédiatement enregistrée en base pour alimenter
+/// le bandeau d'alerte UI et bloquer l'auto-LLM même sans modèle de décision.
 pub async fn score_new_uids(
     state: &AppState,
     config: &AccountConfig,
@@ -172,21 +387,25 @@ pub async fn score_new_uids(
         return;
     }
 
-    let to_score: Vec<u32> = uids
+    let to_score: Vec<Message> = uids
         .iter()
-        .copied()
-        .filter(|uid| {
-            let Ok(Some(message)) = state.store().get_message(&config.id, folder_path, *uid) else {
-                return false;
-            };
+        .filter_map(|uid| {
+            let message = state
+                .store()
+                .get_message(&config.id, folder_path, *uid)
+                .ok()
+                .flatten()?;
             if message.spam_score.is_some() || message.size > MAX_SCORING_BYTES {
-                return false;
+                return None;
             }
-            !decision::is_trusted_sender(
+            if decision::is_trusted_sender(
                 &message.from.email,
                 &settings.trusted_senders,
                 &settings.trusted_domains,
-            )
+            ) {
+                return None;
+            }
+            Some(message)
         })
         .collect();
     if to_score.is_empty() {
@@ -214,7 +433,8 @@ pub async fn score_new_uids(
             let _ = session.logout().await;
             return;
         }
-        for uid in to_score {
+        for message in to_score {
+            let uid = message.uid;
             let raw = match imap::fetch_raw_selected(&mut session, uid).await {
                 Ok(raw) => raw,
                 Err(error) => {
@@ -251,12 +471,13 @@ pub async fn score_new_uids(
                     continue;
                 }
             };
-            if let Err(error) = state.store().set_spam_score(
+            if let Err(error) = state.store().set_spam_verdict(
                 &config.id,
                 folder_path,
                 uid,
                 verdict.score,
                 &verdict.action,
+                &verdict.symbols,
             ) {
                 tracing::debug!(
                     account = %config.id,
@@ -265,6 +486,10 @@ pub async fn score_new_uids(
                     error = %error,
                     "score Rspamd non rangé"
                 );
+                continue;
+            }
+            if is_phishing(&verdict.symbols) {
+                record_phishing_decision(state, &settings, &message, verdict.score);
             }
         }
         if let Err(error) = session.logout().await {
@@ -276,6 +501,73 @@ pub async fn score_new_uids(
         .is_err()
     {
         tracing::debug!(account = %config.id, folder = folder_path, "scoring Rspamd expiré");
+    }
+}
+
+/// Enregistre (ou élève) une décision `"phishing"` dans le store dès qu'Rspamd
+/// détecte un phishing caractérisé, afin que tous les clients (desktop, mobile,
+/// webmail, briefings serveur) affichent immédiatement l'alerte sécurité.
+fn record_phishing_decision(
+    state: &AppState,
+    settings: &DecisionConfig,
+    message: &Message,
+    score: f64,
+) {
+    let mut decision = match state
+        .store()
+        .get_decision(&message.account_id, &message.folder_path, message.uid)
+        .ok()
+        .flatten()
+    {
+        Some(mut existing) => {
+            existing.security = "phishing".to_string();
+            existing.security_conf = existing.security_conf.max(RSPAMD_PHISHING_CONF);
+            existing
+        }
+        None => {
+            let category = if is_spam(Some(score), settings.rspamd_threshold) {
+                "spam".to_string()
+            } else {
+                "info".to_string()
+            };
+            MailDecision {
+                account_id: message.account_id.clone(),
+                folder_path: message.folder_path.clone(),
+                uid: message.uid,
+                message_id: message.message_id.clone(),
+                content_hash: String::new(),
+                schema_version: decision::TRIAGE_SCHEMA_VERSION,
+                model: "rspamd".to_string(),
+                description: None,
+                category,
+                category_conf: RSPAMD_PHISHING_CONF,
+                category_probs: HashMap::new(),
+                urgency: 0.0,
+                needs_reply: 0.0,
+                has_task: 0.0,
+                has_event: 0.0,
+                security: "phishing".to_string(),
+                security_conf: RSPAMD_PHISHING_CONF,
+                cleanup_score: 1.0,
+                assignee: None,
+                assignee_conf: None,
+                totp_code: None,
+                totp_service: None,
+                suggested_folder: None,
+                suggested_folder_conf: None,
+                decided_at: Utc::now().timestamp(),
+                source: "rspamd".to_string(),
+            }
+        }
+    };
+    decision::apply_trust_rules(settings, &message.from.email, &mut decision);
+    if let Err(error) = state.store().upsert_decision(&decision) {
+        tracing::debug!(
+            account = %message.account_id,
+            uid = message.uid,
+            error = %error,
+            "décision phishing Rspamd non enregistrée"
+        );
     }
 }
 
@@ -442,6 +734,7 @@ mod tests {
             body_html: None,
             spam_score,
             spam_action: spam_score.map(|_| "add header".to_string()),
+            spam_symbols: Vec::new(),
             attachments: Vec::new(),
         }
     }
@@ -456,6 +749,49 @@ mod tests {
         assert!(is_spam(Some(6.0), 6.0));
         assert!(is_spam(Some(7.5), 6.0));
         assert!(!is_spam(Some(5.9), 6.0));
+    }
+
+    #[test]
+    fn is_phishing_detects_direct_and_combined_signals() {
+        assert!(!is_phishing(&[]));
+        assert!(!is_phishing(&["FORGED_SENDER".to_string()]));
+        assert!(!is_phishing(&["R_SPF_FAIL".to_string()]));
+        assert!(is_phishing(&["PHISHING".to_string()]));
+        assert!(is_phishing(&["PHISHED_OPENPHISH".to_string()]));
+        assert!(is_phishing(&["DMARC_POLICY_REJECT".to_string()]));
+        assert!(is_phishing(&[
+            "FORGED_SENDER".to_string(),
+            "R_SPF_FAIL".to_string(),
+        ]));
+        assert!(is_phishing(&[
+            "SPOOF_DISPLAY_NAME".to_string(),
+            "R_DKIM_REJECT".to_string(),
+        ]));
+    }
+
+    #[test]
+    fn learn_direction_covers_spam_and_ham_moves() {
+        assert_eq!(
+            learn_direction(Some(FolderRole::Inbox), Some(FolderRole::Spam)),
+            Some(LearnKind::Spam)
+        );
+        assert_eq!(
+            learn_direction(Some(FolderRole::Spam), Some(FolderRole::Inbox)),
+            Some(LearnKind::Ham)
+        );
+        assert_eq!(
+            learn_direction(Some(FolderRole::Spam), Some(FolderRole::Archive)),
+            Some(LearnKind::Ham)
+        );
+        // Supprimer un spam vers la corbeille n'est pas un signal ham.
+        assert_eq!(
+            learn_direction(Some(FolderRole::Spam), Some(FolderRole::Trash)),
+            None
+        );
+        assert_eq!(
+            learn_direction(Some(FolderRole::Inbox), Some(FolderRole::Archive)),
+            None
+        );
     }
 
     #[test]
@@ -524,39 +860,67 @@ mod tests {
 
     type CapturedHeaders = Arc<Mutex<Vec<(String, String)>>>;
 
-    /// Le démon Rspamd simulé : un POST `/checkv2` rend le verdict attendu et
-    /// enregistre les en-têtes reçus.
+    /// Le démon Rspamd simulé : `/checkv2`, `/learnspam`, `/learnham`.
     async fn start_mock(
         score: f64,
         action: &'static str,
     ) -> (String, Arc<AtomicUsize>, CapturedHeaders) {
         let hits = Arc::new(AtomicUsize::new(0));
         let captured: CapturedHeaders = Arc::new(Mutex::new(Vec::new()));
-        let router = Router::new()
-            .route(
-                "/checkv2",
-                post(
-                    move |AxumState((counter, captured)): AxumState<(
-                        Arc<AtomicUsize>,
-                        CapturedHeaders,
-                    )>,
-                          headers: HeaderMap| async move {
-                        counter.fetch_add(1, Ordering::SeqCst);
-                        let mut guard = captured.lock().await;
-                        for (name, value) in &headers {
-                            if let Ok(v) = value.to_str() {
-                                guard.push((name.as_str().to_string(), v.to_string()));
+        let router =
+            Router::new()
+                .route(
+                    "/checkv2",
+                    post(
+                        move |AxumState((counter, captured)): AxumState<(
+                            Arc<AtomicUsize>,
+                            CapturedHeaders,
+                        )>,
+                              headers: HeaderMap| async move {
+                            counter.fetch_add(1, Ordering::SeqCst);
+                            let mut guard = captured.lock().await;
+                            for (name, value) in &headers {
+                                if let Ok(v) = value.to_str() {
+                                    guard.push((name.as_str().to_string(), v.to_string()));
+                                }
                             }
-                        }
-                        Json(json!({
-                            "score": score,
-                            "action": action,
-                            "symbols": {"R_SPF_ALLOW": {"score": 0.0}},
-                        }))
-                    },
-                ),
-            )
-            .with_state((hits.clone(), captured.clone()));
+                            Json(json!({
+                                "score": score,
+                                "action": action,
+                                "symbols": {
+                                    "R_SPF_ALLOW": {"score": 0.0},
+                                    "PHISHING": {"score": 4.0},
+                                    "DMARC_POLICY_REJECT": {"score": 2.0}
+                                },
+                            }))
+                        },
+                    ),
+                )
+                .route(
+                    "/learnspam",
+                    post(
+                        |AxumState((counter, _)): AxumState<(
+                            Arc<AtomicUsize>,
+                            CapturedHeaders,
+                        )>| async move {
+                            counter.fetch_add(1, Ordering::SeqCst);
+                            StatusCode::OK
+                        },
+                    ),
+                )
+                .route(
+                    "/learnham",
+                    post(
+                        |AxumState((counter, _)): AxumState<(
+                            Arc<AtomicUsize>,
+                            CapturedHeaders,
+                        )>| async move {
+                            counter.fetch_add(1, Ordering::SeqCst);
+                            StatusCode::OK
+                        },
+                    ),
+                )
+                .with_state((hits.clone(), captured.clone()));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("écoute");
@@ -568,7 +932,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn le_verdict_checkv2_est_lu_avec_ses_en_tetes() {
+    async fn le_verdict_checkv2_est_lu_avec_ses_en_tetes_et_symboles() {
         let (url, hits, captured) = start_mock(7.5, "add header").await;
         let client = http_client().expect("client");
         let raw = concat!(
@@ -584,8 +948,10 @@ mod tests {
             RspamdVerdict {
                 score: 7.5,
                 action: "add header".to_string(),
+                symbols: vec!["DMARC_POLICY_REJECT".to_string(), "PHISHING".to_string()],
             }
         );
+        assert!(is_phishing(&verdict.symbols));
         assert_eq!(hits.load(Ordering::SeqCst), 1);
         assert!(is_spam(Some(verdict.score), 6.0));
         let sent = captured.lock().await;
@@ -597,6 +963,15 @@ mod tests {
         assert!(sent
             .iter()
             .any(|(k, v)| k == "rcpt" && v == "moi@lavande.test"));
+
+        // Apprentissage spam et ham.
+        learn(&client, &url, LearnKind::Spam, raw.as_bytes())
+            .await
+            .expect("learnspam");
+        learn(&client, &url, LearnKind::Ham, raw.as_bytes())
+            .await
+            .expect("learnham");
+        assert_eq!(hits.load(Ordering::SeqCst), 3);
     }
 
     /// Un Rspamd qui répond autre chose qu'un JSON exploitable est une erreur,

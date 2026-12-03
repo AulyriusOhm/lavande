@@ -699,6 +699,7 @@ fn stored_message(account: &str, uid: u32, message_id: Option<&str>) -> Message 
         body_html: None,
         spam_score: None,
         spam_action: None,
+        spam_symbols: Vec::new(),
         attachments: Vec::new(),
     }
 }

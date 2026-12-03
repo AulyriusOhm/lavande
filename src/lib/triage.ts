@@ -956,6 +956,13 @@ export function toApiDecisionConfig(
     trusted_senders: config.trustedSenders ?? [],
     trusted_domains: config.trustedDomains ?? [],
     recent_mail_count: config.recentMailCount,
+    ...(typeof config.rspamdEnabled === "boolean" ? { rspamd_enabled: config.rspamdEnabled } : {}),
+    ...(typeof config.rspamdUrl === "string" && config.rspamdUrl.trim()
+      ? { rspamd_url: config.rspamdUrl.trim() }
+      : {}),
+    ...(typeof config.rspamdThreshold === "number" && Number.isFinite(config.rspamdThreshold)
+      ? { rspamd_threshold: config.rspamdThreshold }
+      : {}),
     ...(options?.apiKey ? { api_key: options.apiKey } : {}),
     ...(options?.clearApiKey ? { clear_api_key: true } : {}),
   };

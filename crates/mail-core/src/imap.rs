@@ -738,6 +738,7 @@ fn store_header(
         body_html: parsed.body_html,
         spam_score: None,
         spam_action: None,
+        spam_symbols: Vec::new(),
         attachments: parsed.attachments,
     };
     store.upsert_message_with_attachment(&message, mime::announces_attachments(raw))?;

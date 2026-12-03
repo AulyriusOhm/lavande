@@ -389,6 +389,7 @@ fn seed_message(state: &Arc<AppState>) {
         body_html: None,
         spam_score: None,
         spam_action: None,
+        spam_symbols: Vec::new(),
         attachments: vec![AttachmentMeta {
             filename: "invitation.ics".to_string(),
             mime: "text/calendar".to_string(),

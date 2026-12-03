@@ -44,6 +44,7 @@ fn message(uid: u32, folder: &str, thread: &str, day: u32, name: &str) -> Messag
     Message {
         spam_score: None,
         spam_action: None,
+        spam_symbols: Vec::new(),
         account_id: "perso".to_string(),
         folder_path: folder.to_string(),
         uid,

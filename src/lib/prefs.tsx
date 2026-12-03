@@ -489,6 +489,15 @@ export const asDecision = (value: unknown): DecisionConfig => {
     trustedSenders: asTrustedList(raw.trustedSenders, false),
     trustedDomains: asTrustedList(raw.trustedDomains, true),
     recentMailCount,
+    rspamdEnabled: asBoolean(raw.rspamdEnabled, DEFAULT_DECISION.rspamdEnabled ?? false),
+    rspamdUrl:
+      typeof raw.rspamdUrl === "string" && raw.rspamdUrl.trim()
+        ? raw.rspamdUrl.trim()
+        : (DEFAULT_DECISION.rspamdUrl ?? "http://127.0.0.1:11333"),
+    rspamdThreshold:
+      typeof raw.rspamdThreshold === "number" && Number.isFinite(raw.rspamdThreshold)
+        ? Math.min(50, Math.max(0, raw.rspamdThreshold))
+        : (DEFAULT_DECISION.rspamdThreshold ?? 6),
   };
 };
 

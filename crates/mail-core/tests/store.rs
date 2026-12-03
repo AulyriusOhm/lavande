@@ -70,6 +70,7 @@ fn message(uid: u32, thread: &str, name: &str, subject: &str, day: u32) -> Messa
         body_html: None,
         spam_score: None,
         spam_action: None,
+        spam_symbols: Vec::new(),
         attachments: Vec::new(),
     }
 }
@@ -124,7 +125,14 @@ fn a_spam_score_survives_a_resync() {
     assert_eq!(unscored.spam_action, None);
 
     store
-        .set_spam_score("perso", "INBOX", 1, 12.5, "add header")
+        .set_spam_verdict(
+            "perso",
+            "INBOX",
+            1,
+            12.5,
+            "add header",
+            &["PHISHING".to_string(), "DMARC_POLICY_REJECT".to_string()],
+        )
         .expect("score");
     let scored = store
         .get_message("perso", "INBOX", 1)
@@ -132,6 +140,10 @@ fn a_spam_score_survives_a_resync() {
         .expect("present");
     assert_eq!(scored.spam_score, Some(12.5));
     assert_eq!(scored.spam_action.as_deref(), Some("add header"));
+    assert_eq!(
+        scored.spam_symbols,
+        vec!["PHISHING".to_string(), "DMARC_POLICY_REJECT".to_string()]
+    );
 
     mail.subject = "Planning v2".to_string();
     store.upsert_message(&mail).expect("re-sync");
@@ -142,6 +154,10 @@ fn a_spam_score_survives_a_resync() {
     assert_eq!(resynced.subject, "Planning v2");
     assert_eq!(resynced.spam_score, Some(12.5));
     assert_eq!(resynced.spam_action.as_deref(), Some("add header"));
+    assert_eq!(
+        resynced.spam_symbols,
+        vec!["PHISHING".to_string(), "DMARC_POLICY_REJECT".to_string()]
+    );
 }
 
 /// Un message absent ne se score pas en silence : l'appelant doit le savoir.

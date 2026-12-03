@@ -1218,6 +1218,7 @@ fn text_message() -> lavande_mail::model::Message {
     lavande_mail::model::Message {
         spam_score: None,
         spam_action: None,
+        spam_symbols: Vec::new(),
         account_id: "perso".to_string(),
         folder_path: "INBOX".to_string(),
         uid: 7,
@@ -1727,6 +1728,7 @@ fn encrypted_message(uid: u32) -> lavande_mail::model::Message {
     lavande_mail::model::Message {
         spam_score: None,
         spam_action: None,
+        spam_symbols: Vec::new(),
         account_id: "perso".to_string(),
         folder_path: "INBOX".to_string(),
         uid,

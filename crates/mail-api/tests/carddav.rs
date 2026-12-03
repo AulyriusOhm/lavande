@@ -304,6 +304,7 @@ fn seed_mail_contact(state: &Arc<AppState>) {
         body_html: None,
         spam_score: None,
         spam_action: None,
+        spam_symbols: Vec::new(),
         attachments: Vec::new(),
     };
     state

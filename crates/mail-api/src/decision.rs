@@ -1251,6 +1251,11 @@ pub async fn triage_message_with_timeout(
         source: "local".to_string(),
     };
 
+    if config.rspamd_enabled && crate::rspamd::is_phishing(&message.spam_symbols) {
+        decision.security = "phishing".to_string();
+        decision.security_conf = decision.security_conf.max(0.95);
+    }
+
     apply_trust_rules(&config, &message.from.email, &mut decision);
     neutralize_spam(&config, &mut decision);
 
