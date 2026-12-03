@@ -20,6 +20,8 @@ import type { ApiFolder, DiscoverySource, Encryption, NewAccount, OAuthStartInpu
 import { accountSlug } from "@/lib/mail-backend";
 import { descendantPaths } from "@/lib/folder-tree";
 import { isTauriShell, openExternal } from "@/lib/open-external";
+import { inTauriShell, isRemote, remoteServerUrl } from "@/lib/connection";
+import { ServerConnection } from "@/components/server-connection";
 import { OAuthGuide } from "@/components/oauth-guide";
 import { useFolderTree, type FolderTreeRow } from "@/components/folder-tree";
 import { useMailStore } from "@/lib/store";
@@ -136,6 +138,7 @@ export function ConnectScreen({
   const [smtpPort, setSmtpPort] = useState(String(ENCRYPTIONS[0].smtp));
   const [smtpEncryption, setSmtpEncryption] = useState<Encryption>(ENCRYPTIONS[0].value);
   const [busy, setBusy] = useState(false);
+  const [screen, setScreen] = useState<"account" | "server">("account");
   const [step, setStep] = useState<"form" | "folders">("form");
   const [draft, setDraft] = useState<NewAccount | null>(null);
   const [folders, setFolders] = useState<ApiFolder[]>([]);
@@ -505,12 +508,71 @@ export function ConnectScreen({
               desktop ? "text-[27px]" : "text-[21px]",
             )}
           >
-            {step === "folders" ? "Dossiers à synchroniser" : "Ajouter un compte"}
+            {screen === "server"
+              ? "Serveur Lavande"
+              : step === "folders"
+                ? "Dossiers à synchroniser"
+                : "Ajouter un compte"}
           </h1>
         </div>
       </header>
 
-      {step === "folders" && draft ? (
+      {inTauriShell() && step === "form" ? (
+        <div
+          className={cn(
+            "relative flex shrink-0 gap-1",
+            desktop ? "mx-auto w-full max-w-[780px] px-10 pb-1" : "px-3 pb-1",
+          )}
+        >
+          <button
+            type="button"
+            aria-pressed={screen === "account"}
+            onClick={() => setScreen("account")}
+            className={cn(
+              "focus-ring inline-flex min-h-9 flex-1 items-center justify-center gap-1.5 rounded-full text-[11.5px] font-bold transition-colors",
+              screen === "account"
+                ? "bg-accent-soft text-accent-ink"
+                : "text-ink-soft hover:bg-surface-2 hover:text-ink",
+            )}
+          >
+            <MailIcon className="size-3.5" />
+            Boîte mail
+          </button>
+          <button
+            type="button"
+            aria-pressed={screen === "server"}
+            onClick={() => setScreen("server")}
+            className={cn(
+              "focus-ring inline-flex min-h-9 flex-1 items-center justify-center gap-1.5 rounded-full text-[11.5px] font-bold transition-colors",
+              screen === "server"
+                ? "bg-accent-soft text-accent-ink"
+                : "text-ink-soft hover:bg-surface-2 hover:text-ink",
+            )}
+          >
+            <Server className="size-3.5" />
+            Serveur Lavande
+          </button>
+        </div>
+      ) : null}
+
+      {screen === "server" ? (
+        <div
+          className={cn(
+            "relative min-h-0 flex-1 overflow-y-auto no-scrollbar",
+            desktop ? "mx-auto w-full max-w-[780px] px-10 pt-3 pb-12" : "px-5 pt-2 pb-8",
+          )}
+        >
+          <BlurFade yOffset={8}>
+            <p className="text-[11.5px] leading-relaxed font-medium text-ink-muted">
+              Appaire ce poste à un serveur Lavande existant : comptes, planification et
+              préférences viendront du serveur, sans boîte mail à ajouter ici.
+            </p>
+          </BlurFade>
+          <div className="mt-4">
+            <ServerConnection variant={variant} />
+          </div>
+        </div>
+      ) : step === "folders" && draft ? (
         <div
           className={cn(
             "relative min-h-0 flex-1 overflow-y-auto no-scrollbar",
@@ -644,9 +706,18 @@ export function ConnectScreen({
           )}
         >
           <BlurFade yOffset={8}>
+            {isRemote() && phase === "empty" ? (
+              <p className="mb-3 rounded-xl bg-accent-soft px-3 py-2 text-[11.5px] leading-relaxed font-semibold text-accent-ink">
+                Ce poste est connecté à {remoteServerUrl()} mais le serveur ne porte encore
+                aucun compte mail. Ajoute-en un ci-dessous, ou gère la connexion dans
+                « Serveur Lavande ».
+              </p>
+            ) : null}
             <p className="text-[11.5px] leading-relaxed font-medium text-ink-muted">
               {phase === "empty"
-                ? "Aucun compte n'est encore connecté au service mail local. Renseigne ton serveur IMAP et SMTP : la connexion est testée avant l'enregistrement."
+                ? isRemote()
+                  ? "Renseigne ton serveur IMAP et SMTP : la connexion est testée avant l'enregistrement sur le serveur Lavande."
+                  : "Aucun compte n'est encore connecté au service mail local. Renseigne ton serveur IMAP et SMTP : la connexion est testée avant l'enregistrement."
                 : "La connexion est testée par le service local avant tout enregistrement. Aucun mot de passe ne transite par l'interface."}
             </p>
           </BlurFade>

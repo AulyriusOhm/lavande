@@ -63,6 +63,15 @@ vi.mock("@/lib/api", async (importOriginal) => {
 
 vi.mock("@/lib/open-external", () => ({ openExternal, isTauriShell: () => false }));
 
+const shell = vi.hoisted(() => ({ on: false, remote: false, url: null as string | null }));
+
+vi.mock("@/lib/connection", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/connection")>()),
+  inTauriShell: () => shell.on,
+  isRemote: () => shell.remote,
+  remoteServerUrl: () => (shell.remote ? shell.url : null),
+}));
+
 vi.mock("@/lib/store", () => ({
   useMailStore: () => ({
     createAccount,
@@ -632,5 +641,46 @@ describe("Écran de connexion · sélection des dossiers", () => {
     expect(screen.getByRole("alert").textContent).toBe("identifiants refusés");
     expect(screen.queryByRole("heading", { name: "Dossiers à synchroniser" })).toBeNull();
     expect(createAccount).not.toHaveBeenCalled();
+  });
+});
+
+describe("premier lancement : serveur Lavande sans boîte mail", () => {
+  beforeEach(() => {
+    shell.on = false;
+    shell.remote = false;
+    shell.url = null;
+  });
+
+  it("la coquille offre le choix serveur et l'écran d'appairage", async () => {
+    shell.on = true;
+    renderConnect();
+
+    fireEvent.click(screen.getByRole("button", { name: /Serveur Lavande/ }));
+
+    expect(screen.getByRole("heading", { name: "Serveur Lavande" })).toBeTruthy();
+    expect(await screen.findByLabelText("URL du serveur")).toBeTruthy();
+    expect(screen.getByLabelText("Code d'appairage")).toBeTruthy();
+    expect(screen.queryByLabelText("Adresse e-mail")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /Boîte mail/ }));
+    expect(screen.getByLabelText("Adresse e-mail")).toBeTruthy();
+  });
+
+  it("le navigateur garde le formulaire de compte seul", () => {
+    renderConnect();
+
+    expect(screen.queryByRole("button", { name: /Serveur Lavande/ })).toBeNull();
+    expect(screen.getByLabelText("Adresse e-mail")).toBeTruthy();
+  });
+
+  it("un poste remote sans compte dit où il est connecté", () => {
+    shell.on = true;
+    shell.remote = true;
+    shell.url = "https://lavande.test";
+    renderConnect();
+
+    const notice = screen.getByText(/ne porte encore aucun compte/);
+    expect(notice.textContent).toContain("https://lavande.test");
+    expect(screen.getByLabelText("Adresse e-mail")).toBeTruthy();
   });
 });
