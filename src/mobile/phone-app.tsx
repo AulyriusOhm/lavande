@@ -225,12 +225,9 @@ export function PhoneApp({ native }: { native?: boolean }) {
     [isDecisionReady, mode, openMailCustomFolders, prefs.decision],
   );
 
-  const stripRef = useRef<HTMLDivElement>(null);
-  const gesture = useRef<{ x: number; y: number; axis: "x" | "y" | null } | null>(null);
   const mailNav = useRef<MailNavigation | null>(null);
 
   const index = Math.max(order.indexOf(tab), 0);
-  const last = order.length - 1;
 
 
   useEffect(() => {
@@ -320,37 +317,6 @@ export function PhoneApp({ native }: { native?: boolean }) {
     sentinel.current = true;
     window.history.pushState(OVERLAY_STATE, "");
   }, [depth]);
-
-  const onPointerDown = (event: React.PointerEvent) => {
-    if (event.pointerType === "mouse" && event.button !== 0) return;
-    if ((event.target as HTMLElement).closest("[data-swipe]")) return;
-    gesture.current = { x: event.clientX, y: event.clientY, axis: null };
-  };
-
-  const onPointerMove = (event: React.PointerEvent) => {
-    const state = gesture.current;
-    if (!state) return;
-
-    const dx = event.clientX - state.x;
-    const dy = event.clientY - state.y;
-
-    if (!state.axis) {
-      if (Math.abs(dx) < 10 || Math.abs(dx) <= Math.abs(dy)) {
-        if (Math.abs(dy) > 10) state.axis = "y";
-        return;
-      }
-      state.axis = "x";
-      if (stripRef.current) stripRef.current.style.transition = "none";
-    }
-
-    if (state.axis !== "x") return;
-
-    const blocking = (index === 0 && dx > 0) || (index === last && dx < 0);
-    const offset = blocking ? dx * 0.25 : dx;
-    if (stripRef.current) {
-      stripRef.current.style.transform = `translate3d(calc(${-index * 100}% + ${offset}px), 0, 0)`;
-    }
-  };
 
   const changeTab = useCallback((next: TabId) => {
     haptic("light");
@@ -534,34 +500,6 @@ export function PhoneApp({ native }: { native?: boolean }) {
   const openEmptyTaskDraft = useCallback(() => openTaskDraft(), [openTaskDraft]);
   const openEmptyEventDraft = useCallback(() => openEventDraft(), [openEventDraft]);
 
-  const endGesture = (event: React.PointerEvent) => {
-    const state = gesture.current;
-    gesture.current = null;
-
-    if (stripRef.current) {
-      stripRef.current.style.transition = "";
-    }
-
-    if (!state || state.axis !== "x") {
-      return;
-    }
-
-    const dx = event.clientX - state.x;
-    let targetIndex = index;
-
-    if (dx < -55 && index < last) {
-      targetIndex = index + 1;
-      changeTab(order[targetIndex]);
-    } else if (dx > 55 && index > 0) {
-      targetIndex = index - 1;
-      changeTab(order[targetIndex]);
-    }
-
-    if (stripRef.current) {
-      stripRef.current.style.transform = `translate3d(${-targetIndex * 100}%, 0, 0)`;
-    }
-  };
-
   if (mode === "api" && phase === "loading") {
     return <BackendLoading />;
   }
@@ -583,16 +521,8 @@ export function PhoneApp({ native }: { native?: boolean }) {
     >
       <BackendBanner />
       <ReadOnlyBanner />
-      <div
-        className="relative flex-1 overflow-hidden"
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={endGesture}
-        onPointerCancel={endGesture}
-        style={{ touchAction: "pan-y" }}
-      >
+      <div className="relative flex-1 overflow-hidden" data-testid="tab-pane">
         <div
-          ref={stripRef}
           className="flex h-full w-full will-change-transform transition-transform duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
           style={{ transform: `translate3d(${-index * 100}%, 0, 0)` }}
         >
