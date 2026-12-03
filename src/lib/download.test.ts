@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { saveBlob } from "@/lib/download";
+import { openBlob, saveBlob } from "@/lib/download";
 
 const { invokeMock, isNativeShellMock, isTauriShellMock } = vi.hoisted(() => ({
   invokeMock: vi.fn(),
@@ -63,6 +63,46 @@ describe("saveBlob — navigateur", () => {
   it("garde l'ancre de téléchargement et ne rend aucun chemin", async () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     const path = await saveBlob(blob(), "facture.pdf");
+    expect(click).toHaveBeenCalledTimes(1);
+    expect(invokeMock).not.toHaveBeenCalled();
+    expect(path).toBeNull();
+  });
+});
+
+describe("openBlob — poste Tauri", () => {
+  it("confie les octets à open_attachment et rend le chemin temporaire", async () => {
+    isTauriShellMock.mockReturnValue(true);
+    invokeMock.mockResolvedValue("/tmp/lavande-attachments/facture.pdf");
+    const path = await openBlob(blob(), "facture.pdf");
+    expect(invokeMock).toHaveBeenCalledWith("open_attachment", {
+      name: "facture.pdf",
+      dataBase64: BASE64,
+    });
+    expect(path).toBe("/tmp/lavande-attachments/facture.pdf");
+  });
+});
+
+describe("openBlob — Android", () => {
+  it("passe par le plugin natif qui ouvre déjà directement", async () => {
+    isTauriShellMock.mockReturnValue(true);
+    isNativeShellMock.mockReturnValue(true);
+    invokeMock.mockResolvedValue({
+      path: "/data/user/0/eu.lanro.lavande/cache/attachments/facture.pdf",
+    });
+    const path = await openBlob(blob(), "facture.pdf");
+    expect(invokeMock).toHaveBeenCalledWith("plugin:lavandeattachments|open_attachment", {
+      name: "facture.pdf",
+      mime: "application/pdf",
+      dataBase64: BASE64,
+    });
+    expect(path).toBe("/data/user/0/eu.lanro.lavande/cache/attachments/facture.pdf");
+  });
+});
+
+describe("openBlob — navigateur", () => {
+  it("retombe sur l'ancre de téléchargement", async () => {
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const path = await openBlob(blob(), "facture.pdf");
     expect(click).toHaveBeenCalledTimes(1);
     expect(invokeMock).not.toHaveBeenCalled();
     expect(path).toBeNull();

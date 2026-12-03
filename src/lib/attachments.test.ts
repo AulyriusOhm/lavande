@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { downloadAttachment } from "@/lib/attachments";
+import { downloadAttachment, openAttachment } from "@/lib/attachments";
 import type { Mail, MailAttachment } from "@/lib/mail";
 
-const { attachmentMock, saveBlobMock, isNativeShellMock } = vi.hoisted(() => ({
+const { attachmentMock, saveBlobMock, openBlobMock, isNativeShellMock } = vi.hoisted(() => ({
   attachmentMock: vi.fn(),
   saveBlobMock: vi.fn(),
+  openBlobMock: vi.fn(),
   isNativeShellMock: vi.fn(() => false),
 }));
 
@@ -12,7 +13,7 @@ vi.mock("@/lib/api", () => ({
   mailApi: { attachment: attachmentMock },
   errorText: (error: unknown) => (error instanceof Error ? error.message : "erreur inconnue"),
 }));
-vi.mock("@/lib/download", () => ({ saveBlob: saveBlobMock }));
+vi.mock("@/lib/download", () => ({ saveBlob: saveBlobMock, openBlob: openBlobMock }));
 vi.mock("@/lib/native", () => ({ isNativeShell: isNativeShellMock }));
 
 const BLOB = new Blob([new Uint8Array([104, 101, 108, 108, 111])], { type: "application/pdf" });
@@ -33,6 +34,7 @@ const MAIL = {
 beforeEach(() => {
   attachmentMock.mockReset().mockResolvedValue(BLOB);
   saveBlobMock.mockReset();
+  openBlobMock.mockReset();
   isNativeShellMock.mockReset().mockReturnValue(false);
 });
 
@@ -85,6 +87,34 @@ describe("downloadAttachment", () => {
     const result = await downloadAttachment(draft, FILE);
     expect(result.message).toContain("vient de la maquette");
     expect(result.path).toBeNull();
+    expect(attachmentMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("openAttachment", () => {
+  it("ouvre directement et rend le chemin temporaire", async () => {
+    openBlobMock.mockResolvedValue("/tmp/lavande-attachments/facture.pdf");
+    expect(await openAttachment(MAIL, FILE)).toEqual({
+      message: "Ouverture de « facture.pdf »",
+      path: "/tmp/lavande-attachments/facture.pdf",
+    });
+    expect(attachmentMock).toHaveBeenCalledWith("perso", "INBOX", 12, 0);
+    expect(openBlobMock).toHaveBeenCalledWith(BLOB, "facture.pdf");
+    expect(saveBlobMock).not.toHaveBeenCalled();
+  });
+
+  it("signale l'échec d'ouverture", async () => {
+    openBlobMock.mockRejectedValue(new Error("« .exe » ne s'ouvre pas directement"));
+    expect(await openAttachment(MAIL, FILE)).toEqual({
+      message: "Ouverture impossible · « .exe » ne s'ouvre pas directement",
+      path: null,
+    });
+  });
+
+  it("n'ouvre rien pour un mail de la maquette", async () => {
+    const draft = { ...MAIL, source: undefined } as unknown as Mail;
+    const result = await openAttachment(draft, FILE);
+    expect(result.message).toContain("vient de la maquette");
     expect(attachmentMock).not.toHaveBeenCalled();
   });
 });

@@ -12,6 +12,32 @@ const MAX_BASE64_LEN: usize = MAX_BYTES / 3 * 4 + 4;
 
 const FALLBACK_NAME: &str = "piece-jointe";
 
+/// Extensions qui ne s'ouvrent jamais directement : le double-clic les exécute
+/// (ou lance un script) au lieu de les montrer.
+const BLOCKED_EXTENSIONS: &[&str] = &[
+    "exe", "bat", "cmd", "msi", "com", "scr", "pif", "hta", "cpl", "msc", "ps1", "psm1", "vbs",
+    "vbe", "js", "jse", "wsf", "wsh", "sh", "bash", "zsh", "desktop", "appimage", "apk", "jar",
+    "lnk", "url", "reg",
+];
+
+fn blocked_extension(name: &str) -> Option<String> {
+    let ext = Path::new(name).extension()?.to_str()?.to_ascii_lowercase();
+    BLOCKED_EXTENSIONS.contains(&ext.as_str()).then_some(ext)
+}
+
+fn decode_attachment(data_base64: &str) -> Result<Vec<u8>, String> {
+    if data_base64.len() > MAX_BASE64_LEN {
+        return Err("pièce jointe trop lourde : 25 Mo maximum".to_string());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data_base64.trim())
+        .map_err(|error| format!("octets de la pièce jointe illisibles : {error}"))?;
+    if bytes.len() > MAX_BYTES {
+        return Err("pièce jointe trop lourde : 25 Mo maximum".to_string());
+    }
+    Ok(bytes)
+}
+
 fn clean_name(name: &str) -> String {
     let cleaned: String = name
         .chars()
@@ -64,15 +90,7 @@ pub fn save_attachment(
     name: String,
     data_base64: String,
 ) -> Result<String, String> {
-    if data_base64.len() > MAX_BASE64_LEN {
-        return Err("pièce jointe trop lourde : 25 Mo maximum".to_string());
-    }
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(data_base64.trim())
-        .map_err(|error| format!("octets de la pièce jointe illisibles : {error}"))?;
-    if bytes.len() > MAX_BYTES {
-        return Err("pièce jointe trop lourde : 25 Mo maximum".to_string());
-    }
+    let bytes = decode_attachment(&data_base64)?;
     let dir = app
         .path()
         .download_dir()
@@ -84,10 +102,76 @@ pub fn save_attachment(
     Ok(path.to_string_lossy().into_owned())
 }
 
+/// Ouvre une pièce jointe directement : elle est écrite dans un dossier
+/// temporaire purgeable puis confiée à l'application par défaut du poste.
+/// Les exécutables et scripts sont refusés : les ouvrir les lancerait.
+#[tauri::command]
+pub fn open_attachment(
+    app: tauri::AppHandle,
+    name: String,
+    data_base64: String,
+) -> Result<String, String> {
+    let cleaned = clean_name(&name);
+    if let Some(ext) = blocked_extension(&cleaned) {
+        return Err(format!(
+            "« .{ext} » ne s'ouvre pas directement : enregistre le fichier pour l'inspecter"
+        ));
+    }
+    let bytes = decode_attachment(&data_base64)?;
+    let dir = app
+        .path()
+        .temp_dir()
+        .map_err(|error| format!("dossier temporaire introuvable : {error}"))?
+        .join("lavande-attachments");
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| format!("dossier temporaire inutilisable : {error}"))?;
+    let path = free_path(&dir, &cleaned);
+    std::fs::write(&path, bytes).map_err(|error| format!("enregistrement impossible : {error}"))?;
+    open::that_detached(&path).map_err(|error| format!("ouverture impossible : {error}"))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{clean_name, free_path, FALLBACK_NAME};
+    use super::{blocked_extension, clean_name, decode_attachment, free_path, FALLBACK_NAME};
     use std::fs;
+
+    #[test]
+    fn refuse_les_extensions_executables() {
+        for name in [
+            "virus.exe",
+            "script.SH",
+            "installeur.Msi",
+            "run.desktop",
+            "app.AppImage",
+            "paquet.apk",
+            "lien.lnk",
+            "macro.vbs",
+            "code.js",
+        ] {
+            assert!(blocked_extension(name).is_some(), "{name}");
+        }
+        for name in [
+            "facture.pdf",
+            "photo.png",
+            "note.txt",
+            "archive.zip",
+            "doc.docx",
+            "feuille.html",
+            "sans_extension",
+        ] {
+            assert!(blocked_extension(name).is_none(), "{name}");
+        }
+    }
+
+    #[test]
+    fn decode_borne_la_taille() {
+        assert!(decode_attachment("").unwrap().is_empty());
+        assert!(decode_attachment("aGVsbG8=").unwrap() == b"hello");
+        assert!(decode_attachment("pas du base64 !!!").is_err());
+        let trop = "A".repeat(super::MAX_BASE64_LEN + 1);
+        assert!(decode_attachment(&trop).is_err());
+    }
 
     #[test]
     fn garde_les_caracteres_surs() {

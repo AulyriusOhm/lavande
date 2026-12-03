@@ -11,12 +11,13 @@ import { createMemoryStorage } from "@/lib/sync/storage";
 
 vi.stubEnv("VITE_MAIL_BACKEND", "api");
 
-const { downloadAttachmentMock, revealItemInDirMock } = vi.hoisted(() => ({
+const { downloadAttachmentMock, openAttachmentMock, revealItemInDirMock } = vi.hoisted(() => ({
   downloadAttachmentMock: vi.fn(),
+  openAttachmentMock: vi.fn(),
   revealItemInDirMock: vi.fn(async () => {}),
 }));
 
-vi.mock("@/lib/attachments", () => ({ downloadAttachment: downloadAttachmentMock }));
+vi.mock("@/lib/attachments", () => ({ downloadAttachment: downloadAttachmentMock, openAttachment: openAttachmentMock }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ revealItemInDir: revealItemInDirMock }));
 
 if (!window.matchMedia) {
@@ -203,13 +204,35 @@ describe("Lecteur PC · pièce jointe enregistrée", () => {
       return found;
     });
     fireEvent.click(row);
-    fireEvent.click(await screen.findByLabelText("Télécharger facture.pdf (5 o)"));
+    fireEvent.click(await screen.findByLabelText("Télécharger facture.pdf"));
   };
 
   beforeEach(() => {
     downloadAttachmentMock.mockReset();
+    openAttachmentMock.mockReset();
     revealItemInDirMock.mockReset();
     mockBackend(apiMessage({ attachments: [ATTACHMENT] }));
+  });
+
+  it("ouvre la pièce jointe en un clic, sans téléchargement", async () => {
+    openAttachmentMock.mockResolvedValue({
+      message: "Ouverture de « facture.pdf »",
+      path: "/tmp/lavande-attachments/facture.pdf",
+    });
+    mount();
+
+    const row = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>(`[data-mail-row="${ACCOUNT}:${THREAD}"]`);
+      if (!found) throw new Error("fil absent de la liste");
+      return found;
+    });
+    fireEvent.click(row);
+    fireEvent.click(await screen.findByLabelText("Ouvrir facture.pdf (5 o)"));
+
+    await waitFor(() => expect(openAttachmentMock).toHaveBeenCalledTimes(1));
+    expect(downloadAttachmentMock).not.toHaveBeenCalled();
+    expect(await screen.findByText("Ouverture de « facture.pdf »")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Ouvrir le dossier/ })).toBeNull();
   });
 
   it("ouvre le dossier du fichier enregistré", async () => {

@@ -35,3 +35,18 @@ export async function saveBlob(blob: Blob, filename: string): Promise<string | n
   window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
   return null;
 }
+
+/**
+ * Ouvre un fichier reçu du démon sans détour par les téléchargements.
+ * Bureau : commande native (dossier temporaire purgeable + application par
+ * défaut, exécutables refusés). Android : le plugin ouvre déjà directement.
+ * Web : l'ancre `download` reste le seul chemin.
+ */
+export async function openBlob(blob: Blob, filename: string): Promise<string | null> {
+  if (isTauriShell() && !isNativeShell()) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const dataBase64 = await readBase64(blob);
+    return invoke<string>("open_attachment", { name: filename, dataBase64 });
+  }
+  return saveBlob(blob, filename);
+}

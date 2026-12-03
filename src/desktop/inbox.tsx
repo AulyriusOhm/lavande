@@ -46,7 +46,7 @@ import type { FolderId, Mail, MailAttachment } from "@/lib/mail";
 import { canReplyAll, folderLabel } from "@/lib/mail";
 import { ISO_DAY, currentPeriod, summarySourceLabel, type SummaryRef, type SummaryResult } from "@/lib/summary";
 import { dueToneFor, formatDueDate } from "@/lib/tasks";
-import { downloadAttachment } from "@/lib/attachments";
+import { downloadAttachment, openAttachment } from "@/lib/attachments";
 import type { Thread } from "@/lib/threads";
 import { threadsInFolder } from "@/lib/threads";
 import { ALL_ACCOUNTS } from "@/lib/accounts";
@@ -1535,6 +1535,16 @@ export function DesktopInbox({
     const { message, path } = await downloadAttachment(mail, file);
     setDownloadNotice(message);
     setDownloadPath(path);
+    setDownloading(null);
+  };
+
+  const runOpen = async (mail: Mail, file: MailAttachment) => {
+    const key = `${mail.id}:${file.name}`;
+    setDownloading(key);
+    setDownloadPath(null);
+    setDownloadNotice(`Ouverture de « ${file.name} »…`);
+    const { message } = await openAttachment(mail, file);
+    setDownloadNotice(message);
     setDownloading(null);
   };
 
@@ -3105,28 +3115,39 @@ export function DesktopInbox({
                         {mail.attachments.map((file, index) => {
                           const busy = downloading === `${mail.id}:${file.name}`;
                           return (
-                            <button
-                              key={`${file.name}-${index}`}
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void runDownload(mail, file)}
-                              aria-label={`Télécharger ${file.name} (${file.size})`}
-                              className="flex items-center gap-2.5 rounded-[14px] border border-line bg-surface px-3.5 py-2.5 transition-colors hover:border-accent-ring disabled:opacity-60"
-                            >
-                              <Paperclip className="size-3.5 shrink-0 text-ink-muted" />
-                              <span className="text-[12.5px] font-semibold text-ink-soft">{file.name}</span>
-                              <span className="text-[11px] font-semibold text-ink-muted">{file.size}</span>
-                              {busy ? (
-                                <Loader2 className="size-3.5 animate-spin text-ink-muted" />
-                              ) : (
-                                <Download className="size-3.5 text-ink-muted" />
-                              )}
-                            </button>
+                            <div key={`${file.name}-${index}`} className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void runOpen(mail, file)}
+                                aria-label={`Ouvrir ${file.name} (${file.size})`}
+                                className="flex items-center gap-2.5 rounded-[14px] border border-line bg-surface px-3.5 py-2.5 transition-colors hover:border-accent-ring disabled:opacity-60"
+                              >
+                                <Paperclip className="size-3.5 shrink-0 text-ink-muted" />
+                                <span className="text-[12.5px] font-semibold text-ink-soft">{file.name}</span>
+                                <span className="text-[11px] font-semibold text-ink-muted">{file.size}</span>
+                                {busy ? (
+                                  <Loader2 className="size-3.5 animate-spin text-ink-muted" />
+                                ) : (
+                                  <ExternalLink className="size-3.5 text-ink-muted" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void runDownload(mail, file)}
+                                aria-label={`Télécharger ${file.name}`}
+                                title="Enregistrer dans les téléchargements"
+                                className="focus-ring grid size-9 shrink-0 place-items-center rounded-[12px] border border-line bg-surface text-ink-muted transition-colors hover:border-accent-ring hover:text-ink disabled:opacity-60"
+                              >
+                                <Download className="size-3.5" />
+                              </button>
+                            </div>
                           );
                         })}
                       </div>
                       <p role="status" aria-live="polite" className="text-[11px] font-medium text-ink-muted">
-                        {downloadNotice ?? "Les fichiers sont relus sur le serveur au moment du téléchargement."}
+                        {downloadNotice ?? "Les fichiers sont relus sur le serveur au moment de l'ouverture."}
                       </p>
                       {downloadPath ? (
                         <button
