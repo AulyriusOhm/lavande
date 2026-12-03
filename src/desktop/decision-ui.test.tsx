@@ -481,6 +481,29 @@ describe("Boîte & Lecteur PC · catégories, nettoyage, sécurité et rangement
           errors: [],
         });
       }
+      if (path.endsWith("/api/ai/decision/config")) {
+        if (init?.method === "PUT") return response({ ok: true });
+        return response({
+          enabled: false,
+          provider: "custom",
+          protocol: "systemone",
+          endpoint: "",
+          model: "",
+          auth_header: "bearer",
+          has_api_key: false,
+          ready: false,
+          thresholds: { llm_escalate: 0.5, category: 0.72, security: 0.8, folder: 0.85 },
+          custom_categories: [],
+          default_inbox_filter: "all",
+          notif_mode: "smart",
+          pre_send_guard: true,
+          totp_popup: true,
+          spam_enabled: false,
+          trusted_senders: [],
+          trusted_domains: [],
+          recent_mail_count: 40,
+        });
+      }
       return response([]);
     });
 

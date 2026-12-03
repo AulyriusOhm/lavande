@@ -26,10 +26,8 @@ import {
   Trash2,
 } from "lucide-react";
 import { downloadAttachment } from "@/lib/attachments";
-import { mailApi } from "@/lib/api";
-import { mailMode } from "@/lib/mail-backend";
 import { isPhishing, isPromptInjection, type MailDecision } from "@/lib/decision";
-import { applyTrustRules, normalizeTrustedSender, senderDomain, toApiDecisionConfig } from "@/lib/triage";
+import { applyTrustRules, senderDomain } from "@/lib/triage";
 import type { Mail, MailAttachment } from "@/lib/mail";
 import { canReplyAll, folderLabel } from "@/lib/mail";
 import { messagePgpStatus } from "@/lib/pgp";
@@ -145,36 +143,10 @@ export function MessageScreen({
   const folderThreshold = securityThresholds.folder;
   const trustedDomain = senderDomain(mail.email);
 
-  const handleTrustSender = () => {
-    if (onTrustSender) {
-      onTrustSender(mail);
-      return;
-    }
-    const normalized = normalizeTrustedSender(mail.email);
-    if (!normalized || prefs.decision.trustedSenders.includes(normalized)) return;
-    const nextList = [...prefs.decision.trustedSenders, normalized];
-    prefs.setDecision({ trustedSenders: nextList });
-    if (mailMode() === "api" && typeof mailApi.saveDecisionConfig === "function") {
-      void mailApi
-        .saveDecisionConfig(toApiDecisionConfig({ ...prefs.decision, trustedSenders: nextList }))
-        .catch(() => {});
-    }
-  };
-
-  const handleTrustDomain = () => {
-    if (onTrustDomain) {
-      onTrustDomain(mail);
-      return;
-    }
-    if (!trustedDomain || prefs.decision.trustedDomains.includes(trustedDomain)) return;
-    const nextList = [...prefs.decision.trustedDomains, trustedDomain];
-    prefs.setDecision({ trustedDomains: nextList });
-    if (mailMode() === "api" && typeof mailApi.saveDecisionConfig === "function") {
-      void mailApi
-        .saveDecisionConfig(toApiDecisionConfig({ ...prefs.decision, trustedDomains: nextList }))
-        .catch(() => {});
-    }
-  };
+  // L'approbation passe par le store (onTrustSender/onTrustDomain) : lui seul
+  // relit la config serveur avant d'ajouter, sans écraser la whitelist (#100).
+  const handleTrustSender = () => onTrustSender?.(mail);
+  const handleTrustDomain = () => onTrustDomain?.(mail);
 
   const isAlreadyInFolder = (path: string, label?: string) => {
     const currentPath = mail.source?.folderPath;

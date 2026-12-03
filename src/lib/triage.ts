@@ -1,6 +1,7 @@
 import { sha256 } from "@noble/hashes/sha2.js";
-import { mailApi, type ApiDecisionConfigUpdate, type ApiMailDecision } from "@/lib/api";
+import { mailApi, type ApiDecisionConfigUpdate, type ApiDecisionPublicConfig, type ApiMailDecision } from "@/lib/api";
 import {
+  DEFAULT_DECISION,
   emitDecisionUsage,
   isBlockedFromAutoLlm,
   isExcludedFromPriority,
@@ -921,6 +922,51 @@ export type TriageRecentOptions = {
   /** Reçoit une fois les clés des mails réellement envoyés au modèle. */
   onPendingKeys?: (keys: string[]) => void;
 };
+
+/** Config serveur → config front : source unique du mapping (réglages, approbations). */
+export function fromApiDecisionConfig(remote: ApiDecisionPublicConfig): DecisionConfig {
+  return {
+    enabled: remote.enabled,
+    provider: remote.provider,
+    protocol: remote.protocol,
+    endpoint: remote.endpoint,
+    model: remote.model,
+    authHeader: remote.auth_header,
+    apiKey: "",
+    daemonHasKey: remote.has_api_key,
+    thresholds: {
+      llmEscalate: remote.thresholds.llm_escalate,
+      category: remote.thresholds.category,
+      security: remote.thresholds.security,
+      folder: remote.thresholds.folder,
+    },
+    customCategories: remote.custom_categories.map((category) => ({
+      id: category.id,
+      name: category.name,
+      description: category.description,
+      color: category.color,
+      excludeFromPriority: category.exclude_from_priority,
+      allowNotifications: category.allow_notifications,
+      cleanupEligible: category.cleanup_eligible,
+    })),
+    defaultInboxFilter: remote.default_inbox_filter,
+    notifMode: remote.notif_mode,
+    preSendGuard: remote.pre_send_guard,
+    totpPopup: remote.totp_popup,
+    spamEnabled: remote.spam_enabled,
+    trustedSenders: remote.trusted_senders,
+    trustedDomains: remote.trusted_domains,
+    recentMailCount: remote.recent_mail_count,
+    preloadBodyCount: remote.preload_body_count ?? DEFAULT_DECISION.preloadBodyCount,
+    notifTags: remote.notif_tags ?? {},
+    rspamdEnabled: remote.rspamd_enabled ?? false,
+    rspamdUrl: remote.rspamd_url ?? "http://127.0.0.1:11333",
+    rspamdThreshold: remote.rspamd_threshold ?? 6,
+    rspamdMoveToSpam: remote.rspamd_move_to_spam ?? true,
+    rspamdPhishingAlerts: remote.rspamd_phishing_alerts ?? true,
+    rspamdLearnOnMove: remote.rspamd_learn_on_move ?? true,
+  };
+}
 
 export function toApiDecisionConfig(
   config: DecisionConfig,

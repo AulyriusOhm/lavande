@@ -737,7 +737,9 @@ describe("bouclier sécurité et rangement par dossier", () => {
     expect(screen.queryByRole("button", { name: /Ranger dans/ })).toBeNull();
   });
 
-  it("permet d'approuver l'expéditeur ou le domaine en 1 clic sur une alerte phishing", () => {
+  it("délègue l'approbation au store en 1 clic sur une alerte phishing (#100)", () => {
+    const onTrustSender = vi.fn();
+    const onTrustDomain = vi.fn();
     render(
       <PrefsProvider>
         <MessageScreen
@@ -746,18 +748,15 @@ describe("bouclier sécurité et rangement par dossier", () => {
           onClose={() => {}}
           onToggleStar={() => {}}
           onReply={() => {}}
+          onTrustSender={onTrustSender}
+          onTrustDomain={onTrustDomain}
         />
       </PrefsProvider>,
     );
 
     expect(screen.getByRole("alert")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Pas suspect" }));
-    expect(screen.queryByRole("alert")).toBeNull();
-
-    const saved = JSON.parse(window.localStorage.getItem("lavande.prefs") ?? "{}") as {
-      decision?: { trustedSenders?: string[] };
-    };
-    expect(saved.decision?.trustedSenders).toContain("camille@studio-lilas.fr");
+    expect(onTrustSender).toHaveBeenCalledWith(MAIL);
   });
 
   it("propose Planifier et + Agenda dans les actions du message", () => {

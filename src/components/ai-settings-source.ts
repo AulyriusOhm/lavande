@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { errorText, mailApi } from "@/lib/api";
-import type { ApiDecisionPublicConfig, ApiLlmConfig } from "@/lib/api";
+import type { ApiLlmConfig } from "@/lib/api";
 import { aiServerMode } from "@/lib/ai-server";
 import { refreshServerLlmReady, providerOf, type LlmConfig } from "@/lib/llm";
-import { DEFAULT_DECISION, type DecisionConfig } from "@/lib/decision";
+import { type DecisionConfig } from "@/lib/decision";
 import { connectionReady } from "@/lib/connection";
 import { subscribeEvents } from "@/lib/sse";
-import { toApiDecisionConfig } from "@/lib/triage";
+import { fromApiDecisionConfig, toApiDecisionConfig } from "@/lib/triage";
 
 /**
  * Source des réglages IA pour les deux écrans Réglages (PC et mobile) : mêmes
@@ -64,48 +64,6 @@ const llmToServer = (config: LlmConfig): ApiLlmConfig => ({
   copilotClientId: config.copilotClientId ?? "",
 });
 
-const decisionFromServer = (remote: ApiDecisionPublicConfig): DecisionConfig => ({
-  enabled: remote.enabled,
-  provider: remote.provider,
-  protocol: remote.protocol,
-  endpoint: remote.endpoint,
-  model: remote.model,
-  authHeader: remote.auth_header,
-  apiKey: "",
-  daemonHasKey: remote.has_api_key,
-  thresholds: {
-    llmEscalate: remote.thresholds.llm_escalate,
-    category: remote.thresholds.category,
-    security: remote.thresholds.security,
-    folder: remote.thresholds.folder,
-  },
-  customCategories: remote.custom_categories.map((category) => ({
-    id: category.id,
-    name: category.name,
-    description: category.description,
-    color: category.color,
-    excludeFromPriority: category.exclude_from_priority,
-    allowNotifications: category.allow_notifications,
-    cleanupEligible: category.cleanup_eligible,
-  })),
-  defaultInboxFilter: remote.default_inbox_filter,
-  notifMode: remote.notif_mode,
-  preSendGuard: remote.pre_send_guard,
-  totpPopup: remote.totp_popup,
-  spamEnabled: remote.spam_enabled,
-  trustedSenders: remote.trusted_senders,
-  trustedDomains: remote.trusted_domains,
-  recentMailCount: remote.recent_mail_count,
-  preloadBodyCount: remote.preload_body_count ?? DEFAULT_DECISION.preloadBodyCount,
-  notifTags: remote.notif_tags ?? {},
-  rspamdEnabled: remote.rspamd_enabled ?? false,
-  rspamdUrl: remote.rspamd_url ?? "http://127.0.0.1:11333",
-  rspamdThreshold: remote.rspamd_threshold ?? 6,
-  rspamdMoveToSpam: remote.rspamd_move_to_spam ?? true,
-  rspamdPhishingAlerts: remote.rspamd_phishing_alerts ?? true,
-  rspamdLearnOnMove: remote.rspamd_learn_on_move ?? true,
-});
-
 /** Ce que le serveur attend pour un PUT : la config entière, la clé à part. */
 const llmPutPayload = (config: LlmConfig, clearKey: boolean) => ({
   config: llmToServer(config),
@@ -156,7 +114,7 @@ export function useAiSettingsSource({
       .decisionConfig()
       .then((remote) => {
         if (!alive) return;
-        setRemoteDecision((current) => current ?? decisionFromServer(remote));
+        setRemoteDecision((current) => current ?? fromApiDecisionConfig(remote));
       })
       .catch((error: unknown) => {
         console.warn(`config décision illisible sur le serveur : ${errorText(error)}`);
@@ -195,7 +153,7 @@ export function useAiSettingsSource({
         .decisionConfig()
         .then((remote) => {
           if (closed || pending.current.decision) return;
-          setRemoteDecision(decisionFromServer(remote));
+          setRemoteDecision(fromApiDecisionConfig(remote));
         })
         .catch((error: unknown) => {
           console.warn(`config décision illisible sur le serveur : ${errorText(error)}`);

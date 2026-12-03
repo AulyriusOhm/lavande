@@ -88,6 +88,7 @@ import {
   senderDomain,
   stableDecisionKey,
   toApiDecision,
+  fromApiDecisionConfig,
   toApiDecisionConfig,
   triageDecisionFor,
   triageRecentMails,
@@ -716,16 +717,28 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       if (readOnlyBlocked()) return;
       const normalized = normalizeTrustedSender(email);
       if (!normalized) return;
-      const current = decisionPrefsRef.current;
-      if (!current.trustedSenders.includes(normalized)) {
-        const nextList = [...current.trustedSenders, normalized];
-        const nextConfig = { ...current, trustedSenders: nextList };
-        prefs.setDecision({ trustedSenders: nextList });
-        if (mode === "api") {
-          void mailApi.saveDecisionConfig(toApiDecisionConfig(nextConfig)).catch(() => {});
+      if (mode !== "api") {
+        const current = decisionPrefsRef.current;
+        if (!current.trustedSenders.includes(normalized)) {
+          prefs.setDecision({ trustedSenders: [...current.trustedSenders, normalized] });
         }
+        notify(`Expéditeur approuvé · ${normalized}`);
+        return;
       }
-      notify(`Expéditeur approuvé · ${normalized}`);
+      void (async () => {
+        // En mode API/webmail la config locale n'est pas hydratée du serveur :
+        // relire la config serveur avant d'ajouter, sinon le PUT écrase la liste
+        // (et le reste de la config) avec une copie locale périmée.
+        const base = fromApiDecisionConfig(await mailApi.decisionConfig());
+        if (!base.trustedSenders.includes(normalized)) {
+          const nextList = [...base.trustedSenders, normalized];
+          prefs.setDecision({ trustedSenders: nextList });
+          await mailApi.saveDecisionConfig(
+            toApiDecisionConfig({ ...base, trustedSenders: nextList }),
+          );
+        }
+        notify(`Expéditeur approuvé · ${normalized}`);
+      })().catch((error) => notify(`Approbation impossible · ${errorText(error)}`));
     },
     [mode, notify, prefs, readOnlyBlocked],
   );
@@ -738,16 +751,25 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
           ? senderDomain(emailOrDomain)
           : normalizeTrustedDomain(emailOrDomain);
       if (!domain) return;
-      const current = decisionPrefsRef.current;
-      if (!current.trustedDomains.includes(domain)) {
-        const nextList = [...current.trustedDomains, domain];
-        const nextConfig = { ...current, trustedDomains: nextList };
-        prefs.setDecision({ trustedDomains: nextList });
-        if (mode === "api") {
-          void mailApi.saveDecisionConfig(toApiDecisionConfig(nextConfig)).catch(() => {});
+      if (mode !== "api") {
+        const current = decisionPrefsRef.current;
+        if (!current.trustedDomains.includes(domain)) {
+          prefs.setDecision({ trustedDomains: [...current.trustedDomains, domain] });
         }
+        notify(`Domaine approuvé · ${domain}`);
+        return;
       }
-      notify(`Domaine approuvé · ${domain}`);
+      void (async () => {
+        const base = fromApiDecisionConfig(await mailApi.decisionConfig());
+        if (!base.trustedDomains.includes(domain)) {
+          const nextList = [...base.trustedDomains, domain];
+          prefs.setDecision({ trustedDomains: nextList });
+          await mailApi.saveDecisionConfig(
+            toApiDecisionConfig({ ...base, trustedDomains: nextList }),
+          );
+        }
+        notify(`Domaine approuvé · ${domain}`);
+      })().catch((error) => notify(`Approbation impossible · ${errorText(error)}`));
     },
     [mode, notify, prefs, readOnlyBlocked],
   );
