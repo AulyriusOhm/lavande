@@ -1544,6 +1544,7 @@ export const mailApi = {
     request<ApiRspamdProbeReply>("/ai/rspamd/probe", {
       method: "POST",
       body: input,
+      timeout: 30_000,
     }),
 
   decisionDecide: (input: ApiDecisionDecideInput, signal?: AbortSignal) =>

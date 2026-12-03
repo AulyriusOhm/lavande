@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -115,7 +115,10 @@ export function AntispamSettings({ decision, onUpdate }: Props) {
     [url, threshold],
   );
 
+  const probedOnce = useRef(false);
   useEffect(() => {
+    if (probedOnce.current) return;
+    probedOnce.current = true;
     void runProbe();
   }, [runProbe]);
 

@@ -568,9 +568,11 @@ impl Store {
     }
 
     /// Compteurs Rspamd en base : `(total_scores, spams_au_dessus_du_seuil, alertes_phishing)`.
+    /// Inclut aussi les décisions `source = 'rspamd'` afin que les spams
+    /// déplacés vers le dossier Spam restent comptabilisés.
     pub fn spam_stats(&self, threshold: f64) -> Result<(u64, u64, u64), MailError> {
         let conn = self.conn()?;
-        let (scored, spam, phishing): (i64, i64, i64) = conn.query_row(
+        let (msg_scored, msg_spam, msg_phishing): (i64, i64, i64) = conn.query_row(
             "SELECT \
                 COUNT(spam_score), \
                 COALESCE(SUM(CASE WHEN spam_score >= ?1 THEN 1 ELSE 0 END), 0), \
@@ -579,6 +581,20 @@ impl Store {
             params![threshold],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
+        let (dec_total, dec_spam, dec_phishing): (i64, i64, i64) = conn
+            .query_row(
+                "SELECT \
+                    COUNT(*), \
+                    COALESCE(SUM(CASE WHEN category = 'spam' THEN 1 ELSE 0 END), 0), \
+                    COALESCE(SUM(CASE WHEN security = 'phishing' THEN 1 ELSE 0 END), 0) \
+                 FROM mail_decisions WHERE source = 'rspamd'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap_or((0, 0, 0));
+        let scored = msg_scored.max(dec_total);
+        let spam = msg_spam.max(dec_spam);
+        let phishing = msg_phishing.max(dec_phishing);
         Ok((
             u64::try_from(scored).unwrap_or(0),
             u64::try_from(spam).unwrap_or(0),
