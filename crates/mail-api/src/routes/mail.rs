@@ -524,9 +524,43 @@ async fn answer_in_calendar(
     else {
         return Ok(false);
     };
-    let (known, client, collection) =
-        crate::routes::calendars::source_collection(state, &source.id).await?;
-    let Some((ics, etag)) = client.get_raw(&collection, uid).await? else {
+    let (known, client) = crate::routes::calendars::source_client(state, &source.id).await?;
+    // Sans `calendar_href`, la source peut porter plusieurs calendriers : on
+    // cherche la ressource dans chacun plutôt que de bloquer la réponse — le
+    // calendrier qui tient l'invitation est le bon, pas un défaut à choisir.
+    let located = match known
+        .calendar_href
+        .as_deref()
+        .map(str::trim)
+        .filter(|href| !href.is_empty())
+    {
+        Some(href) => client
+            .get_raw(href, uid)
+            .await?
+            .map(|(ics, etag)| (href.to_string(), ics, etag)),
+        None => {
+            let mut located = None;
+            for collection in client.discover().await? {
+                match client.get_raw(&collection.href, uid).await {
+                    Ok(Some((ics, etag))) => {
+                        located = Some((collection.href.clone(), ics, etag));
+                        break;
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        tracing::debug!(
+                            source = %known.id,
+                            collection = %collection.href,
+                            %error,
+                            "calendrier illisible pendant la recherche de l'invitation"
+                        );
+                    }
+                }
+            }
+            located
+        }
+    };
+    let Some((collection, ics, etag)) = located else {
         tracing::debug!(
             source = %known.id,
             uid = %uid,

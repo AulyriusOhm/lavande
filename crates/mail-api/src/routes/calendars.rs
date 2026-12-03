@@ -537,14 +537,23 @@ async fn organizer(
     address_of(client.username())
 }
 
+/// Source and client of a CalDAV write, credentials resolved.
+pub(crate) async fn source_client(
+    state: &AppState,
+    id: &str,
+) -> Result<(CalendarSource, CaldavClient), ApiError> {
+    let source = state.calendar_source(id)?;
+    let (username, password) = state.calendar_credentials(id).await?;
+    let client = CaldavClient::new(&source.url, &username, &password)?;
+    Ok((source, client))
+}
+
 /// Source, client and collection a write goes to.
 pub(crate) async fn source_collection(
     state: &AppState,
     id: &str,
 ) -> Result<(CalendarSource, CaldavClient, String), ApiError> {
-    let source = state.calendar_source(id)?;
-    let (username, password) = state.calendar_credentials(id).await?;
-    let client = CaldavClient::new(&source.url, &username, &password)?;
+    let (source, client) = source_client(state, id).await?;
     let collection = match source
         .calendar_href
         .as_deref()

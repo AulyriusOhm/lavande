@@ -12,7 +12,10 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use axum::body::{Body, Bytes};
-use axum::http::{Request, StatusCode};
+use axum::http::{header, HeaderMap, Method, Request, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use axum::routing::any;
+use axum::Router;
 use lavande_mail::model::PgpState;
 use lavande_mail::tls::TlsOptions;
 use lavande_mail_api::app;
@@ -262,6 +265,137 @@ async fn serve_caldav(
     format!("http://{address}/dav/")
 }
 
+const MULTI_PRINCIPAL: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<D:multistatus xmlns:D="DAV:">
+  <D:response>
+    <D:href>/dav/</D:href>
+    <D:propstat>
+      <D:prop><D:current-user-principal><D:href>/principals/roman/</D:href></D:current-user-principal></D:prop>
+      <D:status>HTTP/1.1 200 OK</D:status>
+    </D:propstat>
+  </D:response>
+</D:multistatus>"#;
+
+const MULTI_HOME: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<D:multistatus xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+  <D:response>
+    <D:href>/principals/roman/</D:href>
+    <D:propstat>
+      <D:prop><C:calendar-home-set><D:href>/dav/roman/</D:href></C:calendar-home-set></D:prop>
+      <D:status>HTTP/1.1 200 OK</D:status>
+    </D:propstat>
+  </D:response>
+</D:multistatus>"#;
+
+const MULTI_COLLECTIONS: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<D:multistatus xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+  <D:response>
+    <D:href>/dav/roman/</D:href>
+    <D:propstat>
+      <D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop>
+      <D:status>HTTP/1.1 200 OK</D:status>
+    </D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/dav/roman/travail/</D:href>
+    <D:propstat>
+      <D:prop><D:resourcetype><D:collection/><C:calendar/></D:resourcetype></D:prop>
+      <D:status>HTTP/1.1 200 OK</D:status>
+    </D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/dav/roman/perso/</D:href>
+    <D:propstat>
+      <D:prop><D:resourcetype><D:collection/><C:calendar/></D:resourcetype></D:prop>
+      <D:status>HTTP/1.1 200 OK</D:status>
+    </D:propstat>
+  </D:response>
+</D:multistatus>"#;
+
+/// Fake CalDAV à deux calendriers : la découverte passe par principal → home →
+/// collections, et seule `/dav/roman/perso/` tient la ressource quand `holds`
+/// est vrai. Les requêtes sont tracées comme dans `serve_caldav`.
+async fn serve_caldav_multi(
+    resource: &'static str,
+    seen: Arc<Mutex<Vec<String>>>,
+    holds: bool,
+) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("écoute CalDAV");
+    let address = listener.local_addr().expect("adresse locale");
+    let other = seen.clone();
+    let server = Router::new()
+        .route(
+            "/",
+            any(move |m: Method, u: Uri, h: HeaderMap, b: String| {
+                let seen = seen.clone();
+                async move { multi_dav(m, u, h, b, resource, holds, seen).await }
+            }),
+        )
+        .route(
+            "/{*path}",
+            any(move |m: Method, u: Uri, h: HeaderMap, b: String| {
+                let seen = other.clone();
+                async move { multi_dav(m, u, h, b, resource, holds, seen).await }
+            }),
+        );
+    tokio::spawn(async move {
+        axum::serve(listener, server)
+            .await
+            .expect("serveur de test");
+    });
+    format!("http://{address}/dav/")
+}
+
+async fn multi_dav(
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: String,
+    resource: &'static str,
+    holds: bool,
+    seen: Arc<Mutex<Vec<String>>>,
+) -> Response {
+    let mut trace = format!("{method} {} HTTP/1.1\r\n", uri.path());
+    for (name, value) in &headers {
+        trace.push_str(&format!(
+            "{name}: {}\r\n",
+            value.to_str().unwrap_or_default()
+        ));
+    }
+    trace.push_str("\r\n");
+    trace.push_str(&body);
+    seen.lock().expect("trace").push(trace);
+    let depth = headers
+        .get("depth")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    let xml = |body: &str| {
+        (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, "application/xml; charset=utf-8")],
+            body.to_string(),
+        )
+            .into_response()
+    };
+    match (method.as_str(), uri.path(), depth) {
+        ("PROPFIND", "/dav/", "0") => xml(MULTI_PRINCIPAL),
+        ("PROPFIND", "/principals/roman/", "0") => xml(MULTI_HOME),
+        ("PROPFIND", "/dav/roman/", "1") => xml(MULTI_COLLECTIONS),
+        ("GET", "/dav/roman/perso/reunion-42.ics", _) if holds => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "text/calendar; charset=utf-8"),
+                (header::ETAG, "\"7\""),
+            ],
+            resource.to_string(),
+        )
+            .into_response(),
+        ("PUT", "/dav/roman/perso/reunion-42.ics", _) => StatusCode::NO_CONTENT.into_response(),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
 /// Fake SMTP server over implicit TLS: answers the submission and keeps what it
 /// received, one line per entry, `__done__` once the message is complete.
 async fn serve_smtp(seen: Arc<Mutex<Vec<String>>>) -> u16 {
@@ -499,6 +633,32 @@ impl Scenario {
             Some(resource) => Some(serve_caldav(resource, caldav.clone(), "204 No Content").await),
             None => None,
         };
+        Some(Self::seeded(imap, smtp, mails, caldav, url, Some("/dav/roman/Calendar/")).await)
+    }
+
+    /// Source sans `calendar_href` face à deux calendriers : la découverte les
+    /// énumère, le second tient la ressource quand `holds` est vrai.
+    async fn open_multi_calendar(raw: String, holds: bool) -> Option<Self> {
+        if tls_material().is_none() {
+            eprintln!("openssl absent : scénario iTIP sauté");
+            return None;
+        }
+        let mails = Arc::new(Mutex::new(Vec::new()));
+        let caldav = Arc::new(Mutex::new(Vec::new()));
+        let imap = serve_imap(raw).await;
+        let smtp = serve_smtp(mails.clone()).await;
+        let url = serve_caldav_multi(INVITATION_ICS, caldav.clone(), holds).await;
+        Some(Self::seeded(imap, smtp, mails, caldav, Some(url), None).await)
+    }
+
+    async fn seeded(
+        imap: u16,
+        smtp: u16,
+        mails: Arc<Mutex<Vec<String>>>,
+        caldav: Arc<Mutex<Vec<String>>>,
+        url: Option<String>,
+        href: Option<&str>,
+    ) -> Self {
         let directory = tempfile::tempdir().expect("répertoire temporaire");
         fs::write(
             directory.path().join("accounts.json"),
@@ -506,27 +666,29 @@ impl Scenario {
         )
         .expect("accounts.json");
         if let Some(url) = url {
-            let sources = json!([{
+            let mut source = json!({
                 "id": "agenda",
                 "name": "Agenda",
                 "url": url,
-                "calendar_href": "/dav/roman/Calendar/",
                 "account_id": "perso"
-            }]);
+            });
+            if let Some(href) = href {
+                source["calendar_href"] = json!(href);
+            }
             fs::write(
                 directory.path().join("calendars.json"),
-                serde_json::to_vec_pretty(&sources).expect("json"),
+                serde_json::to_vec_pretty(&[source]).expect("json"),
             )
             .expect("calendars.json");
         }
         let state = state_in(directory.path()).await;
         seed_message(&state);
-        Some(Self {
+        Self {
             _directory: directory,
             state,
             caldav,
             mails,
-        })
+        }
     }
 }
 
@@ -715,4 +877,61 @@ async fn the_invitation_of_an_unknown_message_is_a_404() {
     .await;
 
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_multi_calendar_source_answers_where_the_invitation_lives() {
+    let Some(scenario) = Scenario::open_multi_calendar(message(), true).await else {
+        return;
+    };
+
+    let (status, body) = call(&scenario.state, rsvp("ACCEPTED")).await;
+
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    let answer = json_of(&body);
+    assert_eq!(answer["via"], "caldav");
+    assert_eq!(answer["invitation"]["attendees"][0]["partstat"], "ACCEPTED");
+    let requests = scenario.caldav.lock().expect("trace").clone();
+    // Le premier calendrier a été sondé et ne tenait pas la ressource.
+    assert!(
+        requests
+            .iter()
+            .any(|request| request.starts_with("GET /dav/roman/travail/reunion-42.ics ")),
+        "{requests:?}"
+    );
+    let put = requests
+        .iter()
+        .find(|request| request.starts_with("PUT "))
+        .expect("PUT reçu");
+    assert!(
+        put.starts_with("PUT /dav/roman/perso/reunion-42.ics "),
+        "{put}"
+    );
+    assert!(put.contains("PARTSTAT=ACCEPTED"), "{put}");
+    assert!(!scenario
+        .mails
+        .lock()
+        .expect("trace")
+        .contains(&"__done__".to_string()));
+}
+
+#[tokio::test]
+async fn a_multi_calendar_source_without_the_resource_answers_by_mail() {
+    let Some(scenario) = Scenario::open_multi_calendar(message(), false).await else {
+        return;
+    };
+
+    let (status, body) = call(&scenario.state, rsvp("TENTATIVE")).await;
+
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    assert_eq!(json_of(&body)["via"], "mail");
+    let sent = scenario.mails.lock().expect("trace").clone().join("\n");
+    assert!(sent.contains("METHOD:REPLY"), "{sent}");
+    assert!(sent.contains("PARTSTAT=3DTENTATIVE"), "{sent}");
+    assert!(scenario
+        .caldav
+        .lock()
+        .expect("trace")
+        .iter()
+        .all(|request| !request.starts_with("PUT ")));
 }
