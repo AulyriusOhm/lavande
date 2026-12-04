@@ -3013,7 +3013,7 @@ dependencies = [
 
 [[package]]
 name = "lavande"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "base64 0.21.7",
  "jni 0.21.1",
@@ -3038,7 +3038,7 @@ dependencies = [
 
 [[package]]
 name = "lavande-mail"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "ammonia",
  "async-imap",
@@ -3066,7 +3066,7 @@ dependencies = [
 
 [[package]]
 name = "lavande-mail-api"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "async-imap",
  "axum",
