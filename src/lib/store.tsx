@@ -33,6 +33,7 @@ import { hasCriteria, mergeCriteria, parseSearchQuery } from "@/lib/search-query
 import type { SearchCriteria, SearchFilter } from "@/lib/search-query";
 import { threadOf, threadsInFolder } from "@/lib/threads";
 import type { Thread } from "@/lib/threads";
+import { poolMap } from "@/lib/utils";
 import type { MailSuggestion, Task, TaskState } from "@/lib/tasks";
 import { dueToneFor, formatDueDate, isoToday, sortTasks } from "@/lib/tasks";
 import {
@@ -1500,7 +1501,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     autoSyncedRef.current.add(key);
     let cancelled = false;
     setSyncing(true);
-    Promise.all(due.map((t) => mailApi.sync(t.accountId, t.path)))
+    poolMap(due, 2, (t) => mailApi.sync(t.accountId, t.path))
       .then(() => {
         if (!cancelled) setRevision((value) => value + 1);
       })
@@ -2747,7 +2748,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   const runSync = useCallback(
     (due: { accountId: string; path: string }[]) => {
       setSyncing(true);
-      Promise.all(due.map((target) => mailApi.sync(target.accountId, target.path)))
+      poolMap(due, 2, (target) => mailApi.sync(target.accountId, target.path))
         .then((results) => {
           const reports = results.flatMap((result) => result.reports);
           if (account === ALL_ACCOUNTS) {

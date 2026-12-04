@@ -1,7 +1,9 @@
 //! `/api/accounts/{id}/…`: sync, threads, messages, flags, move, delete, purge,
 //! send, and the iTIP invitation a message carries.
 
+use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::{Mutex, OnceLock};
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
@@ -208,11 +210,20 @@ pub(crate) fn spawn_preload_recent_bodies(
     if count == 0 {
         return;
     }
+    // Un seul preload par compte+dossier à la fois : les synchros rapprochées ne
+    // doivent pas empiler des connexions IMAP (Microsoft throttle).
+    static IN_FLIGHT: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    let key = format!("{}:{}", config.id, folder_path);
+    let flights = IN_FLIGHT.get_or_init(|| Mutex::new(HashSet::new()));
+    if !flights.lock().expect("preloads en vol").insert(key.clone()) {
+        return;
+    }
     let state = Arc::clone(state);
     let config = config.clone();
     let folder_path = folder_path.to_string();
     tokio::spawn(async move {
         preload_recent_bodies(&state, &config, &folder_path).await;
+        flights.lock().expect("preloads en vol").remove(&key);
     });
 }
 

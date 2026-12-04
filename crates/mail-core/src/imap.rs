@@ -19,6 +19,7 @@ use chrono::{NaiveDate, Utc};
 use futures::TryStreamExt;
 use rustls::pki_types::ServerName;
 use rustls::RootCertStore;
+use std::sync::{Mutex, OnceLock};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
@@ -125,6 +126,29 @@ impl From<MailError> for ConnectFailure {
     }
 }
 
+/// Une connexion IMAP par compte à la fois : Microsoft throttle les tentatives
+/// d'authentification simultanées (« User is authenticated but not connected. »).
+/// Le verrou ne tient que le temps d'établir la session, pas de la garder ouverte.
+fn connect_gate(account: &str) -> Arc<tokio::sync::Mutex<()>> {
+    static GATES: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+    let gates = GATES.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut gates = gates.lock().expect("verrou des connexions imap");
+    gates
+        .entry(account.to_string())
+        .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+        .clone()
+}
+
+/// Un refus d'identifiants est permanent ; le throttle Microsoft
+/// (« authenticated but not connected ») est passager et se retente.
+fn auth_failure(message: String) -> ConnectFailure {
+    let transport = message.contains("but not connected");
+    ConnectFailure {
+        error: MailError::Auth(message),
+        transport,
+    }
+}
+
 /// Opens a TLS connection and authenticates. Implicit TLS and STARTTLS both
 /// end up as a `TlsStream<TcpStream>` session. Un incident de transport est
 /// retenté une fois, après un court délai.
@@ -132,6 +156,8 @@ pub async fn connect_with(
     cfg: &AccountConfig,
     tls_options: &TlsOptions,
 ) -> Result<ImapSession, MailError> {
+    let gate = connect_gate(&cfg.id);
+    let _guard = gate.lock().await;
     let failure = match connect_once(cfg, tls_options).await {
         Ok(session) => return Ok(session),
         Err(failure) => failure,
@@ -204,16 +230,12 @@ async fn connect_once(
             let client = match plain {
                 Ok(session) => return Ok(session),
                 Err((Error::Bad(_) | Error::No(_), client)) => client,
-                Err((error, _)) => {
-                    return Err(ConnectFailure::permanent(MailError::Auth(
-                        error.to_string(),
-                    )))
-                }
+                Err((error, _)) => return Err(auth_failure(error.to_string())),
             };
             client
                 .login(&cfg.username, password)
                 .await
-                .map_err(|(error, _)| ConnectFailure::permanent(MailError::Auth(error.to_string())))
+                .map_err(|(error, _)| auth_failure(error.to_string()))
         }
         AuthConfig::OAuth2 {
             client_id,
@@ -241,11 +263,7 @@ async fn connect_once(
             let client = match inline {
                 Ok(session) => return Ok(session),
                 Err((Error::Bad(_), client)) => client,
-                Err((error, _)) => {
-                    return Err(ConnectFailure::permanent(MailError::Auth(
-                        error.to_string(),
-                    )))
-                }
+                Err((error, _)) => return Err(auth_failure(error.to_string())),
             };
             client
                 .authenticate(
@@ -253,7 +271,7 @@ async fn connect_once(
                     XOAuth2Authenticator::new(&cfg.email, access_token),
                 )
                 .await
-                .map_err(|(error, _)| ConnectFailure::permanent(MailError::Auth(error.to_string())))
+                .map_err(|(error, _)| auth_failure(error.to_string()))
         }
     }
 }
@@ -1738,6 +1756,20 @@ fn imap_error(error: async_imap::error::Error) -> MailError {
 mod tests {
     use super::*;
     use async_imap::Authenticator;
+
+    #[test]
+    fn le_throttle_microsoft_est_transient_pas_le_refus_d_identifiants() {
+        let throttle = auth_failure(
+            "no response: code: None, info: Some(\"User is authenticated but not connected.\")"
+                .to_string(),
+        );
+        assert!(throttle.transport, "le throttle Microsoft se retente");
+        let refus = auth_failure("authentication failed".to_string());
+        assert!(
+            !refus.transport,
+            "un vrai refus d'identifiants est permanent"
+        );
+    }
 
     fn unread() -> Flags {
         Flags {
