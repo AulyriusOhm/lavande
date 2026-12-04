@@ -858,6 +858,38 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  // Détection Zimbra réelle : un compte à mot de passe n'est pas forcément Zimbra
+  // (imap.lanro.eu ne l'est pas). On sonde GetInfo une fois ; le résultat gate l'UI.
+  useEffect(() => {
+    if (mode !== "api") return;
+    const toProbe = accounts.filter((entry) => !entry.oauth && entry.zimbra === undefined);
+    if (toProbe.length === 0) return;
+    let cancelled = false;
+    void Promise.all(
+      toProbe.map(async (entry) => {
+        let zimbra = false;
+        try {
+          await mailApi.zimbraInfo(entry.id);
+          zimbra = true;
+        } catch {
+          // Serveur muet ou non Zimbra : le compte n'expose pas l'UI Zimbra.
+        }
+        return { id: entry.id, zimbra };
+      }),
+    ).then((results) => {
+      if (cancelled) return;
+      setAccounts((current) =>
+        current.map((entry) => {
+          const found = results.find((result) => result.id === entry.id);
+          return found && entry.zimbra === undefined ? { ...entry, zimbra: found.zimbra } : entry;
+        }),
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [accounts, mode]);
+
   // Un lien confié au navigateur système peut échouer côté coquille : l'erreur
   // remonte en notice au lieu de disparaître dans la console de la webview.
   useEffect(() => {

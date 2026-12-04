@@ -12,6 +12,8 @@ export type Account = {
   aiFolders?: string[] | null;
   /** Connexion OAuth2 : le consentement peut être rejoué sans retirer le compte. */
   oauth?: boolean;
+  /** Serveur Zimbra confirmé par sonde GetInfo (undefined = pas encore sondé). */
+  zimbra?: boolean;
   /** Le refresh token a été refusé : le compte attend une reconnexion. */
   needsReauth?: boolean;
 };

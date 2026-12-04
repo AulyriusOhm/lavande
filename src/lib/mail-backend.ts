@@ -319,8 +319,22 @@ export async function loadMailbox(): Promise<{
 }> {
   const summaries = await mailApi.accounts();
   const folders = await Promise.all(summaries.map((summary) => mailApi.folders(summary.id)));
+  const accounts = summaries.map(toAccount);
+  // Détection Zimbra réelle dès le chargement : un compte à mot de passe n'est
+  // pas forcément Zimbra. Sonde GetInfo en parallèle ; le résultat gate l'UI.
+  await Promise.all(
+    accounts.map(async (account) => {
+      if (account.oauth) return;
+      try {
+        await mailApi.zimbraInfo(account.id);
+        account.zimbra = true;
+      } catch {
+        account.zimbra = false;
+      }
+    }),
+  );
   return {
-    accounts: summaries.map(toAccount),
+    accounts,
     folders: folders.flat().map(toFolderRecord),
   };
 }

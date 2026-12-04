@@ -12,20 +12,30 @@ import type { CalendarDef } from "@/lib/calendars";
 import { demoReadOnly } from "@/lib/mail-backend";
 
 /**
+ * Un compte est Zimbra si la sonde GetInfo l'a confirmé (`zimbra === true`).
+ * À défaut de sonde (démo, compte pas encore sondé), repli sur « mot de passe » :
+ * un compte OAuth n'est jamais Zimbra.
+ */
+export function isZimbraAccount(account: Account | undefined): boolean {
+  if (!account) return false;
+  return account.zimbra ?? !account.oauth;
+}
+
+/**
  * Le compte dont les réglages Zimbra vivent sur le serveur : celui qui est
- * ouvert s'il est à mot de passe, sinon l'unique compte à mot de passe du
- * produit. Deux serveurs possibles = rien, plutôt qu'un serveur au hasard.
+ * ouvert s'il est Zimbra, sinon l'unique compte Zimbra du produit. Deux
+ * serveurs possibles = rien, plutôt qu'un serveur au hasard.
  */
 export function zimbraAccountOf(accounts: Account[], current = ""): Account | null {
-  const zimbra = accounts.filter((account) => !account.oauth);
+  const zimbra = accounts.filter(isZimbraAccount);
   const opened = zimbra.find((account) => account.id === current);
   if (opened) return opened;
   return zimbra.length === 1 ? zimbra[0] : null;
 }
 
-/** L'UI Zimbra n'a de sens que si au moins un compte à mot de passe est connecté. */
+/** L'UI Zimbra n'a de sens que si au moins un compte Zimbra est connecté. */
 export function hasZimbraAccount(accounts: Account[]): boolean {
-  return accounts.some((account) => !account.oauth);
+  return accounts.some(isZimbraAccount);
 }
 
 /** Un calendrier déjà lié à ce compte mail : son agenda n'est pas rattaché deux fois. */

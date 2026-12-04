@@ -46,7 +46,7 @@ import {
   useGoogleCalendarAutoAttach,
   useZimbraCalendarAutoAttach,
 } from "@/lib/ics";
-import { useZimbraContactsAutoSync } from "@/lib/zimbra";
+import { isZimbraAccount, useZimbraContactsAutoSync } from "@/lib/zimbra";
 import { useWidgetAgendaSync } from "@/lib/background-sync";
 import { useAiSync } from "@/lib/ai-sync";
 import { haptic } from "@/lib/haptics";
@@ -649,7 +649,7 @@ export function PhoneApp({ native }: { native?: boolean }) {
                 onOpen={openMessage}
                 onOpenMenu={setContextMail}
                 selfEmail={accountById(openMail.account)?.email}
-                accountOauth={accountById(openMail.account)?.oauth}
+                accountZimbra={isZimbraAccount(accountById(openMail.account))}
                 onAnalyse={(mail) => void runAnalyse(mail)}
                 onResume={resumeDraft}
                 onArchive={(mail) => mailAction("archive", mail)}

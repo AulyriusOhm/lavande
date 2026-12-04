@@ -73,7 +73,7 @@ beforeEach(() => {
 describe("lecteur · étiquettes Zimbra", () => {
   it("affiche les pastilles du message sans bouton quand il n'y a pas de source", async () => {
     const fetchMock = stubDaemon();
-    const { rerender } = render(<MessageTags source={SOURCE} />);
+    const { rerender } = render(<MessageTags source={SOURCE} zimbra />);
 
     await waitFor(() => expect(chips()).toHaveLength(1));
     expect(screen.getByTestId("message-tags").textContent).toContain("Travail");
@@ -81,13 +81,13 @@ describe("lecteur · étiquettes Zimbra", () => {
       "/api/accounts/pro/zimbra/message-tags?folder=INBOX&uid=7",
     );
 
-    rerender(<MessageTags source={undefined} />);
+    rerender(<MessageTags source={undefined} zimbra />);
     expect(screen.queryByTestId("message-tags")).toBeNull();
   });
 
   it("pose puis retire une étiquette et suit la réponse du serveur", async () => {
     const fetchMock = stubDaemon();
-    render(<MessageTags source={SOURCE} />);
+    render(<MessageTags source={SOURCE} zimbra />);
     await waitFor(() => expect(chips()).toHaveLength(1));
 
     fireEvent.click(screen.getByRole("button", { name: "Étiqueter le message" }));
@@ -115,7 +115,7 @@ describe("lecteur · étiquettes Zimbra", () => {
 
   it("crée une étiquette à la volée puis la pose sur le message", async () => {
     const fetchMock = stubDaemon({ catalog: [TRAVAIL] });
-    render(<MessageTags source={SOURCE} />);
+    render(<MessageTags source={SOURCE} zimbra />);
     await waitFor(() => expect(chips()).toHaveLength(1));
 
     fireEvent.click(screen.getByRole("button", { name: "Étiqueter le message" }));
@@ -135,7 +135,7 @@ describe("lecteur · étiquettes Zimbra", () => {
 
   it("reste muet quand le serveur ne répond pas, et le dit dans le choix", async () => {
     stubDaemon({ readStatus: 502 });
-    render(<MessageTags source={SOURCE} />);
+    render(<MessageTags source={SOURCE} zimbra />);
 
     await waitFor(() => expect(screen.getByRole("button", { name: "Étiqueter le message" })).toBeTruthy());
     expect(screen.getByTestId("message-tags").textContent).not.toContain("introuvable");
@@ -149,7 +149,7 @@ describe("lecteur · étiquettes Zimbra", () => {
 
   it("annonce un refus d'écriture sans perdre les pastilles", async () => {
     stubDaemon({ writeStatus: 502 });
-    render(<MessageTags source={SOURCE} />);
+    render(<MessageTags source={SOURCE} zimbra />);
     await waitFor(() => expect(chips()).toHaveLength(1));
 
     fireEvent.click(screen.getByRole("button", { name: "Étiqueter le message" }));
@@ -160,9 +160,9 @@ describe("lecteur · étiquettes Zimbra", () => {
     expect(chips()).toHaveLength(1);
   });
 
-  it("n'affiche rien et n'appelle pas le serveur pour un compte OAuth (#92)", async () => {
+  it("n'affiche rien et n'appelle pas le serveur pour un compte non Zimbra (#92)", async () => {
     const fetchMock = stubDaemon();
-    render(<MessageTags source={SOURCE} oauth />);
+    render(<MessageTags source={SOURCE} zimbra={false} />);
 
     expect(screen.queryByTestId("message-tags")).toBeNull();
     expect(screen.queryByRole("button", { name: "Étiqueter le message" })).toBeNull();

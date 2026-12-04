@@ -1594,6 +1594,10 @@ export const mailApi = {
       timeout: LONG_TIMEOUT,
     }),
 
+  /** Sonde Zimbra : GetInfo du serveur. Un échec = le compte n'est pas Zimbra. */
+  zimbraInfo: (id: string) =>
+    request<unknown>(`${accountPath(id)}/zimbra/info`, { timeout: LONG_TIMEOUT }),
+
   /** Filtres du serveur Zimbra du compte : le serveur en est la seule source. */
   zimbraFilters: (id: string) =>
     request<ZimbraFilter[]>(`${accountPath(id)}/zimbra/filters`, { timeout: LONG_TIMEOUT }),
