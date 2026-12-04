@@ -106,7 +106,7 @@ pub fn save_attachment(
 /// temporaire purgeable puis confiée à l'application par défaut du poste.
 /// Les exécutables et scripts sont refusés : les ouvrir les lancerait.
 #[tauri::command]
-pub fn open_attachment(
+pub fn open_attachment_file(
     app: tauri::AppHandle,
     name: String,
     data_base64: String,

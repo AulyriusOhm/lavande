@@ -46,7 +46,7 @@ export async function openBlob(blob: Blob, filename: string): Promise<string | n
   if (isTauriShell() && !isNativeShell()) {
     const { invoke } = await import("@tauri-apps/api/core");
     const dataBase64 = await readBase64(blob);
-    return invoke<string>("open_attachment", { name: filename, dataBase64 });
+    return invoke<string>("open_attachment_file", { name: filename, dataBase64 });
   }
   return saveBlob(blob, filename);
 }

@@ -70,11 +70,11 @@ describe("saveBlob — navigateur", () => {
 });
 
 describe("openBlob — poste Tauri", () => {
-  it("confie les octets à open_attachment et rend le chemin temporaire", async () => {
+  it("confie les octets à open_attachment_file et rend le chemin temporaire", async () => {
     isTauriShellMock.mockReturnValue(true);
     invokeMock.mockResolvedValue("/tmp/lavande-attachments/facture.pdf");
     const path = await openBlob(blob(), "facture.pdf");
-    expect(invokeMock).toHaveBeenCalledWith("open_attachment", {
+    expect(invokeMock).toHaveBeenCalledWith("open_attachment_file", {
       name: "facture.pdf",
       dataBase64: BASE64,
     });

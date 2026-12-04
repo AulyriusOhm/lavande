@@ -404,7 +404,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             open_external::open_external,
             attachment::save_attachment,
-            attachment::open_attachment,
+            attachment::open_attachment_file,
             mail_daemon_token,
             get_connection,
             store_connection,
