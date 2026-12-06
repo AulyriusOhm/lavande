@@ -58,7 +58,7 @@ export function SelectionBar({
   ];
 
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex justify-center px-4">
+    <div className="pointer-events-none absolute inset-x-0 bottom-24 z-30 flex justify-center px-4">
       <BlurFade yOffset={16} className="pointer-events-auto max-w-full">
         <div
           role="toolbar"
