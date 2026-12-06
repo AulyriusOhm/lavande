@@ -1,13 +1,35 @@
-import { useEffect, useState } from "react";
-import { Loader2, Pencil, Plus, RefreshCw, Tag, Trash2, X } from "lucide-react";
-import { mailApi } from "@/lib/api";
+import { useCallback, useEffect, useState } from "react";
+import { Loader2, Pencil, Plus, RefreshCw, Sparkles, Tag, Trash2, X } from "lucide-react";
+import { errorText, mailApi } from "@/lib/api";
 import { useBackLayer } from "@/lib/back";
+import {
+  suggestCategoriesFromMails,
+  type SuggestedCategory,
+} from "@/lib/category-suggest";
 import type { CustomCategory } from "@/lib/decision";
 import { usePrefs } from "@/lib/prefs";
 import { useMailStore } from "@/lib/store";
 import { toApiDecisionConfig } from "@/lib/triage";
 import { cn } from "@/lib/utils";
 import { ToggleRow } from "@/components/ui/primitives";
+
+export const CATEGORIES_ONBOARDED_KEY = "lavande.categories.onboarded.v1";
+
+export function markCategoriesOnboarded(): void {
+  try {
+    window.localStorage.setItem(CATEGORIES_ONBOARDED_KEY, "1");
+  } catch {
+    /* stockage indisponible */
+  }
+}
+
+export function isCategoriesOnboarded(): boolean {
+  try {
+    return window.localStorage.getItem(CATEGORIES_ONBOARDED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 export const MAX_CUSTOM_CATEGORIES = 8;
 
@@ -87,7 +109,7 @@ const EMPTY_DRAFT: CategoryDraft = {
   name: "",
   description: "",
   color: "accent",
-  excludeFromPriority: false,
+  excludeFromPriority: true,
   allowNotifications: true,
   cleanupEligible: false,
 };
@@ -96,10 +118,17 @@ export type CategoryManagerSheetProps = {
   open: boolean;
   onClose: () => void;
   onRetriage?: () => Promise<void> | void;
+  /** Lance automatiquement la proposition de catégories par l'IA à l'ouverture (#102). */
+  autoSuggest?: boolean;
 };
 
-export function CategoryManagerSheet({ open, onClose, onRetriage }: CategoryManagerSheetProps) {
-  const { decision, setDecision } = usePrefs();
+export function CategoryManagerSheet({
+  open,
+  onClose,
+  onRetriage,
+  autoSuggest = false,
+}: CategoryManagerSheetProps) {
+  const { decision, setDecision, llm } = usePrefs();
   const { mode, mails, triageMails } = useMailStore();
 
   const [draft, setDraft] = useState<CategoryDraft>(EMPTY_DRAFT);
@@ -107,18 +136,58 @@ export function CategoryManagerSheet({ open, onClose, onRetriage }: CategoryMana
   const [error, setError] = useState<string | null>(null);
   const [changed, setChanged] = useState(false);
   const [retriaging, setRetriaging] = useState(false);
+  const [suggesting, setSuggesting] = useState(false);
+  const [suggestError, setSuggestError] = useState<string | null>(null);
+  const [proposals, setProposals] = useState<SuggestedCategory[]>([]);
+  const [selectedProposals, setSelectedProposals] = useState<Set<string>>(() => new Set());
 
   useBackLayer(open, onClose);
+
+  const runSuggest = useCallback(async () => {
+    const remaining = MAX_CUSTOM_CATEGORIES - decision.customCategories.length;
+    if (remaining <= 0 || suggesting) return;
+    setSuggesting(true);
+    setSuggestError(null);
+    setProposals([]);
+    try {
+      const sample = mails.map((mail) => ({
+        from: mail.name,
+        email: mail.email,
+        subject: mail.subject,
+        snippet: mail.preview,
+        account: mail.account,
+      }));
+      const found = await suggestCategoriesFromMails(
+        llm,
+        sample,
+        decision.customCategories,
+        remaining,
+      );
+      setProposals(found);
+      setSelectedProposals(new Set(found.map((entry) => entry.name)));
+      setFormOpen(false);
+    } catch (failure: unknown) {
+      setSuggestError(errorText(failure));
+    } finally {
+      setSuggesting(false);
+    }
+  }, [decision.customCategories, llm, mails, suggesting]);
 
   useEffect(() => {
     if (!open) return;
     setDraft(EMPTY_DRAFT);
-    setFormOpen(decision.customCategories.length === 0);
+    setFormOpen(!autoSuggest && decision.customCategories.length === 0);
     setError(null);
     setChanged(false);
+    setSuggestError(null);
+    setProposals([]);
+    setSelectedProposals(new Set());
+    if (autoSuggest && decision.customCategories.length < MAX_CUSTOM_CATEGORIES) {
+      void runSuggest();
+    }
     // Réinitialise uniquement à l'ouverture pour ne pas effacer `changed` après ajout.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, autoSuggest]);
 
   useEffect(() => {
     if (!open) return;
@@ -140,9 +209,36 @@ export function CategoryManagerSheet({ open, onClose, onRetriage }: CategoryMana
   const persistCategories = (nextCategories: CustomCategory[]) => {
     const nextConfig = { ...decision, customCategories: nextCategories };
     setDecision({ customCategories: nextCategories });
+    if (nextCategories.length > 0) markCategoriesOnboarded();
     if (mode === "api") {
       void mailApi.saveDecisionConfig(toApiDecisionConfig(nextConfig)).catch(() => undefined);
     }
+  };
+
+  const acceptProposals = () => {
+    const chosen = proposals.filter((entry) => selectedProposals.has(entry.name));
+    if (chosen.length === 0) return;
+    const existingIds = new Set(categories.map((cat) => cat.id));
+    const added: CustomCategory[] = [];
+    for (const entry of chosen) {
+      if (categories.length + added.length >= MAX_CUSTOM_CATEGORIES) break;
+      const id = slugifyCategory(entry.name, existingIds);
+      existingIds.add(id);
+      added.push({
+        id,
+        name: entry.name,
+        description: entry.description,
+        color: entry.color,
+        excludeFromPriority: entry.excludeFromPriority,
+        allowNotifications: !entry.excludeFromPriority,
+        cleanupEligible: false,
+      });
+    }
+    if (added.length === 0) return;
+    persistCategories([...categories, ...added]);
+    setProposals([]);
+    setSelectedProposals(new Set());
+    setChanged(true);
   };
 
   const startCreate = () => {
@@ -357,6 +453,97 @@ export function CategoryManagerSheet({ open, onClose, onRetriage }: CategoryMana
                   </div>
                 );
               })}
+            </div>
+          ) : null}
+
+          {categories.length < MAX_CUSTOM_CATEGORIES ? (
+            <div className="space-y-2 rounded-2xl border border-line bg-surface p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <p className="text-[12px] font-bold text-ink">
+                    Apprentissage automatique depuis tes boîtes
+                  </p>
+                  <p className="text-[11px] font-medium text-ink-muted">
+                    Analyse un échantillon de tes mails pour proposer des catégories sur mesure et
+                    désencombrer « Prioritaire ».
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={suggesting || mails.length === 0}
+                  onClick={() => void runSuggest()}
+                  className="focus-ring inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full bg-accent-soft px-3.5 text-[11.5px] font-bold text-accent-ink transition-colors hover:bg-accent hover:text-accent-contrast disabled:opacity-50"
+                >
+                  {suggesting ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="size-3.5" />
+                  )}
+                  <span>{suggesting ? "Analyse en cours…" : "Proposer depuis mes boîtes"}</span>
+                </button>
+              </div>
+              {suggestError ? (
+                <p role="alert" className="text-[11.5px] font-semibold text-rose-700 dark:text-rose-300">
+                  {suggestError}
+                </p>
+              ) : null}
+              {proposals.length > 0 ? (
+                <div className="space-y-1.5 border-t border-line pt-2.5">
+                  {proposals.map((entry) => {
+                    const style = categoryColorStyle(entry.color);
+                    const checked = selectedProposals.has(entry.name);
+                    return (
+                      <label
+                        key={entry.name}
+                        className="flex cursor-pointer items-start gap-2.5 rounded-xl px-2 py-1.5 transition-colors hover:bg-surface-2"
+                      >
+                        <input
+                          type="checkbox"
+                          className="mt-1 size-3.5 shrink-0 accent-[var(--accent)]"
+                          checked={checked}
+                          onChange={() =>
+                            setSelectedProposals((current) => {
+                              const next = new Set(current);
+                              if (next.has(entry.name)) next.delete(entry.name);
+                              else next.add(entry.name);
+                              return next;
+                            })
+                          }
+                          aria-label={`Sélectionner la catégorie ${entry.name}`}
+                        />
+                        <span className={cn("mt-1.5 size-2.5 shrink-0 rounded-full", style.dot)} />
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-[12px] font-bold text-ink">{entry.name}</span>
+                          <span className="block text-[11px] leading-snug font-medium text-ink-muted">
+                            {entry.description}
+                          </span>
+                        </span>
+                      </label>
+                    );
+                  })}
+                  <div className="flex justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProposals([]);
+                        setSelectedProposals(new Set());
+                      }}
+                      className="focus-ring inline-flex min-h-9 items-center rounded-full px-3 text-[11.5px] font-bold text-ink-soft hover:bg-surface-2"
+                    >
+                      Ignorer
+                    </button>
+                    <button
+                      type="button"
+                      disabled={selectedProposals.size === 0}
+                      onClick={acceptProposals}
+                      className="focus-ring inline-flex min-h-9 items-center gap-1.5 rounded-full bg-accent px-3.5 text-[11.5px] font-bold text-accent-contrast disabled:opacity-50"
+                    >
+                      <Plus className="size-3.5" />
+                      Ajouter la sélection ({selectedProposals.size})
+                    </button>
+                  </div>
+                </div>
+              ) : null}
             </div>
           ) : null}
 

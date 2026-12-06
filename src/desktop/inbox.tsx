@@ -40,6 +40,7 @@ import {
   Star,
   Sun,
   Trash2,
+  X,
   type LucideIcon,
 } from "lucide-react";
 import type { FolderId, Mail, MailAttachment } from "@/lib/mail";
@@ -119,7 +120,12 @@ import { isZimbraAccount } from "@/lib/zimbra";
 import { OutboxBadge } from "@/components/outbox-badge";
 import { MailContextMenu } from "@/components/mail-context-menu";
 import { AnalysePanel } from "@/components/analyse-panel";
-import { CategoryManagerSheet, categoryColorStyle } from "@/components/category-manager-sheet";
+import {
+  CategoryManagerSheet,
+  categoryColorStyle,
+  isCategoriesOnboarded,
+  markCategoriesOnboarded,
+} from "@/components/category-manager-sheet";
 import { CleanupScreen } from "@/screens/cleanup-screen";
 import { FolderContextMenu } from "@/desktop/folder-context-menu";
 import { EmptyTrashButton } from "@/components/empty-trash";
@@ -1452,6 +1458,10 @@ export function DesktopInbox({
   );
   const userPickedFilter = useRef(false);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
+  const [categoriesAutoSuggest, setCategoriesAutoSuggest] = useState(false);
+  const [categoriesBannerDismissed, setCategoriesBannerDismissed] = useState(() =>
+    isCategoriesOnboarded(),
+  );
   const [cleanupOpen, setCleanupOpen] = useState(false);
   const [cleanupScanning, setCleanupScanning] = useState(false);
   const [confirmAnalyseInjection, setConfirmAnalyseInjection] = useState(false);
@@ -2646,10 +2656,43 @@ export function DesktopInbox({
                       </DChip>
                     );
                   })}
-                  <DChip onClick={() => setCategoriesOpen(true)}>
+                  <DChip
+                    onClick={() => {
+                      setCategoriesAutoSuggest(false);
+                      setCategoriesOpen(true);
+                    }}
+                  >
                     <Plus className="size-3.5" />
                     <span>Catégorie</span>
                   </DChip>
+                  {decisionPrefs.customCategories.length === 0 &&
+                  !categoriesBannerDismissed &&
+                  mails.length > 0 ? (
+                    <span className="inline-flex items-center gap-0.5 rounded-full border border-accent-ring bg-accent-soft pr-1 pl-2.5 text-[11px] font-bold text-accent-ink">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCategoriesAutoSuggest(true);
+                          setCategoriesOpen(true);
+                        }}
+                        className="focus-ring inline-flex min-h-7 items-center gap-1.5 rounded-full"
+                      >
+                        <Sparkles className="size-3" />
+                        <span>Proposer des catégories</span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Masquer la proposition de catégories"
+                        onClick={() => {
+                          markCategoriesOnboarded();
+                          setCategoriesBannerDismissed(true);
+                        }}
+                        className="focus-ring grid size-6 place-items-center rounded-full opacity-70 hover:opacity-100"
+                      >
+                        <X className="size-3" />
+                      </button>
+                    </span>
+                  ) : null}
                   <DChip onClick={() => setCleanupOpen(true)}>
                     <Sparkles className="size-3.5" />
                     <span>Nettoyage</span>
@@ -3369,7 +3412,11 @@ export function DesktopInbox({
 
       <CategoryManagerSheet
         open={categoriesOpen}
-        onClose={() => setCategoriesOpen(false)}
+        autoSuggest={categoriesAutoSuggest}
+        onClose={() => {
+          setCategoriesOpen(false);
+          setCategoriesAutoSuggest(false);
+        }}
         onRetriage={() => triageMails(mails, true)}
       />
 

@@ -48,7 +48,12 @@ import { ThreadRow } from "@/components/thread-row";
 import { EmptyTrashButton } from "@/components/empty-trash";
 import { HiddenFoldersRail } from "@/components/folder-row";
 import { useFolderTree } from "@/components/folder-tree";
-import { CategoryManagerSheet, categoryColorStyle } from "@/components/category-manager-sheet";
+import {
+  CategoryManagerSheet,
+  categoryColorStyle,
+  isCategoriesOnboarded,
+  markCategoriesOnboarded,
+} from "@/components/category-manager-sheet";
 import { moveFolderPath } from "@/lib/folder-tree";
 
 type Filter =
@@ -225,6 +230,10 @@ export function InboxScreen({
   );
   const userPickedFilter = useRef(false);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
+  const [categoriesAutoSuggest, setCategoriesAutoSuggest] = useState(false);
+  const [categoriesBannerDismissed, setCategoriesBannerDismissed] = useState(() =>
+    isCategoriesOnboarded(),
+  );
   const [compact, setCompact] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [sizes, setSizes] = useState({ hero: 0, bar: 0 });
@@ -1453,10 +1462,30 @@ export function InboxScreen({
                   </Chip>
                 );
               })}
-              <Chip onClick={() => setCategoriesOpen(true)}>
+              <Chip
+                onClick={() => {
+                  setCategoriesAutoSuggest(false);
+                  setCategoriesOpen(true);
+                }}
+              >
                 <Plus className="size-3.5" />
                 <span>Catégorie</span>
               </Chip>
+              {decisionPrefs.customCategories.length === 0 &&
+              !categoriesBannerDismissed &&
+              mails.length > 0 ? (
+                <Chip
+                  onClick={() => {
+                    markCategoriesOnboarded();
+                    setCategoriesBannerDismissed(true);
+                    setCategoriesAutoSuggest(true);
+                    setCategoriesOpen(true);
+                  }}
+                >
+                  <Sparkles className="size-3.5" />
+                  <span>Proposer des catégories</span>
+                </Chip>
+              ) : null}
               {onOpenCleanup ? (
                 <Chip onClick={onOpenCleanup}>
                   <Sparkles className="size-3.5" />
@@ -1677,7 +1706,11 @@ export function InboxScreen({
 
       <CategoryManagerSheet
         open={categoriesOpen}
-        onClose={() => setCategoriesOpen(false)}
+        autoSuggest={categoriesAutoSuggest}
+        onClose={() => {
+          setCategoriesOpen(false);
+          setCategoriesAutoSuggest(false);
+        }}
         onRetriage={() => triageMails(mails, true)}
       />
     </div>
