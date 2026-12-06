@@ -304,6 +304,28 @@ export function subscribeOutbox(cb: () => void): () => void {
   };
 }
 
+/** Indique si une suppression ou un déplacement de ce message est encore en file. */
+export function isPendingRemoval(accountId: string, folderPath: string, uid: number): boolean {
+  return queue.some((entry) => {
+    if (entry.accountId !== accountId) return false;
+    switch (entry.kind) {
+      case "move":
+        return entry.payload.from_path === folderPath && entry.payload.uid === uid;
+      case "delete":
+        return entry.payload.folder_path === folderPath && entry.payload.uid === uid;
+      case "bulkMove":
+        return entry.payload.from_path === folderPath && entry.payload.uids.includes(uid);
+      case "bulkDelete":
+        return entry.payload.folder_path === folderPath && entry.payload.uids.includes(uid);
+      case "purge":
+        return entry.payload.folder_path === folderPath;
+      case "flags":
+      case "bulkFlags":
+        return false;
+    }
+  });
+}
+
 /** Vide la file sans rien envoyer. */
 export function discardOutbox(): void {
   queue = [];

@@ -2765,43 +2765,65 @@ export function DesktopInbox({
               </div>
             ) : null}
 
-            <div className="space-y-1">
-              {visible.map((thread, index) => {
-                const decision = decisionForThread(thread);
-                const source = thread.primary.source;
-                const decisionPending = Boolean(
-                  isDecisionReady &&
-                    source &&
-                    !decision &&
-                    triagePendingKeys.has(
-                      decisionMailKey(source.accountId, source.folderPath, source.uid),
-                    ),
-                );
-                return (
-                  <ThreadRow
-                    key={thread.id}
-                    thread={thread}
-                    selected={selectedThreadId === thread.id}
-                    checked={selectedIds.has(thread.id)}
-                    delay={Math.min(0.4, 0.06 + index * 0.04)}
-                    decision={decision}
-                    decisionPending={decisionPending}
-                    decisionThresholds={decisionPrefs.thresholds}
-                    customCategories={decisionPrefs.customCategories}
-                    density={prefs.mailDensity}
-                    preview={listPreview}
-                    previewStyle={prefs.mailPreviewStyle}
-                    onOpen={(event) => selectThread(thread, index, event)}
-                    onStar={() => toggleStar(thread.primary.id)}
-                    onRead={() => mailAction("read", thread.primary)}
-                    onArchive={() => mailAction("archive", thread.primary)}
-                    onDelete={() => mailAction("delete", thread.primary)}
-                    onRestore={() => restoreMail(thread.primary)}
-                    onNotSpam={() => moveToInbox(thread.primary)}
-                    onMenu={({ x, y }) => setMenu({ mail: thread.primary, x, y })}
-                  />
-                );
-              })}
+            <div
+              key={`${account}:${folder}:${folderPath ?? ""}:${filter}:${isDecisionReady ? 1 : 0}`}
+              className="space-y-1"
+            >
+              <AnimatePresence initial={false}>
+                {visible.map((thread, index) => {
+                  const decision = decisionForThread(thread);
+                  const source = thread.primary.source;
+                  const decisionPending = Boolean(
+                    isDecisionReady &&
+                      source &&
+                      !decision &&
+                      triagePendingKeys.has(
+                        decisionMailKey(source.accountId, source.folderPath, source.uid),
+                      ),
+                  );
+                  return (
+                    <motion.div
+                      key={thread.id}
+                      layout={reduceMotion ? false : "position"}
+                      exit={
+                        reduceMotion
+                          ? { opacity: 0, transition: { duration: 0.08 } }
+                          : {
+                              opacity: 0,
+                              x: -24,
+                              height: 0,
+                              marginTop: 0,
+                              marginBottom: 0,
+                              overflow: "hidden",
+                              transition: { duration: 0.2, ease: [0.22, 1, 0.36, 1] },
+                            }
+                      }
+                    >
+                      <ThreadRow
+                        thread={thread}
+                        selected={selectedThreadId === thread.id}
+                        checked={selectedIds.has(thread.id)}
+                        delay={Math.min(0.4, 0.06 + index * 0.04)}
+                        decision={decision}
+                        decisionPending={decisionPending}
+                        decisionThresholds={decisionPrefs.thresholds}
+                        customCategories={decisionPrefs.customCategories}
+                        density={prefs.mailDensity}
+                        preview={listPreview}
+                        previewStyle={prefs.mailPreviewStyle}
+                        onOpen={(event) => selectThread(thread, index, event)}
+                        onStar={() => toggleStar(thread.primary.id)}
+                        onRead={() => mailAction("read", thread.primary)}
+                        onArchive={() => mailAction("archive", thread.primary)}
+                        onDelete={() => mailAction("delete", thread.primary)}
+                        onRestore={() => restoreMail(thread.primary)}
+                        onNotSpam={() => moveToInbox(thread.primary)}
+                        onMenu={({ x, y }) => setMenu({ mail: thread.primary, x, y })}
+                      />
+                    </motion.div>
+                  );
+                })}
+              </AnimatePresence>
 
               {visible.length === 0 ? (
                 <div className="px-3 py-8">

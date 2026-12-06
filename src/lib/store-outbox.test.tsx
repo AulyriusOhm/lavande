@@ -247,3 +247,85 @@ describe("cache de lecture hors-ligne", () => {
     expect(result.current.offlineAt).toBeNull();
   });
 });
+
+describe("suppressions rapides en rafale (#97)", () => {
+  it("ne fait jamais réapparaître un mail dont la suppression est encore en vol lors d'un rechargement", async () => {
+    const serverUids = new Set([1, 2, 3]);
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const { pathname } = new URL(String(input), "http://localhost");
+      const path = decodeURIComponent(pathname);
+      if (path === "/api/accounts") return reply([apiAccount(ALPHA)]);
+      if (path.endsWith("/folder-counts")) {
+        return reply([{ path: INBOX, total: serverUids.size, unread: serverUids.size }]);
+      }
+      if (path.endsWith("/sync")) return reply({ reports: [] });
+      if (path.endsWith("/search")) return reply([]);
+      const threads = /\/api\/accounts\/([^/]+)\/folders\/([^/]+)\/threads$/.exec(path);
+      if (threads) {
+        if (threads[2] !== INBOX) return reply([]);
+        return reply([...serverUids].map((uid) => apiThread(apiMessage(uid))));
+      }
+      const folders = /\/api\/accounts\/([^/]+)\/folders$/.exec(path);
+      if (folders) {
+        return reply([apiFolder(INBOX, "inbox"), apiFolder("Trash", "trash")]);
+      }
+      return reply([]);
+    });
+
+    // Mail 1 termine vite, Mail 2 reste en vol pendant que GET /threads recharge la boîte.
+    let resolveMove2!: () => void;
+    vi.spyOn(mailApi, "move").mockImplementation((_accountId, payload) => {
+      if (payload.uid === 1) {
+        serverUids.delete(1);
+        return Promise.resolve(undefined);
+      }
+      return new Promise<void>((resolve) => {
+        resolveMove2 = () => {
+          serverUids.delete(payload.uid);
+          resolve();
+        };
+      });
+    });
+
+    const { result } = mount();
+    await waitFor(() => expect(result.current.mails).toHaveLength(3));
+
+    const [mail1, mail2, mail3] = result.current.mails;
+    act(() => {
+      result.current.mailAction("delete", mail1);
+      result.current.mailAction("delete", mail2);
+    });
+
+    expect(result.current.mails.map((entry) => entry.id)).toEqual([mail3.id]);
+
+    // Mail 1 a terminé et déclenché un GET /threads qui renvoie encore [2, 3] : Mail 2 ne réapparaît pas.
+    await waitFor(() =>
+      expect(result.current.notices.at(-1)?.message).toBe("Message déplacé vers la corbeille"),
+    );
+    expect(result.current.mails.map((entry) => entry.id)).toEqual([mail3.id]);
+
+    // Quand Mail 2 finit à son tour, seul Mail 3 reste.
+    act(() => resolveMove2());
+    await waitFor(() => expect(serverUids.size).toBe(1));
+    expect(result.current.mails.map((entry) => entry.id)).toEqual([mail3.id]);
+  });
+
+  it("ne fait pas réapparaître un mail en attente dans l'outbox lors d'un rechargement ultérieur", async () => {
+    mockBackend();
+    vi.spyOn(mailApi, "move").mockRejectedValue(new Error("réseau coupé"));
+    const { result } = mount();
+    await waitFor(() => expect(result.current.mails).toHaveLength(2));
+
+    const [mail1, mail2] = result.current.mails;
+    act(() => result.current.mailAction("archive", mail1));
+
+    await waitFor(() => expect(pendingCount()).toBe(1));
+    expect(result.current.mails.map((entry) => entry.id)).toEqual([mail2.id]);
+
+    // Un rechargement (ex. sync / autre action) renvoie encore [1, 2] côté serveur : mail1 reste masqué.
+    await act(async () => {
+      await result.current.refreshMailbox();
+    });
+    expect(result.current.mails.map((entry) => entry.id)).toEqual([mail2.id]);
+  });
+});

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Archive, Check, ChevronDown, ChevronUp, Copy, CornerUpLeft, ExternalLink, FolderInput, Inbox, KeyRound, Layers, Loader2, PenLine, Plus, RotateCcw, Rows3, Search, RefreshCw, Send, ShieldAlert, ShieldCheck, Sparkles, Trash2, type LucideIcon } from "lucide-react";
 import type { FolderId, Mail } from "@/lib/mail";
 import { folderLabel } from "@/lib/mail";
@@ -171,6 +172,7 @@ export function InboxScreen({
   onPlanMail?: (draft: NewTaskDraft) => void;
   onScheduleMail?: (draft: NewEventDraft) => void;
 }) {
+  const reduceMotion = useReducedMotion();
   const {
     summary: summaryConfig,
     decision: decisionPrefs,
@@ -1506,41 +1508,61 @@ export function InboxScreen({
           </div>
         ) : null}
 
-        <div ref={rowsRef} className="mt-3 space-y-1 px-1 [contain:layout_style]">
-          {visible.map((thread, index) => (
-            <div
-              key={thread.id}
-              data-mail-row={thread.id}
-              tabIndex={-1}
-              aria-current={selectedThreadId === thread.id}
-              className={cn(
-                "rounded-[18px] transition-colors duration-200",
-                selectedThreadId === thread.id && "bg-accent-soft ring-1 ring-accent-ring",
-              )}
-            >
-              <ThreadRow
-                thread={thread}
-                delay={Math.min(0.4, 0.16 + index * 0.05)}
-                showAccount={account === ALL_ACCOUNTS}
-                density={mailDensity}
-                preview={mailPreview}
-                previewStyle={mailPreviewStyle}
-                decisionPending={decisionPendingFor(thread)}
-                decision={decisionForThread(thread)}
-                decisionThresholds={decisionPrefs.thresholds}
-                customCategories={decisionPrefs.customCategories}
-                onOpen={() => onOpen(thread.primary)}
-                onToggleStar={() => onToggleStar(thread.primary.id)}
-                onDelete={() => onMailAction("delete", thread.primary)}
-                onArchive={() => onMailAction("archive", thread.primary)}
-                onToggleRead={() => onMailAction("read", thread.primary)}
-                onReply={() => onReply(thread.primary)}
-                onNotSpam={onNotSpam ? () => onNotSpam(thread.primary) : undefined}
-                onRestore={onRestore ? () => onRestore(thread.primary) : undefined}
-                onLongPress={onOpenMenu ? () => onOpenMenu(thread.primary) : undefined}
-              />
-            </div>
-          ))}
+        <div
+          key={`${account}:${folder}:${folderPath ?? ""}:${filter}:${isDecisionReady ? 1 : 0}`}
+          ref={rowsRef}
+          className="mt-3 space-y-1 px-1 [contain:layout_style]"
+        >
+          <AnimatePresence initial={false}>
+            {visible.map((thread, index) => (
+              <motion.div
+                key={thread.id}
+                layout={reduceMotion ? false : "position"}
+                exit={
+                  reduceMotion
+                    ? { opacity: 0, transition: { duration: 0.08 } }
+                    : {
+                        opacity: 0,
+                        x: -24,
+                        height: 0,
+                        marginTop: 0,
+                        marginBottom: 0,
+                        overflow: "hidden",
+                        transition: { duration: 0.2, ease: [0.22, 1, 0.36, 1] },
+                      }
+                }
+                data-mail-row={thread.id}
+                tabIndex={-1}
+                aria-current={selectedThreadId === thread.id}
+                className={cn(
+                  "rounded-[18px] transition-colors duration-200",
+                  selectedThreadId === thread.id && "bg-accent-soft ring-1 ring-accent-ring",
+                )}
+              >
+                <ThreadRow
+                  thread={thread}
+                  delay={Math.min(0.4, 0.16 + index * 0.05)}
+                  showAccount={account === ALL_ACCOUNTS}
+                  density={mailDensity}
+                  preview={mailPreview}
+                  previewStyle={mailPreviewStyle}
+                  decisionPending={decisionPendingFor(thread)}
+                  decision={decisionForThread(thread)}
+                  decisionThresholds={decisionPrefs.thresholds}
+                  customCategories={decisionPrefs.customCategories}
+                  onOpen={() => onOpen(thread.primary)}
+                  onToggleStar={() => onToggleStar(thread.primary.id)}
+                  onDelete={() => onMailAction("delete", thread.primary)}
+                  onArchive={() => onMailAction("archive", thread.primary)}
+                  onToggleRead={() => onMailAction("read", thread.primary)}
+                  onReply={() => onReply(thread.primary)}
+                  onNotSpam={onNotSpam ? () => onNotSpam(thread.primary) : undefined}
+                  onRestore={onRestore ? () => onRestore(thread.primary) : undefined}
+                  onLongPress={onOpenMenu ? () => onOpenMenu(thread.primary) : undefined}
+                />
+              </motion.div>
+            ))}
+          </AnimatePresence>
           {threadsLoading && visible.length === 0 && (
             <div className="flex items-center justify-center gap-2 px-6 py-10 text-[12px] font-semibold text-ink-muted">
               <Loader2 className="size-4 animate-spin" />

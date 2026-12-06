@@ -97,7 +97,7 @@ import {
 import { mailApi, errorText, waitForOAuthSession } from "@/lib/api";
 import type { LiveEvent } from "@/lib/api";
 import type { NewAccount } from "@/lib/api";
-import { dispatch, enqueue, startOutbox, type OutboxJob } from "@/lib/outbox";
+import { dispatch, enqueue, isPendingRemoval, startOutbox, type OutboxJob } from "@/lib/outbox";
 import { listCacheKey, readListCache, writeListCache } from "@/lib/offline-cache";
 import { subscribeEvents } from "@/lib/sse";
 import { haptic } from "@/lib/haptics";
@@ -683,6 +683,45 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   const taskRunning = useRef(false);
   const eventRun = useRef<string | null>(null);
   const eventRunning = useRef(false);
+  // Garde anti-réapparition (#97) : empêche un GET /threads déclenché par une
+  // suppression précédente (ou SSE) de réafficher un mail dont la suppression
+  // est encore en vol ou en file outbox.
+  const inFlightRemovalsRef = useRef<Map<string, number>>(new Map());
+  const mutationEpochRef = useRef(0);
+  const removedAtEpochRef = useRef<Map<string, number>>(new Map());
+
+  const beginRemoval = useCallback((ids: Iterable<string>) => {
+    const epoch = ++mutationEpochRef.current;
+    for (const id of ids) {
+      inFlightRemovalsRef.current.set(id, (inFlightRemovalsRef.current.get(id) ?? 0) + 1);
+      removedAtEpochRef.current.set(id, epoch);
+    }
+  }, []);
+
+  const endRemoval = useCallback((ids: Iterable<string>) => {
+    const epoch = ++mutationEpochRef.current;
+    for (const id of ids) {
+      const next = (inFlightRemovalsRef.current.get(id) ?? 0) - 1;
+      if (next <= 0) inFlightRemovalsRef.current.delete(id);
+      else inFlightRemovalsRef.current.set(id, next);
+      removedAtEpochRef.current.set(id, epoch);
+    }
+  }, []);
+
+  const filterPendingRemovals = useCallback((list: Mail[], fetchEpoch: number): Mail[] => {
+    return list.filter((mail) => {
+      if (inFlightRemovalsRef.current.has(mail.id)) return false;
+      const removedAt = removedAtEpochRef.current.get(mail.id);
+      if (removedAt !== undefined && removedAt > fetchEpoch) return false;
+      if (
+        mail.source &&
+        isPendingRemoval(mail.source.accountId, mail.source.folderPath, mail.source.uid)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, []);
   const composeBus = useRef<ComposeBus | null>(null);
   const composeStateRef = useRef<ComposeState>({ draft: null, title: "Nouveau message", detached: false });
   const lastPostedCompose = useRef("");
@@ -1308,6 +1347,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     let cancelled = false;
+    const fetchEpoch = mutationEpochRef.current;
     const previewRuns: { keys: string[]; done: boolean }[] = [];
     setThreadsLoading(true);
     const cacheKey = listCacheKey(account, folder, folderPath);
@@ -1329,7 +1369,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
           /* Réseau muet : la dernière liste vue s'affiche, marquée hors-ligne. */
           const cached = readListCache(cacheKey);
           if (cached) {
-            setMails(cached.mails);
+            setMails(filterPendingRemovals(cached.mails, fetchEpoch));
             setHasMore(false);
             setOfflineAt(cached.at);
             notify(`Hors-ligne · dernière synchro ${clockOf(cached.at)}`);
@@ -1339,9 +1379,19 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
           setOfflineAt(null);
           return;
         }
-        const loadedMails = loaded.flatMap((threads) =>
-          threads.flatMap((thread) => threadToMails(thread, folderRecords)),
+        const loadedMails = filterPendingRemovals(
+          loaded.flatMap((threads) =>
+            threads.flatMap((thread) => threadToMails(thread, folderRecords)),
+          ),
+          fetchEpoch,
         );
+        // Nettoie les entrées expirées de removedAtEpochRef une fois un chargement
+        // postérieur terminé.
+        for (const [id, epoch] of removedAtEpochRef.current) {
+          if (epoch <= fetchEpoch && !inFlightRemovalsRef.current.has(id)) {
+            removedAtEpochRef.current.delete(id);
+          }
+        }
         setMails(loadedMails);
         setOfflineAt(null);
         writeListCache(cacheKey, loadedMails);
@@ -1397,7 +1447,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         for (const key of run.keys) previewAttempts.current.delete(key);
       }
     };
-  }, [mode, phase, targets, pages, account, folder, folderPath, folderRecords, revision, notify]);
+  }, [mode, phase, targets, pages, account, folder, folderPath, folderRecords, revision, notify, filterPendingRemovals]);
 
   const folderOptions = useMemo<FolderOption[]>(() => {
     const all = account === ALL_ACCOUNTS;
@@ -1669,25 +1719,34 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
    * réseau ne le défait jamais — l'opération part dans l'outbox et sera rejouée.
    */
   const commit = useCallback(
-    (job: OutboxJob, onSent?: () => void) => {
-      void dispatch(job).then(onSent, () => {
-        enqueue(job);
-        notify(OUTBOX_NOTICE);
-      });
+    (job: OutboxJob, onSent?: () => void, onSettled?: () => void) => {
+      void dispatch(job).then(
+        () => {
+          onSettled?.();
+          onSent?.();
+        },
+        () => {
+          enqueue(job);
+          onSettled?.();
+          notify(OUTBOX_NOTICE);
+        },
+      );
     },
     [notify],
   );
 
   /** Version groupée : seules les requêtes refusées entrent dans l'outbox. */
   const commitAll = useCallback(
-    (jobs: OutboxJob[], onSent?: () => void) => {
+    (jobs: OutboxJob[], onSent?: () => void, onSettled?: () => void) => {
       void Promise.allSettled(jobs.map((job) => dispatch(job))).then((results) => {
         const failed = jobs.filter((_, index) => results[index].status === "rejected");
         if (failed.length === 0) {
+          onSettled?.();
           onSent?.();
           return;
         }
         for (const job of failed) enqueue(job);
+        onSettled?.();
         notify(OUTBOX_NOTICE);
       });
     },
@@ -1746,6 +1805,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       const source = mail.source;
+      beginRemoval([mail.id]);
       setMails((current) => current.filter((entry) => entry.id !== mail.id));
       setOpenMail((current) => (current && current.id === mail.id ? null : current));
       advanceOpenMail(mail);
@@ -1761,9 +1821,10 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
           notify(message ?? `Message déplacé vers ${folderLabel(role)}`);
           setRevision((value) => value + 1);
         },
+        () => endRemoval([mail.id]),
       );
     },
-    [adjustCounts, advanceOpenMail, commit, folderRecords, notify, readOnlyBlocked],
+    [adjustCounts, advanceOpenMail, beginRemoval, commit, endRemoval, folderRecords, notify, readOnlyBlocked],
   );
 
   const addSuggestion = useCallback(
@@ -1809,6 +1870,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       if (mode === "api") {
         if (kind === "delete" && mail.folder === "trash" && mail.source) {
           const source = mail.source;
+          beginRemoval([mail.id]);
           setMails((current) => current.filter((entry) => entry.id !== mail.id));
           setOpenMail((current) => (current && current.id === mail.id ? null : current));
           advanceOpenMail(mail);
@@ -1819,7 +1881,11 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
               accountId: source.accountId,
               payload: { folder_path: source.folderPath, uid: source.uid },
             },
-            () => notify("Message supprimé définitivement"),
+            () => {
+              notify("Message supprimé définitivement");
+              setRevision((value) => value + 1);
+            },
+            () => endRemoval([mail.id]),
           );
           return;
         }
@@ -1867,7 +1933,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
           ),
       });
     },
-    [adjustCounts, advanceOpenMail, commit, flagsFor, mails, mode, moveTo, notify, readOnlyBlocked],
+    [adjustCounts, advanceOpenMail, beginRemoval, commit, endRemoval, flagsFor, mails, mode, moveTo, notify, readOnlyBlocked],
   );
 
   const fetchBody = useCallback(
@@ -2014,6 +2080,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       const source = mail.source;
+      beginRemoval([mail.id]);
       setMails((current) => current.filter((entry) => entry.id !== mail.id));
       setOpenMail((current) => (current && current.id === mail.id ? null : current));
       advanceOpenMail(mail);
@@ -2029,9 +2096,10 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
           notify(`Message rangé dans ${targetLabel}`);
           setRevision((value) => value + 1);
         },
+        () => endRemoval([mail.id]),
       );
     },
-    [adjustCounts, advanceOpenMail, commit, folderRecords, mode, notify, readOnlyBlocked],
+    [adjustCounts, advanceOpenMail, beginRemoval, commit, endRemoval, folderRecords, mode, notify, readOnlyBlocked],
   );
 
   const restoreMail = useCallback(
@@ -2196,6 +2264,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       if (plan.length === 0) return;
 
       const planIds = new Set(plan.map(({ mail }) => mail.id));
+      beginRemoval(planIds);
       setMails((current) => current.filter((entry) => !planIds.has(entry.id)));
       setOpenMail((current) => (current && planIds.has(current.id) ? null : current));
 
@@ -2266,12 +2335,16 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
           ),
         ),
       ];
-      commitAll(jobs, () => {
-        setRevision((value) => value + 1);
-        notify(bulkSummary(kind, plan.length, plan.filter(({ target }) => !target).length));
-      });
+      commitAll(
+        jobs,
+        () => {
+          setRevision((value) => value + 1);
+          notify(bulkSummary(kind, plan.length, plan.filter(({ target }) => !target).length));
+        },
+        () => endRemoval(planIds),
+      );
     },
-    [adjustCounts, commitAll, folderRecords, mode, notify, readOnlyBlocked],
+    [adjustCounts, beginRemoval, commitAll, endRemoval, folderRecords, mode, notify, readOnlyBlocked],
   );
 
   const emptyTrash = useCallback(() => {
@@ -2289,6 +2362,8 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         notify("Ce compte n'a pas de dossier corbeille.");
         return;
       }
+      const purgedIds = mails.filter(inTrash).map((entry) => entry.id);
+      beginRemoval(purgedIds);
       setMails((current) => current.filter((entry) => !inTrash(entry)));
       setOpenMail((current) => (current && inTrash(current) ? null : current));
       setFolderCounts((current) => {
@@ -2304,9 +2379,11 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
           for (const purge of rejected) {
             enqueue({ kind: "purge", accountId: purge.accountId, payload: { folder_path: purge.path } });
           }
+          endRemoval(purgedIds);
           notify(OUTBOX_NOTICE);
           return;
         }
+        endRemoval(purgedIds);
         setRevision((value) => value + 1);
         const removed = results.reduce(
           (sum, result) => sum + (result.status === "fulfilled" ? result.value.removed : 0),
@@ -2332,7 +2409,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
           ...removed.filter((entry) => !current.some((item) => item.id === entry.id)),
         ]),
     });
-  }, [account, folderRecords, mailAccounts, mails, mode, notify, readOnlyBlocked]);
+  }, [account, beginRemoval, endRemoval, folderRecords, mailAccounts, mails, mode, notify, readOnlyBlocked]);
 
   /** Reprise remplacée ou abandonnée : plus rien à supprimer côté serveur. */
   const resetDraftSource = useCallback(() => {
