@@ -47,6 +47,7 @@ async fn health(State(state): State<Arc<AppState>>) -> Json<Health> {
         status: "ok",
         version: VERSION,
         public_url: state.public_url().to_string(),
+        oauth_providers: crate::oauth_flow::server_configured_providers(),
     })
 }
 

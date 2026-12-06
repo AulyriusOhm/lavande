@@ -42,6 +42,9 @@ pub struct Health {
     pub version: &'static str,
     /// URL publique du service : c'est elle que les fournisseurs OAuth2 rappellent.
     pub public_url: String,
+    /// Fournisseurs OAuth2 configurés côté serveur via `LAVANDE_MAIL_<PROVIDER>_CLIENT_ID`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub oauth_providers: Vec<&'static str>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]

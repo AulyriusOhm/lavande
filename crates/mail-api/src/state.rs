@@ -359,6 +359,7 @@ impl AppState {
             )
         })?;
         self.secrets.put(&config.id, &secrets).await?;
+        account.auth = stored.auth;
         account.needs_reauth = false;
         self.save_accounts(&mut accounts).await
     }

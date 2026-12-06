@@ -18,6 +18,7 @@ pub fn payload(state: &ServerState) -> Value {
         "status": "ok",
         "version": lavande_mail_api::VERSION,
         "public_url": &state.public_url,
+        "oauth_providers": lavande_mail_api::oauth_flow::server_configured_providers(),
         "mode": "server",
         "capabilities": {
             "webmail": state.webmail,

@@ -66,8 +66,33 @@ const OAUTH_PROVIDERS: { value: OAuthProvider; label: string }[] = [
   { value: "microsoft", label: "Microsoft" },
 ];
 
-export function builtInClientId(provider: OAuthProvider, env: OAuthEnv = import.meta.env): string {
-  if (provider === "google") return env.VITE_GOOGLE_CLIENT_ID ?? "";
+/**
+ * `true` pour une redirection loopback HTTP (`127.0.0.1`, `localhost`, `[::1]`).
+ * Le client Google embarqué dans Lavande est de type « Application de bureau » :
+ * Google refuse toute redirection HTTPS avec ce client (« Accès bloqué : la
+ * demande de cette appli n'est pas valide »).
+ */
+export function isLoopbackRedirect(uri: string): boolean {
+  try {
+    const parsed = new URL(uri);
+    if (parsed.protocol !== "http:") return false;
+    return (
+      parsed.hostname === "127.0.0.1" ||
+      parsed.hostname === "localhost" ||
+      parsed.hostname === "[::1]" ||
+      parsed.hostname === "::1"
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function builtInClientId(
+  provider: OAuthProvider,
+  env: OAuthEnv = import.meta.env,
+  loopback = true,
+): string {
+  if (provider === "google") return loopback ? (env.VITE_GOOGLE_CLIENT_ID ?? "") : "";
   if (provider === "microsoft") {
     return env.VITE_OAUTH_CLIENT_ID ?? env.VITE_MICROSOFT_CLIENT_ID ?? "";
   }
@@ -78,15 +103,17 @@ export function resolveClientId(
   provider: OAuthProvider,
   manualClientId: string,
   env: OAuthEnv = import.meta.env,
+  loopback = true,
 ): string {
-  return manualClientId.trim() || builtInClientId(provider, env);
+  return manualClientId.trim() || builtInClientId(provider, env, loopback);
 }
 
 export function builtInClientSecret(
   provider: OAuthProvider,
   env: OAuthEnv = import.meta.env,
+  loopback = true,
 ): string {
-  if (provider === "google") return env.VITE_GOOGLE_CLIENT_SECRET ?? "";
+  if (provider === "google") return loopback ? (env.VITE_GOOGLE_CLIENT_SECRET ?? "") : "";
   return "";
 }
 
@@ -94,8 +121,9 @@ export function resolveClientSecret(
   provider: OAuthProvider,
   manualSecret: string,
   env: OAuthEnv = import.meta.env,
+  loopback = true,
 ): string {
-  return manualSecret.trim() || builtInClientSecret(provider, env);
+  return manualSecret.trim() || builtInClientSecret(provider, env, loopback);
 }
 
 const ORIGIN_LABEL: Record<DiscoverySource, string> = {
@@ -165,19 +193,26 @@ export function ConnectScreen({
   const [deviceCopied, setDeviceCopied] = useState(false);
   const deviceRun = useRef(0);
   const [connected, setConnected] = useState(false);
-  const [redirectUri, setRedirectUri] = useState(
-    isTauriShell()
-      ? "http://127.0.0.1:8790/api/oauth/callback"
-      : `${window.location.origin}/api/oauth/callback`,
-  );
+  const [serverOAuthProviders, setServerOAuthProviders] = useState<string[]>([]);
+  const [redirectUri, setRedirectUri] = useState(() => {
+    if (isTauriShell()) {
+      const remote = isRemote() ? remoteServerUrl()?.replace(/\/+$/, "") : null;
+      return remote ? `${remote}/api/oauth/callback` : "http://127.0.0.1:8790/api/oauth/callback";
+    }
+    return `${window.location.origin}/api/oauth/callback`;
+  });
 
   useEffect(() => {
     let cancelled = false;
     mailApi
       .health()
       .then((health) => {
-        if (!cancelled && health.public_url) {
-          setRedirectUri(`${health.public_url}/api/oauth/callback`);
+        if (cancelled) return;
+        if (health.public_url) {
+          setRedirectUri(`${health.public_url.replace(/\/+$/, "")}/api/oauth/callback`);
+        }
+        if (Array.isArray(health.oauth_providers)) {
+          setServerOAuthProviders(health.oauth_providers);
         }
       })
       .catch(() => {});
@@ -252,8 +287,12 @@ export function ConnectScreen({
     setSmtpPort(String(portsOf(value).smtp));
   };
 
-  const manualProviders = OAUTH_PROVIDERS.filter((entry) => !builtInClientId(entry.value));
-  const embeddedNames = OAUTH_PROVIDERS.filter((entry) => builtInClientId(entry.value))
+  const loopbackRedirect = isLoopbackRedirect(redirectUri);
+  const hasReadyClient = (provider: OAuthProvider) =>
+    Boolean(builtInClientId(provider, import.meta.env, loopbackRedirect)) ||
+    serverOAuthProviders.includes(provider);
+  const manualProviders = OAUTH_PROVIDERS.filter((entry) => !hasReadyClient(entry.value));
+  const embeddedNames = OAUTH_PROVIDERS.filter((entry) => hasReadyClient(entry.value))
     .map((entry) => entry.label)
     .join(" et ");
   const manualNames = manualProviders.map((entry) => entry.label).join(" et ");
@@ -277,8 +316,16 @@ export function ConnectScreen({
       id: accountSlug(address),
       imap: { host: imapHost.trim(), port: Number(imapPort), encryption: imapEncryption },
       smtp: { host: smtpHost.trim(), port: Number(smtpPort), encryption: smtpEncryption },
-      client_id: resolveClientId(provider, manualClientIds[provider]) || undefined,
-      client_secret: resolveClientSecret(provider, manualClientSecrets[provider]) || undefined,
+      client_id:
+        resolveClientId(provider, manualClientIds[provider], import.meta.env, loopbackRedirect) ||
+        undefined,
+      client_secret:
+        resolveClientSecret(
+          provider,
+          manualClientSecrets[provider],
+          import.meta.env,
+          loopbackRedirect,
+        ) || undefined,
     };
   };
 

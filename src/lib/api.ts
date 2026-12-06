@@ -259,6 +259,7 @@ export type ApiHealth = {
   status: string;
   version: string;
   public_url?: string;
+  oauth_providers?: string[];
 };
 
 export type FolderReport = {

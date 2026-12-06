@@ -88,6 +88,7 @@ const {
   resolveClientId,
   builtInClientSecret,
   resolveClientSecret,
+  isLoopbackRedirect,
 } = await import("@/screens/connect-screen");
 
 const GOOGLE_FIELD = "Identifiant d'application Google (client_id)";
@@ -682,5 +683,87 @@ describe("premier lancement : serveur Lavande sans boîte mail", () => {
     const notice = screen.getByText(/ne porte encore aucun compte/);
     expect(notice.textContent).toContain("https://lavande.test");
     expect(screen.getByLabelText("Adresse e-mail")).toBeTruthy();
+  });
+});
+
+describe("Google OAuth en mode client/serveur (#95)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    shell.on = false;
+    shell.remote = false;
+    shell.url = null;
+    oauthStatus.mockResolvedValue({ status: "failed", error: "consentement refusé" });
+    oauthStart.mockResolvedValue({ session: "s1", auth_url: "https://exemple.test/consent" });
+    vi.spyOn(window, "open").mockReturnValue(null);
+    vi.stubEnv("VITE_OAUTH_CLIENT_ID", MICROSOFT_ID);
+    vi.stubEnv("VITE_GOOGLE_CLIENT_ID", GOOGLE_ID);
+    vi.stubEnv("VITE_GOOGLE_CLIENT_SECRET", GOOGLE_SECRET);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it("distingue les redirections loopback des serveurs HTTPS", () => {
+    expect(isLoopbackRedirect("http://127.0.0.1:8790/api/oauth/callback")).toBe(true);
+    expect(isLoopbackRedirect("http://localhost:1420/api/oauth/callback")).toBe(true);
+    expect(isLoopbackRedirect("https://lavande.int.lanro.eu/api/oauth/callback")).toBe(false);
+    expect(isLoopbackRedirect("https://127.0.0.1:8790/api/oauth/callback")).toBe(false);
+  });
+
+  it("n'utilise jamais le client Google Desktop embarqué sur une redirection HTTPS", () => {
+    const env = {
+      VITE_OAUTH_CLIENT_ID: MICROSOFT_ID,
+      VITE_GOOGLE_CLIENT_ID: GOOGLE_ID,
+      VITE_GOOGLE_CLIENT_SECRET: GOOGLE_SECRET,
+    };
+    expect(builtInClientId("google", env, false)).toBe("");
+    expect(builtInClientSecret("google", env, false)).toBe("");
+    expect(resolveClientId("google", "", env, false)).toBe("");
+    expect(resolveClientSecret("google", "", env, false)).toBe("");
+    // Microsoft passe par le device flow : son client reste utilisable partout.
+    expect(builtInClientId("microsoft", env, false)).toBe(MICROSOFT_ID);
+  });
+
+  it("affiche les champs manuels Google et n'envoie pas le client Desktop sur serveur HTTPS non configuré", async () => {
+    health.mockResolvedValue({
+      status: "ok",
+      version: "0.8.2",
+      public_url: "https://lavande.int.lanro.eu",
+      oauth_providers: [],
+    });
+    renderConnect();
+    fillRequired();
+
+    expect(await screen.findByLabelText(GOOGLE_FIELD)).toBeTruthy();
+    expect(screen.getByLabelText(GOOGLE_SECRET_FIELD)).toBeTruthy();
+    expect(screen.getByText("https://lavande.int.lanro.eu/api/oauth/callback")).toBeTruthy();
+
+    const sent = await startWith("Google");
+
+    expect(sent.provider).toBe("google");
+    expect(sent.client_id).toBeUndefined();
+    expect(sent.client_secret).toBeUndefined();
+  });
+
+  it("masque les champs manuels et délègue au serveur quand le serveur annonce oauth_providers: ['google']", async () => {
+    health.mockResolvedValue({
+      status: "ok",
+      version: "0.8.2",
+      public_url: "https://lavande.int.lanro.eu",
+      oauth_providers: ["google"],
+    });
+    renderConnect();
+    fillRequired();
+
+    await waitFor(() => expect(health).toHaveBeenCalled());
+    expect(screen.queryByLabelText(GOOGLE_FIELD)).toBeNull();
+
+    const sent = await startWith("Google");
+
+    expect(sent.provider).toBe("google");
+    expect(sent.client_id).toBeUndefined();
+    expect(sent.client_secret).toBeUndefined();
   });
 });

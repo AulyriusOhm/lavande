@@ -119,7 +119,10 @@ export function OAuthGuide({ redirectUri }: { redirectUri: string }) {
               {webRedirect ? (
                 <>
                   Ajoute l'adresse copiée ci-dessus aux <strong>URI de redirection autorisées</strong>{" "}
-                  ; copie l'identifiant client <strong>et le secret du client</strong>.
+                  ; copie l'identifiant client <strong>et le secret du client</strong> (ou configure{" "}
+                  <code>LAVANDE_MAIL_GOOGLE_CLIENT_ID</code> et{" "}
+                  <code>LAVANDE_MAIL_GOOGLE_CLIENT_SECRET</code> sur le serveur Lavande pour ne
+                  plus avoir à les saisir).
                 </>
               ) : (
                 <>
