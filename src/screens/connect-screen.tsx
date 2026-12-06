@@ -153,8 +153,9 @@ export function ConnectScreen({
 }) {
   const desktop = variant === "desktop";
   const { createAccount, useDemo, phase, refreshMailbox } = useMailStore();
-  const { setAccountPerimeter } = usePrefs();
+  const { setAccountPerimeter, aiTasks, setAiTasks } = usePrefs();
   const [perimeter, setPerimeter] = useState<AccountPerimeter>({ ...DEFAULT_PERIMETER });
+  const [aiEnabled, setAiEnabled] = useState(true);
   const [label, setLabel] = useState("");
   const [email, setEmail] = useState("");
   const [username, setUsername] = useState("");
@@ -169,6 +170,11 @@ export function ConnectScreen({
   const [screen, setScreen] = useState<"account" | "server">("account");
   const [step, setStep] = useState<"form" | "folders">("form");
   const [draft, setDraft] = useState<NewAccount | null>(null);
+  const [oauthAccount, setOauthAccount] = useState<{
+    id: string;
+    email: string;
+    label: string;
+  } | null>(null);
   const [folders, setFolders] = useState<ApiFolder[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
   const rows = useFolderTree(folders);
@@ -329,6 +335,37 @@ export function ConnectScreen({
     };
   };
 
+  /** Une fois OAuth validé, charge les dossiers du compte pour l'étape de configuration (#96). */
+  const enterOAuthConfigure = async (accountId: string) => {
+    const address = email.trim();
+    const found = await mailApi.folders(accountId).catch(() => [] as ApiFolder[]);
+    setDraft(null);
+    setOauthAccount({ id: accountId, email: address, label: label.trim() || address });
+    setPerimeter({ ...DEFAULT_PERIMETER });
+    setAiEnabled(true);
+    setFolders(found);
+    setSelected(found.map((folder) => folder.path));
+    setError(null);
+    setStep("folders");
+  };
+
+  const applyAccountSetup = async (accountId: string, isOAuth: boolean) => {
+    setAccountPerimeter(accountId, perimeterOf({ [accountId]: perimeter }, accountId));
+    if (!aiEnabled) {
+      if (!aiTasks.excludedAccounts.includes(accountId)) {
+        setAiTasks({ excludedAccounts: [...aiTasks.excludedAccounts, accountId] });
+      }
+      await mailApi.setAiFolders(accountId, []).catch(() => {});
+    } else if (aiTasks.excludedAccounts.includes(accountId)) {
+      setAiTasks({
+        excludedAccounts: aiTasks.excludedAccounts.filter((entry) => entry !== accountId),
+      });
+    }
+    if (!isOAuth && perimeter.contacts) {
+      void mailApi.syncCarddav(accountId).catch(() => {});
+    }
+  };
+
   const startOAuth = async (provider: OAuthProvider) => {
     const problem = oauthProblem();
     if (problem) {
@@ -350,10 +387,7 @@ export function ConnectScreen({
       const outcome = await waitForOAuthSession(started.session);
       if (outcome.status === "done") {
         setPendingUrl(null);
-        setConnected(true);
-        await new Promise((resolve) => setTimeout(resolve, 1200));
-        await refreshMailbox();
-        onClose?.();
+        await enterOAuthConfigure(outcome.account_id ?? accountSlug(email.trim()));
         return;
       }
       tab?.close();
@@ -425,10 +459,7 @@ export function ConnectScreen({
           throw new Error(status.error?.trim() || "Connexion Microsoft refusée");
         }
         setDevice(null);
-        setConnected(true);
-        await sleep(1200);
-        await refreshMailbox();
-        onClose?.();
+        await enterOAuthConfigure(status.account_id ?? accountSlug(email.trim()));
         return;
       }
     } catch (failure: unknown) {
@@ -456,7 +487,10 @@ export function ConnectScreen({
     setError(null);
     try {
       const found = await mailApi.previewFolders(input);
+      setOauthAccount(null);
       setDraft(input);
+      setPerimeter({ ...DEFAULT_PERIMETER });
+      setAiEnabled(true);
       setFolders(found);
       setSelected(found.map((folder) => folder.path));
       setStep("folders");
@@ -468,12 +502,30 @@ export function ConnectScreen({
   };
 
   const connect = async () => {
-    if (!draft || busy) return;
+    if ((!draft && !oauthAccount) || busy) return;
     setBusy(true);
     setError(null);
     try {
-      const accountId = await createAccount({ ...draft, synced_folders: selected });
-      setAccountPerimeter(accountId, perimeterOf({ [accountId]: perimeter }, accountId));
+      if (draft) {
+        const accountId = await createAccount({
+          ...draft,
+          synced_folders: perimeter.mails ? selected : [],
+        });
+        await applyAccountSetup(accountId, false);
+        return;
+      }
+      if (oauthAccount) {
+        if (folders.length > 0 || !perimeter.mails) {
+          await mailApi
+            .setSyncFolders(oauthAccount.id, perimeter.mails ? selected : [])
+            .catch(() => {});
+        }
+        await applyAccountSetup(oauthAccount.id, true);
+        setConnected(true);
+        await sleep(1200);
+        await refreshMailbox();
+        onClose?.();
+      }
     } catch (failure: unknown) {
       setError(failureText(failure));
     } finally {
@@ -558,7 +610,7 @@ export function ConnectScreen({
             {screen === "server"
               ? "Serveur Lavande"
               : step === "folders"
-                ? "Dossiers à synchroniser"
+                ? "Configurer le compte"
                 : "Ajouter un compte"}
           </h1>
         </div>
@@ -619,7 +671,7 @@ export function ConnectScreen({
             <ServerConnection variant={variant} />
           </div>
         </div>
-      ) : step === "folders" && draft ? (
+      ) : step === "folders" && (draft || oauthAccount) ? (
         <div
           className={cn(
             "relative min-h-0 flex-1 overflow-y-auto no-scrollbar",
@@ -628,62 +680,13 @@ export function ConnectScreen({
         >
           <BlurFade yOffset={8}>
             <p className="text-[11.5px] leading-relaxed font-medium text-ink-muted">
-              {draft.email} · {folders.length} dossier{folders.length > 1 ? "s" : ""} publié
-              {folders.length > 1 ? "s" : ""} par le serveur. Décoche ceux que tu ne veux pas
-              télécharger : tout reste modifiable ensuite dans les réglages.
+              {(draft ?? oauthAccount)!.email} · Choisis ce que Lavande synchronise et analyse sur
+              cette boîte : tout reste modifiable ensuite dans les réglages.
             </p>
           </BlurFade>
 
           <BlurFade delay={0.04}>
-            <div className="mt-4 rounded-2xl border border-line bg-surface p-1.5">
-              {rows.map((row) => (
-                <div key={row.node.path} className="flex items-center">
-                  {row.hasChildren ? (
-                    <button
-                      type="button"
-                      onClick={row.toggle}
-                      aria-expanded={row.expanded}
-                      aria-label={`${row.expanded ? "Replier" : "Déplier"} ${row.node.name}`}
-                      className="focus-ring grid size-7 shrink-0 place-items-center rounded-lg text-ink-muted transition-colors hover:bg-surface-2 hover:text-ink"
-                    >
-                      <ChevronRight
-                        className={cn("size-3.5 transition-transform", row.expanded && "rotate-90")}
-                      />
-                    </button>
-                  ) : (
-                    <span className="size-7 shrink-0" />
-                  )}
-                  <div
-                    className="min-w-0 flex-1"
-                    style={row.depth ? { paddingLeft: row.depth * 14 } : undefined}
-                  >
-                    {row.node.item ? (
-                      <label className="flex min-h-9 cursor-pointer items-center gap-2 rounded-xl px-1.5 text-[12.5px] font-semibold text-ink transition-colors hover:bg-surface-2">
-                        <input
-                          type="checkbox"
-                          className="size-3.5 shrink-0 accent-[var(--accent)]"
-                          checked={selected.includes(row.node.path)}
-                          onChange={() => toggleFolder(row)}
-                          aria-label={`Synchroniser ${row.node.name}`}
-                        />
-                        <span className="min-w-0 flex-1 truncate">{row.node.name}</span>
-                      </label>
-                    ) : (
-                      <span className="block truncate px-1.5 py-1.5 text-[12.5px] font-semibold text-ink-muted">
-                        {row.node.name}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-            <p className="mt-2 px-1 text-[11px] font-bold text-ink-muted tabular-nums">
-              {selected.length} dossier{selected.length > 1 ? "s" : ""} à synchroniser
-            </p>
-          </BlurFade>
-
-          <BlurFade delay={0.06}>
-            <p className="mt-5 mb-1.5 text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
+            <p className="mt-4 mb-1.5 text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
               Périmètre de synchronisation
             </p>
             <div className="divide-y divide-line/80 overflow-hidden rounded-2xl border border-line bg-surface">
@@ -701,21 +704,106 @@ export function ConnectScreen({
                 checked={perimeter.calendar}
                 onChange={(value) => setPerimeter((current) => ({ ...current, calendar: value }))}
               />
-              <div aria-disabled="true" className="flex w-full items-center gap-3 px-3.5 py-3 opacity-60">
-                <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-surface-2 text-ink-soft">
-                  <Users className="size-4" />
-                </span>
-                <span className="min-w-0 flex-1 leading-tight">
-                  <span className="block text-[12.5px] font-bold text-ink">Contacts</span>
-                  <span className="block text-[11px] font-medium text-ink-muted">{CONTACTS_HINT}</span>
-                </span>
-                <SwitchTrack checked={false} />
-              </div>
+              {oauthAccount ? (
+                <div aria-disabled="true" className="flex w-full items-center gap-3 px-3.5 py-3 opacity-60">
+                  <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-surface-2 text-ink-soft">
+                    <Users className="size-4" />
+                  </span>
+                  <span className="min-w-0 flex-1 leading-tight">
+                    <span className="block text-[12.5px] font-bold text-ink">Contacts</span>
+                    <span className="block text-[11px] font-medium text-ink-muted">
+                      Synchronisation CardDAV disponible sur les comptes mot de passe
+                    </span>
+                  </span>
+                  <SwitchTrack checked={false} />
+                </div>
+              ) : (
+                <ToggleRow
+                  icon={<Users className="size-4" />}
+                  label="Contacts"
+                  hint={CONTACTS_HINT}
+                  checked={perimeter.contacts}
+                  onChange={(value) => setPerimeter((current) => ({ ...current, contacts: value }))}
+                />
+              )}
             </div>
-            <p className="mt-2 px-1 text-[11px] leading-relaxed font-medium text-ink-muted">
-              Modifiable à tout moment dans les réglages du compte.
-            </p>
           </BlurFade>
+
+          <BlurFade delay={0.06}>
+            <p className="mt-5 mb-1.5 text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
+              Intelligence artificielle
+            </p>
+            <div className="overflow-hidden rounded-2xl border border-line bg-surface">
+              <ToggleRow
+                icon={<Sparkles className="size-4" />}
+                label="Utiliser l'IA sur ce compte"
+                hint="Résumé, triage et suggestions de tâches ou rendez-vous sur cette boîte"
+                checked={aiEnabled}
+                onChange={setAiEnabled}
+              />
+            </div>
+          </BlurFade>
+
+          {perimeter.mails ? (
+            <BlurFade delay={0.08}>
+              <p className="mt-5 mb-1.5 text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
+                Dossiers affichés
+              </p>
+              {folders.length > 0 ? (
+                <>
+                  <div className="rounded-2xl border border-line bg-surface p-1.5">
+                    {rows.map((row) => (
+                      <div key={row.node.path} className="flex items-center">
+                        {row.hasChildren ? (
+                          <button
+                            type="button"
+                            onClick={row.toggle}
+                            aria-expanded={row.expanded}
+                            aria-label={`${row.expanded ? "Replier" : "Déplier"} ${row.node.name}`}
+                            className="focus-ring grid size-7 shrink-0 place-items-center rounded-lg text-ink-muted transition-colors hover:bg-surface-2 hover:text-ink"
+                          >
+                            <ChevronRight
+                              className={cn("size-3.5 transition-transform", row.expanded && "rotate-90")}
+                            />
+                          </button>
+                        ) : (
+                          <span className="size-7 shrink-0" />
+                        )}
+                        <div
+                          className="min-w-0 flex-1"
+                          style={row.depth ? { paddingLeft: row.depth * 14 } : undefined}
+                        >
+                          {row.node.item ? (
+                            <label className="flex min-h-9 cursor-pointer items-center gap-2 rounded-xl px-1.5 text-[12.5px] font-semibold text-ink transition-colors hover:bg-surface-2">
+                              <input
+                                type="checkbox"
+                                className="size-3.5 shrink-0 accent-[var(--accent)]"
+                                checked={selected.includes(row.node.path)}
+                                onChange={() => toggleFolder(row)}
+                                aria-label={`Synchroniser ${row.node.name}`}
+                              />
+                              <span className="min-w-0 flex-1 truncate">{row.node.name}</span>
+                            </label>
+                          ) : (
+                            <span className="block truncate px-1.5 py-1.5 text-[12.5px] font-semibold text-ink-muted">
+                              {row.node.name}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="mt-2 px-1 text-[11px] font-bold text-ink-muted tabular-nums">
+                    {selected.length} dossier{selected.length > 1 ? "s" : ""} à synchroniser
+                  </p>
+                </>
+              ) : (
+                <p className="rounded-2xl border border-line bg-surface px-3.5 py-3 text-[11.5px] font-medium text-ink-muted">
+                  Les dossiers principaux seront synchronisés automatiquement.
+                </p>
+              )}
+            </BlurFade>
+          ) : null}
 
           {errorBlock}
 
@@ -728,20 +816,26 @@ export function ConnectScreen({
               className={desktop ? "w-[260px]" : "w-full"}
             >
               {busy ? <Loader2 className="size-4 animate-spin" /> : <PlugZap className="size-4" />}
-              {busy ? "Connexion en cours…" : "Connecter le compte"}
+              {busy
+                ? "Connexion en cours…"
+                : oauthAccount
+                  ? "Terminer la configuration"
+                  : "Connecter le compte"}
             </ShimmerButton>
-            <button
-              type="button"
-              onClick={() => {
-                setStep("form");
-                setError(null);
-              }}
-              disabled={busy}
-              className="focus-ring inline-flex min-h-11 items-center justify-center gap-2 rounded-full px-4 text-[11.5px] font-bold text-ink-soft transition-colors hover:bg-surface-2 hover:text-ink disabled:opacity-50"
-            >
-              <ArrowLeft className="size-3.5" />
-              Revenir au formulaire
-            </button>
+            {draft ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setStep("form");
+                  setError(null);
+                }}
+                disabled={busy}
+                className="focus-ring inline-flex min-h-11 items-center justify-center gap-2 rounded-full px-4 text-[11.5px] font-bold text-ink-soft transition-colors hover:bg-surface-2 hover:text-ink disabled:opacity-50"
+              >
+                <ArrowLeft className="size-3.5" />
+                Revenir au formulaire
+              </button>
+            ) : null}
           </div>
         </div>
       ) : (

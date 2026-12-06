@@ -16,8 +16,13 @@ const {
   health,
   openExternal,
   previewFolders,
+  foldersApi,
+  setSyncFolders,
+  setAiFolders,
+  syncCarddav,
   createAccount,
   setAccountPerimeter,
+  setAiTasks,
   refreshMailbox,
 } = vi.hoisted(() => ({
   oauthStart: vi.fn(),
@@ -28,14 +33,23 @@ const {
   health: vi.fn(),
   openExternal: vi.fn(),
   previewFolders: vi.fn(),
+  foldersApi: vi.fn(),
+  setSyncFolders: vi.fn(),
+  setAiFolders: vi.fn(),
+  syncCarddav: vi.fn(),
   createAccount: vi.fn(),
   setAccountPerimeter: vi.fn(),
+  setAiTasks: vi.fn(),
   refreshMailbox: vi.fn(),
 }));
 
 vi.mock("@/lib/prefs", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/prefs")>()),
-  usePrefs: () => ({ setAccountPerimeter }),
+  usePrefs: () => ({
+    setAccountPerimeter,
+    aiTasks: { enabled: true, windowHours: 48, excludedAccounts: [], events: true },
+    setAiTasks,
+  }),
 }));
 
 /**
@@ -51,7 +65,10 @@ vi.mock("@/lib/api", async (importOriginal) => {
     oauthComplete,
     oauthDeviceStart,
     oauthDevicePoll,
-    setSyncFolders: vi.fn(),
+    folders: foldersApi,
+    setSyncFolders,
+    setAiFolders,
+    syncCarddav,
     previewFolders,
   });
   return {
@@ -377,7 +394,10 @@ describe("Écran de connexion · device flow Microsoft", () => {
     expect(openExternal).toHaveBeenCalledWith("https://microsoft.com/devicelogin");
   });
 
-  it("poursuit le polling tant que le code n'est pas validé, puis ajoute le compte", async () => {
+  it("poursuit le polling tant que le code n'est pas validé, puis ouvre l'assistant de configuration", async () => {
+    foldersApi.mockResolvedValue(PREVIEWED);
+    setSyncFolders.mockResolvedValue(undefined);
+    setAiFolders.mockResolvedValue(undefined);
     oauthDevicePoll
       .mockResolvedValueOnce({ status: "pending" })
       .mockResolvedValueOnce({ status: "pending" })
@@ -388,6 +408,9 @@ describe("Écran de connexion · device flow Microsoft", () => {
     fireEvent.click(screen.getByRole("button", { name: "Microsoft" }));
 
     await waitFor(() => expect(oauthDevicePoll).toHaveBeenCalledTimes(3), { timeout: 3000 });
+    expect(await screen.findByRole("heading", { name: "Configurer le compte" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Terminer la configuration/ }));
     expect(await screen.findByText("Authentification réussie")).toBeTruthy();
     await waitFor(() => expect(refreshMailbox).toHaveBeenCalledTimes(1), { timeout: 3000 });
   });
@@ -541,7 +564,7 @@ describe("Écran de connexion · sélection des dossiers", () => {
       auth: { kind: "password", password: "secret" },
     });
     expect(createAccount).not.toHaveBeenCalled();
-    expect(screen.getByRole("heading", { name: "Dossiers à synchroniser" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Configurer le compte" })).toBeTruthy();
   });
 
   it("coche tous les dossiers par défaut", async () => {
@@ -579,9 +602,10 @@ describe("Écran de connexion · sélection des dossiers", () => {
 
     const mails = screen.getByRole("switch", { name: /^Mails/ });
     const calendar = screen.getByRole("switch", { name: /^Agenda/ });
+    const contacts = screen.getByRole("switch", { name: /^Contacts/ });
     expect(mails.getAttribute("aria-checked")).toBe("true");
     expect(calendar.getAttribute("aria-checked")).toBe("true");
-    expect(screen.queryByRole("switch", { name: /^Contacts/ })).toBeNull();
+    expect(contacts.getAttribute("aria-checked")).toBe("false");
     expect(screen.getByText(CONTACTS_HINT)).toBeTruthy();
 
     fireEvent.click(calendar);
@@ -640,7 +664,7 @@ describe("Écran de connexion · sélection des dossiers", () => {
     await preview();
 
     expect(screen.getByRole("alert").textContent).toBe("identifiants refusés");
-    expect(screen.queryByRole("heading", { name: "Dossiers à synchroniser" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Configurer le compte" })).toBeNull();
     expect(createAccount).not.toHaveBeenCalled();
   });
 });
@@ -765,5 +789,95 @@ describe("Google OAuth en mode client/serveur (#95)", () => {
     expect(sent.provider).toBe("google");
     expect(sent.client_id).toBeUndefined();
     expect(sent.client_secret).toBeUndefined();
+  });
+});
+
+describe("Assistant d'ajout de compte · périmètre, IA et dossiers (#96)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    health.mockResolvedValue({});
+    previewFolders.mockResolvedValue(PREVIEWED);
+    foldersApi.mockResolvedValue(PREVIEWED);
+    setSyncFolders.mockResolvedValue(undefined);
+    setAiFolders.mockResolvedValue(undefined);
+    syncCarddav.mockResolvedValue({ contacts: 0 });
+    createAccount.mockResolvedValue("prenom-domaine-fr");
+    oauthStart.mockResolvedValue({ session: "s1", auth_url: "https://exemple.test/consent" });
+    oauthStatus.mockResolvedValue({ status: "done", account_id: "prenom-domaine-fr" });
+    vi.spyOn(window, "open").mockReturnValue(null);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("masque les dossiers quand Mails est coupé et passe synced_folders: []", async () => {
+    renderConnect();
+    fillForm();
+    await preview();
+
+    expect(screen.getByLabelText("Synchroniser INBOX")).toBeTruthy();
+    fireEvent.click(screen.getByRole("switch", { name: /Mails/ }));
+
+    expect(screen.queryByLabelText("Synchroniser INBOX")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /Connecter le compte/ }));
+    await waitFor(() => expect(createAccount).toHaveBeenCalledTimes(1));
+    expect(createAccount.mock.calls[0][0].synced_folders).toEqual([]);
+    expect(setAccountPerimeter).toHaveBeenCalledWith("prenom-domaine-fr", {
+      mails: false,
+      calendar: true,
+      contacts: false,
+    });
+  });
+
+  it("désactive l'IA sur le compte et active Contacts CardDAV si demandé", async () => {
+    renderConnect();
+    fillForm();
+    await preview();
+
+    fireEvent.click(screen.getByRole("switch", { name: /Utiliser l'IA sur ce compte/ }));
+    fireEvent.click(screen.getByRole("switch", { name: /Contacts/ }));
+
+    fireEvent.click(screen.getByRole("button", { name: /Connecter le compte/ }));
+    await waitFor(() => expect(setAiTasks).toHaveBeenCalledWith({ excludedAccounts: ["prenom-domaine-fr"] }));
+    expect(setAiFolders).toHaveBeenCalledWith("prenom-domaine-fr", []);
+    expect(setAccountPerimeter).toHaveBeenCalledWith("prenom-domaine-fr", {
+      mails: true,
+      calendar: true,
+      contacts: true,
+    });
+    expect(syncCarddav).toHaveBeenCalledWith("prenom-domaine-fr");
+  });
+
+  it("passe aussi par l'assistant de configuration après une connexion OAuth Google", async () => {
+    renderConnect();
+    fillRequired();
+
+    await startWith("Google");
+
+    expect(await screen.findByRole("heading", { name: "Configurer le compte" })).toBeTruthy();
+    expect(foldersApi).toHaveBeenCalledWith("prenom-domaine-fr");
+
+    // Décoche un dossier + coupe l'IA
+    fireEvent.click(screen.getByLabelText("Synchroniser Envoyés"));
+    fireEvent.click(screen.getByRole("switch", { name: /Utiliser l'IA sur ce compte/ }));
+
+    fireEvent.click(screen.getByRole("button", { name: /Terminer la configuration/ }));
+
+    await waitFor(() =>
+      expect(setSyncFolders).toHaveBeenCalledWith("prenom-domaine-fr", [
+        "INBOX",
+        "INBOX/Travail",
+        "INBOX/Travail/2026",
+      ]),
+    );
+    expect(setAiFolders).toHaveBeenCalledWith("prenom-domaine-fr", []);
+    expect(setAiTasks).toHaveBeenCalledWith({ excludedAccounts: ["prenom-domaine-fr"] });
+    expect(setAccountPerimeter).toHaveBeenCalledWith("prenom-domaine-fr", {
+      mails: true,
+      calendar: true,
+      contacts: false,
+    });
   });
 });
