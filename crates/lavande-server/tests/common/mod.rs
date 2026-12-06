@@ -219,6 +219,10 @@ pub fn mail(id: &str, timestamp: i64) -> SummaryMailInput {
         source: None,
         has_auth_link: None,
         unread: false,
+        to: None,
+        cc: None,
+        account_email: None,
+        shared_mailbox: None,
     }
 }
 

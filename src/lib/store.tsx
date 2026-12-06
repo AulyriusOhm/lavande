@@ -3350,28 +3350,33 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     );
   }, [excludedAccounts, inboxIndex, storedSuggestions, prefs.aiTasks.windowHours]);
 
-  /** Entrée minimale du moteur : expéditeur, objet, aperçu et horodatage, rien d'autre. */
+  /** Entrée minimale du moteur : expéditeur, destinataires, objet, aperçu et horodatage. */
   const summaryInputs = useCallback(
     (list: Mail[]): SummaryMailInput[] =>
-      list.flatMap((mail) =>
-        typeof mail.timestamp === "number"
-          ? [
-              {
-                id: mail.id,
-                from: mail.name,
-                email: mail.email,
-                subject: mail.subject,
-                snippet: mail.preview,
-                timestamp: mail.timestamp,
-                unread: mail.unread,
-                ...(mail.messageId ? { messageId: mail.messageId } : {}),
-                ...(mail.source ? { source: mail.source } : {}),
-                ...(extractAuthLink(mail) ? { hasAuthLink: true } : {}),
-              },
-            ]
-          : [],
-      ),
-    [],
+      list.flatMap((mail) => {
+        if (typeof mail.timestamp !== "number") return [];
+        const acct = accountById(mail.account);
+        const shared = teamContextOf(prefs, mail.account).sharedMailbox === true;
+        return [
+          {
+            id: mail.id,
+            from: mail.name,
+            email: mail.email,
+            subject: mail.subject,
+            snippet: mail.preview,
+            timestamp: mail.timestamp,
+            unread: mail.unread,
+            ...(mail.messageId ? { messageId: mail.messageId } : {}),
+            ...(mail.source ? { source: mail.source } : {}),
+            ...(extractAuthLink(mail) ? { hasAuthLink: true } : {}),
+            ...(mail.to ? { to: mail.to } : {}),
+            ...(mail.cc ? { cc: mail.cc } : {}),
+            ...(acct?.email ? { accountEmail: acct.email } : {}),
+            ...(shared ? { sharedMailbox: true } : {}),
+          },
+        ];
+      }),
+    [accountById, prefs],
   );
 
   /**

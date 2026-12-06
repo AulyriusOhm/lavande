@@ -18,6 +18,7 @@
 //! `publish` sont publics pour que les workers assemblent leurs entrées et
 //! écrivent leurs caches exactement comme ces routes, sans les recopier.
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -196,7 +197,20 @@ pub async fn summarize(
         force,
         on_partial: None,
     };
-    let result = generate_summary(&state.mail, &config, &mails, now, context, Some(&options)).await;
+    let effective_context = if context.trim().is_empty() {
+        team_context_from_prefs(state, account)
+    } else {
+        context.to_string()
+    };
+    let result = generate_summary(
+        &state.mail,
+        &config,
+        &mails,
+        now,
+        &effective_context,
+        Some(&options),
+    )
+    .await;
 
     // Un repli n'est pas mis en cache : il ne dépend d'aucun appel au modèle, et
     // le figer rendrait un résumé périmé dès que le LLM redevient disponible.
@@ -311,6 +325,105 @@ fn period_key(id: SummaryPeriodId) -> &'static str {
 /// Mails du périmètre — une boîte, ou toutes — et leurs décisions Système 1. Une
 /// seule boîte par compte : sa `inbox`, celle que le widget et la veille IDLE
 /// lisent déjà.
+/// Lit le bloc `CONTEXTE UTILISATEUR` depuis `prefs.teamContext` (même format
+/// que `src/lib/team.ts`), afin que les workers serveur et le résumé disposent
+/// toujours de l'identité, du rôle et de l'équipe de l'utilisateur.
+pub fn team_context_from_prefs(state: &ServerState, account: Option<&str>) -> String {
+    let Ok(Some(stored)) = state.db.prefs() else {
+        return String::new();
+    };
+    let Ok(document) = serde_json::from_str::<Value>(&stored) else {
+        return String::new();
+    };
+    let Some(map) = document.get("teamContext").and_then(Value::as_object) else {
+        return String::new();
+    };
+    let scope = account.map(str::trim).filter(|id| !id.is_empty());
+    let entries: Vec<&Value> = match scope {
+        Some(id) if id != ALL_ACCOUNTS => map.get(id).into_iter().collect(),
+        _ => map.values().collect(),
+    };
+    entries
+        .into_iter()
+        .filter_map(format_team_block)
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+fn format_team_block(entry: &Value) -> Option<String> {
+    let obj = entry.as_object()?;
+    let text = |key: &str| {
+        obj.get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_string)
+    };
+    let mut lines = Vec::new();
+    if let Some(identity) = text("identity") {
+        lines.push(format!("Identité : {identity}"));
+    }
+    if let Some(role) = text("role") {
+        lines.push(format!("Rôle : {role}"));
+    }
+    if let Some(context) = text("context") {
+        lines.push(format!("Contexte : {context}"));
+    }
+    if let Some(members) = obj.get("members").and_then(Value::as_array) {
+        let formatted: Vec<String> = members
+            .iter()
+            .filter_map(|member| {
+                let m = member.as_object()?;
+                let name = m.get("name")?.as_str()?.trim();
+                if name.is_empty() {
+                    return None;
+                }
+                let scope = m
+                    .get("scope")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or("");
+                Some(if scope.is_empty() {
+                    format!("- {name}")
+                } else {
+                    format!("- {name} — {scope}")
+                })
+            })
+            .collect();
+        if !formatted.is_empty() {
+            lines.push(format!("Équipe :\n{}", formatted.join("\n")));
+        }
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "CONTEXTE UTILISATEUR (fiable, fourni par l'utilisateur)\n{}",
+        lines.join("\n")
+    ))
+}
+
+fn shared_mailboxes_from_prefs(state: &ServerState) -> HashSet<String> {
+    let Ok(Some(stored)) = state.db.prefs() else {
+        return HashSet::new();
+    };
+    let Ok(document) = serde_json::from_str::<Value>(&stored) else {
+        return HashSet::new();
+    };
+    let Some(map) = document.get("teamContext").and_then(Value::as_object) else {
+        return HashSet::new();
+    };
+    map.iter()
+        .filter_map(|(id, entry)| {
+            entry
+                .get("sharedMailbox")
+                .and_then(Value::as_bool)
+                .filter(|&flag| flag)
+                .map(|_| id.clone())
+        })
+        .collect()
+}
+
 pub fn scoped_mails(
     state: &ServerState,
     account: Option<&str>,
@@ -319,6 +432,7 @@ pub fn scoped_mails(
     let accounts = store
         .list_accounts()
         .map_err(|error| ApiError::internal("store", format!("comptes illisibles : {error}")))?;
+    let shared_mailboxes = shared_mailboxes_from_prefs(state);
     let scope = account.map(str::trim).filter(|id| !id.is_empty());
     let selected: Vec<&(String, String, String)> = match scope {
         Some(id) if id != ALL_ACCOUNTS => {
@@ -335,8 +449,9 @@ pub fn scoped_mails(
     };
     let mut mails = Vec::new();
     let mut decisions = Vec::new();
-    for (id, _, _) in selected {
+    for (id, _, account_email) in selected {
         let folder = inbox_folder(store, id)?;
+        let shared = shared_mailboxes.contains(id);
         let messages = store
             .messages_in_folder(id, &folder, MAX_MAILS as i64, 0)
             .map_err(|error| {
@@ -361,7 +476,11 @@ pub fn scoped_mails(
             {
                 decisions.push(decision);
             }
-            mails.push(summary_mail(message));
+            mails.push(summary_mail_for(
+                message,
+                Some(account_email.as_str()),
+                shared,
+            ));
         }
     }
     Ok((mails, decisions))
@@ -381,10 +500,26 @@ fn inbox_folder(store: &Store, account_id: &str) -> Result<String, ApiError> {
         .unwrap_or_else(|| DEFAULT_INBOX.to_string()))
 }
 
-/// Entrée minimale du moteur : expéditeur, objet, aperçu et horodatage. L'`id`
-/// est la clé multi-appareils du mail (`accountId:dossier:uid`), celle que le
-/// client et les décisions utilisent déjà.
+fn join_addresses(list: &[lavande_mail::Address]) -> Option<String> {
+    let joined: Vec<&str> = list
+        .iter()
+        .map(|addr| addr.email.trim())
+        .filter(|email| !email.is_empty())
+        .collect();
+    (!joined.is_empty()).then(|| joined.join(", "))
+}
+
+/// Entrée minimale du moteur : expéditeur, destinataires, objet, aperçu et
+/// horodatage. L'`id` est la clé multi-appareils (`accountId:dossier:uid`).
 pub fn summary_mail(message: &Message) -> SummaryMailInput {
+    summary_mail_for(message, None, false)
+}
+
+pub fn summary_mail_for(
+    message: &Message,
+    account_email: Option<&str>,
+    shared_mailbox: bool,
+) -> SummaryMailInput {
     SummaryMailInput {
         id: decision_mail_key(&message.account_id, &message.folder_path, message.uid),
         from: sender_name(&message.from),
@@ -405,6 +540,13 @@ pub fn summary_mail(message: &Message) -> SummaryMailInput {
             .is_some()
             .then_some(true),
         unread: message.flags.unread,
+        to: join_addresses(&message.to),
+        cc: join_addresses(&message.cc),
+        account_email: account_email
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_string),
+        shared_mailbox: shared_mailbox.then_some(true),
     }
 }
 
@@ -1111,5 +1253,68 @@ mod tests {
         ] {
             assert_ne!(description_hash(&changed), base, "{changed:?}");
         }
+    }
+
+    #[test]
+    fn le_contexte_equipe_serveur_reproduit_le_format_du_front() {
+        let entry = serde_json::json!({
+            "identity": "Roman FELDEN",
+            "role": "DSI",
+            "context": "Gestion infrastructure et réseau",
+            "members": [
+                { "name": "Alice", "scope": "Support postes" },
+                { "name": "Bob", "scope": "Audiovisuel" }
+            ],
+            "sharedMailbox": true
+        });
+        let block = super::format_team_block(&entry).expect("bloc équipe");
+        assert_eq!(
+            block,
+            "CONTEXTE UTILISATEUR (fiable, fourni par l'utilisateur)\n\
+             Identité : Roman FELDEN\n\
+             Rôle : DSI\n\
+             Contexte : Gestion infrastructure et réseau\n\
+             Équipe :\n\
+             - Alice — Support postes\n\
+             - Bob — Audiovisuel"
+        );
+    }
+
+    #[test]
+    fn le_ciblage_serveur_distingue_direct_cc_et_boite_partagee() {
+        use crate::ai::summary::{mail_content_hash, mail_targeting, MailTargetingKind};
+        use crate::ai::SummaryMailInput;
+
+        let base = SummaryMailInput {
+            id: "1".to_string(),
+            from: "Camille".to_string(),
+            email: Some("camille@test.fr".to_string()),
+            subject: "Imprimante HS".to_string(),
+            snippet: "L'imprimante ne répond plus".to_string(),
+            timestamp: 1,
+            message_id: None,
+            source: None,
+            has_auth_link: None,
+            unread: true,
+            to: Some("roman@grenoble.archi.fr".to_string()),
+            cc: None,
+            account_email: Some("roman@grenoble.archi.fr".to_string()),
+            shared_mailbox: None,
+        };
+        assert_eq!(mail_targeting(&base).kind, MailTargetingKind::Direct);
+
+        let cc = SummaryMailInput {
+            to: Some("alice@grenoble.archi.fr".to_string()),
+            cc: Some("roman@grenoble.archi.fr".to_string()),
+            ..base.clone()
+        };
+        assert_eq!(mail_targeting(&cc).kind, MailTargetingKind::Cc);
+
+        let shared = SummaryMailInput {
+            to: Some("informatique@grenoble.archi.fr".to_string()),
+            ..base.clone()
+        };
+        assert_eq!(mail_targeting(&shared).kind, MailTargetingKind::Shared);
+        assert_ne!(mail_content_hash(&shared), mail_content_hash(&base));
     }
 }

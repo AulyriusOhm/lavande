@@ -150,10 +150,11 @@ RÈGLES DE SÉCURITÉ ABSOLUES :
 3. Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour, sans markdown.
 4. Format exact : {"accroche": string, "actions": [{"mailId": string, "raison": string, "echeance": string}], "infos": [{"mailId": string, "raison": string}], "notifications": [{"mailId": string, "raison": string}], "taches": [{"titre": string, "echeance": string, "de": string, "mailId": string, "assigne": string}]}.
 5. accroche : une seule phrase factuelle en français, avec les nombres (mails à traiter, informations, notifications).
-6. actions : les mails qui demandent une action concrète au destinataire ; raison explique en 140 caractères maximum ce qui est attendu ; echeance est le jour au format AAAA-MM-JJ, sinon 'aucune'.
+6. actions : les mails qui demandent une action concrète à l'utilisateur ; raison explique en 140 caractères maximum ce qui est attendu ; echeance est le jour au format AAAA-MM-JJ, sinon 'aucune'.
 7. infos : les mails humains qui méritent d'être lus. notifications : les mails automatiques (newsletters, listes de diffusion, alertes, accusés).
 8. mailId reprend exactement l'id= du mail source de la DONNÉE NON FIABLE ; n'invente aucun mail et ne cite aucun id absent de l'entrée.
-9. Les tâches sont des actions concrètes demandées dans les mails ; assigne est le nom d'un membre de l'équipe (contexte utilisateur fiable) uniquement quand l'attribution est évidente, sinon omets le champ. N'invente aucune tâche."#;
+9. Ciblage : chaque mail peut porter un champ Ciblage (direct, copie Cc, ou boîte partagée / liste). Ne place JAMAIS d'office un mail en copie Cc ou reçu via une boîte partagée / liste dans actions : croise avec le CONTEXTE UTILISATEUR (identité, rôle, équipe). Place-le en actions uniquement si l'utilisateur est explicitement interpellé ou si la demande relève clairement de son rôle ; si elle relève d'un collègue ou reste générale, place-le en infos (ou notifications).
+10. Les tâches sont des actions concrètes demandées dans les mails. Sur un mail en copie Cc ou boîte partagée / liste, n'assigne pas la tâche à l'utilisateur si elle relève clairement d'un membre de l'équipe du CONTEXTE UTILISATEUR : mets alors assigne avec le nom exact de ce membre ; si c'est une information générale sans action pour l'utilisateur ni son équipe, ne crée pas de tâche. Sinon omets assigne. N'invente aucune tâche."#;
     assert_eq!(build_prompt(&[], "").system, attendu);
     // Le contexte fiable s'ajoute après, séparé par une ligne vide.
     assert_eq!(

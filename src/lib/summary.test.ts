@@ -29,11 +29,15 @@ vi.mock("@/lib/connection", async (importOriginal) => {
 import {
   DEFAULT_AI_TASKS,
   DEFAULT_SUMMARY,
+  buildEventPrompt,
   buildPrompt,
+  buildTaskPrompt,
   currentPeriod,
   fallbackSummary,
   generateSummary,
   localGroups,
+  mailContentHash,
+  mailTargeting,
   parseSummaryOutput,
   periodSince,
   recentMails,
@@ -783,5 +787,84 @@ describe("pipeline hybride (Système 1 + Système 2)", () => {
     });
     expect(llmChat).toHaveBeenCalledTimes(4);
     expect(thirdEvents?.map((e) => e.title)).toEqual(["Point jeudi"]);
+  });
+});
+
+describe("ciblage destinataire · boîtes partagées, listes et Cc (#89)", () => {
+  it("distingue mail direct, copie Cc et boîte partagée / adresse générique", () => {
+    expect(
+      mailTargeting({
+        to: "roman@grenoble.archi.fr",
+        accountEmail: "roman@grenoble.archi.fr",
+      }),
+    ).toEqual({ kind: "direct", label: "direct" });
+
+    expect(
+      mailTargeting({
+        to: "alice@grenoble.archi.fr",
+        cc: "Roman <roman@grenoble.archi.fr>",
+        accountEmail: "roman@grenoble.archi.fr",
+      }),
+    ).toEqual({ kind: "cc", label: "copie Cc (À: alice@grenoble.archi.fr)" });
+
+    // Dossier partagé reçu sur le compte perso : To = informatique@...
+    expect(
+      mailTargeting({
+        to: "informatique@grenoble.archi.fr",
+        accountEmail: "roman@grenoble.archi.fr",
+      }),
+    ).toEqual({
+      kind: "shared",
+      label: "boîte partagée / liste (À: informatique@grenoble.archi.fr)",
+    });
+
+    // Compte générique connecté directement : informatique@...
+    expect(
+      mailTargeting({
+        to: "informatique@grenoble.archi.fr",
+        accountEmail: "informatique@grenoble.archi.fr",
+      }),
+    ).toEqual({
+      kind: "shared",
+      label: "boîte partagée / liste (À: informatique@grenoble.archi.fr)",
+    });
+
+    // Compte explicitement marqué partagé
+    expect(
+      mailTargeting({
+        to: "atelier@exemple.fr",
+        accountEmail: "atelier@exemple.fr",
+        sharedMailbox: true,
+      }),
+    ).toEqual({
+      kind: "shared",
+      label: "boîte partagée / liste (À: atelier@exemple.fr)",
+    });
+  });
+
+  it("injecte le ciblage dans les prompts et varie le hash d'extraction", () => {
+    const sharedMail: SummaryMailInput = {
+      ...mail("m-shared", Date.now(), "Problème d'imprimante salle B2"),
+      to: "informatique@grenoble.archi.fr",
+      accountEmail: "roman@grenoble.archi.fr",
+    };
+    const directMail: SummaryMailInput = {
+      ...mail("m-direct", Date.now(), "Problème d'imprimante salle B2"),
+      to: "roman@grenoble.archi.fr",
+      accountEmail: "roman@grenoble.archi.fr",
+    };
+
+    const summaryPrompt = buildPrompt([sharedMail]);
+    expect(summaryPrompt.user).toContain("Ciblage: boîte partagée / liste (À: informatique@grenoble.archi.fr)");
+    expect(summaryPrompt.system).toContain("boîte partagée / liste");
+
+    const taskPrompt = buildTaskPrompt([sharedMail]);
+    expect(taskPrompt.user).toContain("Ciblage: boîte partagée / liste");
+    expect(taskPrompt.system).toContain("assigne avec son nom exact");
+
+    const eventPrompt = buildEventPrompt([sharedMail]);
+    expect(eventPrompt.system).toContain("boîte partagée / liste");
+
+    expect(mailContentHash(sharedMail)).not.toBe(mailContentHash(directMail));
   });
 });

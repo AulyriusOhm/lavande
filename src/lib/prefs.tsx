@@ -370,7 +370,7 @@ export const asTeamContext = (value: unknown): Record<string, AccountTeamContext
   const out: Record<string, AccountTeamContext> = {};
   for (const [accountId, entry] of Object.entries(value as Record<string, unknown>)) {
     if (!entry || typeof entry !== "object") continue;
-    const { identity, role, context, members } = entry as Record<string, unknown>;
+    const { identity, role, context, members, sharedMailbox } = entry as Record<string, unknown>;
     out[accountId] = {
       ...EMPTY_TEAM_CONTEXT,
       identity: asTeamText(identity, 80),
@@ -380,6 +380,7 @@ export const asTeamContext = (value: unknown): Record<string, AccountTeamContext
         .map(asTeamMember)
         .filter((member): member is TeamMember => member !== null)
         .slice(0, TEAM_MEMBERS_MAX),
+      ...(sharedMailbox === true ? { sharedMailbox: true } : {}),
     };
   }
   return out;

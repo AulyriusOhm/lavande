@@ -1807,6 +1807,15 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                           onChange={(event) => updateTeam({ context: event.target.value })}
                         />
                       </label>
+                      <div className="overflow-hidden rounded-xl border border-line bg-surface">
+                        <ToggleRow
+                          icon={<Users className="size-4" />}
+                          label="Boîte partagée ou adresse générique"
+                          hint="Ne pas t'assigner d'office les mails dans le résumé et les suggestions (croisé avec ton rôle et ton équipe)"
+                          checked={team.sharedMailbox === true}
+                          onChange={(checked) => updateTeam({ sharedMailbox: checked || undefined })}
+                        />
+                      </div>
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">

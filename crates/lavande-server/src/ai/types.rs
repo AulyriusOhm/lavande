@@ -94,6 +94,18 @@ pub struct SummaryMailInput {
     /// Non lu à l'entrée : le mode glissant ne résume que ces mails.
     #[serde(default)]
     pub unread: bool,
+    /// Destinataires `À:` bruts (pour distinguer mail direct, copie ou adresse générique).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    /// Destinataires `Cc:` bruts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cc: Option<String>,
+    /// Adresse de la boîte qui a reçu le mail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_email: Option<String>,
+    /// Compte déclaré comme boîte partagée / adresse générique.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_mailbox: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

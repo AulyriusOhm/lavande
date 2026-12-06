@@ -203,15 +203,16 @@ async fn extract(
         on_partial: None,
     };
     let today = now.date_naive();
+    let context = ai_api::team_context_from_prefs(state, None);
     let mut inserted = 0;
-    let tasks = suggest_tasks(&state.mail, config, mails, now, "", Some(&options));
+    let tasks = suggest_tasks(&state.mail, config, mails, now, &context, Some(&options));
     if let Some(tasks) = bounded("tâches", tasks).await {
         for task in &tasks {
             inserted += store_task(state, task, mails, today);
         }
     }
     if config.events {
-        let events = suggest_events(&state.mail, config, mails, now, "", Some(&options));
+        let events = suggest_events(&state.mail, config, mails, now, &context, Some(&options));
         if let Some(events) = bounded("rendez-vous", events).await {
             for event in &events {
                 inserted += store_event(state, event, mails, today);
@@ -740,6 +741,10 @@ mod tests {
             }),
             has_auth_link: None,
             unread: true,
+            to: None,
+            cc: None,
+            account_email: None,
+            shared_mailbox: None,
         }
     }
 

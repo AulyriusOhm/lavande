@@ -812,6 +812,15 @@ export function SettingsScreen({
                     className="focus-ring mt-1.5 w-full resize-none rounded-xl border border-line bg-surface px-3 py-2.5 text-[13px] leading-relaxed font-medium text-ink placeholder:font-medium placeholder:text-ink-muted"
                   />
                 </label>
+                <div className="overflow-hidden rounded-xl border border-line bg-surface">
+                  <ToggleRow
+                    icon={<Users className="size-4" />}
+                    label="Boîte partagée ou adresse générique"
+                    hint="Ne pas t'assigner d'office les mails dans le résumé et les suggestions (croisé avec ton rôle et ton équipe)"
+                    checked={team.sharedMailbox === true}
+                    onChange={(checked) => updateTeam({ sharedMailbox: checked || undefined })}
+                  />
+                </div>
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">

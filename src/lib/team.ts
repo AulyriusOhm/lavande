@@ -8,6 +8,8 @@ export type AccountTeamContext = {
   role: string;
   context: string;
   members: TeamMember[];
+  /** Boîte partagée ou adresse générique (ex. informatique@…) : les mails ne sont pas assignés d'office. */
+  sharedMailbox?: boolean;
 };
 
 export const EMPTY_TEAM_CONTEXT: AccountTeamContext = {
