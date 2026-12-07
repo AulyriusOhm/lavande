@@ -248,7 +248,7 @@ describe("mode remote (poste appairé)", () => {
     await expect(llmChat(CONFIG, "système", "utilisateur")).resolves.toBe("Réponse du serveur");
 
     expect(server.aiChat).toHaveBeenCalledWith(
-      expect.objectContaining({ system: "système", user: "utilisateur", model: "qwen3-coder" }),
+      { system: "système", user: "utilisateur", temperature: 0.6 },
       undefined,
     );
     expect(globalThis.fetch).not.toHaveBeenCalled();

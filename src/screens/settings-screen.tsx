@@ -38,8 +38,8 @@ import {
   OPENAI_ENDPOINT,
   llmModels,
   llmProbe,
-  llmReady,
   providerOf,
+  useLlmReady,
   type LlmConfig,
   type LlmProvider,
 } from "@/lib/llm";
@@ -279,6 +279,7 @@ export function SettingsScreen({
   const [modelsError, setModelsError] = useState<string | null>(null);
   const copilot = useCopilotSession(llm.copilotClientId);
   const copilotProvider = providerOf(llm) === "copilot";
+  const isLlmReady = useLlmReady(llm);
   const aiUsage = useAiUsage();
   const aiDays = lastDays(aiUsage.combined);
   const aiPeak = Math.max(...aiDays.map((day) => day.usage.calls), 1);
@@ -1874,7 +1875,7 @@ export function SettingsScreen({
             </Card>
           </BlurFade>
 
-          <SectionTitle hint={llmReady(llm) ? "modèle configuré" : "local"}>
+          <SectionTitle hint={isLlmReady ? "modèle configuré" : "local"}>
             Intelligence artificielle
           </SectionTitle>
           <BlurFade delay={0.08}>
@@ -2049,7 +2050,7 @@ export function SettingsScreen({
               )}
               <button
                 type="button"
-                disabled={!llmReady(llm) || probing}
+                disabled={!isLlmReady || probing}
                 onClick={() => void runProbe()}
                 className="focus-ring min-h-11 w-full rounded-full bg-accent px-4 text-[12.5px] font-bold text-accent-contrast transition-opacity disabled:opacity-40"
               >
@@ -2087,7 +2088,7 @@ export function SettingsScreen({
                 </p>
               ) : null}
               <p className="text-[11.5px] leading-relaxed font-medium text-ink-muted">
-                {llmReady(llm)
+                {isLlmReady
                   ? "IA active · les propositions utilisent le modèle configuré."
                   : "IA inactive · propositions locales uniquement."}
               </p>

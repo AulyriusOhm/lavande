@@ -4,11 +4,33 @@ import { useState } from "react";
 import type { ComposeDraft } from "@/lib/draft";
 import { baseDraft } from "@/lib/draft";
 
+const server = vi.hoisted(() => ({
+  webmail: false,
+}));
+
 const prefs = vi.hoisted(() => ({
   aiReplyEnabled: true,
-  llm: { endpoint: "https://llm.example/v1", apiKey: "sk-test", model: "modele" },
+  llm: { endpoint: "https://llm.example/v1", apiKey: "sk-test", model: "modele" } as {
+    endpoint: string;
+    apiKey: string;
+    model: string;
+    provider?: "custom" | "openai" | "copilot";
+  },
   teamContext: {} as Record<string, unknown>,
 }));
+
+vi.mock("@/lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api")>();
+  return {
+    ...actual,
+    mailApi: {
+      ...actual.mailApi,
+      get webmail() {
+        return server.webmail;
+      },
+    },
+  };
+});
 
 const store = vi.hoisted(() => ({
   mailAccounts: [{ id: "perso", label: "Perso", email: "roman@lavande.mail" }],
@@ -32,6 +54,7 @@ vi.mock("@/lib/prefs", () => ({
 }));
 
 const { ComposeScreen } = await import("@/screens/compose-screen");
+const { EMPTY_LLM, setServerLlmReady } = await import("@/lib/llm");
 
 const response = (payload: unknown): Response =>
   ({
@@ -87,7 +110,10 @@ async function generate(brief: string) {
 
 beforeEach(() => {
   vi.unstubAllGlobals();
+  server.webmail = false;
+  setServerLlmReady(null);
   prefs.aiReplyEnabled = true;
+  prefs.llm = { endpoint: "https://llm.example/v1", apiKey: "sk-test", model: "modele" };
   prefs.teamContext = {};
   store.mails = FIL.messages;
   store.openThread = FIL;
@@ -156,5 +182,69 @@ describe("suggestion de réponse · IA", () => {
     expect(await screen.findByText("Sur mesure")).toBeTruthy();
     expect(fetchMock).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByText("C'est confirmé.")).toBeNull());
+  });
+
+  it("en webmail avec Copilot côté serveur et prefs.llm vide, génère via /api/ai/chat sans écraser le provider", async () => {
+    server.webmail = true;
+    prefs.llm = EMPTY_LLM;
+    const chatBodies: Record<string, unknown>[] = [];
+    const fetchMock = vi.fn(async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/ai/llm/config")) {
+        return response({
+          config: { endpoint: "", model: "gpt-4o", provider: "copilot" },
+          has_api_key: false,
+          ready: true,
+        });
+      }
+      if (url.endsWith("/api/ai/chat")) {
+        chatBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return response({ choices: [{ message: { content: "Bonjour Alice, c'est confirmé." } }] });
+      }
+      return response([]);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<Harness />);
+
+    await generate("confirme le devis");
+
+    expect(await screen.findByText("IA")).toBeTruthy();
+    expect(screen.getByText("Bonjour Alice, c'est confirmé.")).toBeTruthy();
+    expect(chatBodies.length).toBeGreaterThan(0);
+    const replyCall = chatBodies.at(-1)!;
+    expect(replyCall).not.toHaveProperty("provider");
+    expect(replyCall).not.toHaveProperty("model");
+    expect(String(replyCall.user)).toContain("Consigne pour la réponse : confirme le devis");
+  });
+
+  it("affiche l'erreur si la génération IA échoue au lieu d'échouer silencieusement", async () => {
+    server.webmail = true;
+    prefs.llm = EMPTY_LLM;
+    const fetchMock = vi.fn(async (input: unknown) => {
+      const url = String(input);
+      if (url.endsWith("/api/ai/llm/config")) {
+        return response({
+          config: { endpoint: "", model: "gpt-4o", provider: "copilot" },
+          has_api_key: false,
+          ready: true,
+        });
+      }
+      if (url.endsWith("/api/ai/chat")) {
+        return {
+          ok: false,
+          status: 502,
+          json: async () => ({ error: "quota Copilot épuisé", kind: "copilot" }),
+          text: async () => JSON.stringify({ error: "quota Copilot épuisé", kind: "copilot" }),
+        } as unknown as Response;
+      }
+      return response([]);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<Harness />);
+
+    await generate("confirme le devis");
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("quota Copilot épuisé");
   });
 });

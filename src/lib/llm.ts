@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import { isTauriShell } from "@/lib/open-external";
 import { READ_ONLY_NOTICE, demoReadOnly } from "@/lib/mail-backend";
 import { ApiError, mailApi } from "@/lib/api";
@@ -8,6 +9,7 @@ import {
   copilotConnected,
   copilotModels,
   refreshCopilotSession,
+  subscribeCopilot,
 } from "@/lib/copilot";
 
 /** `copilot` passe par le démon (jetons côté agent) ; les autres parlent REST en direct. */
@@ -86,22 +88,71 @@ function opencodeSession(): string {
  */
 let serverReady: boolean | null = null;
 let serverReadyAt = 0;
+let serverReadySeq = 0;
+let inFlightReady: Promise<boolean> | null = null;
+const serverReadyListeners = new Set<() => void>();
 const SERVER_READY_RETRY = 30_000;
+
+function publishServerReady(next: boolean | null): void {
+  if (next === serverReady) return;
+  serverReady = next;
+  for (const listener of serverReadyListeners) listener();
+}
+
+/** Aligne le drapeau mémorisé sur une réponse serveur déjà lue (ex. réglages). */
+export function setServerLlmReady(ready: boolean | null): void {
+  serverReadySeq += 1;
+  serverReadyAt = ready === null ? 0 : Date.now();
+  publishServerReady(ready);
+}
+
+export function subscribeServerLlmReady(listener: () => void): () => void {
+  serverReadyListeners.add(listener);
+  return () => {
+    serverReadyListeners.delete(listener);
+  };
+}
 
 /** Relit la disponibilité du modèle côté serveur et rend le drapeau connu. */
 export async function refreshServerLlmReady(): Promise<boolean> {
-  try {
-    serverReady = (await mailApi.serverLlmConfig()).ready;
-  } catch {
-    serverReady = null;
-  }
-  return serverReady === true;
+  const seq = ++serverReadySeq;
+  serverReadyAt = Date.now();
+  const promise = mailApi
+    .serverLlmConfig()
+    .then((remote) => {
+      if (seq === serverReadySeq) publishServerReady(remote.ready);
+      return remote.ready === true;
+    })
+    .catch(() => {
+      if (seq === serverReadySeq) publishServerReady(null);
+      return false;
+    })
+    .finally(() => {
+      if (inFlightReady === promise) inFlightReady = null;
+    });
+  inFlightReady = promise;
+  return promise;
 }
+
+/**
+ * Disponibilité côté serveur résolue avant un appel asynchrone (ex. suggestion
+ * de réponse) : évite de retomber sur le repli local tant que le drapeau
+ * synchrone est encore `null` au démarrage.
+ */
+export async function ensureServerLlmReady(): Promise<boolean> {
+  if (!aiServerMode()) return false;
+  if (serverReady !== null) return serverReady;
+  if (inFlightReady) return inFlightReady;
+  return refreshServerLlmReady();
+}
+
+subscribeCopilot(() => {
+  if (aiServerMode()) void refreshServerLlmReady();
+});
 
 export function llmReady(config: LlmConfig | null | undefined): boolean {
   if (aiServerMode()) {
-    if (serverReady === null && Date.now() - serverReadyAt > SERVER_READY_RETRY) {
-      serverReadyAt = Date.now();
+    if (serverReady === null && !inFlightReady && Date.now() - serverReadyAt > SERVER_READY_RETRY) {
       void refreshServerLlmReady();
     }
     return serverReady ?? Boolean(config?.model?.trim());
@@ -109,6 +160,24 @@ export function llmReady(config: LlmConfig | null | undefined): boolean {
   if (!config?.model?.trim()) return false;
   if (providerOf(config) === "copilot") return copilotConnected();
   return Boolean(config.endpoint?.trim() && config.apiKey?.trim());
+}
+
+function subscribeLlmReady(listener: () => void): () => void {
+  const offServer = subscribeServerLlmReady(listener);
+  const offCopilot = subscribeCopilot(listener);
+  return () => {
+    offServer();
+    offCopilot();
+  };
+}
+
+/** Version réactive de `llmReady` pour les écrans (Réglages, Réécriture). */
+export function useLlmReady(config: LlmConfig | null | undefined): boolean {
+  return useSyncExternalStore(
+    subscribeLlmReady,
+    () => llmReady(config),
+    () => llmReady(config),
+  );
 }
 
 /** Domaine compté dans les stats : Copilot passe par le proxy du démon. */
@@ -138,15 +207,14 @@ export async function llmChat(
   if (demoReadOnly) throw new Error(READ_ONLY_NOTICE);
   if (aiServerMode()) {
     // Tous les fournisseurs passent par le serveur : c'est lui qui détient la
-    // configuration et la clé. Le front ne transmet que le dialogue et le modèle
-    // qu'il affiche, et mappe la réponse OpenAI comme celle du proxy Copilot.
+    // configuration (`llm.json` : fournisseur, modèle, endpoint) et les jetons.
+    // Ne pas relayer `prefs.llm` (souvent vide = provider "custom" en webmail),
+    // sinon le serveur ignore son propre fournisseur (ex. GitHub Copilot).
     const reply = await mailApi
       .aiChat(
         {
           system,
           user,
-          ...(config.model.trim() ? { model: config.model.trim() } : {}),
-          provider: providerOf(config),
           temperature: 0.6,
         },
         signal,

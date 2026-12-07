@@ -35,7 +35,8 @@ import {
   type ReplySuggestion,
 } from "@/lib/assist";
 import { teamContextOf, teamPromptBlock } from "@/lib/team";
-import { llmReady } from "@/lib/llm";
+import { aiServerMode } from "@/lib/ai-server";
+import { ensureServerLlmReady, llmReady } from "@/lib/llm";
 import { ReplySuggestSheet, RewriteSheet } from "@/screens/assist-sheet";
 import { IconButton } from "@/components/ui/primitives";
 import { isNativeShell } from "@/lib/native";
@@ -1119,7 +1120,9 @@ export function ComposeScreen({
         suggestions={suggestions}
         generate={async (brief) => {
           const input = { subject: draft.subject, to: draft.to, body: htmlToText(draft.body) };
-          if (!llmReady(llm) || !aiReplyEnabled) return composeReply({ ...input, brief });
+          if (!aiReplyEnabled) return composeReply({ ...input, brief });
+          const ready = aiServerMode() ? await ensureServerLlmReady() : llmReady(llm);
+          if (!ready) return composeReply({ ...input, brief });
           const conversation = threadConversation(openThread?.messages, mails ?? [], draft.threadId);
           const team = teamPromptBlock(teamContextOf(prefs, draft.account));
           const style = await styleProfile(llm, draft.account, await sentSamples(draft.account));

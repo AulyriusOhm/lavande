@@ -74,7 +74,7 @@ import {
   type NotifFilterMode,
 } from "@/lib/decision";
 import { DEMO_CUSTOM_CATEGORIES, DEMO_DECISIONS_ON } from "@/lib/demo-decisions";
-import { EMPTY_LLM, llmDomain, setUsageSink, type LlmConfig } from "@/lib/llm";
+import { EMPTY_LLM, llmDomain, refreshServerLlmReady, setUsageSink, type LlmConfig } from "@/lib/llm";
 import { demoReadOnly } from "@/lib/mail-backend";
 import { setMcpRights } from "@/lib/mcp";
 import { DEFAULT_AI_TASKS, DEFAULT_SUMMARY, type AiTasksConfig, type SummaryConfig } from "@/lib/summary";
@@ -840,7 +840,13 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
     void connectionReady.then(() => {
       if (closed || (!mailApi.webmail && !isRemote())) return;
       void reload();
-      stream = subscribeEvents({ handlers: { "prefs-updated": () => void reload() } });
+      void refreshServerLlmReady();
+      stream = subscribeEvents({
+        handlers: {
+          "prefs-updated": () => void reload(),
+          "llm-config-updated": () => void refreshServerLlmReady(),
+        },
+      });
     });
     return () => {
       closed = true;

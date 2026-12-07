@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { errorText, mailApi } from "@/lib/api";
 import type { ApiLlmConfig } from "@/lib/api";
 import { aiServerMode } from "@/lib/ai-server";
-import { refreshServerLlmReady, providerOf, type LlmConfig } from "@/lib/llm";
+import { refreshCopilotSession } from "@/lib/copilot";
+import { refreshServerLlmReady, setServerLlmReady, providerOf, type LlmConfig } from "@/lib/llm";
 import { type DecisionConfig } from "@/lib/decision";
 import { connectionReady } from "@/lib/connection";
 import { subscribeEvents } from "@/lib/sse";
@@ -106,6 +107,10 @@ export function useAiSettingsSource({
         if (!alive) return;
         setLlmHasKey(remote.has_api_key);
         setRemoteLlm((current) => current ?? llmFromServer(remote.config));
+        setServerLlmReady(remote.ready);
+        if (remote.config.provider === "copilot") {
+          void refreshCopilotSession().catch(() => undefined);
+        }
       })
       .catch((error: unknown) => {
         console.warn(`réglages IA illisibles sur le serveur : ${errorText(error)}`);
@@ -140,6 +145,10 @@ export function useAiSettingsSource({
           if (closed || pending.current.llm) return;
           setLlmHasKey(remote.has_api_key);
           setRemoteLlm(llmFromServer(remote.config));
+          setServerLlmReady(remote.ready);
+          if (remote.config.provider === "copilot") {
+            void refreshCopilotSession().catch(() => undefined);
+          }
           void refreshServerLlmReady();
         })
         .catch((error: unknown) => {

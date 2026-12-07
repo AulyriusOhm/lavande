@@ -107,8 +107,8 @@ import {
   OPENAI_ENDPOINT,
   llmModels,
   llmProbe,
-  llmReady,
   providerOf,
+  useLlmReady,
   type LlmProvider,
 } from "@/lib/llm";
 import {
@@ -1132,6 +1132,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
     daemon: mode === "api",
   });
   const { llm, decision } = ai;
+  const isLlmReady = useLlmReady(llm);
   const smartActive = decisionReady(decision) || Object.keys(decisions).length > 0;
   const [active, setActive] = useState<SectionId>("comptes");
   const [query, setQuery] = useState("");
@@ -3231,7 +3232,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                     <DButton
                       variant="primary"
                       size="sm"
-                      disabled={!llmReady(llm) || probing}
+                      disabled={!isLlmReady || probing}
                       onClick={() => void runProbe()}
                     >
                       {probing ? (
@@ -3287,7 +3288,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                     </p>
                   ) : null}
                   <p className="mt-2.5 text-[12.5px] leading-snug font-semibold text-ink-muted">
-                    {llmReady(llm)
+                    {isLlmReady
                       ? "IA active · les propositions utilisent le modèle configuré."
                       : "IA inactive · propositions locales uniquement."}
                   </p>
@@ -3517,7 +3518,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                     </div>
                   )}
                   <p className="mt-3 text-[10.5px] font-semibold text-ink-muted">
-                    {llmReady(llm)
+                    {isLlmReady
                       ? summaryConfig.llmConsent
                         ? "Modèle configuré · les résumés sont analysés par l'IA."
                         : "Modèle configuré · en attente de votre accord pour l'analyse."
@@ -3567,7 +3568,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                     votre validation.
                   </p>
                   <p className="mt-1.5 text-[10.5px] font-semibold text-ink-muted">
-                    {llmReady(llm)
+                    {isLlmReady
                       ? aiTasks.enabled
                         ? "Modèle configuré · les suggestions sont générées à partir des mails de la fenêtre."
                         : "Modèle configuré · suggestions de tâches désactivées."

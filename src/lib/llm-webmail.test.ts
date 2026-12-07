@@ -26,10 +26,12 @@ vi.mock("@/lib/api", async (importOriginal) => {
   };
 });
 
-import { NOT_CONNECTED } from "@/lib/copilot";
+import { NOT_CONNECTED, refreshCopilotSession } from "@/lib/copilot";
 import {
   EMPTY_LLM,
+  ensureServerLlmReady,
   refreshServerLlmReady,
+  setServerLlmReady,
   llmChat,
   llmModels,
   llmProbe,
@@ -63,7 +65,7 @@ afterEach(() => {
 });
 
 describe("llmChat · webmail", () => {
-  it("passe par /ai/chat pour tous les fournisseurs, sans fetch direct", async () => {
+  it("passe par /ai/chat pour tous les fournisseurs et laisse le serveur choisir provider et modèle", async () => {
     server.aiChat.mockResolvedValue(reply(" Bonjour ", { prompt_tokens: 12, completion_tokens: 3 }));
     const seen: { prompt: number; completion: number }[] = [];
     setUsageSink((usage) => seen.push(usage));
@@ -74,8 +76,6 @@ describe("llmChat · webmail", () => {
       {
         system: "système",
         user: "utilisateur",
-        model: "qwen3-coder",
-        provider: "custom",
         temperature: 0.6,
       },
       undefined,
@@ -83,15 +83,14 @@ describe("llmChat · webmail", () => {
     expect(seen).toEqual([{ prompt: 12, completion: 3 }]);
   });
 
-  it("laisse le modèle au serveur quand le front n'en règle aucun", async () => {
+  it("n'écrase pas le fournisseur du serveur (ex. Copilot) avec prefs.llm vide", async () => {
     server.aiChat.mockResolvedValue(reply("OK"));
 
-    await llmChat({ ...EMPTY_LLM, provider: "openai" }, "s", "u");
+    await llmChat(EMPTY_LLM, "s", "u");
 
     expect(server.aiChat.mock.calls[0][0]).toEqual({
       system: "s",
       user: "u",
-      provider: "openai",
       temperature: 0.6,
     });
   });
@@ -173,5 +172,40 @@ describe("llmReady · webmail", () => {
 
     expect(llmReady(CONFIG)).toBe(true);
     expect(llmReady(EMPTY_LLM)).toBe(false);
+  });
+
+  it("ensureServerLlmReady résout la disponibilité au démarrage à froid", async () => {
+    setServerLlmReady(null);
+    server.llmConfig.mockResolvedValue({
+      config: { endpoint: "", model: "gpt-4o", provider: "copilot" },
+      has_api_key: false,
+      ready: true,
+    });
+
+    await expect(ensureServerLlmReady()).resolves.toBe(true);
+    expect(llmReady(EMPTY_LLM)).toBe(true);
+    expect(server.llmConfig).toHaveBeenCalledTimes(1);
+  });
+
+  it("relit la disponibilité serveur quand la session Copilot change", async () => {
+    server.llmConfig.mockResolvedValue({
+      config: { endpoint: "", model: "gpt-4o", provider: "copilot" },
+      has_api_key: false,
+      ready: false,
+    });
+    await refreshServerLlmReady();
+    expect(llmReady(EMPTY_LLM)).toBe(false);
+
+    server.llmConfig.mockResolvedValue({
+      config: { endpoint: "", model: "gpt-4o", provider: "copilot" },
+      has_api_key: false,
+      ready: true,
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ connected: true, login: "roman" }) })),
+    );
+    await refreshCopilotSession();
+    await vi.waitFor(() => expect(llmReady(EMPTY_LLM)).toBe(true));
   });
 });

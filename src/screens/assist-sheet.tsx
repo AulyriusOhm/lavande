@@ -4,7 +4,7 @@ import { Sparkles, WandSparkles, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ShimmerButton } from "@/components/ui/shimmer-button";
 import { aiRewrite, replaceUserPart, rewriteBody, rewriteOptions, userPart, type ReplySuggestion, type RewriteOption } from "@/lib/assist";
-import { llmReady } from "@/lib/llm";
+import { useLlmReady } from "@/lib/llm";
 import { usePrefs } from "@/lib/prefs";
 
 const wordCount = (text: string) => (text.trim() ? text.trim().split(/\s+/).length : 0);
@@ -122,6 +122,7 @@ export function ReplySuggestSheet({
   const [brief, setBrief] = useState("");
   const [generating, setGenerating] = useState(false);
   const [custom, setCustom] = useState<ReplySuggestion | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const timer = useRef<number | null>(null);
 
   const options = custom ? [custom, ...suggestions] : suggestions;
@@ -133,6 +134,7 @@ export function ReplySuggestSheet({
     setBrief("");
     setGenerating(false);
     setCustom(null);
+    setError(null);
   }, [open]);
 
   useEffect(
@@ -148,13 +150,16 @@ export function ReplySuggestSheet({
     setGenerating(true);
     setCustom(null);
     setSelected(null);
+    setError(null);
     timer.current = window.setTimeout(() => {
       void Promise.resolve(generate(brief))
         .then((result) => {
           setCustom(result);
           setSelected("custom");
         })
-        .catch(() => {})
+        .catch((failure: unknown) => {
+          setError(failure instanceof Error && failure.message.trim() ? failure.message : "Impossible de générer la réponse.");
+        })
         .finally(() => {
           setGenerating(false);
           timer.current = null;
@@ -179,6 +184,7 @@ export function ReplySuggestSheet({
           onChange={(event) => {
             setBrief(event.target.value);
             setCustom(null);
+            setError(null);
             if (selected === "custom") setSelected(null);
           }}
           rows={3}
@@ -199,6 +205,14 @@ export function ReplySuggestSheet({
             {generating ? "Le modèle relit le fil…" : custom ? "Proposition ajoutée en tête" : ""}
           </span>
         </div>
+        {error ? (
+          <p
+            role="alert"
+            className="mt-2 rounded-xl bg-rose-500/10 px-2.5 py-2 text-[11.5px] leading-relaxed font-semibold break-words text-rose-600 dark:text-rose-300"
+          >
+            {error}
+          </p>
+        ) : null}
       </div>
 
       <div role="radiogroup" aria-label="Propositions de réponse" className="mt-3 space-y-2">
@@ -249,6 +263,7 @@ export function RewriteSheet({
   onClose: () => void;
 }) {
   const { llm } = usePrefs();
+  const isLlmReady = useLlmReady(llm);
   const [selected, setSelected] = useState<RewriteOption["id"] | null>(null);
   const [aiText, setAiText] = useState<string | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
@@ -265,7 +280,7 @@ export function RewriteSheet({
   }, [open]);
 
   useEffect(() => {
-    if (!selected || !llmReady(llm)) {
+    if (!selected || !isLlmReady) {
       setAiText(null);
       return;
     }
@@ -287,14 +302,14 @@ export function RewriteSheet({
     return () => {
       cancelled = true;
     };
-  }, [selected, llm, body]);
+  }, [selected, llm, body, isLlmReady]);
 
 
   return (
     <Sheet
       open={open}
       title="Corriger / reformuler"
-      subtitle={llmReady(llm) ? "Réécriture par IA · la citation n'est pas modifiée" : "La citation du message d'origine n'est pas modifiée"}
+      subtitle={isLlmReady ? "Réécriture par IA · la citation n'est pas modifiée" : "La citation du message d'origine n'est pas modifiée"}
       onClose={onClose}
     >
       <div role="radiogroup" aria-label="Réécritures proposées" className="mt-3 space-y-2">

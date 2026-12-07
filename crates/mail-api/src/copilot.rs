@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::error::ApiError;
+use crate::events::Event;
 use crate::oauth_flow::token;
 use crate::state::AppState;
 
@@ -296,8 +297,19 @@ pub async fn connection(state: &AppState) -> Result<ConnectionResponse, ApiError
     })
 }
 
+fn publish_llm_updated(state: &AppState) {
+    state.events().publish(Event {
+        kind: "llm-config-updated",
+        account_id: String::new(),
+        folder_path: String::new(),
+        report: None,
+        new_mails: Vec::new(),
+    });
+}
+
 pub async fn logout(state: &AppState) -> Result<LogoutResponse, ApiError> {
     state.remove_copilot_tokens().await?;
+    publish_llm_updated(state);
     Ok(LogoutResponse { ok: true })
 }
 
@@ -504,6 +516,7 @@ async fn finish(
     match connect(&settings, github_token).await {
         Ok(tokens) => {
             state.set_copilot_tokens(&tokens).await?;
+            publish_llm_updated(state);
             let login = tokens.login.clone();
             state.copilot_sessions().with(id, |session| {
                 session.phase = Phase::Done {

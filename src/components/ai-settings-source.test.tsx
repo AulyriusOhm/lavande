@@ -9,6 +9,7 @@ const server = vi.hoisted(() => ({
   llmPut: vi.fn(),
   decisionConfig: vi.fn(),
   decisionPut: vi.fn(),
+  copilotSession: vi.fn(),
 }));
 
 /** Abonnement SSE capturé : chaque test peut déclencher un événement du serveur. */
@@ -42,6 +43,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       serverLlmPutConfig: server.llmPut,
       decisionConfig: server.decisionConfig,
       saveDecisionConfig: server.decisionPut,
+      copilotSession: server.copilotSession,
     },
   };
 });
@@ -125,10 +127,12 @@ beforeEach(() => {
   server.llmPut.mockReset();
   server.decisionConfig.mockReset();
   server.decisionPut.mockReset();
+  server.copilotSession.mockReset();
   server.llmConfig.mockResolvedValue(publicLlm());
   server.llmPut.mockResolvedValue(publicLlm());
   server.decisionConfig.mockResolvedValue(REMOTE_DECISION);
   server.decisionPut.mockResolvedValue(REMOTE_DECISION);
+  server.copilotSession.mockResolvedValue({ connected: false, login: null });
 });
 
 afterEach(() => {
@@ -260,6 +264,20 @@ describe("réglages IA · webmail", () => {
     await waitFor(() => expect(server.decisionPut).toHaveBeenCalledTimes(2));
     expect(server.decisionPut.mock.calls[1][0]).toMatchObject({ api_key: "nw-neuve" });
     await waitFor(() => expect(result.current.decision.apiKey).toBe(""));
+  });
+
+  it("relit la session GitHub Copilot au montage quand le serveur utilise Copilot", async () => {
+    server.llmConfig.mockResolvedValue({
+      config: { endpoint: "", model: "gpt-4o", provider: "copilot", copilotClientId: "" },
+      has_api_key: false,
+      ready: true,
+    });
+    server.copilotSession.mockResolvedValue({ connected: true, login: "roman" });
+
+    const { result } = mount();
+
+    await waitFor(() => expect(result.current.llm.provider).toBe("copilot"));
+    await waitFor(() => expect(server.copilotSession).toHaveBeenCalledTimes(1));
   });
 });
 

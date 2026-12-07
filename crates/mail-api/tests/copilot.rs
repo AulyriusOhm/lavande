@@ -1012,3 +1012,32 @@ fn the_copilot_secret_round_trips_and_old_variants_stay_readable() {
         }
     );
 }
+
+#[tokio::test]
+async fn connect_and_logout_publish_llm_config_updated() {
+    let expires_at = now() + 3600;
+    let fake = serve(move |request| match path(request) {
+        "/login/device/code" => (200, DEVICE_CODE.to_string()),
+        "/login/oauth/access_token" => (200, authorized()),
+        "/copilot_internal/v2/token" => (200, copilot(expires_at)),
+        "/user" => (200, json!({ "login": "roman" }).to_string()),
+        _ => (404, "{}".to_string()),
+    })
+    .await;
+    let (_directory, state) = state(settings(&fake)).await;
+    let mut events = state.events().subscribe();
+    let session = started(&state).await;
+
+    let (code, payload) = status(&state, &session).await;
+    assert_eq!(code, StatusCode::OK, "{payload}");
+    assert_eq!(payload["status"], "done", "{payload}");
+
+    let (_, connected_event) = events.try_recv().expect("événement connexion Copilot");
+    assert_eq!(connected_event.kind, "llm-config-updated");
+
+    let (code, payload) = post(&state, "/api/ai/copilot/logout", json!({})).await;
+    assert_eq!(code, StatusCode::OK, "{payload}");
+
+    let (_, logout_event) = events.try_recv().expect("événement déconnexion Copilot");
+    assert_eq!(logout_event.kind, "llm-config-updated");
+}
