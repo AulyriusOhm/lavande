@@ -195,6 +195,42 @@ describe("citation séparée d'un mail texte contenant une URL entre chevrons", 
   });
 });
 
+describe("pièces jointes au transfert (démo)", () => {
+  it("joint par défaut les pièces jointes du mail transféré", () => {
+    const { result } = mount();
+    const withFile = result.current.mails.find((mail) => mail.id === "3")!;
+    act(() => {
+      result.current.forwardMail(withFile);
+    });
+
+    const draft = result.current.composeDraft!;
+    expect(draft.attachments?.map((file) => file.filename)).toEqual(["avenant-phase2.pdf"]);
+    expect(draft.forwardAttachments?.map((item) => ({ filename: item.filename, fromTarget: item.fromTarget }))).toEqual([
+      { filename: "avenant-phase2.pdf", fromTarget: true },
+    ]);
+  });
+
+  it("propose les pièces jointes des mails antérieurs du fil sans les joindre d'office", () => {
+    const { result } = mount();
+    const latestInThread = result.current.mails.find((mail) => mail.id === "1d")!;
+    act(() => {
+      result.current.forwardMail(latestInThread);
+    });
+
+    const draft = result.current.composeDraft!;
+    expect(draft.attachments).toBeUndefined();
+    expect(
+      draft.forwardAttachments?.map((item) => ({
+        filename: item.filename,
+        fromTarget: item.fromTarget,
+      })),
+    ).toEqual([
+      { filename: "inbox-v3.fig", fromTarget: false },
+      { filename: "specs-mobile.pdf", fromTarget: false },
+    ]);
+  });
+});
+
 describe("recherche globale (démo)", () => {
   it("cherche dans tous les dossiers, pas seulement le dossier courant", async () => {
     const { result } = mount();

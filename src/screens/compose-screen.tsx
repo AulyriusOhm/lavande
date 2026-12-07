@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import type { ComposeDraft, DraftAttachment } from "@/lib/draft";
+import type { ComposeDraft, DraftAttachment, ForwardAttachment } from "@/lib/draft";
 import { MAX_ATTACHMENT_BYTES, attachmentsSize, formatBytes, readAttachment } from "@/lib/draft";
+import { attachmentDisplaySize, loadForwardAttachment } from "@/lib/forward-attachments";
 import {
   AlertTriangle,
   Check,
@@ -12,6 +13,7 @@ import {
   Lock,
   Minus,
   Paperclip,
+  Plus,
   Send,
   ShieldCheck,
   Sparkles,
@@ -103,6 +105,9 @@ export function ComposeScreen({
     folderRecords,
     readOnly,
     setReplyTarget,
+    composeForwardLoadingIds = [],
+    composeForwardScanning = false,
+    cancelForwardAttachment,
   } = useMailStore();
   const retarget = onRetarget ?? setReplyTarget;
   const prefs = usePrefs();
@@ -120,9 +125,32 @@ export function ComposeScreen({
   const [suggestOpen, setSuggestOpen] = useState(false);
   const [rewriteOpen, setRewriteOpen] = useState(false);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const [loadingForwardIds, setLoadingForwardIds] = useState<string[]>([]);
+  const cancelledForwardIds = useRef(new Set<string>());
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const fileInput = useRef<HTMLInputElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
   const [editorReady, setEditorReady] = useState(() => !isNativeShell());
+
+  const forwardList = draft.forwardAttachments ?? [];
+  const attachedSourceIds = useMemo(
+    () =>
+      new Set(
+        (draft.attachments ?? [])
+          .map((file) => file.sourceId)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    [draft.attachments],
+  );
+  const activeForwardLoading = useMemo(
+    () => new Set([...composeForwardLoadingIds, ...loadingForwardIds]),
+    [composeForwardLoadingIds, loadingForwardIds],
+  );
+  const forwardBusy = activeForwardLoading.size > 0;
+  const attachedForwardCount = forwardList.filter((item) => attachedSourceIds.has(item.id)).length;
+  const hasPreviousForward = forwardList.some((item) => !item.fromTarget);
+  const allForwardAttached = forwardList.length > 0 && attachedForwardCount === forwardList.length;
 
   useEffect(() => {
     if (editorReady) return;
@@ -185,7 +213,107 @@ export function ComposeScreen({
 
   const removeAttachment = (index: number) => {
     setAttachmentError(null);
+    const target = (draft.attachments ?? [])[index];
+    if (target?.sourceId) {
+      cancelledForwardIds.current.add(target.sourceId);
+      cancelForwardAttachment?.(target.sourceId);
+    }
     update({ attachments: (draft.attachments ?? []).filter((_, position) => position !== index) });
+  };
+
+  const toggleForwardAttachment = async (item: ForwardAttachment) => {
+    if (activeForwardLoading.has(item.id)) {
+      cancelledForwardIds.current.add(item.id);
+      cancelForwardAttachment?.(item.id);
+      setLoadingForwardIds((current) => current.filter((id) => id !== item.id));
+      return;
+    }
+    if (attachedSourceIds.has(item.id)) {
+      setAttachmentError(null);
+      cancelledForwardIds.current.add(item.id);
+      cancelForwardAttachment?.(item.id);
+      update({
+        attachments: (draft.attachments ?? []).filter((file) => file.sourceId !== item.id),
+      });
+      return;
+    }
+    setAttachmentError(null);
+    cancelledForwardIds.current.delete(item.id);
+    setLoadingForwardIds((current) => (current.includes(item.id) ? current : [...current, item.id]));
+    try {
+      const loaded = await loadForwardAttachment(item);
+      if (cancelledForwardIds.current.has(item.id)) return;
+      const latest = draftRef.current;
+      const existing = latest.attachments ?? [];
+      if (existing.some((file) => file.sourceId === item.id)) return;
+      if (attachmentsSize(existing) + loaded.size > MAX_ATTACHMENT_BYTES) {
+        setAttachmentError(
+          `Pièces jointes trop lourdes : ${formatBytes(MAX_ATTACHMENT_BYTES)} au total maximum, « ${item.filename} » n'a pas été ajouté.`,
+        );
+        return;
+      }
+      onDraftChange({ ...latest, attachments: [...existing, loaded] });
+    } catch (error) {
+      if (cancelledForwardIds.current.has(item.id)) return;
+      const detail = error instanceof Error ? error.message : String(error);
+      setAttachmentError(`Impossible de joindre « ${item.filename} » · ${detail}`);
+    } finally {
+      setLoadingForwardIds((current) => current.filter((id) => id !== item.id));
+    }
+  };
+
+  const attachAllForward = async () => {
+    const pending = forwardList.filter(
+      (item) => !attachedSourceIds.has(item.id) && !activeForwardLoading.has(item.id),
+    );
+    if (!pending.length) return;
+    setAttachmentError(null);
+    for (const item of pending) cancelledForwardIds.current.delete(item.id);
+    setLoadingForwardIds((current) => [
+      ...current,
+      ...pending.map((item) => item.id).filter((id) => !current.includes(id)),
+    ]);
+    let failure: string | null = null;
+    for (const item of pending) {
+      if (cancelledForwardIds.current.has(item.id)) {
+        setLoadingForwardIds((current) => current.filter((id) => id !== item.id));
+        continue;
+      }
+      try {
+        const loaded = await loadForwardAttachment(item);
+        if (cancelledForwardIds.current.has(item.id)) continue;
+        const latest = draftRef.current;
+        const existing = latest.attachments ?? [];
+        if (existing.some((file) => file.sourceId === item.id)) continue;
+        if (attachmentsSize(existing) + loaded.size > MAX_ATTACHMENT_BYTES) {
+          failure ??= `Pièces jointes trop lourdes : ${formatBytes(MAX_ATTACHMENT_BYTES)} au total maximum, « ${item.filename} » n'a pas été ajouté.`;
+          continue;
+        }
+        onDraftChange({ ...latest, attachments: [...existing, loaded] });
+      } catch (error) {
+        if (cancelledForwardIds.current.has(item.id)) continue;
+        const detail = error instanceof Error ? error.message : String(error);
+        failure ??= `Impossible de joindre « ${item.filename} » · ${detail}`;
+      } finally {
+        setLoadingForwardIds((current) => current.filter((id) => id !== item.id));
+      }
+    }
+    if (failure) setAttachmentError(failure);
+  };
+
+  const removeAllForward = () => {
+    setAttachmentError(null);
+    const ids = new Set(forwardList.map((item) => item.id));
+    for (const id of ids) {
+      cancelledForwardIds.current.add(id);
+      cancelForwardAttachment?.(id);
+    }
+    setLoadingForwardIds((current) => current.filter((id) => !ids.has(id)));
+    update({
+      attachments: (draft.attachments ?? []).filter(
+        (file) => !file.sourceId || !ids.has(file.sourceId),
+      ),
+    });
   };
 
   const invalid = invalidRecipients(draft);
@@ -261,7 +389,7 @@ export function ComposeScreen({
   };
 
   const requestSend = () => {
-    if (!validRecipients || sent || sending || checkingGuard) return;
+    if (!validRecipients || sent || sending || checkingGuard || forwardBusy) return;
     if (!draft.subject.trim() || !draft.body.trim()) {
       setConfirmSend(true);
       return;
@@ -550,7 +678,9 @@ export function ComposeScreen({
               >
                 <Paperclip className="size-3 shrink-0 text-ink-muted" />
                 <span className="min-w-0 truncate text-[11.5px] font-semibold text-ink-soft">{file.filename}</span>
-                <span className="shrink-0 text-[10.5px] font-medium text-ink-muted">{formatBytes(file.size)}</span>
+                <span className="shrink-0 text-[10.5px] font-medium text-ink-muted">
+                  {attachmentDisplaySize(file, draft.forwardAttachments)}
+                </span>
                 <button
                   type="button"
                   aria-label={`Retirer ${file.filename}`}
@@ -562,6 +692,116 @@ export function ComposeScreen({
               </li>
             ))}
           </ul>
+        ) : null}
+
+        {forwardList.length > 0 || composeForwardScanning ? (
+          <section
+            data-testid="forward-attachments"
+            aria-label={
+              hasPreviousForward
+                ? "Pièces jointes des messages précédents"
+                : "Pièces jointes du message transféré"
+            }
+            className="border-b border-line py-2.5"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-[11.5px] font-bold text-ink-muted">
+                <Paperclip className="size-3.5 text-accent-ink" />
+                {hasPreviousForward
+                  ? "Pièces jointes des messages précédents"
+                  : "Pièces jointes du message transféré"}
+                {forwardList.length > 0 ? (
+                  <span className="font-semibold text-ink-soft">
+                    · {attachedForwardCount}/{forwardList.length}
+                  </span>
+                ) : null}
+              </span>
+              {composeForwardScanning ? (
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-ink-muted">
+                  <Loader2 className="size-3 animate-spin" />
+                  Recherche dans le fil…
+                </span>
+              ) : null}
+              {forwardList.length > 0 ? (
+                <div className="ml-auto flex items-center gap-1.5">
+                  {!allForwardAttached ? (
+                    <button
+                      type="button"
+                      disabled={sent}
+                      onClick={() => void attachAllForward()}
+                      className="rounded-full bg-accent-soft px-2.5 py-1 text-[11px] font-bold text-accent-ink transition-colors hover:bg-accent-soft/80 disabled:pointer-events-none disabled:opacity-40"
+                    >
+                      Tout joindre
+                    </button>
+                  ) : null}
+                  {attachedForwardCount > 0 || activeForwardLoading.size > 0 ? (
+                    <button
+                      type="button"
+                      disabled={sent}
+                      onClick={removeAllForward}
+                      className="rounded-full border border-line px-2.5 py-1 text-[11px] font-bold text-ink-muted transition-colors hover:border-accent-ring hover:text-ink disabled:pointer-events-none disabled:opacity-40"
+                    >
+                      Tout retirer
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+            {forwardList.length > 0 ? (
+              <ul className="mt-2 flex flex-wrap gap-1.5">
+                {forwardList.map((item) => {
+                  const isAttached = attachedSourceIds.has(item.id);
+                  const isLoading = activeForwardLoading.has(item.id);
+                  return (
+                    <li key={item.id} className="max-w-full">
+                      <button
+                        type="button"
+                        disabled={sent}
+                        aria-pressed={isAttached}
+                        aria-label={
+                          isLoading
+                            ? `Annuler le chargement de ${item.filename}`
+                            : isAttached
+                              ? `Retirer la pièce jointe d'origine ${item.filename}`
+                              : `Joindre ${item.filename}`
+                        }
+                        onClick={() => void toggleForwardAttachment(item)}
+                        className={cn(
+                          "inline-flex max-w-full items-center gap-1.5 rounded-full px-2.5 py-1 text-left transition-colors disabled:pointer-events-none disabled:opacity-40",
+                          isAttached
+                            ? "bg-accent-soft text-accent-ink ring-1 ring-accent-ring/60"
+                            : isLoading
+                              ? "border border-accent-ring/50 bg-accent-soft/50 text-accent-ink"
+                              : "border border-line bg-surface text-ink-soft hover:border-accent-ring hover:text-ink",
+                        )}
+                      >
+                        {isLoading ? (
+                          <Loader2 className="size-3 shrink-0 animate-spin" />
+                        ) : isAttached ? (
+                          <Check className="size-3 shrink-0" strokeWidth={2.6} />
+                        ) : (
+                          <Plus className="size-3 shrink-0" strokeWidth={2.6} />
+                        )}
+                        <span className="min-w-0 truncate text-[11.5px] font-semibold">
+                          {item.filename}
+                        </span>
+                        {item.sizeLabel ? (
+                          <span className="shrink-0 text-[10.5px] font-medium opacity-75">
+                            {item.sizeLabel}
+                          </span>
+                        ) : null}
+                        {hasPreviousForward ? (
+                          <span className="max-w-[140px] shrink-0 truncate text-[10.5px] font-medium opacity-70">
+                            · {item.fromTarget ? "Ce message" : item.fromLabel}
+                          </span>
+                        ) : null}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : null}
+          </section>
         ) : null}
 
         {attachmentError && (
@@ -754,19 +994,27 @@ export function ComposeScreen({
         <div className="flex items-center gap-2">
           <ShimmerButton
             className="flex-1"
-            disabled={!validRecipients || sent || sending || checkingGuard}
+            disabled={!validRecipients || sent || sending || checkingGuard || forwardBusy}
             aria-label={validRecipients ? "Envoyer le message" : "Envoyer, destinataire valide requis"}
             onMouseDown={(event) => event.preventDefault()}
             onClick={requestSend}
           >
             {sent ? (
               <Check className="size-4" />
-            ) : sending || checkingGuard ? (
+            ) : sending || checkingGuard || forwardBusy ? (
               <Loader2 className="size-4 animate-spin" />
             ) : (
               <Send className="size-4" />
             )}
-            {sent ? "Envoyé" : sending ? "Envoi…" : checkingGuard ? "Vérification…" : "Envoyer"}
+            {sent
+              ? "Envoyé"
+              : sending
+                ? "Envoi…"
+                : checkingGuard
+                  ? "Vérification…"
+                  : forwardBusy
+                    ? "Pièces jointes…"
+                    : "Envoyer"}
           </ShimmerButton>
           {isReply && (
             <button

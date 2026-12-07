@@ -1,4 +1,4 @@
-import type { Mail } from "@/lib/mail";
+import type { Mail, MailSource } from "@/lib/mail";
 import { replyRecipients } from "@/lib/mail";
 import { buildQuotedHtml, isHtmlEmpty, textToHtml } from "@/lib/rich-text";
 
@@ -8,6 +8,29 @@ export type DraftAttachment = {
   mime: string;
   data_base64: string;
   size: number;
+  /** Identifiant de la pièce jointe d'origine (message transféré ou fil). */
+  sourceId?: string;
+};
+
+/**
+ * Pièce jointe issue du mail transféré ou d'un message précédent du fil,
+ * proposée dans le composeur pour être jointe ou retirée à la demande.
+ */
+export type ForwardAttachment = {
+  id: string;
+  filename: string;
+  mime: string;
+  /** Taille en octets si connue, sinon 0 (fixtures démo sans octets). */
+  size: number;
+  sizeLabel: string;
+  /** Expéditeur et date/heure du message porteur, pour s'y retrouver dans un fil. */
+  fromLabel: string;
+  /** `true` pour les pièces jointes du message directement transféré. */
+  fromTarget: boolean;
+  source?: MailSource;
+  index?: number;
+  /** Octets déjà disponibles (mode démo). */
+  data_base64?: string;
 };
 
 export type ComposeDraft = {
@@ -22,6 +45,8 @@ export type ComposeDraft = {
   pgpSign: boolean;
   includeSignature?: boolean;
   attachments?: DraftAttachment[];
+  /** Pièces jointes proposées au transfert (mail transféré + mails précédents du fil). */
+  forwardAttachments?: ForwardAttachment[];
   threadId?: string;
   inReplyTo?: string;
   references?: string[];

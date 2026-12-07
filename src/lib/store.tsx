@@ -10,6 +10,7 @@ import {
 import type { ComposeDraft, DraftAttachment } from "@/lib/draft";
 import {
   MAX_ATTACHMENT_BYTES,
+  attachmentsSize,
   base64Size,
   baseDraft,
   emptyDraft,
@@ -21,6 +22,11 @@ import {
   readBase64,
   retargetDraft,
 } from "@/lib/draft";
+import {
+  extractForwardAttachments,
+  loadForwardAttachment,
+  mergeForwardAttachments,
+} from "@/lib/forward-attachments";
 import { buildQuotedHtml, htmlToText, splitQuotedBody, textToHtml } from "@/lib/rich-text";
 import { notifyNewMail, notifyTotpCode, setUnreadBadge } from "@/lib/notify";
 import { NOTICE_EVENT, isTauriShell, openExternal } from "@/lib/open-external";
@@ -104,6 +110,7 @@ import { haptic } from "@/lib/haptics";
 import { shellLayout } from "@/lib/native";
 import {
   READ_ONLY_NOTICE,
+  accountDecrypts,
   demoReadOnly,
   folderOptions as optionsOf,
   folderOptionsForAll,
@@ -468,6 +475,12 @@ export type MailStoreValue = {
   /** Envoi en cours : le bouton d'envoi reste verrouillé jusqu'à la réponse du serveur. */
   composeSending: boolean;
   composeSendError: string | null;
+  /** Identifiants de pièces jointes d'origine en cours de téléchargement automatique au transfert. */
+  composeForwardLoadingIds: string[];
+  /** Recherche en cours des pièces jointes dans les messages précédents du fil. */
+  composeForwardScanning: boolean;
+  /** Annule le chargement automatique d'une pièce jointe d'origine. */
+  cancelForwardAttachment: (sourceId: string) => void;
   /** Brouillon serveur repris, tant qu'il n'a pas été réenregistré ou envoyé. */
   draftSource: MailSource | null;
   setAccount: (value: string) => void;
@@ -644,6 +657,10 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   const [composeDetached, setComposeDetached] = useState(false);
   const [composeSending, setComposeSending] = useState(false);
   const [composeSendError, setComposeSendError] = useState<string | null>(null);
+  const [composeForwardLoadingIds, setComposeForwardLoadingIds] = useState<string[]>([]);
+  const [composeForwardScanning, setComposeForwardScanning] = useState(false);
+  const forwardRunRef = useRef(0);
+  const dismissedForwardIdsRef = useRef(new Set<string>());
   const [draftSource, setDraftSource] = useState<MailSource | null>(
     persistedCompose?.draftSource ?? null,
   );
@@ -733,8 +750,42 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   const noticeId = useRef(0);
 
   const setComposeDraft = useCallback((value: ComposeDraft | null) => {
-    setComposeDraftState(value);
+    setComposeDraftState((previous) => {
+      if (!value) {
+        dismissedForwardIdsRef.current.clear();
+        return null;
+      }
+      const prevIds = new Set(
+        (previous?.attachments ?? [])
+          .map((file) => file.sourceId)
+          .filter((id): id is string => Boolean(id)),
+      );
+      const nextIds = new Set(
+        (value.attachments ?? [])
+          .map((file) => file.sourceId)
+          .filter((id): id is string => Boolean(id)),
+      );
+      for (const id of prevIds) {
+        if (!nextIds.has(id)) dismissedForwardIdsRef.current.add(id);
+      }
+      for (const id of nextIds) {
+        dismissedForwardIdsRef.current.delete(id);
+      }
+      return value;
+    });
     setComposeSendError(null);
+  }, []);
+
+  const resetForwardState = useCallback(() => {
+    forwardRunRef.current += 1;
+    dismissedForwardIdsRef.current.clear();
+    setComposeForwardLoadingIds([]);
+    setComposeForwardScanning(false);
+  }, []);
+
+  const cancelForwardAttachment = useCallback((sourceId: string) => {
+    dismissedForwardIdsRef.current.add(sourceId);
+    setComposeForwardLoadingIds((current) => current.filter((id) => id !== sourceId));
   }, []);
 
   const notify = useCallback((message: string, action?: { label: string; run: () => void }) => {
@@ -2442,7 +2493,8 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     setComposeOpen(false);
     setComposeDraft(null);
     resetDraftSource();
-  }, [resetDraftSource]);
+    resetForwardState();
+  }, [resetDraftSource, resetForwardState, setComposeDraft]);
 
   /**
    * Reprise d'un brouillon : le lecteur n'a rien à y faire, le corps revient
@@ -2452,6 +2504,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     (mail: Mail) => {
       if (readOnlyBlocked()) return;
       const open = (draft: ComposeDraft, source: MailSource | null) => {
+        resetForwardState();
         resumedDraftId.current = source ? null : mail.id;
         setDraftSource(source);
         setComposeDraft(draft);
@@ -2649,11 +2702,12 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
 
   const startBlankDraft = useCallback(() => {
     if (readOnlyBlocked()) return;
+    resetForwardState();
     setComposeDraft(blankDraft());
     setComposeTitle("Nouveau message");
     setComposeOpen(true);
     resetDraftSource();
-  }, [blankDraft, readOnlyBlocked, resetDraftSource]);
+  }, [blankDraft, readOnlyBlocked, resetDraftSource, resetForwardState, setComposeDraft]);
 
   const openComposer = useCallback(() => {
     if (readOnlyBlocked()) return;
@@ -2680,6 +2734,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       if (readOnlyBlocked()) return;
       const start = () => {
         resetDraftSource();
+        resetForwardState();
         const pgp = resolvePgp(pgpPrefs, mail.account);
         setComposeDraft({
           ...retargetDraft(
@@ -2737,25 +2792,235 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   const forwardMail = useCallback(
     (mail: Mail) => {
       if (readOnlyBlocked()) return;
+      const buildQuoted = (target: Mail) =>
+        buildQuotedHtml(
+          "Message transféré",
+          textToHtml(
+            `De : ${target.name} <${target.email}>\nDate : ${target.date ?? target.time}\nObjet : ${
+              target.subject
+            }\n\n${target.body.join("\n")}`,
+          ),
+        );
+
       const start = () => {
         resetDraftSource();
+        resetForwardState();
+        const run = forwardRunRef.current;
         const pgp = resolvePgp(pgpPrefs, mail.account);
+        const knownThread = mail.threadId
+          ? [
+              ...(fullThread ?? []),
+              ...mails.filter(
+                (entry) => entry.account === mail.account && entry.threadId === mail.threadId,
+              ),
+            ]
+          : [];
+        const initialCandidates = extractForwardAttachments(mail, knownThread);
+
+        if (mode !== "api" || !mail.source) {
+          const initialAttachments: DraftAttachment[] = [];
+          let totalBytes = 0;
+          for (const item of initialCandidates) {
+            if (!item.fromTarget) continue;
+            if (item.size > MAX_ATTACHMENT_BYTES || totalBytes + item.size > MAX_ATTACHMENT_BYTES) {
+              notify(`« ${item.filename} » non jointe · ${formatBytes(MAX_ATTACHMENT_BYTES)} maximum.`);
+              continue;
+            }
+            initialAttachments.push({
+              filename: item.filename,
+              mime: item.mime,
+              data_base64: item.data_base64 ?? "",
+              size: item.size,
+              sourceId: item.id,
+            });
+            totalBytes += item.size;
+          }
+          setComposeDraft({
+            ...baseDraft(mail.account, pgp.encrypt, pgp.sign),
+            subject: /^tr\s*:/i.test(mail.subject.trim()) ? mail.subject : `Tr: ${mail.subject}`,
+            body: "",
+            quoted: buildQuoted(mail),
+            ...(initialAttachments.length ? { attachments: initialAttachments } : {}),
+            ...(initialCandidates.length ? { forwardAttachments: initialCandidates } : {}),
+          });
+          setComposeTitle("Transférer");
+          setComposeOpen(true);
+          if (composeDetached) composeBus.current?.post({ kind: "focus" });
+          return;
+        }
+
+        const initialTargetIds = initialCandidates
+          .filter((item) => item.fromTarget)
+          .map((item) => item.id);
         setComposeDraft({
           ...baseDraft(mail.account, pgp.encrypt, pgp.sign),
           subject: /^tr\s*:/i.test(mail.subject.trim()) ? mail.subject : `Tr: ${mail.subject}`,
           body: "",
-          quoted: buildQuotedHtml(
-            "Message transféré",
-            textToHtml(
-              `De : ${mail.name} <${mail.email}>\nDate : ${mail.date ?? mail.time}\nObjet : ${
-                mail.subject
-              }\n\n${mail.body.join("\n")}`,
-            ),
-          ),
+          quoted: buildQuoted(mail),
+          ...(initialCandidates.length ? { forwardAttachments: initialCandidates } : {}),
         });
         setComposeTitle("Transférer");
         setComposeOpen(true);
         if (composeDetached) composeBus.current?.post({ kind: "focus" });
+        if (initialTargetIds.length) setComposeForwardLoadingIds(initialTargetIds);
+        setComposeForwardScanning(true);
+
+        const source = mail.source;
+        void (async () => {
+          try {
+            let resolvedTarget = mail;
+            if (
+              !mail.bodyFetched &&
+              !(mail.pgp === "encrypted" && !accountDecrypts(mail.account))
+            ) {
+              try {
+                const fetched = await mailApi.message(
+                  source.accountId,
+                  source.folderPath,
+                  source.uid,
+                );
+                if (forwardRunRef.current !== run) return;
+                resolvedTarget = messageToMail(fetched, folderRecords);
+                if (mail.body.length === 0 && resolvedTarget.body.length > 0) {
+                  const refreshedQuoted = buildQuoted(resolvedTarget);
+                  setComposeDraftState((current) =>
+                    current ? { ...current, quoted: refreshedQuoted } : current,
+                  );
+                }
+              } catch {
+                // Corps indisponible : on continue avec les métadonnées déjà chargées.
+              }
+            }
+
+            const targetCandidates = extractForwardAttachments(resolvedTarget, knownThread);
+            if (forwardRunRef.current !== run) return;
+            if (targetCandidates.length > 0) {
+              setComposeDraftState((current) =>
+                current
+                  ? {
+                      ...current,
+                      forwardAttachments: mergeForwardAttachments(
+                        current.forwardAttachments,
+                        targetCandidates,
+                      ),
+                    }
+                  : current,
+              );
+            }
+
+            const toAutoAttach = targetCandidates.filter(
+              (item) => item.fromTarget && !dismissedForwardIdsRef.current.has(item.id),
+            );
+            setComposeForwardLoadingIds(toAutoAttach.map((item) => item.id));
+
+            for (const item of toAutoAttach) {
+              if (forwardRunRef.current !== run) return;
+              if (dismissedForwardIdsRef.current.has(item.id)) {
+                setComposeForwardLoadingIds((current) => current.filter((id) => id !== item.id));
+                continue;
+              }
+              try {
+                const loaded = await loadForwardAttachment(item);
+                if (forwardRunRef.current !== run) return;
+                if (dismissedForwardIdsRef.current.has(item.id)) continue;
+                let exceeded = false;
+                setComposeDraftState((current) => {
+                  if (!current) return current;
+                  const existing = current.attachments ?? [];
+                  if (existing.some((file) => file.sourceId === item.id)) return current;
+                  if (attachmentsSize(existing) + loaded.size > MAX_ATTACHMENT_BYTES) {
+                    exceeded = true;
+                    return current;
+                  }
+                  return { ...current, attachments: [...existing, loaded] };
+                });
+                if (exceeded) {
+                  notify(
+                    `« ${item.filename} » non jointe · ${formatBytes(MAX_ATTACHMENT_BYTES)} au total maximum.`,
+                  );
+                }
+              } catch (error) {
+                if (forwardRunRef.current !== run) return;
+                notify(`« ${item.filename} » non jointe · ${errorText(error)}`);
+              } finally {
+                if (forwardRunRef.current === run) {
+                  setComposeForwardLoadingIds((current) => current.filter((id) => id !== item.id));
+                }
+              }
+            }
+
+            if (resolvedTarget.source && resolvedTarget.threadId) {
+              let threadMessages = knownThread;
+              try {
+                threadMessages = await threadMails(
+                  resolvedTarget.source.accountId,
+                  resolvedTarget.threadId,
+                  folderRecords,
+                );
+              } catch {
+                // Repli sur les messages déjà chargés en mémoire.
+              }
+              if (forwardRunRef.current !== run) return;
+
+              const unfetchedPrevious = threadMessages
+                .filter((entry) => {
+                  if (!entry.source || entry.bodyFetched) return false;
+                  if (entry.id === resolvedTarget.id) return false;
+                  if (entry.folder === "drafts") return false;
+                  if (entry.pgp === "encrypted" && !accountDecrypts(entry.account)) return false;
+                  if (
+                    resolvedTarget.timestamp !== undefined &&
+                    entry.timestamp !== undefined &&
+                    entry.timestamp > resolvedTarget.timestamp
+                  ) {
+                    return false;
+                  }
+                  return true;
+                })
+                .sort((a, b) => (b.timestamp ?? 0) - (a.timestamp ?? 0))
+                .slice(0, 10);
+
+              if (unfetchedPrevious.length > 0) {
+                const fetched = await poolMap(unfetchedPrevious, 2, async (entry) => {
+                  try {
+                    const full = await mailApi.message(
+                      entry.source!.accountId,
+                      entry.source!.folderPath,
+                      entry.source!.uid,
+                    );
+                    return messageToMail(full, folderRecords);
+                  } catch {
+                    return entry;
+                  }
+                });
+                if (forwardRunRef.current !== run) return;
+                const byId = new Map(fetched.map((entry) => [entry.id, entry]));
+                threadMessages = threadMessages.map((entry) => byId.get(entry.id) ?? entry);
+              }
+
+              const allCandidates = extractForwardAttachments(resolvedTarget, threadMessages);
+              if (forwardRunRef.current !== run) return;
+              if (allCandidates.length > 0) {
+                setComposeDraftState((current) =>
+                  current
+                    ? {
+                        ...current,
+                        forwardAttachments: mergeForwardAttachments(
+                          current.forwardAttachments,
+                          allCandidates,
+                        ),
+                      }
+                    : current,
+                );
+              }
+            }
+          } finally {
+            if (forwardRunRef.current === run) {
+              setComposeForwardScanning(false);
+              setComposeForwardLoadingIds([]);
+            }
+          }
+        })();
       };
       if (composeDraft && !emptyDraft(composeDraft)) {
         notify("Abandonner le brouillon actuel ?", { label: "Abandonner", run: start });
@@ -2763,7 +3028,20 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       }
       start();
     },
-    [composeDetached, composeDraft, notify, pgpPrefs, readOnlyBlocked],
+    [
+      composeDetached,
+      composeDraft,
+      folderRecords,
+      fullThread,
+      mails,
+      mode,
+      notify,
+      pgpPrefs,
+      readOnlyBlocked,
+      resetDraftSource,
+      resetForwardState,
+      setComposeDraft,
+    ],
   );
 
   const sendDraft = useCallback(
@@ -2781,6 +3059,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
             setComposeSending(false);
             setComposeOpen(false);
             setComposeDraft(null);
+            resetForwardState();
             if (source) forgetDraftSource(source);
             haptic("success");
             notify("Message envoyé");
@@ -2836,6 +3115,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       setMails((current) => [mail, ...current]);
       setComposeOpen(false);
       setComposeDraft(null);
+      resetForwardState();
       forgetDraftSource(null);
       haptic("success");
       notify("Message envoyé");
@@ -4128,6 +4408,9 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       composeDetached,
       composeSending,
       composeSendError,
+      composeForwardLoadingIds,
+      composeForwardScanning,
+      cancelForwardAttachment,
       draftSource,
       setAccount,
       setFolder,
@@ -4250,6 +4533,9 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       composeDetached,
       composeSending,
       composeSendError,
+      composeForwardLoadingIds,
+      composeForwardScanning,
+      cancelForwardAttachment,
       draftSource,
       setAccount,
       setFolder,

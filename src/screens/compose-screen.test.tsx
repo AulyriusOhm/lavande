@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
-import type { ComposeDraft } from "@/lib/draft";
+import type { ComposeDraft, DraftAttachment, ForwardAttachment } from "@/lib/draft";
 import { baseDraft } from "@/lib/draft";
+import { mailApi } from "@/lib/api";
+import { clearForwardAttachmentCache } from "@/lib/forward-attachments";
 import { DEFAULT_DECISION, type DecisionConfig } from "@/lib/decision";
 import { buildQuotedHtml, textToHtml } from "@/lib/rich-text";
 import { sendInputOf } from "@/lib/mail-backend";
@@ -11,6 +13,9 @@ const storeMock = vi.hoisted(() => ({
   mode: "demo" as "api" | "demo",
   mails: [] as unknown[],
   save: async (_draft: ComposeDraft) => true,
+  composeForwardLoadingIds: [] as string[],
+  composeForwardScanning: false,
+  cancelForwardAttachment: vi.fn(),
 }));
 
 vi.mock("@/lib/store", () => ({
@@ -20,6 +25,9 @@ vi.mock("@/lib/store", () => ({
     mode: storeMock.mode,
     folderRecords: [],
     saveToDrafts: (draft: ComposeDraft) => storeMock.save(draft),
+    composeForwardLoadingIds: storeMock.composeForwardLoadingIds,
+    composeForwardScanning: storeMock.composeForwardScanning,
+    cancelForwardAttachment: storeMock.cancelForwardAttachment,
   }),
 }));
 
@@ -50,6 +58,8 @@ function Harness({
   cc,
   cci,
   subject,
+  attachments,
+  forwardAttachments,
   onClose,
 }: {
   onChange?: (draft: ComposeDraft) => void;
@@ -61,6 +71,8 @@ function Harness({
   cc?: string;
   cci?: string;
   subject?: string;
+  attachments?: DraftAttachment[];
+  forwardAttachments?: ForwardAttachment[];
   onClose?: () => void;
 }) {
   const [draft, setDraft] = useState<ComposeDraft>({
@@ -71,6 +83,8 @@ function Harness({
     cc: cc ?? "",
     cci: cci ?? "",
     subject: subject ?? "",
+    ...(attachments ? { attachments } : {}),
+    ...(forwardAttachments ? { forwardAttachments } : {}),
   });
   return (
     <ComposeScreen
@@ -91,11 +105,15 @@ function pick(input: HTMLElement, file: File) {
 }
 
 beforeEach(() => {
+  clearForwardAttachmentCache();
   signatureMock.html = null;
   prefsMock.threadView = "tidy";
   prefsMock.decision = undefined;
   storeMock.mode = "demo";
   storeMock.save = async () => true;
+  storeMock.composeForwardLoadingIds = [];
+  storeMock.composeForwardScanning = false;
+  storeMock.cancelForwardAttachment.mockReset();
 });
 
 afterEach(() => {
@@ -613,5 +631,153 @@ describe("garde-fou avant envoi (Pre-send Guard)", () => {
 
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole("alertdialog", { name: "Alertes avant envoi" })).toBeNull();
+  });
+});
+
+describe("pièces jointes des messages précédents au transfert", () => {
+  const TARGET_ITEM: ForwardAttachment = {
+    id: "m2:0:avenant.pdf",
+    filename: "avenant.pdf",
+    mime: "application/pdf",
+    size: 5,
+    sizeLabel: "5 o",
+    fromLabel: "Marc · 10:00",
+    fromTarget: true,
+    source: { accountId: "perso", folderPath: "INBOX", uid: 2 },
+    index: 0,
+  };
+  const PREV_ITEM: ForwardAttachment = {
+    id: "m1:1:devis.pdf",
+    filename: "devis.pdf",
+    mime: "application/pdf",
+    size: 7,
+    sizeLabel: "7 o",
+    fromLabel: "Camille · 09:00",
+    fromTarget: false,
+    source: { accountId: "perso", folderPath: "INBOX", uid: 1 },
+    index: 1,
+  };
+  const TARGET_ATTACHED: DraftAttachment = {
+    filename: "avenant.pdf",
+    mime: "application/pdf",
+    data_base64: "aGVsbG8=",
+    size: 5,
+    sourceId: TARGET_ITEM.id,
+  };
+
+  it("permet de joindre une pièce jointe d'un mail précédent et de la retirer", async () => {
+    const spy = vi
+      .spyOn(mailApi, "attachment")
+      .mockResolvedValue(new Blob(["bonjour"], { type: "application/pdf" }));
+    const drafts: ComposeDraft[] = [];
+
+    render(
+      <Harness
+        subject="Tr: Projet"
+        attachments={[TARGET_ATTACHED]}
+        forwardAttachments={[TARGET_ITEM, PREV_ITEM]}
+        onChange={(draft) => drafts.push(draft)}
+      />,
+    );
+
+    const section = screen.getByTestId("forward-attachments");
+    expect(section.textContent).toContain("Pièces jointes des messages précédents");
+    expect(section.textContent).toContain("1/2");
+    expect(section.textContent).toContain("Camille · 09:00");
+
+    // Joindre la PJ du mail précédent
+    fireEvent.click(screen.getByLabelText("Joindre devis.pdf"));
+
+    await waitFor(() =>
+      expect(drafts.at(-1)?.attachments?.map((file) => file.filename)).toEqual([
+        "avenant.pdf",
+        "devis.pdf",
+      ]),
+    );
+    expect(spy).toHaveBeenCalledWith("perso", "INBOX", 1, 1);
+    expect(screen.getByTestId("forward-attachments").textContent).toContain("2/2");
+
+    // Retirer la PJ via la puce du haut : reste disponible pour la remettre
+    fireEvent.click(screen.getByLabelText("Retirer avenant.pdf"));
+    await waitFor(() =>
+      expect(drafts.at(-1)?.attachments?.map((file) => file.filename)).toEqual(["devis.pdf"]),
+    );
+    expect(screen.getByLabelText("Joindre avenant.pdf")).toBeTruthy();
+
+    // Retirer l'autre via son bouton dans la section
+    fireEvent.click(screen.getByLabelText("Retirer la pièce jointe d'origine devis.pdf"));
+    await waitFor(() => expect(drafts.at(-1)?.attachments).toEqual([]));
+  });
+
+  it("gère Tout joindre et Tout retirer sans toucher aux fichiers ajoutés depuis le poste", async () => {
+    vi.spyOn(mailApi, "attachment").mockResolvedValue(new Blob(["bonjour"], { type: "application/pdf" }));
+    const drafts: ComposeDraft[] = [];
+    const manual: DraftAttachment = {
+      filename: "notes-perso.txt",
+      mime: "text/plain",
+      data_base64: "bm90ZXM=",
+      size: 5,
+    };
+
+    render(
+      <Harness
+        subject="Tr: Projet"
+        attachments={[manual]}
+        forwardAttachments={[TARGET_ITEM, PREV_ITEM]}
+        onChange={(draft) => drafts.push(draft)}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Tout joindre" }));
+
+    await waitFor(() =>
+      expect(drafts.at(-1)?.attachments?.map((file) => file.filename)).toEqual([
+        "notes-perso.txt",
+        "avenant.pdf",
+        "devis.pdf",
+      ]),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Tout retirer" }));
+
+    await waitFor(() =>
+      expect(drafts.at(-1)?.attachments?.map((file) => file.filename)).toEqual(["notes-perso.txt"]),
+    );
+  });
+
+  it("verrouille le bouton Envoyer pendant le téléchargement d'une pièce jointe d'origine", () => {
+    storeMock.composeForwardLoadingIds = [TARGET_ITEM.id];
+    const onSend = vi.fn();
+
+    render(
+      <Harness
+        to="dest@example.com"
+        subject="Tr: Projet"
+        body="<p>Voir pièce jointe</p>"
+        forwardAttachments={[TARGET_ITEM]}
+        onSend={onSend}
+      />,
+    );
+
+    const sendButton = screen.getByLabelText("Envoyer le message");
+    expect((sendButton as HTMLButtonElement).disabled).toBe(true);
+    expect(sendButton.textContent).toContain("Pièces jointes…");
+  });
+
+  it("affiche une erreur claire si le téléchargement IMAP échoue", async () => {
+    vi.spyOn(mailApi, "attachment").mockRejectedValue(new Error("IMAP hors ligne"));
+
+    render(
+      <Harness
+        subject="Tr: Projet"
+        forwardAttachments={[PREV_ITEM]}
+      />,
+    );
+
+    fireEvent.click(screen.getByLabelText("Joindre devis.pdf"));
+
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toContain("Impossible de joindre « devis.pdf »"),
+    );
   });
 });

@@ -263,6 +263,7 @@ export function messageToMail(message: ApiMessage, records: FolderRecord[]): Mai
     attachments: message.attachments.map((file, index) => ({
       name: file.filename,
       size: formatBytes(file.size),
+      bytes: file.size,
       mime: file.mime,
       index,
       inline: file.inline,

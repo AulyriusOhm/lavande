@@ -390,6 +390,7 @@ describe("résumé IA · pièces jointes des mails analysés", () => {
       {
         name: "avenant-phase2.pdf",
         size: formatBytes(ATTACHMENT_BYTES),
+        bytes: ATTACHMENT_BYTES,
         mime: "application/pdf",
         index: 0,
         inline: false,

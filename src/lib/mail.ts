@@ -158,6 +158,8 @@ export type MailSource = {
 export type MailAttachment = {
   name: string;
   size: string;
+  /** Taille exacte en octets quand elle est connue (API). */
+  bytes?: number;
   mime?: string;
   index?: number;
   inline?: boolean;
