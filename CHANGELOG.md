@@ -20,6 +20,19 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [0.9.5] — 2026-12-08 — Sauvegarde chiffrée et migration vers le serveur
+
+Sauvegarde et restaure toutes tes données Lavande dans une archive chiffrée, programme des sauvegardes automatiques et migre sereinement un poste local vers un serveur Lavande.
+
+### Nouveautés
+- **Sauvegarde et restauration sélective** — Exporte tes comptes mail, réglages IA, catégories, agendas, planification, clés PGP, préférences et en option le cache des mails depuis *Réglages → Sauvegarde* (PC, mobile et webmail), puis réimporte tout ou partie en mode fusion ou remplacement.
+- **Sauvegarde automatique planifiée** — Programme des sauvegardes chiffrées périodiques avec rotation automatique (en local comme sur ton serveur Lavande), consultables, téléchargeables et restaurables directement depuis les réglages.
+- **Assistant de migration local → serveur** — Lors de l'appairage d'un poste déjà configuré en local vers un serveur Lavande (vierge ou déjà peuplé), coche précisément les comptes et fonctionnalités à transférer et fusionner avant de basculer.
+
+### Sécurité
+- **Archives protégées par mot de passe** — Chaque sauvegarde est compressée et chiffrée de bout en bout (identifiants, jetons OAuth, clés API et clés PGP privées compris) ; le mot de passe des sauvegardes automatiques reste isolé dans le coffre sécurisé de l'appareil.
+- **Reconnexion OAuth guidée après migration** — Les comptes Google transférés entre un poste local et un serveur sont automatiquement signalés pour une reconnexion en un clic dans *Réglages → Comptes* afin d'utiliser les identifiants OAuth propres au serveur.
+
 ## [0.9.3] — 2026-12-08 — Refonte des notes de version et historique
 
 Notes de version plus lisibles dans la popup de mise à jour, historique complet consultable dans l'application et nouvelle page dédiée sur le site vitrine.
