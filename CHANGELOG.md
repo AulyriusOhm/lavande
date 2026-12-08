@@ -20,6 +20,14 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [0.9.6] — 2026-12-08 — Export et import des sauvegardes volumineuses
+
+Correctif permettant d'exporter et d'importer des sauvegardes chiffrées dépassant 25 Mo (notamment avec le cache des mails inclus), sur PC, Android et serveur.
+
+### Correctifs
+- **Export des sauvegardes de plus de 25 Mo sur PC et Android** — L'enregistrement d'une archive `.lavande` n'utilise plus le plafond de 25 Mo réservé aux pièces jointes : transfert binaire direct sans plafond arbitraire sur PC et jusqu'à 1 Go avec feuille de partage dédiée sur Android.
+- **Import de sauvegardes volumineuses sur serveur** — Le serveur accepte désormais l'analyse et la restauration d'archives volumineuses jusqu'à 2 Go (4 Go décompressés) avec délais étendus sans erreur de taille.
+
 ## [0.9.5] — 2026-12-08 — Sauvegarde chiffrée et migration vers le serveur
 
 Sauvegarde et restaure toutes tes données Lavande dans une archive chiffrée, programme des sauvegardes automatiques et migre sereinement un poste local vers un serveur Lavande.
