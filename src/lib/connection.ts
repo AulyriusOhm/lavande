@@ -177,19 +177,45 @@ async function redeem(serverUrl: string, code: string): Promise<string> {
 }
 
 /**
+ * Échange le code d'appairage contre un jeton d'appareil sans encore basculer
+ * la coquille en mode remote : permet d'inspecter le serveur et de migrer les
+ * données locales (#106) tant que le démon embarqué tourne encore.
+ */
+export async function redeemPairingCode(
+  serverUrl: string,
+  code: string,
+): Promise<{ serverUrl: string; deviceToken: string }> {
+  if (!inTauriShell()) throw new Error("l'appairage serveur n'existe que dans l'application");
+  const url = normalizeServerUrl(serverUrl);
+  const deviceToken = await redeem(url, code.trim());
+  return { serverUrl: url, deviceToken };
+}
+
+/**
+ * Enregistre l'URL du serveur et le jeton d'appareil côté coquille Rust.
+ * Le mode remote prend effet au démarrage suivant.
+ */
+export async function commitServerConnection(
+  serverUrl: string,
+  deviceToken: string,
+): Promise<ConnectionState> {
+  if (!inTauriShell()) throw new Error("l'appairage serveur n'existe que dans l'application");
+  const url = normalizeServerUrl(serverUrl);
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("store_connection", { serverUrl: url, deviceToken });
+  state = { mode: "remote", serverUrl: url, hasToken: true };
+  notifyConnection("change");
+  return state;
+}
+
+/**
  * Appaire l'app à `lavande-server` : le code est échangé, puis l'URL et le
  * jeton sont écrits par la coquille Rust. Le mode remote ne prend effet qu'au
  * démarrage suivant (le démon embarqué est décidé là, côté Rust).
  */
 export async function pairWithServer(serverUrl: string, code: string): Promise<ConnectionState> {
-  if (!inTauriShell()) throw new Error("l'appairage serveur n'existe que dans l'application");
-  const url = normalizeServerUrl(serverUrl);
-  const token = await redeem(url, code.trim());
-  const { invoke } = await import("@tauri-apps/api/core");
-  await invoke("store_connection", { serverUrl: url, deviceToken: token });
-  state = { mode: "remote", serverUrl: url, hasToken: true };
-  notifyConnection("change");
-  return state;
+  const { serverUrl: url, deviceToken } = await redeemPairingCode(serverUrl, code);
+  return commitServerConnection(url, deviceToken);
 }
 
 /** Retour au mode local : la coquille supprime l'URL et le jeton. */

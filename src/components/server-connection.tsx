@@ -1,17 +1,30 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, Loader2, LogOut, Server, Unplug } from "lucide-react";
-import { errorText } from "@/lib/api";
+import { errorText, mailApi, type BackupInventory, type ClientBackupData } from "@/lib/api";
+import { collectLocalClientData, hasLocalDataToMigrate } from "@/lib/backup";
 import {
   CODE_LENGTH,
+  commitServerConnection,
   connectionReady,
   disconnectFromServer,
   inTauriShell,
   pairWithServer,
   readConnection,
+  redeemPairingCode,
   type ConnectionState,
 } from "@/lib/connection";
+import { fetchRemoteInventory } from "@/lib/migration";
 import { cn } from "@/lib/utils";
+import { MigrationWizard } from "@/components/migration-wizard";
 import { Badge, DButton, SectionLabel, Surface, TextInput } from "@/desktop/ui";
+
+type PendingMigration = {
+  serverUrl: string;
+  deviceToken: string;
+  localInventory: BackupInventory;
+  localClientData: ClientBackupData;
+  remoteInventory: BackupInventory | null;
+};
 
 const LOCAL_STATE: ConnectionState = { mode: "local", serverUrl: null, hasToken: false };
 
@@ -37,6 +50,7 @@ export function ServerConnection({ variant = "mobile" }: { variant?: "mobile" | 
   const [busy, setBusy] = useState<"connect" | "disconnect" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [pendingMigration, setPendingMigration] = useState<PendingMigration | null>(null);
   const mobile = variant === "mobile";
 
   useEffect(() => {
@@ -81,8 +95,62 @@ export function ServerConnection({ variant = "mobile" }: { variant?: "mobile" | 
     [],
   );
 
-  const connect = () =>
-    void apply("connect", () => pairWithServer(serverUrl, code));
+  const finalize = useCallback(async (url: string, token: string) => {
+    const next = await commitServerConnection(url, token);
+    setPendingMigration(null);
+    setState(next);
+    setServerUrl(next.serverUrl ?? "");
+    setCode("");
+    const restarted = await restartApp();
+    setNotice(
+      restarted
+        ? "Lavande redémarre pour appliquer le nouveau mode."
+        : "Redémarre Lavande pour appliquer le nouveau mode.",
+    );
+  }, []);
+
+  const connect = useCallback(async () => {
+    setBusy("connect");
+    setError(null);
+    setNotice(null);
+    try {
+      // Vérifie si le poste local porte déjà une configuration à migrer (#106).
+      let localInventory: BackupInventory | null = null;
+      if (typeof redeemPairingCode === "function" && typeof mailApi.backupInventory === "function") {
+        localInventory = await mailApi.backupInventory().catch(() => null);
+      }
+      const localClientData = collectLocalClientData();
+      if (localInventory && hasLocalDataToMigrate(localInventory, localClientData)) {
+        const { serverUrl: normalizedUrl, deviceToken } = await redeemPairingCode(serverUrl, code);
+        const remoteInventory = await fetchRemoteInventory(normalizedUrl, deviceToken).catch(
+          () => null,
+        );
+        setPendingMigration({
+          serverUrl: normalizedUrl,
+          deviceToken,
+          localInventory,
+          localClientData,
+          remoteInventory,
+        });
+        return;
+      }
+
+      const next = await pairWithServer(serverUrl, code);
+      setState(next);
+      setServerUrl(next.serverUrl ?? "");
+      setCode("");
+      const restarted = await restartApp();
+      setNotice(
+        restarted
+          ? "Lavande redémarre pour appliquer le nouveau mode."
+          : "Redémarre Lavande pour appliquer le nouveau mode.",
+      );
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setBusy(null);
+    }
+  }, [code, serverUrl]);
 
   const disconnect = () => void apply("disconnect", () => disconnectFromServer().then(() => LOCAL_STATE));
 
@@ -130,7 +198,18 @@ export function ServerConnection({ variant = "mobile" }: { variant?: "mobile" | 
         ) : null}
       </Surface>
 
-      {remote ? null : (
+      {remote ? null : pendingMigration ? (
+        <MigrationWizard
+          serverUrl={pendingMigration.serverUrl}
+          deviceToken={pendingMigration.deviceToken}
+          localInventory={pendingMigration.localInventory}
+          localClientData={pendingMigration.localClientData}
+          remoteInventory={pendingMigration.remoteInventory}
+          onFinish={() => finalize(pendingMigration.serverUrl, pendingMigration.deviceToken)}
+          onSkip={() => finalize(pendingMigration.serverUrl, pendingMigration.deviceToken)}
+          onCancel={() => setPendingMigration(null)}
+        />
+      ) : (
         <Surface className="p-3.5">
           <div className="flex items-center gap-1.5">
             <Server className="size-3.5 text-ink-muted" />
@@ -164,7 +243,7 @@ export function ServerConnection({ variant = "mobile" }: { variant?: "mobile" | 
               variant="primary"
               className={action}
               disabled={busy !== null || !ready}
-              onClick={connect}
+              onClick={() => void connect()}
             >
               {busy === "connect" ? (
                 <Loader2 className="size-3.5 animate-spin" />

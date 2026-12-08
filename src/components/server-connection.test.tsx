@@ -2,9 +2,19 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ConnectionState } from "@/lib/connection";
 
-const { readConnection, pairWithServer, disconnectFromServer, relaunch, shell } = vi.hoisted(() => ({
+const {
+  readConnection,
+  pairWithServer,
+  redeemPairingCode,
+  commitServerConnection,
+  disconnectFromServer,
+  relaunch,
+  shell,
+} = vi.hoisted(() => ({
   readConnection: vi.fn(),
   pairWithServer: vi.fn(),
+  redeemPairingCode: vi.fn(),
+  commitServerConnection: vi.fn(),
   disconnectFromServer: vi.fn(),
   relaunch: vi.fn(),
   shell: { on: true },
@@ -20,6 +30,8 @@ vi.mock("@/lib/connection", () => ({
   subscribeConnection: () => () => {},
   readConnection,
   pairWithServer,
+  redeemPairingCode,
+  commitServerConnection,
   disconnectFromServer,
 }));
 
