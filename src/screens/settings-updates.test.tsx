@@ -70,4 +70,12 @@ describe("Réglages mobile · vérification des mises à jour", () => {
     await waitFor(() => expect(updates().intervalHours).toBe(12));
     expect(chip("12 h").getAttribute("aria-pressed")).toBe("true");
   });
+
+  it("affiche l'historique des notes de version dans l'onglet Mise à jour", () => {
+    mount();
+
+    expect(screen.getByTestId("release-history")).toBeTruthy();
+    expect(screen.getByText("Historique des versions")).toBeTruthy();
+    expect(screen.getByText("Installée")).toBeTruthy();
+  });
 });

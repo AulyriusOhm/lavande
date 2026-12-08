@@ -1,0 +1,559 @@
+# Notes de version — Lavande
+
+<!--
+FORMAT STRICT — SOURCE UNIQUE LUE PAR L'APPLICATION, LA VITRINE ET `scripts/release-updater.mjs`.
+Vérifier avant toute release : `npm run check:changelog` (ou `node scripts/changelog.mjs --check --version X.Y.Z`).
+
+Règles de rédaction (notamment pour les LLM lors d'une release) :
+1. Une section par version, de la plus récente à la plus ancienne :
+   `## [X.Y.Z] — YYYY-MM-DD — Titre court orienté utilisateur`
+   (le titre court après la date est fortement recommandé, surtout pour les versions majeures/mineures).
+2. Un résumé éditorial optionnel sur 1 à 2 lignes directement sous `## [...]` pour situer l'essentiel.
+3. Uniquement les 4 catégories autorisées (dans cet ordre, omettre celles qui sont vides) :
+   - `### Nouveautés`
+   - `### Améliorations`
+   - `### Correctifs`
+   - `### Sécurité`
+4. Chaque changement est une puce indépendante au format strict :
+   `- **Titre court et concret** — Explication claire orientée utilisateur.`
+   - Une puce = une seule tâche ou fonctionnalité (ne jamais regrouper plusieurs sujets sur une ligne).
+   - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
+-->
+
+## [0.9.2] — 2026-12-07 — Disponibilité IA serveur et Copilot
+
+Synchronisation en direct du statut Copilot et messages d'erreur clairs lorsque la génération IA échoue.
+
+### Correctifs
+- **Statut Copilot synchronisé en direct** — La connexion ou déconnexion Copilot met immédiatement à jour la disponibilité de l'IA sur le webmail et les clients connectés, sans écraser le fournisseur du serveur par les réglages locaux.
+- **Erreurs de génération IA explicites** — Un échec lors de la génération d'une suggestion de réponse affiche désormais un message clair au lieu de rester silencieux.
+
+## [0.9.1] — 2026-12-07 — Pièces jointes au transfert
+
+Contrôle complet des pièces jointes lors du transfert d'un mail ou d'une conversation, sur PC comme sur mobile.
+
+### Nouveautés
+- **Choix des pièces jointes au transfert** — Les pièces jointes du message transféré sont jointes par défaut et retirables en un clic, tandis que celles des messages précédents du fil sont proposées juste dessous avec leur origine et des actions « Tout joindre » / « Tout retirer ».
+
+### Améliorations
+- **Téléchargement sécurisé avant envoi** — Le bouton d'envoi se verrouille pendant le chargement des pièces jointes transférées, avec mise en cache pour éviter les re-téléchargements IMAP et garde limite à 25 Mo.
+
+## [0.9.0] — 2026-12-06 — Catégories IA, assistant compte et boîtes partagées
+
+Catégories plus intelligentes, assistant d'ajout de compte unifié et meilleure gestion des boîtes partagées.
+
+### Nouveautés
+- **Apprentissage automatique des catégories** — Lavande propose des catégories adaptées à partir de tes mails récents et exclut désormais les catégories personnalisées de la vue Prioritaire par défaut.
+- **Assistant d'ajout de compte unifié** — Périmètre (mails, agenda, contacts CardDAV), utilisation de l'IA et dossiers affichés se configurent dès la connexion, en mot de passe comme en OAuth.
+
+### Améliorations
+- **Résumé IA adapté aux boîtes partagées** — Les mails reçus en Cc, sur une liste de diffusion ou sur une boîte d'équipe ne génèrent plus de fausses actions personnelles ; un réglage dédié « Boîte partagée ou adresse générique » est disponible dans *Contexte & équipe*.
+
+### Correctifs
+- **Suppression en rafale sans réapparition** — Animations de sortie fluides sur PC et mobile et verrou empêchant un mail supprimé rapidement de réapparaître lors d'une synchronisation en cours.
+- **Barre de sélection multiple dégagée** — La barre flottante d'actions groupées s'affiche désormais au-dessus du dock principal sur PC.
+
+### Sécurité
+- **OAuth Google dédié en mode client/serveur** — Les installations client/serveur utilisent un client Web OAuth propre au serveur pour connecter ou reconnecter Gmail sans erreur de redirection.
+
+## [0.8.2] — 2026-12-04 — Détection Zimbra fiable et préchargement serveur
+
+Détection réelle des comptes Zimbra et activation complète du préchargement des mails récents sur le serveur.
+
+### Correctifs
+- **Détection réelle des serveurs Zimbra** — Les fonctionnalités Zimbra (étiquettes, filtres, absence, annuaire) ne s'affichent plus sur un compte IMAP classique à mot de passe qui n'est pas Zimbra.
+- **Préchargement des corps sur le webmail** — Le serveur embarque désormais le préchargement des mails récents en base pour un affichage instantané.
+
+## [0.8.1] — 2026-12-04 — Synchronisation IMAP Microsoft stabilisée
+
+Fin des refus d'authentification temporaires liés aux connexions simultanées sur les comptes Hotmail et Outlook.
+
+### Correctifs
+- **Connexions IMAP sérialisées par compte** — L'établissement de session IMAP est désormais régulé par compte et les synchronisations parallèles sont bornées pour éviter le throttling Microsoft.
+- **Reprise automatique sur blocage temporaire** — Les refus transitoires Microsoft déclenchent un nouvel essai progressif au lieu d'afficher une erreur permanente.
+
+## [0.8.0] — 2026-12-04 — Confort quotidien, notifications par catégorie et pièces jointes
+
+Grande fournée de 9 évolutions touchant les pièces jointes, les notifications, le cache des mails récents et la navigation.
+
+### Nouveautés
+- **Ouverture directe des pièces jointes** — Un clic sur « Ouvrir » lance le fichier dans l'application par défaut sur PC sans passer par le dossier Téléchargements.
+- **Notifications réglables par catégorie** — 13 interrupteurs permettent de choisir précisément quelles catégories notifient ; les codes TOTP notifient toujours et le spam jamais.
+- **Préchargement réglable des mails récents** — Le corps des mails récents peut être préchargé en arrière-plan (de 0 à 500 messages, 50 par défaut) depuis *Réglages → Synchronisation*.
+- **Premier lancement directement sur serveur Lavande** — Il est désormais possible de se connecter à un serveur Lavande dès le premier démarrage sans ajouter de boîte mail locale.
+
+### Améliorations
+- **Interface Zimbra conditionnelle** — Les options propres à Zimbra disparaissent automatiquement lorsqu'aucun compte Zimbra n'est configuré.
+- **Navigation mobile uniquement via le dock** — Le geste de balayage horizontal entre onglets a été retiré pour éviter les changements d'onglet involontaires.
+
+### Correctifs
+- **Enchaînement fluide à la suppression du mail ouvert** — Supprimer ou archiver le message affiché ferme son contenu avec animation et charge automatiquement le fil suivant.
+- **Réponses RSVP sur sources multi-calendriers** — Accepter ou refuser une invitation CalDAV retrouve automatiquement le bon calendrier sans erreur de collection.
+- **Liste de confiance anti-spam préservée** — Cliquer sur « Faire confiance au domaine » ajoute le domaine à la liste existante au lieu d'écraser les entrées précédentes.
+
+### Sécurité
+- **Blocage des exécutables à l'ouverture directe** — Les scripts et fichiers exécutables sont refusés à l'ouverture directe depuis une pièce jointe et invitent à les enregistrer pour inspection.
+
+## [0.7.0] — 2026-12-03 — Onglet dédié Anti-spam & phishing
+
+Interface dédiée à l'anti-spam et au phishing avec déplacement automatique vers les indésirables et statistiques claires.
+
+### Nouveautés
+- **Onglet dédié Anti-spam & phishing** — Réglages complets pour consulter l'état du moteur Rspamd, ajuster les seuils et gérer les expéditeurs ou domaines de confiance.
+- **Déplacement automatique vers Spam** — Les messages identifiés comme indésirables peuvent être déplacés automatiquement avec compteur de spams filtrés.
+
+### Correctifs
+- **Connexions webmail fluidifiées** — Meilleure gestion du multiplexage HTTP/2 et des sondes serveur pour éviter les blocages prolongés.
+
+## [0.6.9] — 2026-12-03 — Moteur anti-spam et anti-phishing Rspamd
+
+Introduction d'un véritable moteur anti-spam multi-couches (SPF, DKIM, DMARC, listes de réputation et apprentissage) côté serveur.
+
+### Nouveautés
+- **Analyse anti-spam Rspamd** — Chaque nouveau message est scoré automatiquement sans bloquer la réception, et les indésirables ne déclenchent plus de notification.
+- **Détection de phishing et apprentissage** — Alertes visuelles sur les signaux de phishing et apprentissage spam/légitime depuis les actions utilisateur.
+
+## [0.6.8] — 2026-12-02 — Stabilisation et sécurité client-serveur
+
+Correctifs de démarrage en mode serveur, reconnexion Microsoft et durcissement de l'authentification.
+
+### Améliorations
+- **Démarrage fluide en mode serveur** — L'application attend la détection de connexion avant de charger planning, agenda et triage, et purge les caches lors d'un changement de mode.
+- **Reconnexion Microsoft simplifiée** — Renouvellement d'un compte Microsoft expiré directement via le flux par code depuis la bannière de reconnexion.
+- **Widgets et push Android en mode serveur** — Mise à jour du widget Agenda et gestion complète de l'inscription aux réveils push sur Android.
+
+### Correctifs
+- **File hors-ligne (outbox) fiabilisée** — Fin des collisions d'identifiants après un rechargement de l'application.
+- **Cache agenda nettoyé** — Les sources d'agenda supprimées sont immédiatement purgées du cache serveur.
+
+### Sécurité
+- **Durcissement serveur et déconnexion** — Limitation du débit sur l'appairage, protection CSRF à la déconnexion, en-têtes CSP renforcés et validation stricte des URLs ICS.
+
+## [0.6.7] — 2026-12-02 — IA centralisée et notifications mobile affinées
+
+L'IA des clients connectés à un serveur Lavande passe entièrement par le serveur, et les notifications mobiles deviennent plus précises.
+
+### Nouveautés
+- **IA centralisée pour clients PC et Android** — Configuration, clés LLM, résumés, analyses et décisions sont désormais partagés par le serveur et synchronisés en direct, tout en préservant intact le mode local autonome.
+
+### Correctifs
+- **Notifications mobiles sur mails non lus uniquement** — Un message déjà lu ou filtré comme indésirable ne déclenche plus de notification sur téléphone.
+- **Messages d'erreur réseau explicites** — Les problèmes DNS, TLS ou de connexion affichent la cause réelle au lieu d'une erreur générique.
+
+## [0.6.6] — 2026-12-02 — Connexion Microsoft sans configuration Azure
+
+Connexion aux comptes Microsoft simplifiée sur PC, Android et webmail grâce au flux par code prêt à l'emploi.
+
+### Améliorations
+- **Flux par code Microsoft intégré** — Plus besoin de créer une application Azure dédiée pour ajouter un compte Outlook ou Hotmail sur PC, Android ou webmail.
+
+## [0.6.5] — 2026-11-30 — Agenda centralisé, CardDAV standard et suivi hors-ligne
+
+Synchronisation centralisée des agendas côté serveur, découverte CardDAV universelle et visibilité sur la file d'attente hors-ligne.
+
+### Nouveautés
+- **Agenda centralisé côté serveur** — Les sources d'agenda et le cache ICS sont stockés et rafraîchis sur le serveur, puis diffusés en direct aux clients connectés et au webmail.
+- **Indicateur d'actions en attente** — Un badge discret en bas du rail PC signale le nombre d'opérations mail en attente d'envoi lorsque tu es hors ligne.
+
+### Correctifs
+- **Découverte CardDAV RFC 6764** — Les carnets d'adresses CardDAV non-Zimbra fonctionnent désormais via `/.well-known/carddav` sans erreur 405.
+
+## [0.6.4] — 2026-11-30 — Connexion Microsoft par code (device flow)
+
+Ajout des comptes Microsoft par simple saisie d'un code sur microsoft.com/devicelogin, compatible webmail et mode serveur.
+
+### Nouveautés
+- **Authentification Microsoft par code** — Écran dédié affichant le code à saisir dans le navigateur avec détection automatique de la validation et rafraîchissement continu du jeton côté serveur.
+
+### Améliorations
+- **Guide OAuth adaptatif** — Les instructions d'inscription OAuth s'adaptent automatiquement au mode webmail ou bureau/mobile.
+
+## [0.6.3] — 2026-11-29 — Correctif détection du mode serveur
+
+Correction de la lecture de configuration après bascule vers un serveur Lavande.
+
+### Correctifs
+- **Mode serveur reconnu au redémarrage** — Les informations de connexion au serveur sont désormais correctement interprétées par l'interface après appairage.
+
+## [0.6.2] — 2026-11-29 — Correctif appairage client-serveur
+
+Résolution des blocages CORS lors de la validation du code d'appairage.
+
+### Correctifs
+- **Validation du code d'appairage fiabilisée** — L'échange du code d'appairage passe désormais par le client HTTP natif avec prise en charge complète des requêtes cross-origin.
+
+## [0.6.1] — 2026-11-29 — Correctif requêtes réseau en mode serveur
+
+Contournement des restrictions WebView empêchant les clients PC Linux de joindre un serveur Lavande.
+
+### Correctifs
+- **Transport réseau natif en mode serveur** — Les appels API et le flux temps réel SSE passent désormais par le client HTTP natif de l'application au lieu de la WebView.
+
+## [0.6.0] — 2026-11-29 — Architecture client-serveur et webmail
+
+Lavande peut désormais tourner en mode client-serveur auto-hébergé avec webmail PWA, tout en conservant le mode local classique.
+
+### Nouveautés
+- **Serveur Lavande et webmail SSO** — Nouveau serveur autonome hébergeant mails, planification, préférences et agenda, accessible depuis un navigateur en PWA avec authentification OIDC.
+- **Appairage par QR code ou code à 6 caractères** — Connexion sécurisée des apps PC et Android au serveur, avec gestion et révocation immédiate des appareils dans *Réglages → Sécurité*.
+- **Notifications push et mode hors-ligne** — Réveil instantané via UnifiedPush/ntfy sans exposer le contenu des mails, flux temps réel rejouable et file d'actions optimiste hors-ligne.
+
+## [0.5.12] — 2026-11-27 — Fluidité mobile
+
+Optimisations ciblées des animations et interactions tactiles sur téléphone.
+
+### Améliorations
+- **Interactions mobiles plus fluides** — Dock, gestes de balayage, résumé IA et feuilles modales optimisés pour maintenir une fluidité constante sur Android.
+
+## [0.5.11] — 2026-11-27 — Contrastes et finitions visuelles
+
+Passe de polissage sur la lisibilité des couleurs d'accent et l'ergonomie tactile.
+
+### Correctifs
+- **Contrastes d'accents et cibles tactiles** — Meilleur contraste des teintes d'accent sur PC et mobile, alignements ajustés et zones cliquables agrandies.
+
+## [0.5.10] — 2026-11-27 — Ajout direct en planification avec choix d'état
+
+Création de tâche plus rapide depuis l'analyse IA d'un mail.
+
+### Nouveautés
+- **Choix direct de la colonne Kanban** — Depuis l'analyse IA d'un message, il est désormais possible d'ajouter la tâche directement dans l'état souhaité (À faire, En cours, En attente…).
+
+## [0.5.9] — 2026-11-27 — Correctifs analyse IA et liens mail-tâche
+
+Fiabilisation du passage entre l'analyse d'un mail et la planification.
+
+### Correctifs
+- **Bouton « Ajouter à la planif » rétabli** — La création d'une tâche depuis l'analyse IA aboutit de façon fiable.
+- **Ouverture du mail lié depuis la planification** — Cliquer sur le mail associé à une tâche ouvre directement la bonne conversation.
+
+## [0.5.8] — 2026-11-27 — Sécurité, concurrence et performances
+
+Durcissement interne de l'application et chargement plus léger de l'interface.
+
+### Améliorations
+- **Chargement découpé (code-splitting)** — L'interface charge ses modules à la demande pour un démarrage plus rapide et un bundle allégé.
+
+### Sécurité
+- **Durcissement sécurité et concurrence** — Renforcement des contrôles de sécurité et de la gestion concurrente des opérations sur les données locales.
+
+## [0.5.7] — 2026-11-26 — Réglages PC repensés et description IA par le LLM
+
+Navigation rapide dans les réglages sur ordinateur et résumés courts générés par le modèle principal.
+
+### Nouveautés
+- **Navigation et recherche dans les réglages PC** — Barre latérale structurée et champ de recherche instantanée pour retrouver n'importe quel réglage en quelques frappes.
+
+### Améliorations
+- **Description rapide par le LLM de l'app** — Les aperçus synthétiques des mails peuvent désormais être générés directement par le modèle LLM principal.
+
+## [0.5.6] — 2026-11-24 — 13 catégories de triage précises
+
+Remplacement de la catégorie fourre-tout « Notification » par un classement fin et utile.
+
+### Améliorations
+- **13 tags de triage par défaut** — Classement automatique plus pertinent des messages (alertes, factures, livraisons, sécurité, social, newsletter…) pour mieux filtrer la boîte.
+
+## [0.5.5] — 2026-11-24 — Liste de mails repensée et aperçu IA
+
+Lisibilité accrue de la liste de messages avec aperçus configurables.
+
+### Nouveautés
+- **Aperçu configurable et description IA** — Choix du niveau de détail affiché dans la liste de mails, avec possibilité d'afficher une courte description générée par IA.
+
+### Améliorations
+- **Hiérarchie visuelle de la liste de mails** — Espacement, typographie et mise en avant des informations clés revisités pour un scan plus rapide.
+
+## [0.5.2] — 2026-11-24 — Correctifs agenda, analyse IA et résumés
+
+Trois correctifs ciblés sur la création d'événements et la navigation depuis les résumés.
+
+### Correctifs
+- **Choix du calendrier de destination CalDAV** — Lorsqu'une source CalDAV propose plusieurs agendas, le choix de destination est demandé et mémorisé avant la création d'un rendez-vous.
+- **Propositions de rendez-vous toujours visibles** — « Proposer à l'agenda » depuis l'analyse IA reste disponible même sur un message ancien ou déjà répondu.
+- **Ouverture des mails du résumé hors dossier** — Cliquer sur un objet dans le Résumé IA ouvre la conversation même si le mail n'est pas dans le dossier actuellement ouvert.
+
+## [0.5.1] — 2026-11-24 — Dossiers analysés par compte et volume de triage
+
+Contrôle fin des dossiers inclus dans l'IA et du nombre de mails analysés.
+
+### Nouveautés
+- **Choix des dossiers analysés par compte** — Sélection précise des dossiers pris en compte pour le Résumé IA, les suggestions et le triage automatique.
+- **Volume de décision réglable** — Possibilité de choisir entre 10 et 200 messages analysés par passe selon le rythme de la boîte.
+
+## [0.5.0] — 2026-11-23 — Densité compacte, images et mises à jour planifiées
+
+Personnalisation poussée de l'affichage de la boîte, gestion des images distantes et fréquence de vérification des mises à jour.
+
+### Nouveautés
+- **Mode d'affichage compact** — Option de densité compacte pour voir davantage de conversations à l'écran sur PC et mobile.
+- **Autorisation des images par expéditeur** — Déblocage ponctuel ou permanent des images distantes pour les expéditeurs de confiance.
+- **Résumé IA sur fenêtre glissante** — Le résumé couvre une période glissante configurable au lieu d'être figé à la journée.
+- **Fréquence de vérification des mises à jour** — Choix de l'intervalle de recherche automatique (de 1 h à 7 j) dans *Réglages → Mise à jour*.
+
+## [0.4.2] — 2026-11-23 — Correctif SOAP Zimbra (absence et étiquettes)
+
+Correction de la lecture des réponses serveur Zimbra sur les étiquettes et messages d'absence.
+
+### Correctifs
+- **Parsing SOAP Zimbra fiabilisé** — Le message d'absence et les étiquettes Zimbra se chargent correctement sans erreur de format.
+
+## [0.4.1] — 2026-11-23 — Correctif synchronisation des contacts Zimbra
+
+Résolution d'une erreur serveur lors de la récupération du carnet d'adresses Zimbra.
+
+### Correctifs
+- **Synchronisation CardDAV Zimbra corrigée** — Fin des erreurs HTTP 400 lors de l'actualisation des contacts Zimbra.
+
+## [0.4.0] — 2026-11-22 — Intégration complète Zimbra et agenda avancé
+
+Prise en charge native des fonctionnalités avancées Zimbra (SOAP, filtres, étiquettes, annuaire) et des agendas professionnels.
+
+### Nouveautés
+- **Récurrences et fuseaux horaires dans l'agenda** — Prise en charge complète des événements récurrents et des fuseaux horaires.
+- **Invitations de rendez-vous (iTIP / RSVP)** — Bannière Accepter / Peut-être / Refuser directement dans les mails d'invitation avec mise à jour de l'agenda.
+- **Contacts CardDAV et autocomplétion** — Synchronisation du carnet d'adresses et suggestions de destinataires à la rédaction.
+- **Agendas partagés et disponibilité des invités** — Consultation des agendas partagés et vérification libre/occupé lors de la planification d'une réunion.
+- **Filtres, message d'absence, étiquettes et annuaire Zimbra** — Gestion des règles serveur, du répondeur d'absence, des tags et des listes de diffusion GAL directement depuis Lavande.
+
+## [0.3.1] — 2026-11-21 — Correctifs UI, reconnexion OAuth et confidentialité
+
+Corrections rapides sur la suppression, le spam et l'authentification, accompagnées de la page de confidentialité.
+
+### Nouveautés
+- **Politique de confidentialité** — Page dédiée détaillant le fonctionnement local-first et la gestion des données sur le site vitrine.
+
+### Correctifs
+- **Suppression sans clignotement** — Fin du scintillement visuel lors de la suppression d'un message.
+- **Interrupteur spam et reconnexion OAuth** — Correction du basculement spam et de la reconnexion sur jeton OAuth expiré.
+
+## [0.3.0] — 2026-11-21 — IA hybride (Système 1 + Système 2)
+
+Nouvelle architecture IA en deux étages alliant triage instantané, protection anti-phishing, codes TOTP et mode Nettoyage.
+
+### Nouveautés
+- **Triage rapide et catégories automatiques** — Classification des nouveaux messages en arrière-plan pour ne solliciter le grand modèle LLM que sur les mails importants.
+- **Popup instantané pour les codes TOTP** — Les codes de connexion à usage unique reçus par mail sont proposés dès leur arrivée pour être copiés en un clic.
+- **Mode Nettoyage (« Inbox Detox »)** — Regroupe newsletters, anciens codes et notifications en cartes à garder, archiver ou supprimer, sans jamais supprimer automatiquement.
+- **Garde-fou avant envoi** — Alerte avant l'envoi en cas de pièce jointe mentionnée mais oubliée ou de question restée sans réponse.
+- **Filtrage intelligent des notifications** — Choix entre toutes les notifications, intelligentes, ou urgentes et codes TOTP uniquement.
+
+### Améliorations
+- **Résumé IA incrémental et compact** — Seuls les nouveaux mails sont analysés grâce au cache par message, avec mise en page compacte, actions rapides et rendu progressif.
+
+### Correctifs
+- **Défilement et interactions du Résumé** — Suppression du double défilement sur PC et mobile et rétablissement des clics sur mobile.
+
+## [0.2.25] — 2026-11-21 — Finitions Android
+
+Polissage visuel de l'application Android et automatisation de la compilation mobile.
+
+### Améliorations
+- **En-tête mobile harmonisé et cartes rendez-vous** — Haut d'écran uni mieux intégré à la barre de statut et cartes d'événements clarifiées dans l'agenda mobile.
+
+## [0.2.24] — 2026-11-20 — Rendu HTML fidèle et écrans larges
+
+Rendu beaucoup plus fidèle des newsletters et mails complexes, avec meilleure adaptation aux grands écrans.
+
+### Améliorations
+- **Rendu HTML élargi et zoom adaptatif** — Meilleure préservation de la mise en page des mails HTML, volets PC redimensionnables sur une plage plus large et adaptation aux écrans ultrawide.
+
+### Correctifs
+- **Chargement des styles dans les mails** — Correction d'un blocage CSP qui empêchait certains styles d'e-mails de s'appliquer correctement.
+
+## [0.2.23] — 2026-11-20 — Liens dans les mails sur Linux
+
+Correction finale permettant aux liens dans le corps des mails d'ouvrir le navigateur sur bureau Linux.
+
+### Correctifs
+- **Clics sur les liens des mails rétablis** — Le gestionnaire de clic fonctionne désormais dans la vue isolée des messages sur Linux.
+
+## [0.2.22] — 2026-11-20 — Ouverture du navigateur sous Wayland / KDE
+
+Fiabilisation du passage au premier plan du navigateur sur Fedora et KDE Plasma Wayland.
+
+### Correctifs
+- **Activation de la fenêtre navigateur sous Wayland** — L'ouverture d'un lien depuis Lavande lance et active directement le navigateur système sur KDE Plasma.
+
+## [0.2.21] — 2026-11-20 — Gestion fiable des liens externes
+
+Détection réelle des échecs d'ouverture de lien avec message d'information clair.
+
+### Correctifs
+- **Repli automatique à l'ouverture des liens** — En cas d'échec du portail système, Lavande bascule sur les lanceurs alternatifs et informe l'utilisateur si aucun navigateur ne répond.
+
+## [0.2.20] — 2026-11-20 — Modèles GitHub Copilot dynamiques
+
+Liste automatique des modèles réellement disponibles sur l'abonnement GitHub Copilot connecté.
+
+### Améliorations
+- **Sélecteur de modèles Copilot à jour** — Les modèles proposés dans les réglages IA reflètent ceux de ton abonnement actif, avec repli hors-ligne.
+
+## [0.2.19] — 2026-11-19 — Connexion GitHub Copilot et liens Android
+
+Déblocage de l'accès à l'API Copilot et amélioration de l'ouverture de liens sur Android.
+
+### Correctifs
+- **Authentification GitHub Copilot rétablie** — Correction de l'en-tête client qui provoquait une erreur 403 lors des appels Copilot.
+- **Ouverture du navigateur sur Android** — Les liens externes s'ouvrent proprement via le navigateur système Android.
+
+## [0.2.18] — 2026-11-19 — Diagnostics Copilot explicites
+
+Messages plus clairs lorsque l'accès à un modèle Copilot est refusé par GitHub.
+
+### Améliorations
+- **Refus Copilot expliqués** — En cas de modèle non autorisé ou de limite atteinte, Lavande affiche le compte utilisé et la raison renvoyée par GitHub.
+
+## [0.2.17] — 2026-11-19 — Recherche refondue, contacts auto et fournisseurs IA
+
+Recherche plus rapide et précise, mémorisation automatique des contacts et nouveaux fournisseurs IA.
+
+### Nouveautés
+- **Recherche refondue** — Interface de recherche clarifiée avec filtres rapides et résultats plus lisibles.
+- **Contacts automatiques** — Les adresses auxquelles tu écris sont mémorisées automatiquement pour l'autocomplétion.
+- **Fournisseurs IA GitHub Copilot et OpenAI** — Connexion directe à GitHub Copilot et aux API compatibles OpenAI depuis les réglages IA.
+
+### Améliorations
+- **Réponse IA ciblée** — Les suggestions de réponse prennent mieux en compte le message précis auquel tu réponds.
+
+## [0.2.16] — 2026-11-19 — Pièces jointes, retour arrière Android et haptique
+
+Série d'améliorations ergonomiques sur les pièces jointes, les réponses et le retour haptique mobile.
+
+### Améliorations
+- **Retour haptique sur mobile** — Légère vibration tactile sur les actions principales (archiver, supprimer, navigation dock).
+- **Résumé IA plus compact sur PC** — Carte de synthèse affinée avec retour immédiat lorsqu'une tâche ou un rendez-vous est déjà ajouté.
+
+### Correctifs
+- **Badge « Répondu » et fils de réponse** — Les réponses envoyées apparaissent immédiatement liées au mail d'origine.
+- **Enregistrement et ouverture des pièces jointes** — Affichage du chemin et bouton « Ouvrir le dossier » sur PC, ouverture directe sur Android.
+- **Bouton Retour Android** — Le geste retour ferme désormais la feuille ou le volet ouvert au lieu de quitter l'écran.
+- **Systèmes Linux immuables (Bazzite / Fedora Atomic)** — Message clair invitant à utiliser l'AppImage lorsqu'une mise à jour RPM ne peut pas s'appliquer sur un système en lecture seule.
+
+## [0.2.15] — 2026-11-19 — Assistance IA et contexte d'équipe
+
+L'IA devient réellement utile au quotidien avec le briefing structuré, l'analyse de mail et le contexte d'équipe.
+
+### Nouveautés
+- **Briefing structuré du Résumé IA** — Résumé clair mis en cache regroupant priorités, actions attendues et informations clés.
+- **Analyse de mail avec détection de conflits agenda** — Un bouton « Analyser » résume un fil, vérifie les créneaux disponibles dans ton agenda et prépare une réponse adaptée à ton style.
+- **Contexte « Moi et mon équipe »** — Renseigne ton rôle et tes collègues par compte pour des suggestions IA et assignations Kanban pertinentes.
+
+## [0.2.14] — 2026-11-18 — Popup de mise à jour et fidélité HTML
+
+Annonce visuelle des nouvelles versions au démarrage et correctifs issus des premiers retours d'usage.
+
+### Nouveautés
+- **Popup de mise à jour au démarrage** — Notification dédiée dès qu'une nouvelle version signée est disponible, avec installation en un clic ou report à plus tard.
+
+### Correctifs
+- **Libellés Gmail et accents décodés** — Les noms de dossiers IMAP contenant des caractères accentués s'affichent correctement.
+- **Lisibilité des mails HTML en thème sombre** — Correction des contenus illisibles (texte sombre sur fond sombre) dans les messages HTML.
+- **Confirmation à la fermeture d'un brouillon** — Fermer la fenêtre de rédaction demande confirmation de manière fiable pour éviter de perdre un message en cours.
+
+## [0.2.13] — 2026-11-18 — Ouverture du navigateur sous KDE Plasma
+
+Correctif dédié à l'ouverture des liens externes sous Linux Wayland.
+
+### Correctifs
+- **Ouverture de lien sous KDE Plasma Wayland** — Repli automatique sur les lanceurs bureau lorsque le portail XDG ne répond pas.
+
+## [0.2.12] — 2026-11-18 — Boîte de réception PC enrichie
+
+Améliorations majeures de productivité sur la boîte mail bureau.
+
+### Nouveautés
+- **Panneaux redimensionnables** — Ajuste librement la largeur de la liste des dossiers, de la liste des fils et du lecteur de mail.
+- **Sélection multiple et actions groupées** — Sélectionne plusieurs conversations pour les archiver, marquer comme lues ou supprimer en une fois.
+- **Menu contextuel sur les dossiers** — Accès rapide aux actions de dossier au clic droit.
+
+### Améliorations
+- **Non-lus mis en avant et aperçus automatiques** — Les messages non lus ressortent nettement et les aperçus des mails récents se chargent automatiquement.
+
+## [0.2.11] — 2026-11-17 — Notifications par mail reçu
+
+Notifications détaillées pour chaque nouveau message et correctifs sur Exchange et l'appui long mobile.
+
+### Nouveautés
+- **Une notification par mail reçu** — Affiche l'expéditeur et l'objet pour chaque nouveau message, application ouverte comme en arrière-plan sur Android.
+
+### Correctifs
+- **Messages supprimés dans la boîte unifiée (Exchange)** — Les messages supprimés ne réapparaissent plus temporairement lors de la synchronisation suivante.
+- **Appui long sur mobile** — Le menu contextuel n'interagit plus involontairement avec l'arrière-plan.
+
+## [0.2.10] — 2026-11-16 — Boîte unifiée, vue conversation et recherche IMAP
+
+Grande mise à jour de l'organisation des dossiers, des conversations complètes et de la recherche serveur.
+
+### Nouveautés
+- **Boîte de réception unifiée** — Tous les comptes réunis en une vue claire, sans mélanger la corbeille ni les spams.
+- **Vue conversation complète** — Lecture de tout le fil chronologique (y compris les réponses envoyées) et choix entre affichage groupé ou classique à la rédaction.
+- **Réorganisation locale des dossiers** — Glisser-déposer sur PC et mode réordonner sur mobile pour ranger les dossiers à ta guise.
+- **Menu contextuel clic droit / appui long** — Actions rapides sur chaque conversation, sur PC comme sur téléphone.
+- **Recherche IMAP côté serveur** — Repli automatique sur la recherche serveur pour retrouver des messages anciens absents du cache local.
+
+### Améliorations
+- **Visibilité des destinataires À et Cc** — Affichage lisible des destinataires dans le lecteur et récapitulatif repliable dans la rédaction.
+
+## [0.2.9] — 2026-11-16 — Synchronisation récente d'abord et suivi IA
+
+Synchronisation plus rapide des boîtes volumineuses, agenda Zimbra et suivi de consommation IA.
+
+### Nouveautés
+- **Agenda Zimbra intégré** — Synchronisation des événements CalDAV Zimbra directement dans l'onglet Agenda.
+- **Choix du modèle IA et statistiques de tokens** — Sélection du modèle dans les réglages avec suivi des jetons consommés.
+
+### Améliorations
+- **Synchronisation des mails récents en priorité** — Les derniers messages arrivent d'abord et les anciens corps sont purgés automatiquement pour garder un cache léger.
+- **Liens automatiques et images intégrées (CID)** — Détection automatique des liens dans les mails texte et affichage fiable des images embarquées.
+
+## [0.2.8] — 2026-11-16 — Fiabilité d'envoi et gestion des comptes
+
+Sécurisation de l'envoi des messages et du cycle de vie des comptes.
+
+### Correctifs
+- **Verrou anti-double envoi** — Empêche l'envoi accidentel d'un même message en double lors d'un double-clic.
+- **Suppression et ré-ajout de compte fiabilisés** — Nettoie proprement l'état local pour permettre de reconnecter un compte sans conflit.
+
+## [0.2.7] — 2026-11-15 — Agenda Google automatique
+
+Connexion simplifiée entre les comptes Gmail et l'onglet Agenda.
+
+### Nouveautés
+- **Ajout automatique de Google Agenda** — Connecter un compte Google propose et raccorde automatiquement son agenda associé.
+
+## [0.2.6] — 2026-11-15 — Correctif widget agenda Android
+
+Correction d'autorisation permettant au widget agenda de se rafraîchir sur Android.
+
+### Correctifs
+- **Mise à jour du widget agenda Android** — Les événements du jour s'actualisent correctement dans le widget d'écran d'accueil.
+
+## [0.2.5] — 2026-11-15 — Widgets Android mails et agenda
+
+Premiers widgets natifs Material You pour consulter mails et journée d'un coup d'œil sur téléphone.
+
+### Nouveautés
+- **Widgets Android 2×2 Mails et Agenda** — Aperçu direct des messages récents et des prochains rendez-vous depuis l'écran d'accueil, aux couleurs du thème système.
+
+## [0.2.4] — 2026-11-13 — Correctif cartes de compte PC et automatisation release
+
+Correction de mise en page des cartes de comptes et mise en place de la chaîne de release signée.
+
+### Correctifs
+- **Actions de compte sur PC** — La rangée d'actions des cartes de compte passe à la ligne proprement au lieu d'être rognée sur les fenêtres étroites.
+
+## [0.2.3] — 2026-11-13 — Calendriers externes, réglages rangés et résumé IA en cache
+
+Première release complète consolidant calendriers externes, réglages structurés et confort mobile.
+
+### Nouveautés
+- **Calendriers externes** — Prise en charge des agendas CalDAV, Google et ICS (fichier ou URL) indépendamment des comptes mail, avec périmètre configurable par compte.
+- **Suggestions de rendez-vous dans l'agenda** — Les événements détectés par l'IA s'affichent directement dans l'agenda PC et mobile pour être acceptés en un clic.
+
+### Améliorations
+- **Réglages organisés en 7 groupes** — Navigation plus claire sur PC et en sous-écrans sur mobile.
+- **Résumé IA mis en cache et filtrable par compte** — Sélection de la boîte résumée, aperçu des pièces jointes et exclusion de comptes pour les suggestions IA.
+
+### Correctifs
+- **Affichage mobile et liens externes** — Recadrage des mails HTML sur téléphone, étiquettes de compte dynamiques et ouverture des liens dans le navigateur système.

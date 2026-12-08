@@ -31,6 +31,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { extractReleaseNotes } from "./changelog.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const BUNDLE = path.join(ROOT, "src-tauri/target/release/bundle");
@@ -51,9 +52,10 @@ if (process.argv.includes("--help") || process.argv.includes("-h")) {
     [
       "usage : node scripts/release-updater.mjs [options]",
       "",
-      "  --build           lance `tauri build --bundles deb,rpm,appimage` (VITE_DISTRIBUTION=1) avant de publier",
-      "  --notes <texte>   notes de version (défaut : dernier commit git)",
-      "  --url-base <url>  dossier public des artefacts (défaut : dossier de l'endpoint)",
+      "  --build               lance `tauri build --bundles deb,rpm,appimage` (VITE_DISTRIBUTION=1) avant de publier",
+      "  --notes <texte>       surcharge manuelle des notes (défaut : extrait et validé depuis CHANGELOG.md)",
+      "  --notes-file <chemin> lit les notes depuis un fichier Markdown",
+      "  --url-base <url>      dossier public des artefacts (défaut : dossier de l'endpoint)",
       "  --key <chemin>    clé privée (défaut : .tauri/lavande-updater.key)",
       "  --out <dossier>   sortie (défaut : artifacts/updater)",
       "  --require-gpg     échoue si LAVANDE_GPG_KEY_ID est absent (RPM/AppImage non signés)",
@@ -92,15 +94,24 @@ if (fs.existsSync(publicPath)) {
   console.warn(`release-updater : ${publicPath} absent, pubkey non vérifiée`);
 }
 
-const notes =
-  option("notes") ??
-  (() => {
-    try {
-      return execFileSync("git", ["log", "-1", "--pretty=%s"], { cwd: ROOT }).toString().trim();
-    } catch {
-      return "";
-    }
-  })();
+const notesFile = option("notes-file");
+const notes = (() => {
+  if (notesFile) {
+    const resolved = path.resolve(ROOT, notesFile);
+    if (!fs.existsSync(resolved)) fail(`fichier de notes introuvable : ${resolved}`);
+    return fs.readFileSync(resolved, "utf8").trim();
+  }
+  const manual = option("notes");
+  if (manual !== undefined) return manual.trim();
+  try {
+    return extractReleaseNotes(version).notes;
+  } catch (error) {
+    fail(
+      `${error instanceof Error ? error.message : String(error)}\n` +
+        "Rédige la section dans CHANGELOG.md (voir docs/PATCHNOTES.md) avant de lancer la release.",
+    );
+  }
+})();
 
 if (process.argv.includes("--build")) {
   console.log("release-updater : build deb + rpm + appimage (verrou distribution)");

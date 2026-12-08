@@ -76,4 +76,13 @@ describe("Réglages PC · vérification des mises à jour", () => {
     fireEvent.click(chip("7 j"));
     await waitFor(() => expect(updates().intervalHours).toBe(168));
   });
+
+  it("affiche l'historique des patchnotes avec la version installée dépliée", () => {
+    renderSettings();
+    openSection("Mise à jour");
+
+    const history = screen.getByTestId("release-history");
+    expect(within(history).getByText("Historique des versions")).toBeTruthy();
+    expect(within(history).getByText("Installée")).toBeTruthy();
+  });
 });

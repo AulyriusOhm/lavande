@@ -1,43 +1,26 @@
 import { useEffect, useState } from "react";
-import { Download, Mail, RotateCw, Sparkles, TrendingUp, Wrench, type LucideIcon } from "lucide-react";
+import { Download, RotateCw, Sparkles } from "lucide-react";
+import { ReleaseNotesGroups, categoryCountLabel } from "@/components/release-notes";
 import { ShimmerButton } from "@/components/ui/shimmer-button";
 import { useEscapeLayer } from "@/desktop/escape";
 import { useBackLayer } from "@/lib/back";
+import {
+  parseStructuredReleaseNotes,
+  type ReleaseNoteGroup,
+} from "@/lib/changelog";
 import { usePrefs } from "@/lib/prefs";
 import { configureUpdaterSchedule, useUpdater } from "@/lib/updater";
 import { cn } from "@/lib/utils";
 
-const DEFAULT_GROUP = "Nouveautés";
 const DISMISS_PREFIX = "lavande:updater-popup-dismissed:";
-const GROUP_ICONS: Record<string, LucideIcon> = { Correctifs: Wrench, Améliorations: TrendingUp };
 
 const LATER =
   "focus-ring grid h-10 w-full place-items-center rounded-full border border-line bg-surface-2 text-[12px] font-bold text-ink-soft transition-colors hover:text-ink";
 
-export type ReleaseNoteGroup = { title: string; items: string[] };
+export type { ReleaseNoteGroup };
 
 export function parseReleaseNotes(notes: string): ReleaseNoteGroup[] {
-  const groups: ReleaseNoteGroup[] = [];
-  let current: ReleaseNoteGroup | null = null;
-  for (const raw of notes.split("\n")) {
-    const line = raw.trim();
-    if (!line) continue;
-    if (line.startsWith("#")) {
-      const title = line.replace(/^#+\s*/, "").trim();
-      if (!title) continue;
-      current = { title, items: [] };
-      groups.push(current);
-      continue;
-    }
-    const item = line.replace(/^[-*]\s*/, "").trim();
-    if (!item) continue;
-    if (!current) {
-      current = { title: DEFAULT_GROUP, items: [] };
-      groups.push(current);
-    }
-    current.items.push(item);
-  }
-  return groups.filter((group) => group.items.length > 0);
+  return parseStructuredReleaseNotes(notes).groups;
 }
 
 function dismissedThisSession(version: string) {
@@ -88,7 +71,7 @@ export function UpdatePopup() {
     void install();
   };
 
-  const groups = available ? parseReleaseNotes(available.notes) : [];
+  const parsed = available ? parseStructuredReleaseNotes(available.notes) : { groups: [] };
   const percent = running === null ? 0 : running.kind === "downloading" ? running.percent : 100;
   const title = failure
     ? "Mise à jour interrompue"
@@ -122,14 +105,14 @@ export function UpdatePopup() {
         role="alertdialog"
         aria-modal="true"
         aria-label={`Mise à jour Lavande ${version}`}
-        className="relative w-full max-w-[440px] rounded-[26px] border border-line bg-surface p-5 shadow-[0_44px_96px_-48px_var(--accent)]"
+        className="relative w-full max-w-[500px] rounded-[26px] border border-line bg-surface p-5 shadow-[0_44px_96px_-48px_var(--accent)]"
       >
         <div className="flex items-center gap-3.5">
           <span className="grid size-11 shrink-0 place-items-center rounded-[15px] bg-gradient-to-br from-accent to-accent-ring text-accent-contrast shadow-[0_10px_24px_-12px_var(--accent)]">
             {running || failure ? (
               <RotateCw className={cn("size-5", running && "animate-spin")} strokeWidth={2} />
             ) : (
-              <Mail className="size-5" strokeWidth={2} />
+              <Sparkles className="size-5" strokeWidth={2} />
             )}
           </span>
           <div className="min-w-0">
@@ -143,35 +126,22 @@ export function UpdatePopup() {
         {available ? (
           <>
             <div className="mt-3.5 flex flex-wrap gap-1.5">
-              <span className="inline-flex items-center rounded-full bg-surface-2 px-2.5 py-1 text-[10.5px] font-bold text-ink-soft tabular-nums">
+              <span className="inline-flex items-center rounded-full bg-accent-soft px-2.5 py-1 text-[10.5px] font-bold text-accent-ink tabular-nums">
                 {current ? `${current} → ${version}` : version}
               </span>
+              {parsed.groups.map((group, idx) => (
+                <span
+                  key={`${group.title}-${idx}`}
+                  className="inline-flex items-center rounded-full bg-surface-2 px-2.5 py-1 text-[10.5px] font-bold text-ink-soft tabular-nums"
+                >
+                  {categoryCountLabel(group.kind, group.items.length)}
+                </span>
+              ))}
             </div>
 
-            {groups.length > 0 ? (
-              <div className="mt-3 max-h-[240px] space-y-3 overflow-y-auto pr-1">
-                {groups.map((group) => {
-                  const GroupIcon = GROUP_ICONS[group.title] ?? Sparkles;
-                  return (
-                    <div key={group.title}>
-                      <p className="text-[10.5px] font-extrabold tracking-[0.12em] text-ink-muted uppercase">
-                        {group.title}
-                      </p>
-                      <ul className="mt-1">
-                        {group.items.map((item, index) => (
-                          <li key={`${group.title}-${index}`} className="flex items-start gap-2.5 py-1">
-                            <span className="mt-px grid size-7 shrink-0 place-items-center rounded-[10px] bg-accent-soft text-accent-ink">
-                              <GroupIcon className="size-3.5" strokeWidth={2} />
-                            </span>
-                            <span className="text-[12px] leading-relaxed font-medium text-ink-soft">
-                              {item}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  );
-                })}
+            {parsed.summary || parsed.groups.length > 0 ? (
+              <div className="mt-3.5 max-h-[340px] overflow-y-auto pr-1">
+                <ReleaseNotesGroups summary={parsed.summary} groups={parsed.groups} />
               </div>
             ) : null}
 

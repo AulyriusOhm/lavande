@@ -8,6 +8,9 @@ export default defineConfig({
   resolve: {
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
   },
+  server: {
+    fs: { allow: [".."] },
+  },
   build: {
     outDir: "dist",
     assetsInlineLimit: 0,
@@ -15,6 +18,7 @@ export default defineConfig({
       input: {
         main: fileURLToPath(new URL("./index.html", import.meta.url)),
         confidentialite: fileURLToPath(new URL("./confidentialite/index.html", import.meta.url)),
+        notes: fileURLToPath(new URL("./notes/index.html", import.meta.url)),
       },
     },
   },

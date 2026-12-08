@@ -135,6 +135,8 @@ import { BlurFade } from "@/components/ui/blur-fade";
 import { MeshGlow } from "@/components/ui/backdrops";
 import { AnimatedGradientText } from "@/components/ui/animated-text";
 import { APP_VERSION, phaseLabel, useUpdater, type UpdateTone } from "@/lib/updater";
+import { parseStructuredReleaseNotes } from "@/lib/changelog";
+import { ReleaseHistory, ReleaseNotesGroups } from "@/components/release-notes";
 import {
   backgroundSyncSupported,
   readBackgroundSync,
@@ -2505,9 +2507,9 @@ export function SettingsScreen({
                   ) : null}
 
                   {updater.phase.kind === "available" && updater.phase.notes ? (
-                    <p className="max-h-40 overflow-y-auto rounded-xl bg-surface-2/70 px-2.5 py-2 text-[11.5px] leading-relaxed font-medium whitespace-pre-line text-ink-soft">
-                      {updater.phase.notes}
-                    </p>
+                    <div className="max-h-64 overflow-y-auto pr-1">
+                      <ReleaseNotesGroups {...parseStructuredReleaseNotes(updater.phase.notes)} />
+                    </div>
                   ) : null}
 
                   {updater.phase.kind === "error" ? (
@@ -2559,6 +2561,10 @@ export function SettingsScreen({
                   </div>
                 ) : null}
               </div>
+            </Card>
+
+            <Card className="mx-5 mt-3 p-3.5">
+              <ReleaseHistory installedVersion={installedVersion} variant="mobile" />
             </Card>
           </BlurFade>
 

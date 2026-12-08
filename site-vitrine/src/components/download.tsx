@@ -4,6 +4,7 @@ import { BorderBeam } from "@/components/magicui/border-beam";
 import { DotPattern } from "@/components/magicui/dot-pattern";
 import { Reveal } from "@/components/ui/reveal";
 import { SectionHead } from "@/components/ui/section-head";
+import { RELEASE_HISTORY, formatReleaseDate } from "@/lib/changelog";
 import { container, sectionPad } from "@/lib/layout";
 
 interface Platform {
@@ -73,6 +74,8 @@ const META: { icon: IconName; label: string }[] = [
 ];
 
 export function Download() {
+  const latestRelease = RELEASE_HISTORY[0];
+
   return (
     <section id="telecharger" aria-labelledby="download-title" className={`relative overflow-hidden ${sectionPad}`}>
       <DotPattern
@@ -146,6 +149,61 @@ export function Download() {
           ))}
         </div>
 
+        {latestRelease ? (
+          <Reveal className="mt-6 rounded-2xl border border-line bg-surface/65 p-5 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-[0.72rem] font-extrabold tracking-[0.12em] text-accent-ink uppercase">
+                  Dernières nouveautés · v{latestRelease.version}
+                </p>
+                <h3 className="mt-1 text-lg font-extrabold tracking-[-0.02em] text-ink">
+                  {latestRelease.title ?? `Lavande ${latestRelease.version}`}
+                </h3>
+              </div>
+              <span className="text-[0.8rem] font-semibold text-ink-muted tabular-nums">
+                {formatReleaseDate(latestRelease.date)}
+              </span>
+            </div>
+
+            {latestRelease.summary ? (
+              <p className="mt-2 text-sm leading-relaxed text-ink-soft">{latestRelease.summary}</p>
+            ) : null}
+
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              {latestRelease.groups.map((group, idx) => (
+                <div key={`${group.title}-${idx}`} className="rounded-xl border border-line bg-surface-2/75 p-3.5">
+                  <p className="text-[0.68rem] font-extrabold tracking-[0.09em] text-accent-ink uppercase">
+                    {group.title}
+                  </p>
+                  <ul className="mt-2 space-y-2">
+                    {group.items.slice(0, 3).map((item, itemIdx) => (
+                      <li key={itemIdx} className="text-[0.82rem] leading-relaxed text-ink-soft">
+                        {item.title ? (
+                          <>
+                            <strong className="font-bold text-ink">{item.title}</strong> — {item.description}
+                          </>
+                        ) : (
+                          item.description
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+
+            <div className="mt-4">
+              <a
+                href="/notes/"
+                className="inline-flex items-center gap-1.5 text-[0.85rem] font-bold text-accent-ink no-underline transition-colors hover:text-ink"
+              >
+                Voir l’historique complet ({RELEASE_HISTORY.length} versions)
+                <Icon name="arrowRight" className="size-4" />
+              </a>
+            </div>
+          </Reveal>
+        ) : null}
+
         <Reveal className="mt-6 flex flex-col gap-3 rounded-2xl border border-line bg-surface/55 p-5 sm:flex-row sm:items-start">
           <Icon name="shield" className="size-5 shrink-0 text-accent" />
           <div>
@@ -156,6 +214,9 @@ export function Download() {
               version signée. Les paquets Linux sont en plus signés GPG.
             </p>
             <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-[0.82rem] font-semibold">
+              <a href="/notes/" className="text-accent-ink underline-offset-4 hover:underline">
+                Notes de version
+              </a>
               <a href="/updates/latest.json" className="text-accent-ink underline-offset-4 hover:underline">
                 Manifeste de mise à jour
               </a>

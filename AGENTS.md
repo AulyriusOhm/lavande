@@ -12,3 +12,13 @@
 - Le document principal est une checklist cochable (« À faire » / « Fait », une ligne par action) ;
   les descriptions complètes, décisions et historique sont dans le document enfant
   « Détails & décisions — TODO Lavande » (https://docs.lanro.eu/doc/details-decisions-todo-lavande-z4sOuWhNzx).
+
+## Notes de version : source unique `CHANGELOG.md`
+- Toute release **doit** avoir sa section rédigée en haut de `CHANGELOG.md` avant de lancer
+  `scripts/release.sh` (ne plus passer une phrase plate via `--notes "…"`).
+- Suivre strictement `docs/PATCHNOTES.md` : 4 catégories (`Nouveautés`, `Améliorations`,
+  `Correctifs`, `Sécurité`), une puce `- **Titre court** — Explication utilisateur.` par tâche,
+  aucun jargon interne (commits, fichiers, tests, CT 150).
+- Valider systématiquement avec `npm run check:changelog` (ou
+  `node scripts/changelog.mjs --check --version <X.Y.Z>`). `CHANGELOG.md` alimente la popup de
+  mise à jour (`latest.json`), *Réglages → Mise à jour* (PC, mobile, webmail) et `lavande.lanro.eu/notes/`.

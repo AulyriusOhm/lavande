@@ -22,9 +22,10 @@ usage() {
 usage : bash scripts/release.sh [VERSION] [--notes "texte"]
 
   VERSION        version à publier ; bumpée dans package.json, package-lock.json,
-                 src-tauri/tauri.conf.json et site-vitrine/index.html.
+                 src-tauri/tauri.conf.json et site-vitrine/src/components/download.tsx.
                  Sans argument : reconstruit la version courante.
-  --notes texte  notes de version (défaut : dernier commit git)
+  --notes texte  surcharge manuelle (déconseillé : par défaut les notes structurées
+                 sont extraites et validées depuis CHANGELOG.md — voir docs/PATCHNOTES.md)
 EOF
 }
 
@@ -125,13 +126,18 @@ PY
     die "site-vitrine/src/components/download.tsx : $VERSION absent après remplacement de $OLD_VERSION"
 fi
 echo "   version publiée : $VERSION"
+if [ -z "$NOTES" ]; then
+  echo "   validation de CHANGELOG.md pour la $VERSION"
+  node scripts/changelog.mjs --check --version "$VERSION" ||
+    die "CHANGELOG.md invalide ou version $VERSION manquante (voir docs/PATCHNOTES.md)"
+fi
 
 echo "== étape 2 : démon et client (cargo build --release --workspace)"
 cargo build --release --workspace
 
 echo "== étape 3 : paquets de bureau (rpm, deb, appimage) dans lavande-rpm-builder"
 mkdir -p artifacts/rpm artifacts/deb artifacts/appimage
-docker run --rm -v "$PWD":/src:ro -v "$PWD/artifacts/rpm":/out/rpm -v "$PWD/artifacts/deb":/out/deb -v "$PWD/artifacts/appimage":/out/appimage -v "$HOME/.cargo/registry":/root/.cargo/registry -w /work lavande-rpm-builder:latest bash -lc 'set -e; mkdir -p /work /out/rpm /out/deb /out/appimage; cd /work; cp -a /src/package.json /src/package-lock.json /src/index.html /src/tsconfig.json /src/vite.config.ts /src/vitest.config.ts /src/Cargo.toml /src/Cargo.lock /src/app-icon.svg /src/.env.production /work/; tar -C /src --exclude=target --exclude=gen --exclude=node_modules -cf - src src-tauri crates | tar -xf - -C /work; npm ci --no-audit --no-fund >/dev/null 2>&1; npx tauri build --bundles rpm,deb,appimage; cp src-tauri/target/release/bundle/rpm/*.rpm /out/rpm/; cp src-tauri/target/release/bundle/deb/*.deb /out/deb/; cp src-tauri/target/release/bundle/appimage/*.AppImage /out/appimage/; chown -R $(stat -c %u /src/package.json):$(stat -c %g /src/package.json) /out; ls -la /out/rpm /out/deb /out/appimage'
+docker run --rm -v "$PWD":/src:ro -v "$PWD/artifacts/rpm":/out/rpm -v "$PWD/artifacts/deb":/out/deb -v "$PWD/artifacts/appimage":/out/appimage -v "$HOME/.cargo/registry":/root/.cargo/registry -w /work lavande-rpm-builder:latest bash -lc 'set -e; mkdir -p /work /out/rpm /out/deb /out/appimage; cd /work; cp -a /src/package.json /src/package-lock.json /src/index.html /src/tsconfig.json /src/vite.config.ts /src/vitest.config.ts /src/Cargo.toml /src/Cargo.lock /src/app-icon.svg /src/.env.production /src/CHANGELOG.md /work/; tar -C /src --exclude=target --exclude=gen --exclude=node_modules -cf - src src-tauri crates | tar -xf - -C /work; npm ci --no-audit --no-fund >/dev/null 2>&1; npx tauri build --bundles rpm,deb,appimage; cp src-tauri/target/release/bundle/rpm/*.rpm /out/rpm/; cp src-tauri/target/release/bundle/deb/*.deb /out/deb/; cp src-tauri/target/release/bundle/appimage/*.AppImage /out/appimage/; chown -R $(stat -c %u /src/package.json):$(stat -c %g /src/package.json) /out; ls -la /out/rpm /out/deb /out/appimage'
 
 echo "== étape 4 : APK Android (artifacts/apk/Lavande.apk)"
 bash -lc 'source scripts/android-env.sh && export LAVANDE_KEYSTORE_PASSWORD="$(cat "$HOME/.android/lavande-keystore.pass")" && bash scripts/build-android-release.sh'
@@ -218,7 +224,7 @@ tar -czf "$STAGING_DIR/webmail.tar.gz" -C dist .
 gpg --batch --yes --armor --export "$LAVANDE_GPG_KEY_ID" >"$STAGING_DIR/lavande-release.asc"
 
 echo "== étape 9 : récapitulatif"
-echo "Lavande $VERSION prête (notes : ${NOTES:-dernier commit git})"
+echo "Lavande $VERSION prête (notes : ${NOTES:-extraites de CHANGELOG.md})"
 ls -la "$STAGING_DIR"
 sha256sum "$STAGING_DIR"/*
 cat <<EOF

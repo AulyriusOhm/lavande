@@ -40,6 +40,12 @@ export function Footer() {
               </a>
             ))}
             <a
+              href="/notes/"
+              className="text-sm font-semibold text-ink-soft no-underline transition-colors hover:text-ink"
+            >
+              Notes de version
+            </a>
+            <a
               href="/confidentialite"
               className="text-sm font-semibold text-ink-soft no-underline transition-colors hover:text-ink"
             >

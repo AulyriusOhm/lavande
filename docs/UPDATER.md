@@ -73,9 +73,18 @@ bruyamment et n'écrit aucune entrée `android`.
 
 ## Publier une release
 
-1. Incrémenter la version dans `src-tauri/tauri.conf.json` (le manifeste la
+1. Rédiger la nouvelle section en haut de `CHANGELOG.md` en suivant le format strict
+   de [`PATCHNOTES.md`](./PATCHNOTES.md) (4 catégories autorisées : `Nouveautés`,
+   `Améliorations`, `Correctifs`, `Sécurité` ; une puce `- **Titre** — Explication`
+   par tâche), puis valider :
+
+   ```bash
+   node scripts/changelog.mjs --check --version <version>
+   ```
+
+2. Incrémenter la version dans `src-tauri/tauri.conf.json` (le manifeste la
    reprend) et `package.json`.
-2. Construire les paquets : `npx tauri build --bundles rpm,appimage`.
+3. Construire les paquets : `npx tauri build --bundles rpm,appimage`.
    Le verrou distribution n'est pas à poser : `beforeBuildCommand` pointe sur
    `npm run build:distribution` (`VITE_DISTRIBUTION=1`), donc les fixtures de
    maquette et l'aperçu n'entrent dans aucun paquet. `node
@@ -100,7 +109,7 @@ mkdir -p artifacts/rpm && docker run --rm \
   -w /work lavande-rpm-builder:latest bash -lc '
 set -e
 mkdir -p /work /out && cd /work
-cp -a /src/package.json /src/package-lock.json /src/index.html /src/tsconfig.json /src/vite.config.ts /src/vitest.config.ts /src/Cargo.toml /src/Cargo.lock /src/app-icon.svg /src/.env.production /work/
+cp -a /src/package.json /src/package-lock.json /src/index.html /src/tsconfig.json /src/vite.config.ts /src/vitest.config.ts /src/Cargo.toml /src/Cargo.lock /src/app-icon.svg /src/.env.production /src/CHANGELOG.md /work/
 tar -C /src --exclude=target --exclude=gen --exclude=node_modules -cf - src src-tauri crates | tar -xf - -C /work
 npm ci --no-audit --no-fund >/dev/null 2>&1
 npx tauri build --bundles rpm
@@ -125,15 +134,15 @@ ls -la /out/*.rpm
    silencieuse). Création de la clé, publication de la clé publique, vérification :
    [`SIGNING.md`](./SIGNING.md).
 
-3. Générer le manifeste et signer :
+4. Générer le manifeste et signer (les notes sont extraites et validées automatiquement depuis `CHANGELOG.md`) :
 
 ```bash
 export LAVANDE_GPG_KEY_ID=<empreinte>       # clé GPG de release (RPM + AppImage)
-npm run release:updater -- --notes "Correctifs de synchronisation"
+npm run release:updater
 # ou, en une fois, build + signature :
-node scripts/release-updater.mjs --build --notes "…"
+node scripts/release-updater.mjs --build
 # release stricte : échoue si la clé GPG est absente
-npm run release:updater -- --require-gpg --notes "…"
+npm run release:updater -- --require-gpg
 ```
 
 Le script (`scripts/release-updater.mjs`) :
@@ -198,17 +207,14 @@ Exemple de manifeste :
   ensuite un `setTimeout` jusqu'à l'échéance suivante ; elle tourne une seule
   fois quel que soit le nombre de `useUpdater()` montés, et s'arrête au dernier
   démontage. Les erreurs réseau d'une vérification de fond sont silencieuses.
-- **Réglages → Mise à jour** (PC et mobile) : version installée, « Vérifier les
-  mises à jour », état, barre de progression, « Installer et redémarrer », plus
-  l'interrupteur **Vérification automatique** et la fréquence (1 h, 6 h, 12 h,
-  24 h, 48 h, 7 j). Ces deux réglages sont dans la préférence `updates`
-  (`{ autoCheck, intervalHours }`, défauts `true` / `24`) du document
-  `lavande.prefs` ; un changement s'applique sans redémarrer : `autoCheck` faux
-  annule la planification, une fréquence plus courte déclenche la vérification
-  si l'échéance est déjà passée. Une vérification manuelle rafraîchit toujours
-  l'horodatage.
+- **Réglages → Mise à jour** (PC, mobile et webmail) : version installée, « Vérifier les
+  mises à jour », état, barre de progression, « Installer et redémarrer », réglages de
+  **Vérification automatique** (`updates` : `{ autoCheck, intervalHours }`, défauts `true` / `24`),
+  et **Historique des versions** en accordéon intégré (alimenté par `CHANGELOG.md`, version installée
+  dépliée par défaut, filtrable par catégorie, accessible même dans le webmail).
 - **Popup** : montée au démarrage (`src/App.tsx`), elle affiche la version
-  disponible et son patchnote groupé, avec « Installer la mise à jour » et
+  disponible et son patchnote en cartes séparées par catégorie (`Nouveautés`, `Améliorations`,
+  `Correctifs`, `Sécurité`), avec « Installer la mise à jour » et
   « Plus tard » (renvoi mémorisé pour la session, par version).
 - Permissions Tauri : `updater:default` + `process:default` dans
   `src-tauri/capabilities/default.json` ; plugins initialisés dans

@@ -102,6 +102,8 @@ import {
 } from "@/lib/team";
 import { requestNotifications } from "@/lib/notify";
 import { APP_VERSION, phaseLabel, useUpdater } from "@/lib/updater";
+import { parseStructuredReleaseNotes } from "@/lib/changelog";
+import { ReleaseHistory, ReleaseNotesGroups } from "@/components/release-notes";
 import {
   LLM_PROVIDERS,
   OPENAI_ENDPOINT,
@@ -308,7 +310,7 @@ const SECTION_KEYWORDS: Record<SectionId, string> = {
   "taches-ia": "taches suggestions planif",
   assistant: "mcp serveurs outils droits journal",
   clavier: "raccourcis touches keyboard",
-  "mise-a-jour": "update version installer mise a jour",
+  "mise-a-jour": "update version installer mise a jour patchnote notes historique changelog nouveautes",
   serveur: "serveur remote local appairer jeton appareil url connexion",
   apropos: "version a propos credits",
 };
@@ -3853,9 +3855,9 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                   ) : null}
 
                   {updater.phase.kind === "available" && updater.phase.notes ? (
-                    <p className="mt-2.5 max-h-40 overflow-y-auto rounded-xl bg-surface-2/70 px-2.5 py-2 text-[11px] leading-relaxed font-medium whitespace-pre-line text-ink-soft">
-                      {updater.phase.notes}
-                    </p>
+                    <div className="mt-3 max-h-64 overflow-y-auto pr-1">
+                      <ReleaseNotesGroups {...parseStructuredReleaseNotes(updater.phase.notes)} />
+                    </div>
                   ) : null}
 
                   {updater.phase.kind === "error" ? (
@@ -3896,6 +3898,10 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                       ? "Le paquet est signé et vérifié avant installation ; l'application redémarre ensuite sur la nouvelle version."
                       : "La mise à jour automatique n'existe que dans l'application installée (bureau ou Android), pas dans le navigateur."}
                   </p>
+                </Surface>
+
+                <Surface className="mt-3 p-4">
+                  <ReleaseHistory installedVersion={installedVersion} variant="desktop" />
                 </Surface>
               </Block>
 

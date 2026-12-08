@@ -28,11 +28,12 @@ vi.mock("@/lib/updater", async (importOriginal) => {
 });
 
 const NOTES = [
-  "## Correctifs",
-  "- Libellés Gmail enfin lisibles",
-  "- Fenêtre de réponse",
-  "## Améliorations",
-  "- Hauteurs de tableaux respectées",
+  "Plus de lisibilité et de fiabilité au quotidien.",
+  "### Correctifs",
+  "- **Libellés Gmail lisibles** — Les accents dans les dossiers IMAP sont décodés proprement.",
+  "- **Fenêtre de réponse** — Confirmation fiable avant fermeture d'un brouillon.",
+  "### Améliorations",
+  "- **Tableaux HTML fidèles** — Les hauteurs de tableaux des newsletters sont respectées.",
 ].join("\n");
 
 const AVAILABLE: UpdatePhase = { kind: "available", version: "0.2.14", notes: NOTES };
@@ -72,10 +73,13 @@ describe("UpdatePopup", () => {
     expect(screen.getByText("Lavande 0.2.14 est disponible")).toBeTruthy();
     expect(screen.getByText("Une nouvelle version prête à installer")).toBeTruthy();
     expect(screen.getByText("0.2.13 → 0.2.14")).toBeTruthy();
+    expect(screen.getByText("2 correctifs")).toBeTruthy();
+    expect(screen.getByText("1 amélioration")).toBeTruthy();
+    expect(screen.getByText("Plus de lisibilité et de fiabilité au quotidien.")).toBeTruthy();
     expect(screen.getByText("Correctifs")).toBeTruthy();
     expect(screen.getByText("Améliorations")).toBeTruthy();
-    expect(screen.getByText("Libellés Gmail enfin lisibles")).toBeTruthy();
-    expect(screen.getByText("Hauteurs de tableaux respectées")).toBeTruthy();
+    expect(screen.getByText("Libellés Gmail lisibles")).toBeTruthy();
+    expect(screen.getByText("Tableaux HTML fidèles")).toBeTruthy();
     expect(document.activeElement).toBe(installButton());
   });
 
@@ -180,22 +184,44 @@ describe("UpdatePopup", () => {
 });
 
 describe("parseReleaseNotes", () => {
-  it("groupe les items par titre", () => {
+  it("groupe les items par titre et catégorie sémantique", () => {
     expect(parseReleaseNotes("## Nouveautés\n- A\n- B\n## Correctifs\nAjusté")).toEqual([
-      { title: "Nouveautés", items: ["A", "B"] },
-      { title: "Correctifs", items: ["Ajusté"] },
+      {
+        kind: "new",
+        title: "Nouveautés",
+        items: [
+          { description: "A", raw: "A" },
+          { description: "B", raw: "B" },
+        ],
+      },
+      {
+        kind: "fixed",
+        title: "Correctifs",
+        items: [{ description: "Ajusté", raw: "Ajusté" }],
+      },
     ]);
   });
 
   it("range tout sous « Nouveautés » sans titre", () => {
     expect(parseReleaseNotes("Première ligne\n- Deuxième")).toEqual([
-      { title: "Nouveautés", items: ["Première ligne", "Deuxième"] },
+      {
+        kind: "new",
+        title: "Nouveautés",
+        items: [
+          { description: "Première ligne", raw: "Première ligne" },
+          { description: "Deuxième", raw: "Deuxième" },
+        ],
+      },
     ]);
   });
 
   it("ignore les lignes vides et rogne les espaces", () => {
     expect(parseReleaseNotes("  \n\n  ## Titre  \n   -  item  \n\n")).toEqual([
-      { title: "Titre", items: ["item"] },
+      {
+        kind: "new",
+        title: "Titre",
+        items: [{ description: "item", raw: "item" }],
+      },
     ]);
   });
 
