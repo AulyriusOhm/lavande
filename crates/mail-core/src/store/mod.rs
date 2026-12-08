@@ -1174,6 +1174,135 @@ impl Store {
             false,
         ))
     }
+
+    /// Total number of cached messages across all accounts and folders.
+    pub fn message_count(&self) -> Result<usize, MailError> {
+        let conn = self.conn()?;
+        let count: i64 = conn.query_row("SELECT COUNT(*) FROM messages", [], |row| row.get(0))?;
+        Ok(count.max(0) as usize)
+    }
+
+    /// Produces a consistent SQLite snapshot of the entire mail cache (safe even
+    /// while WAL connections are active).
+    pub fn snapshot_bytes(&self) -> Result<Vec<u8>, MailError> {
+        let conn = self.conn()?;
+        let temp = std::env::temp_dir().join(format!(
+            "lavande-mail-snapshot-{}-{}.db",
+            std::process::id(),
+            rand::random::<u64>()
+        ));
+        let result = (|| -> Result<Vec<u8>, MailError> {
+            {
+                let mut dst = Connection::open(&temp)?;
+                let backup = rusqlite::backup::Backup::new(&conn, &mut dst)?;
+                backup.run_to_completion(100, Duration::from_millis(5), None)?;
+            }
+            std::fs::read(&temp)
+                .map_err(|error| MailError::Config(format!("lecture du cliché mail.db : {error}")))
+        })();
+        let _ = std::fs::remove_file(&temp);
+        let _ = std::fs::remove_file(format!("{}-wal", temp.display()));
+        let _ = std::fs::remove_file(format!("{}-shm", temp.display()));
+        result
+    }
+
+    /// Restores a SQLite snapshot of `mail.db`.
+    /// - `replace = true`: atomically replaces the live database via SQLite online backup.
+    /// - `replace = false`: merges accounts, folders, messages, contacts, attachments and
+    ///   decisions (`INSERT OR IGNORE`) and reindexes newly added rows in FTS5.
+    pub fn restore_from_bytes(&self, bytes: &[u8], replace: bool) -> Result<(), MailError> {
+        const SQLITE_HEADER: &[u8] = b"SQLite format 3\0";
+        if bytes.len() < SQLITE_HEADER.len() || &bytes[..SQLITE_HEADER.len()] != SQLITE_HEADER {
+            return Err(MailError::Config(
+                "le cache mail de l'archive n'est pas une base SQLite valide".to_string(),
+            ));
+        }
+        let temp = std::env::temp_dir().join(format!(
+            "lavande-mail-restore-{}-{}.db",
+            std::process::id(),
+            rand::random::<u64>()
+        ));
+        std::fs::write(&temp, bytes)
+            .map_err(|error| MailError::Config(format!("écriture temporaire mail.db : {error}")))?;
+        let outcome = (|| -> Result<(), MailError> {
+            // Valide l'intégrité minimale avant de toucher à la base active.
+            let src = Connection::open(&temp)?;
+            let check: String = src.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
+            if check != "ok" {
+                return Err(MailError::Config(format!(
+                    "le cache mail de l'archive est corrompu ({check})"
+                )));
+            }
+            let mut conn = self.conn()?;
+            if replace {
+                let backup = rusqlite::backup::Backup::new(&src, &mut conn)?;
+                backup.run_to_completion(100, Duration::from_millis(5), None)?;
+                drop(backup);
+                drop(src);
+            } else {
+                drop(src);
+                let path_str = temp.to_string_lossy().replace('\'', "''");
+                conn.execute_batch(&format!("ATTACH DATABASE '{path_str}' AS imported;"))?;
+                let merge_res = (|| -> Result<(), MailError> {
+                    conn.execute_batch(
+                        "BEGIN IMMEDIATE;
+                         INSERT OR IGNORE INTO accounts (id, label, email, pgp)
+                           SELECT id, label, email, pgp FROM imported.accounts;
+                         INSERT OR IGNORE INTO folders
+                           (account_id, path, name, role, uidvalidity, uidnext, last_sync_at, modseq, delimiter)
+                           SELECT account_id, path, name, role, uidvalidity, uidnext, last_sync_at, modseq, delimiter
+                           FROM imported.folders;
+                         INSERT OR IGNORE INTO messages
+                           (account_id, folder_path, uid, uidvalidity, thread_id, message_id, in_reply_to,
+                            references_json, from_json, to_json, cc_json, subject, date, unread, starred,
+                            answered, size, pgp, preview, body_text, body_html, pgp_detail, has_attachment,
+                            spam_score, spam_action, spam_symbols)
+                           SELECT account_id, folder_path, uid, uidvalidity, thread_id, message_id, in_reply_to,
+                            references_json, from_json, to_json, cc_json, subject, date, unread, starred,
+                            answered, size, pgp, preview, body_text, body_html, pgp_detail, has_attachment,
+                            spam_score, spam_action, spam_symbols
+                           FROM imported.messages;
+                         INSERT OR IGNORE INTO contacts
+                           (account_id, email, name, received, sent, first_seen, last_seen, source)
+                           SELECT account_id, email, name, received, sent, first_seen, last_seen, source
+                           FROM imported.contacts;
+                         INSERT OR IGNORE INTO attachments
+                           (account_id, folder_path, uid, idx, filename, mime, size, inline)
+                           SELECT account_id, folder_path, uid, idx, filename, mime, size, inline
+                           FROM imported.attachments;
+                         INSERT OR IGNORE INTO mail_decisions
+                           (account_id, folder_path, uid, message_id, content_hash, schema_version, model,
+                            description, category, category_conf, category_probs_json, urgency, needs_reply,
+                            has_task, has_event, security, security_conf, cleanup_score, assignee,
+                            assignee_conf, totp_code, totp_service, suggested_folder, suggested_folder_conf,
+                            decided_at, source)
+                           SELECT account_id, folder_path, uid, message_id, content_hash, schema_version, model,
+                            description, category, category_conf, category_probs_json, urgency, needs_reply,
+                            has_task, has_event, security, security_conf, cleanup_score, assignee,
+                            assignee_conf, totp_code, totp_service, suggested_folder, suggested_folder_conf,
+                            decided_at, source
+                           FROM imported.mail_decisions;
+                         COMMIT;",
+                    )?;
+                    // Réindexe les messages ajoutés dans FTS5.
+                    backfill_search_index(&conn)?;
+                    Ok(())
+                })();
+                if merge_res.is_err() {
+                    let _ = conn.execute_batch("ROLLBACK;");
+                }
+                let _ = conn.execute_batch("DETACH DATABASE imported;");
+                merge_res?;
+            }
+            Ok(())
+        })();
+        let _ = std::fs::remove_file(&temp);
+        let _ = std::fs::remove_file(format!("{}-wal", temp.display()));
+        let _ = std::fs::remove_file(format!("{}-shm", temp.display()));
+        outcome?;
+        self.migrate()?;
+        Ok(())
+    }
 }
 
 /// Aggregates one thread's messages, newest first, around its most recent

@@ -136,6 +136,44 @@ impl PgpStore {
             .map_err(key_error)
     }
 
+    /// Exports every key (public + optional armored secret) strictly for
+    /// password-encrypted backups and authenticated local→server migrations.
+    pub async fn export_all_for_backup(
+        &self,
+    ) -> Result<Vec<(String, String, String, Option<String>)>, ApiError> {
+        let mut out = Vec::new();
+        for stored in self.load()?.keys {
+            let parsed = PgpKey::parse(&stored.public).map_err(key_error)?;
+            let info = parsed.info();
+            let secret = if stored.has_secret {
+                match self.secrets.get(&secret_id(&info.fingerprint)).await? {
+                    Some(AccountSecrets::Pgp { secret_key }) if !secret_key.trim().is_empty() => {
+                        Some(secret_key)
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            out.push((info.fingerprint, info.user_id, stored.public, secret));
+        }
+        Ok(out)
+    }
+
+    /// Clears the entire keyring (public entries and stored private keys), used
+    /// when a backup restore runs in `replace` mode.
+    pub async fn clear_all(&self) -> Result<(), ApiError> {
+        let existing = self.load()?;
+        for stored in &existing.keys {
+            if stored.has_secret {
+                if let Ok(fp) = fingerprint_of(&stored.public) {
+                    let _ = self.secrets.delete(&secret_id(&fp)).await;
+                }
+            }
+        }
+        self.save(&KeyFile::default())
+    }
+
     pub async fn delete(&self, fingerprint: &str) -> Result<(), ApiError> {
         let mut file = self.load()?;
         let index = file

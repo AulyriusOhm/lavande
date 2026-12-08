@@ -27,7 +27,7 @@ use lavande_server::config::Config;
 use lavande_server::db::{ServerDb, SERVER_DB_FILE};
 use lavande_server::state::ServerState;
 use lavande_server::{
-    ai_api, ai_workers, calendar, devices, planning, prefs, push, webmail, widget_api,
+    ai_api, ai_workers, backup, calendar, devices, planning, prefs, push, webmail, widget_api,
 };
 use tokio::net::TcpListener;
 
@@ -100,6 +100,7 @@ async fn run() -> Result<(), String> {
                 .merge(calendar::router().with_state(Arc::clone(&server)))
                 .merge(widget_api::router().with_state(Arc::clone(&server)))
                 .merge(ai_api::router().with_state(Arc::clone(&server)))
+                .merge(backup::router().with_state(Arc::clone(&server)))
                 .layer(axum::middleware::from_fn_with_state(
                     Arc::clone(&server),
                     require_session_or_token,
@@ -145,6 +146,7 @@ async fn run() -> Result<(), String> {
     // rendez-vous des mails récents, descriptions, résumé de la plage courante
     // et purge des caches IA. Comme les précédents, ils vivent avec le serveur.
     ai_workers::spawn(Arc::clone(&server));
+    backup::spawn_scheduler(Arc::clone(&server));
     tracing::info!(
         consentement = ai_api::summary_config(&server).llm_consent,
         "workers IA de fond actifs (extraction, résumé, purge)"

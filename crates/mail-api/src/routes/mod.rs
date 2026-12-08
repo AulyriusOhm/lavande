@@ -4,6 +4,7 @@
 
 pub mod accounts;
 pub mod ai;
+pub mod backup;
 pub mod calendars;
 pub mod contacts;
 pub mod counts;

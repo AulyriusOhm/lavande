@@ -121,6 +121,7 @@ import { FolderRow } from "@/components/folder-row";
 import { SyncSettings } from "@/components/sync-settings";
 import { DevicesSettings } from "@/components/devices-settings";
 import { AntispamSettings } from "@/components/antispam-settings";
+import { BackupSettings } from "@/components/backup-settings";
 import { ServerConnection } from "@/components/server-connection";
 import { connectionMode, inTauriShell } from "@/lib/connection";
 import { ZimbraFiltersPanel } from "@/components/zimbra-filters";
@@ -2566,6 +2567,13 @@ export function SettingsScreen({
             <Card className="mx-5 mt-3 p-3.5">
               <ReleaseHistory installedVersion={installedVersion} variant="mobile" />
             </Card>
+          </BlurFade>
+
+          <SectionTitle hint="chiffrée & auto">Sauvegarde</SectionTitle>
+          <BlurFade delay={0.14}>
+            <div className="mx-5">
+              <BackupSettings variant="mobile" />
+            </div>
           </BlurFade>
 
           {inTauriShell() ? (

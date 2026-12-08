@@ -27,13 +27,19 @@ use crate::token;
 
 pub const ACCOUNTS_FILE: &str = "accounts.json";
 pub const DATABASE_FILE: &str = "mail.db";
+pub const BACKUP_CONFIG_FILE: &str = "backup.json";
+pub const CLIENT_SNAPSHOT_FILE: &str = "backup-client-snapshot.json";
+pub const BACKUP_SECRET_ID: &str = "backup:passphrase";
 
 pub struct AppState {
+    data_dir: PathBuf,
     store: Store,
     accounts_path: PathBuf,
     calendars_path: PathBuf,
     decision_path: PathBuf,
     llm_path: PathBuf,
+    backup_path: PathBuf,
+    client_snapshot_path: PathBuf,
     secrets: Secrets,
     token: String,
     tls: TlsOptions,
@@ -75,11 +81,14 @@ impl AppState {
         let pgp = PgpStore::open(data_dir, secrets.clone());
         let token = token::load_or_create(data_dir)?;
         let state = Self {
+            data_dir: data_dir.to_path_buf(),
             store,
             accounts_path: data_dir.join(ACCOUNTS_FILE),
             calendars_path: data_dir.join(calendar_sources::SOURCES_FILE),
             decision_path: data_dir.join(decision::CONFIG_FILE),
             llm_path: data_dir.join(llm::CONFIG_FILE),
+            backup_path: data_dir.join(BACKUP_CONFIG_FILE),
+            client_snapshot_path: data_dir.join(CLIENT_SNAPSHOT_FILE),
             secrets,
             token,
             tls,
@@ -226,6 +235,9 @@ impl AppState {
         let mut configs = Vec::with_capacity(stored.len());
         for account in stored {
             let secrets = self.secrets.get(&account.id).await?;
+            if account.needs_reauth && secrets.is_none() {
+                continue;
+            }
             configs.push(account.into_config(secrets)?);
         }
         Ok(configs)
@@ -688,6 +700,67 @@ impl AppState {
 
     pub fn llm_path(&self) -> &Path {
         &self.llm_path
+    }
+
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
+
+    pub fn backup_path(&self) -> &Path {
+        &self.backup_path
+    }
+
+    pub fn client_snapshot_path(&self) -> &Path {
+        &self.client_snapshot_path
+    }
+
+    pub fn calendars_path(&self) -> &Path {
+        &self.calendars_path
+    }
+
+    pub fn accounts_path(&self) -> &Path {
+        &self.accounts_path
+    }
+
+    /// Saves a pre-stripped `StoredAccount` list (used by backup/migration import).
+    pub async fn save_stored_accounts(
+        &self,
+        accounts: &mut [StoredAccount],
+    ) -> Result<(), ApiError> {
+        self.save_accounts(accounts).await
+    }
+
+    /// Saves a `CalendarSource` list (used by backup/migration import).
+    pub fn save_calendar_sources(&self, sources: &[CalendarSource]) -> Result<(), ApiError> {
+        calendar_sources::save(&self.calendars_path, sources)
+    }
+
+    pub async fn backup_passphrase(&self) -> Result<Option<String>, ApiError> {
+        match self.secrets.get(BACKUP_SECRET_ID).await? {
+            Some(AccountSecrets::BackupPassphrase { passphrase }) => {
+                Ok((!passphrase.is_empty()).then_some(passphrase))
+            }
+            Some(_) => Err(ApiError::internal(
+                "backup",
+                "secret de sauvegarde incompatible : mot de passe attendu",
+            )),
+            None => Ok(None),
+        }
+    }
+
+    pub async fn set_backup_passphrase(&self, passphrase: &str) -> Result<(), ApiError> {
+        self.secrets
+            .put(
+                BACKUP_SECRET_ID,
+                &AccountSecrets::BackupPassphrase {
+                    passphrase: passphrase.to_string(),
+                },
+            )
+            .await
+    }
+
+    pub async fn remove_backup_passphrase(&self) -> Result<(), ApiError> {
+        self.secrets.delete(BACKUP_SECRET_ID).await
     }
 
     pub async fn decision_api_key(&self) -> Result<Option<String>, ApiError> {

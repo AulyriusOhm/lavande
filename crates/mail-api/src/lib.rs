@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 pub mod auth;
+pub mod backup;
 pub mod calendar_sources;
 pub mod config_file;
 pub mod copilot;
@@ -118,6 +119,7 @@ pub fn api_routes(state: Arc<AppState>) -> Router {
 /// `lavande-maild` et la coquille Tauri.
 pub fn app(state: Arc<AppState>) -> Router {
     api_routes(Arc::clone(&state))
+        .merge(routes::backup::router().with_state(Arc::clone(&state)))
         .layer(axum::middleware::from_fn_with_state(
             state,
             auth::require_token,
@@ -169,6 +171,7 @@ pub async fn serve(bind: &str, data_dir: PathBuf, tls: TlsOptions) -> Result<(),
         "API mail à l'écoute"
     );
     events::watch_all(&state).await;
+    backup::spawn_local_scheduler(Arc::clone(&state));
     axum::serve(listener, app(state))
         .await
         .map_err(|error| format!("serveur arrêté : {error}"))

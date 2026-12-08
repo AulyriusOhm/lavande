@@ -30,6 +30,161 @@ export type ApiFolderRole =
 
 export type ApiPgpState = "none" | "signed" | "encrypted";
 
+export type BackupScope = {
+  accounts: boolean;
+  account_ids?: string[] | null;
+  llm: boolean;
+  decision: boolean;
+  calendars: boolean;
+  planning: boolean;
+  pgp: boolean;
+  prefs: boolean;
+  mail_cache: boolean;
+};
+
+export type MergeStrategy = "merge" | "replace";
+
+export type BackupSourceKind = "local" | "server";
+
+export type BackupInventoryAccount = {
+  id: string;
+  label: string;
+  email: string;
+  auth_kind: "password" | "oauth2" | string;
+  oauth_provider?: "google" | "microsoft" | "custom" | string | null;
+  client_id?: string | null;
+  needs_reauth: boolean;
+};
+
+export type BackupInventory = {
+  source_kind: BackupSourceKind;
+  public_url: string;
+  oauth_providers: string[];
+  accounts: BackupInventoryAccount[];
+  has_llm: boolean;
+  llm_provider?: string | null;
+  has_decision: boolean;
+  custom_categories_count: number;
+  calendar_sources_count: number;
+  calendar_definitions_count: number;
+  planning_tasks_count: number;
+  planning_suggestions_count: number;
+  planning_events_count: number;
+  pgp_keys_count: number;
+  has_prefs: boolean;
+  mail_cache_messages: number;
+  mail_cache_bytes: number;
+};
+
+export type InspectedBackupAccount = {
+  id: string;
+  label: string;
+  email: string;
+  auth_kind: string;
+  oauth_provider?: string | null;
+  already_exists: boolean;
+  needs_reauth_on_target: boolean;
+  reauth_reason?: string | null;
+};
+
+export type BundleInspection = {
+  version: number;
+  created_at: string;
+  app_version: string;
+  source_kind: BackupSourceKind;
+  source_public_url?: string | null;
+  accounts: InspectedBackupAccount[];
+  has_llm: boolean;
+  has_decision: boolean;
+  custom_categories_count: number;
+  calendar_sources_count: number;
+  calendar_definitions_count: number;
+  planning_tasks_count: number;
+  planning_suggestions_count: number;
+  planning_events_count: number;
+  pgp_keys_count: number;
+  has_prefs: boolean;
+  has_mail_cache: boolean;
+  mail_cache_messages: number;
+  mail_cache_bytes: number;
+};
+
+export type BackupReauthNotice = {
+  id: string;
+  label: string;
+  email: string;
+  oauth_provider?: string | null;
+  reason: string;
+};
+
+export type ClientBackupData = {
+  prefs?: Record<string, unknown>;
+  llm?: {
+    config: {
+      endpoint: string;
+      model: string;
+      provider: "custom" | "openai" | "copilot";
+      copilotClientId?: string;
+    };
+    api_key?: string;
+  };
+  calendar_definitions?: CalendarDef[];
+  planning?: {
+    tasks: Record<string, unknown>[];
+    suggestions: Record<string, unknown>[];
+    events: Record<string, unknown>[];
+  };
+};
+
+export type BackupImportReport = {
+  accounts_imported: number;
+  accounts_updated: number;
+  accounts_skipped: number;
+  accounts_needing_reauth: BackupReauthNotice[];
+  llm_imported: boolean;
+  decision_imported: boolean;
+  calendar_sources_imported: number;
+  calendar_definitions_imported: number;
+  planning_tasks_imported: number;
+  planning_suggestions_imported: number;
+  planning_events_imported: number;
+  pgp_keys_imported: number;
+  prefs_imported: boolean;
+  mail_cache_restored: boolean;
+  client_restore?: ClientBackupData | null;
+};
+
+export type BackupScheduleConfig = {
+  enabled: boolean;
+  interval_hours: number;
+  retention: number;
+  directory?: string | null;
+  scope: BackupScope;
+  last_run_at?: string | null;
+  last_error?: string | null;
+};
+
+export type PublicBackupSchedule = {
+  config: BackupScheduleConfig;
+  has_passphrase: boolean;
+  resolved_directory: string;
+};
+
+export type BackupFileInfo = {
+  filename: string;
+  size_bytes: number;
+  created_at: string;
+};
+
+export type LavandeBundle = {
+  version: number;
+  created_at: string;
+  app_version: string;
+  source_kind: BackupSourceKind;
+  source_public_url?: string | null;
+  sections: Record<string, unknown>;
+};
+
 export type ApiErrorKind =
   | "config"
   | "auth"
@@ -1095,7 +1250,11 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
 
 /** Même jeton et même enveloppe d'erreur, mais le corps reste binaire. */
 async function requestBlob(path: string, options: RequestOptions = {}): Promise<Blob> {
-  const response = await daemonFetch(path, options, (headers) => ({ headers }));
+  const response = await daemonFetch(path, options, (headers) => ({
+    method: options.method ?? "GET",
+    headers: options.body === undefined ? headers : { ...headers, "content-type": "application/json" },
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  }));
   return await response.blob();
 }
 
@@ -1783,6 +1942,87 @@ export const mailApi = {
       method: "POST",
       body: input,
       timeout: LONG_TIMEOUT,
+    }),
+
+  /** Sauvegarde & migration (#106 / #107) — contrat unifié local et serveur. */
+  backupInventory: () => request<BackupInventory>("/backup/inventory"),
+
+  backupExport: (passphrase: string, scope: BackupScope, client_data?: ClientBackupData) =>
+    requestBlob("/backup/export", {
+      method: "POST",
+      body: { passphrase, scope, ...(client_data ? { client_data } : {}) },
+      timeout: 300_000,
+    }),
+
+  backupBundle: (scope: BackupScope, client_data?: ClientBackupData) =>
+    request<LavandeBundle>("/backup/bundle", {
+      method: "POST",
+      body: { scope, ...(client_data ? { client_data } : {}) },
+      timeout: 300_000,
+    }),
+
+  backupInspect: (input: { passphrase: string; archive_base64?: string; filename?: string }) =>
+    request<BundleInspection>("/backup/inspect", {
+      method: "POST",
+      body: input,
+      timeout: 120_000,
+    }),
+
+  backupImport: (input: {
+    passphrase: string;
+    archive_base64?: string;
+    filename?: string;
+    scope: BackupScope;
+    strategy: MergeStrategy;
+  }) =>
+    request<BackupImportReport>("/backup/import", {
+      method: "POST",
+      body: input,
+      timeout: 300_000,
+    }),
+
+  backupImportBundle: (input: {
+    bundle: LavandeBundle;
+    scope: BackupScope;
+    strategy: MergeStrategy;
+  }) =>
+    request<BackupImportReport>("/backup/import-bundle", {
+      method: "POST",
+      body: input,
+      timeout: 300_000,
+    }),
+
+  backupScheduleGet: () => request<PublicBackupSchedule>("/backup/schedule"),
+
+  backupSchedulePut: (input: {
+    config: BackupScheduleConfig;
+    passphrase?: string;
+    clear_passphrase?: boolean;
+  }) =>
+    request<PublicBackupSchedule>("/backup/schedule", {
+      method: "PUT",
+      body: input,
+    }),
+
+  backupFiles: () => request<{ directory: string; files: BackupFileInfo[] }>("/backup/files"),
+
+  backupDownloadFile: (filename: string) =>
+    requestBlob(`/backup/files/${encodeURIComponent(filename)}`, { timeout: 300_000 }),
+
+  backupDeleteFile: (filename: string) =>
+    request<void>(`/backup/files/${encodeURIComponent(filename)}`, { method: "DELETE" }),
+
+  backupRun: (client_data?: ClientBackupData) =>
+    request<{ file: BackupFileInfo; path: string }>("/backup/run", {
+      method: "POST",
+      body: client_data ? { client_data } : {},
+      timeout: 300_000,
+    }),
+
+  backupPutClientSnapshot: (snapshot: ClientBackupData) =>
+    request<void>("/backup/client-snapshot", {
+      method: "PUT",
+      body: snapshot,
     }),
 };
 

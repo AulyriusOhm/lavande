@@ -1918,11 +1918,13 @@ dependencies = [
 name = "lavande-mail-api"
 version = "0.9.3"
 dependencies = [
+ "argon2",
  "async-imap",
  "axum",
  "base64 0.22.1",
  "chacha20poly1305",
  "chrono",
+ "flate2",
  "futures",
  "keyring",
  "lavande-mail",

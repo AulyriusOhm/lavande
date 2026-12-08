@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Archive,
   ArrowRight,
   Bell,
   Blocks,
@@ -163,6 +164,7 @@ import { SignatureEditor } from "@/components/signature-editor";
 import { SyncSettings } from "@/components/sync-settings";
 import { DevicesSettings } from "@/components/devices-settings";
 import { AntispamSettings } from "@/components/antispam-settings";
+import { BackupSettings } from "@/components/backup-settings";
 import { ServerConnection } from "@/components/server-connection";
 import { connectionMode, inTauriShell } from "@/lib/connection";
 import { ShortcutList } from "@/components/shortcut-list";
@@ -256,6 +258,7 @@ const SECTION_GROUPS = [
     sections: [
       { id: "clavier", label: "Raccourcis clavier" },
       { id: "mise-a-jour", label: "Mise à jour" },
+      { id: "sauvegarde", label: "Sauvegarde" },
       ...SERVER_SECTIONS,
       { id: "apropos", label: "À propos" },
     ],
@@ -288,6 +291,7 @@ const SECTION_ICONS: Record<SectionId, LucideIcon> = {
   assistant: PlugZap,
   clavier: Keyboard,
   "mise-a-jour": Download,
+  sauvegarde: Archive,
   serveur: Server,
   apropos: Info,
 };
@@ -311,6 +315,7 @@ const SECTION_KEYWORDS: Record<SectionId, string> = {
   assistant: "mcp serveurs outils droits journal",
   clavier: "raccourcis touches keyboard",
   "mise-a-jour": "update version installer mise a jour patchnote notes historique changelog nouveautes",
+  sauvegarde: "sauvegarde backup export import archive chiffree restaurer automatique migration",
   serveur: "serveur remote local appairer jeton appareil url connexion",
   apropos: "version a propos credits",
 };
@@ -3903,6 +3908,10 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                 <Surface className="mt-3 p-4">
                   <ReleaseHistory installedVersion={installedVersion} variant="desktop" />
                 </Surface>
+              </Block>
+
+              <Block id="sauvegarde" label="Sauvegarde" hint="chiffrée & automatique">
+                <BackupSettings variant="desktop" />
               </Block>
 
               {inTauriShell() ? (

@@ -81,6 +81,10 @@ pub enum AccountSecrets {
     AiLlm {
         api_key: String,
     },
+    /// Mot de passe des sauvegardes automatiques chiffrées, rangé sous `backup:passphrase`.
+    BackupPassphrase {
+        passphrase: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

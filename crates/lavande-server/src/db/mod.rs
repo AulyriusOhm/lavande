@@ -662,6 +662,41 @@ impl ServerDb {
         Ok(rows > 0)
     }
 
+    /// Insère ou remplace une suggestion avec son statut complet (restauration/migration).
+    pub fn upsert_planning_suggestion_full(
+        &self,
+        id: &str,
+        payload: &str,
+        status: &str,
+        task_id: Option<&str>,
+        timestamp: Option<i64>,
+        updated_at: i64,
+    ) -> Result<(), String> {
+        self.conn()?
+            .execute(
+                "INSERT INTO planning_suggestions \
+                 (id, payload, status, task_id, timestamp, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+                 ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, \
+                 status = excluded.status, task_id = excluded.task_id, \
+                 timestamp = excluded.timestamp, updated_at = excluded.updated_at",
+                rusqlite::params![id, payload, status, task_id, timestamp, updated_at],
+            )
+            .map_err(|error| format!("suggestion non enregistrée : {error}"))?;
+        Ok(())
+    }
+
+    /// Vide tâches, suggestions et rendez-vous (mode « Remplacer » lors d'une restauration).
+    pub fn clear_planning(&self) -> Result<(), String> {
+        let conn = self.conn()?;
+        conn.execute_batch(
+            "DELETE FROM planning_tasks;
+             DELETE FROM planning_suggestions;
+             DELETE FROM planning_events;",
+        )
+        .map_err(|error| format!("vidage de la planification : {error}"))
+    }
+
     /// Accepte une suggestion **et** écrit sa tâche dans la même transaction :
     /// une panne entre les deux laisserait une suggestion acceptée sans tâche,
     /// que le client ne pourrait plus ni retrouver ni défaire.

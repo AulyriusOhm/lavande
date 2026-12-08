@@ -890,8 +890,26 @@ async fn finish_with_exchange(
     }
     let mut session = imap::connect_with(&config, state.tls()).await?;
     if reauth {
+        if state
+            .store()
+            .list_folders(&config.id)
+            .map(|folders| folders.is_empty())
+            .unwrap_or(true)
+        {
+            if let Ok(folders) = imap::list_folders(&mut session, &config.id).await {
+                let _ = state
+                    .store()
+                    .upsert_account(&config.id, &config.label, &config.email);
+                for folder in &folders {
+                    let _ = state.store().upsert_folder(folder);
+                }
+            }
+        }
         let _ = session.logout().await;
         state.complete_reauth(&config).await?;
+        state
+            .events()
+            .publish(crate::events::Event::accounts_updated(&config.id));
         return Ok(config.id);
     }
     let folders = imap::list_folders(&mut session, &config.id).await?;
@@ -1097,7 +1115,7 @@ pub fn server_configured_providers() -> Vec<&'static str> {
     providers
 }
 
-fn env_provider_credentials(provider: &str) -> (Option<String>, Option<String>) {
+pub(crate) fn env_provider_credentials(provider: &str) -> (Option<String>, Option<String>) {
     let upper = provider.to_uppercase();
     let client_id = env::var(format!("LAVANDE_MAIL_{upper}_CLIENT_ID"))
         .ok()
