@@ -72,6 +72,7 @@ import { CategoryManagerSheet, categoryColorStyle } from "@/components/category-
 import { ContactsSyncRow } from "@/components/contacts-sync-row";
 import { TrustedWhitelistSection } from "@/components/trusted-whitelist";
 import { ImagesAllowedSection } from "@/components/images-allowed";
+import { EnvironmentsSettings } from "@/components/environments-settings";
 import { isWebmail, mailApi } from "@/lib/api";
 import { DEFAULT_COPILOT_CLIENT_ID, copilotModels, useCopilotSession } from "@/lib/copilot";
 import { openExternal } from "@/lib/open-external";
@@ -181,7 +182,7 @@ type GroupId =
   | "application";
 
 const GROUPS: { id: GroupId; label: string; hint: string; icon: typeof Sun }[] = [
-  { id: "comptes", label: "Comptes", hint: "Boîtes mail, signatures, dossiers", icon: MailIcon },
+  { id: "comptes", label: "Comptes", hint: "Boîtes mail, environnements, signatures", icon: MailIcon },
   { id: "moi-equipe", label: "Moi et mon équipe", hint: "Identité, rôle, équipe par boîte", icon: Users },
   { id: "apparence", label: "Apparence", hint: "Thème, couleur d'accent, modules", icon: Palette },
   { id: "synchronisation", label: "Synchronisation", hint: "Appareils, calendriers, notifications", icon: RefreshCw },
@@ -744,6 +745,13 @@ export function SettingsScreen({
               </BlurFade>
             </>
           ) : null}
+
+          <SectionTitle hint="perso · travail">Environnements</SectionTitle>
+          <BlurFade delay={0.12}>
+            <div className="mx-5">
+              <EnvironmentsSettings />
+            </div>
+          </BlurFade>
         </>
       ) : null}
 

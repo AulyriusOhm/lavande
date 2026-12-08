@@ -2,6 +2,8 @@ import { useState } from "react";
 import { Check, Mail } from "lucide-react";
 import type { NewTaskDraft, Task, TaskState } from "@/lib/tasks";
 import { TASK_STATES, dueToneFor, formatDueDate, isoEndOfWeek, isoToday, sortTasks } from "@/lib/tasks";
+import { ALL_ENVIRONMENTS, environmentToneStyle } from "@/lib/environments";
+import { usePrefs } from "@/lib/prefs";
 import { cn } from "@/lib/utils";
 import { TeamDatalist } from "@/components/team-datalist";
 import { ShimmerButton } from "@/components/ui/shimmer-button";
@@ -25,12 +27,19 @@ export function NewTaskSheet({
   onCreate: (task: Task) => void;
   draft?: NewTaskDraft;
 }) {
+  const { environments, resolvedEnvironment } = usePrefs();
   const initialDue = draft?.dueDate && ISO_DAY.test(draft.dueDate) ? draft.dueDate : isoToday(0);
+  const initialEnv =
+    draft?.environment ??
+    (environments.enabled && resolvedEnvironment.id !== ALL_ENVIRONMENTS
+      ? resolvedEnvironment.id
+      : "");
   const [title, setTitle] = useState(draft?.title ?? "");
   const [description, setDescription] = useState(draft?.description ?? "");
   const [state, setState] = useState<TaskState>("todo");
   const [dueDate, setDueDate] = useState(initialDue);
   const [assignee, setAssignee] = useState(draft?.assignee ?? "");
+  const [environment, setEnvironment] = useState(initialEnv);
 
   const dueLabel = dueDate ? formatDueDate(dueDate) : "sans échéance";
 
@@ -46,6 +55,7 @@ export function NewTaskSheet({
       dueDate: dueDate || undefined,
       description: description.trim() || undefined,
       assignee: assignee.trim() || undefined,
+      ...(environments.enabled && environment ? { environment } : {}),
       ...(draft?.mailId ? { mailId: draft.mailId } : {}),
     });
     onClose();
@@ -196,6 +206,55 @@ export function NewTaskSheet({
             );
           })}
         </div>
+
+        {environments.enabled ? (
+          <>
+            <p className="mt-2 mb-2 text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">
+              Environnement
+            </p>
+            <div className="flex flex-wrap gap-1.5 pb-4">
+              <button
+                type="button"
+                aria-pressed={!environment}
+                onClick={() => setEnvironment("")}
+                className={cn(
+                  "inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 py-1.5 text-[11.5px] font-bold transition-all",
+                  !environment
+                    ? "bg-accent text-accent-contrast shadow-[0_6px_16px_-8px_var(--accent)]"
+                    : "border border-line bg-surface text-ink-soft hover:border-accent-ring",
+                )}
+              >
+                Commun
+              </button>
+              {environments.items.map((env) => {
+                const active = environment === env.id;
+                const style = environmentToneStyle(env.tone);
+                return (
+                  <button
+                    key={env.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setEnvironment(env.id)}
+                    className={cn(
+                      "inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 py-1.5 text-[11.5px] font-bold transition-all",
+                      active
+                        ? "bg-accent text-accent-contrast shadow-[0_6px_16px_-8px_var(--accent)]"
+                        : "border border-line bg-surface text-ink-soft hover:border-accent-ring",
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "size-1.5 rounded-full",
+                        active ? "bg-accent-contrast/80" : style.dot,
+                      )}
+                    />
+                    {env.name}
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        ) : null}
       </div>
 
       <div className="border-t border-line/80 px-4 py-3 glass safe-bottom sm:pb-5">

@@ -81,6 +81,7 @@ const SENT_FIELDS = [
   "aiTasks",
   "attachPublicKey",
   "calendarEnabled",
+  "environments",
   "folderOrder",
   "hiddenFolders",
   "notifications",

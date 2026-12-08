@@ -24,6 +24,7 @@ import { useEscapeLayer } from "@/desktop/escape";
 import { useShortcuts } from "@/lib/shortcuts";
 import { appShortcuts, type MailNavigation } from "@/lib/app-shortcuts";
 import { ShortcutsOverlay } from "@/components/shortcuts-overlay";
+import { DesktopEnvironmentBar } from "@/components/environment-bar";
 
 export function DesktopApp() {
   if (isComposeWindow()) return <DesktopComposePage />;
@@ -48,7 +49,7 @@ function DesktopMain() {
     dismissSuggestion,
     setInboxActive,
   } = useMailStore();
-  const { calendarEnabled, planningEnabled } = usePrefs();
+  const { calendarEnabled, planningEnabled, environments, cycleEnvironment } = usePrefs();
   const [view, setView] = useState<DesktopView>(() => {
     const initial = window.location.hash.slice(1) as DesktopView;
     return DESKTOP_TABS.some((tab) => tab.id === initial) ? initial : "inbox";
@@ -136,6 +137,8 @@ function DesktopMain() {
       calendarEnabled,
       planningEnabled,
       calendarActive: view === "calendar",
+      environmentsEnabled: environments.enabled,
+      cycleEnvironment,
       compose: openComposer,
       newTask: () => openNewTask(),
       newEvent: () => openNewEvent(),
@@ -158,7 +161,7 @@ function DesktopMain() {
         forwardSelected: () => mailNav.current?.forwardSelected(),
       },
     }),
-    [changeView, calendarEnabled, planningEnabled, view, overlayOpen, openComposer, toggleHelp, openNewTask, openNewEvent],
+    [changeView, calendarEnabled, planningEnabled, view, overlayOpen, openComposer, toggleHelp, openNewTask, openNewEvent, environments.enabled, cycleEnvironment],
   );
   const shortcuts = useMemo(() => appShortcuts(shortcutActions), [shortcutActions]);
   const helpShortcuts = useMemo(
@@ -196,6 +199,7 @@ function DesktopMain() {
     >
       <BackendBanner variant="desktop" />
       <ReadOnlyBanner variant="desktop" />
+      <DesktopEnvironmentBar />
       <main className="relative min-h-0 flex-1">
         <AnimatePresence mode="wait" initial={false}>
           <motion.div

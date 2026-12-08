@@ -43,6 +43,7 @@ const TASK_FIELDS = [
   "subtasks",
   "mailId",
   "assignee",
+  "environment",
 ] as const;
 
 const TASK_STATE_IDS: TaskState[] = TASK_STATES.map((entry) => entry.id);
@@ -55,7 +56,7 @@ export type PlanningValue = {
   events: CalendarEvent[];
   setTasks: Dispatch<SetStateAction<Task[]>>;
   setEvents: Dispatch<SetStateAction<CalendarEvent[]>>;
-  addSuggestion: (suggestion: MailSuggestion) => void;
+  addSuggestion: (suggestion: MailSuggestion, environment?: string) => void;
   proposeSuggestion: (suggestion: MailSuggestion, restamp?: boolean) => boolean;
   dismissSuggestion: (suggestion: MailSuggestion) => void;
   readOnlyIds: Set<string>;
@@ -99,6 +100,7 @@ function projectTask(doc: Doc): Task {
   if (Array.isArray(raw.subtasks)) task.subtasks = projectSubtasks(raw.subtasks);
   if (typeof raw.mailId === "string") task.mailId = raw.mailId;
   if (typeof raw.assignee === "string") task.assignee = raw.assignee;
+  if (typeof raw.environment === "string" && raw.environment.trim()) task.environment = raw.environment;
   return task;
 }
 
@@ -496,12 +498,12 @@ export function ClassicPlanningProvider({
   );
 
   const addSuggestion = useCallback(
-    (suggestion: MailSuggestion) => {
+    (suggestion: MailSuggestion, environment?: string) => {
       if (demoReadOnly) return;
       const id = suggestionDocId(suggestion);
       const taskId = promotedTaskId(id);
       emit("suggestion", id, { status: "accepted", taskId });
-      emit("task", taskId, taskFields(taskFromSuggestion(suggestion, taskId)));
+      emit("task", taskId, taskFields(taskFromSuggestion(suggestion, taskId, environment)));
     },
     [emit],
   );

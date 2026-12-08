@@ -55,6 +55,7 @@ import {
   markCategoriesOnboarded,
 } from "@/components/category-manager-sheet";
 import { moveFolderPath } from "@/lib/folder-tree";
+import { MobileEnvironmentPill } from "@/components/environment-bar";
 
 type Filter =
   | "all"
@@ -742,37 +743,40 @@ export function InboxScreen({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={onOpenAccounts}
-              className={cn(
-                "mt-2.5 mb-4 inline-flex min-h-11 items-center gap-2 rounded-full border border-line bg-surface py-1 pr-2.5 pl-1",
-                "text-left transition-colors hover:border-accent-ring",
-              )}
-            >
-              <span
-                className="grid size-6 place-items-center rounded-full text-[10px] font-black"
-                style={{
-                  backgroundColor: current?.color ?? "var(--accent)",
-                  color: current ? accentContrast(current.color) : "var(--accent-contrast)",
-                }}
+            <div className="mt-2.5 mb-4 flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={onOpenAccounts}
+                className={cn(
+                  "inline-flex min-h-11 items-center gap-2 rounded-full border border-line bg-surface py-1 pr-2.5 pl-1",
+                  "text-left transition-colors hover:border-accent-ring",
+                )}
               >
-                {current ? current.label[0] : "∀"}
-              </span>
-              <span className="text-[11.5px] font-bold text-ink">
-                {current ? current.label : "Tous les comptes"}
-              </span>
-              <span
-                aria-hidden
-                className="inline-flex items-center gap-1 rounded-full bg-accent-soft px-1.5 py-0.5 text-[10.5px] font-bold text-accent-ink"
-              >
-                <NumberTicker value={unreadCount} /> non lus
-              </span>
-              <span className="sr-only">
-                {unreadCount} conversation{unreadCount > 1 ? "s" : ""} non lue{unreadCount > 1 ? "s" : ""}
-              </span>
-              <ChevronDown className="size-3.5 text-ink-muted" />
-            </button>
+                <span
+                  className="grid size-6 place-items-center rounded-full text-[10px] font-black"
+                  style={{
+                    backgroundColor: current?.color ?? "var(--accent)",
+                    color: current ? accentContrast(current.color) : "var(--accent-contrast)",
+                  }}
+                >
+                  {current ? current.label[0] : "∀"}
+                </span>
+                <span className="text-[11.5px] font-bold text-ink">
+                  {current ? current.label : "Tous les comptes"}
+                </span>
+                <span
+                  aria-hidden
+                  className="inline-flex items-center gap-1 rounded-full bg-accent-soft px-1.5 py-0.5 text-[10.5px] font-bold text-accent-ink"
+                >
+                  <NumberTicker value={unreadCount} /> non lus
+                </span>
+                <span className="sr-only">
+                  {unreadCount} conversation{unreadCount > 1 ? "s" : ""} non lue{unreadCount > 1 ? "s" : ""}
+                </span>
+                <ChevronDown className="size-3.5 text-ink-muted" />
+              </button>
+              <MobileEnvironmentPill />
+            </div>
           </div>
         </div>
 

@@ -247,10 +247,13 @@ export function ServerPlanningProvider({ children }: { children: ReactNode }) {
    * faite dans le navigateur) est d'abord proposée : son identifiant `sg:` est le
    * sien, et la tâche promue s'en déduit. */
   const addSuggestion = useCallback(
-    (suggestion: MailSuggestion) => {
+    (suggestion: MailSuggestion, environment?: string) => {
       if (demoReadOnly) return;
       const accept = (id: string) =>
-        mailApi.planningAcceptSuggestion(id, taskFromSuggestion(suggestion, promotedTaskId(id)));
+        mailApi.planningAcceptSuggestion(
+          id,
+          taskFromSuggestion(suggestion, promotedTaskId(id), environment),
+        );
       // Un identifiant `sg:…` (celui de `src/lib/sync/merge.ts`) vient du serveur :
       // la suggestion y existe déjà. Sinon le serveur calcule le sien.
       const known = suggestion.id.startsWith("sg:") ? suggestion.id : null;

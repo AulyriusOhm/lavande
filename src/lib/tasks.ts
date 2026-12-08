@@ -17,6 +17,8 @@ export type Task = {
   subtasks?: Subtask[];
   mailId?: string;
   assignee?: string;
+  /** Identifiant d'environnement (ex. `perso`, `work`) ; absent = commun à tous. */
+  environment?: string;
 };
 
 export const TASK_STATES: {
@@ -252,6 +254,7 @@ export type NewTaskDraft = {
   mailId?: string;
   mailFrom?: string;
   mailSubject?: string;
+  environment?: string;
 };
 
 /** Créneau prêt à préremplir la création d'un rendez-vous. */
@@ -279,7 +282,11 @@ export function draftFromSuggestion(suggestion: MailSuggestion): EventDraft {
   };
 }
 
-export function taskFromSuggestion(suggestion: MailSuggestion, id: string): Task {
+export function taskFromSuggestion(
+  suggestion: MailSuggestion,
+  id: string,
+  environment?: string,
+): Task {
   return {
     id,
     title: suggestion.proposal,
@@ -290,6 +297,7 @@ export function taskFromSuggestion(suggestion: MailSuggestion, id: string): Task
     description: suggestion.description,
     mailId: suggestion.mailId,
     ...(suggestion.assignee ? { assignee: suggestion.assignee } : {}),
+    ...(environment ? { environment } : {}),
   };
 }
 

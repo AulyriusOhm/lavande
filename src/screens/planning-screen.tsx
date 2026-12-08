@@ -12,6 +12,7 @@ import { MeshGlow } from "@/components/ui/backdrops";
 import { NumberTicker } from "@/components/ui/number-ticker";
 import { AnimatedGradientText } from "@/components/ui/animated-text";
 import { SyncBadge } from "@/components/sync-badge";
+import { MobileEnvironmentPill } from "@/components/environment-bar";
 
 type Filter = TaskState | "all" | "suggestion";
 
@@ -158,6 +159,7 @@ export function PlanningScreen({
                 <AnimatedGradientText>Planification</AnimatedGradientText>
               </h1>
               <div className="flex shrink-0 items-center gap-2">
+                <MobileEnvironmentPill />
                 <SyncBadge onOpen={onOpenSync} />
                 <span className="text-[11px] font-semibold text-ink-muted">
                   <NumberTicker value={tasks.filter((task) => task.state !== "done").length} /> ouvertes

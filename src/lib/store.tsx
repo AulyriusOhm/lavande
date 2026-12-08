@@ -61,6 +61,16 @@ import { EMPTY_LLM, llmReady } from "@/lib/llm";
 import { llmDescription } from "@/lib/description-llm";
 import { TODAY_ISO } from "@/lib/calendar";
 import type { CalendarEvent } from "@/lib/calendar";
+import { calendarAccountId, useCalendarDefinitions } from "@/lib/calendars";
+import {
+  ALL_ENVIRONMENTS,
+  accountInEnvironment,
+  calendarInEnvironment,
+  shouldNotifyAccountInEnvironment,
+  soleEnvironmentOfAccount,
+  suggestionInEnvironment,
+  taskInEnvironment,
+} from "@/lib/environments";
 import {
   activeSignature,
   isFolderHidden,
@@ -607,7 +617,30 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     [prefs.perimeters],
   );
   const planning = usePlanning();
-  const { tasks, suggestions: storedSuggestions, setTasks, events, setEvents } = planning;
+  const { tasks: allTasks, suggestions: storedSuggestions, setTasks, events: allEvents, setEvents } = planning;
+  const [allCalendarDefs] = useCalendarDefinitions();
+  const activeEnvId = prefs.resolvedEnvironment.id;
+  const tasks = useMemo(
+    () => allTasks.filter((task) => taskInEnvironment(prefs.environments, activeEnvId, task)),
+    [allTasks, prefs.environments, activeEnvId],
+  );
+  const events = useMemo(
+    () =>
+      allEvents.filter((event) => {
+        if (!prefs.environments.enabled || activeEnvId === ALL_ENVIRONMENTS) return true;
+        if (!event.calendar) return true;
+        const def = allCalendarDefs.find(
+          (entry) => entry.id === event.calendar || entry.name === event.calendar,
+        );
+        return calendarInEnvironment(
+          prefs.environments,
+          activeEnvId,
+          def?.id ?? event.calendar,
+          def ? calendarAccountId(def) : undefined,
+        );
+      }),
+    [allEvents, allCalendarDefs, prefs.environments, activeEnvId],
+  );
   const [mode, setMode] = useState<MailMode>(mailMode);
   const [phase, setPhase] = useState<BackendPhase>(() => (mode === "demo" ? "ready" : "loading"));
   const [backendError, setBackendError] = useState<string | null>(null);
@@ -871,8 +904,13 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   );
 
   const mailAccounts = useMemo(
-    () => accounts.filter((entry) => perimeterOf(prefs.perimeters, entry.id).mails),
-    [accounts, prefs.perimeters],
+    () =>
+      accounts.filter(
+        (entry) =>
+          perimeterOf(prefs.perimeters, entry.id).mails &&
+          accountInEnvironment(prefs.environments, activeEnvId, entry.id),
+      ),
+    [accounts, prefs.perimeters, prefs.environments, activeEnvId],
   );
 
   const accountRef = useRef(account);
@@ -1017,8 +1055,16 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   notifyPrefs.current = prefs.notifications;
   const notifyAccounts = useRef(accounts);
   notifyAccounts.current = accounts;
-  const notifyMailAccounts = useRef(mailAccounts);
-  notifyMailAccounts.current = mailAccounts;
+  const notifyEnvs = useRef({
+    config: prefs.environments,
+    activeId: activeEnvId,
+    perimeters: prefs.perimeters,
+  });
+  notifyEnvs.current = {
+    config: prefs.environments,
+    activeId: activeEnvId,
+    perimeters: prefs.perimeters,
+  };
   const liveMails = useRef(mails);
   liveMails.current = mails;
 
@@ -1248,8 +1294,13 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
             }
             if (
               payload.folder_path.toUpperCase() === "INBOX" &&
-              notifyMailAccounts.current.some((entry) => entry.id === payload.account_id) &&
-              notificationsForAccount(notifyPrefs.current, payload.account_id)
+              perimeterOf(notifyEnvs.current.perimeters, payload.account_id).mails &&
+              notificationsForAccount(notifyPrefs.current, payload.account_id) &&
+              shouldNotifyAccountInEnvironment(
+                notifyEnvs.current.config,
+                notifyEnvs.current.activeId,
+                payload.account_id,
+              )
             ) {
               for (const notice of notices) {
                 if (notice.should_notify === false) continue;
@@ -1401,7 +1452,11 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     const fetchEpoch = mutationEpochRef.current;
     const previewRuns: { keys: string[]; done: boolean }[] = [];
     setThreadsLoading(true);
-    const cacheKey = listCacheKey(account, folder, folderPath);
+    const cacheKey = listCacheKey(
+      prefs.environments.enabled ? `${activeEnvId}:${account}` : account,
+      folder,
+      folderPath,
+    );
     const requests = targets.flatMap((target) =>
       Array.from({ length: pages }, (_, page) =>
         mailApi.threads(target.accountId, target.path, PAGE_SIZE, page * PAGE_SIZE),
@@ -1576,6 +1631,13 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     if (mailAccounts.some((entry) => entry.id === account)) return;
     setAccount(ALL_ACCOUNTS);
   }, [account, mailAccounts, setAccount]);
+
+  useEffect(() => {
+    if (!openMail || accounts.length === 0) return;
+    if (mailAccounts.some((entry) => entry.id === openMail.account)) return;
+    setOpenMail(null);
+    setFullThread(null);
+  }, [accounts.length, mailAccounts, openMail]);
 
   useEffect(() => {
     if (mode !== "api" || phase !== "ready" || isComposeWindow()) return;
@@ -1881,13 +1943,16 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   const addSuggestion = useCallback(
     (suggestion: MailSuggestion) => {
       if (readOnlyBlocked()) return;
-      planning.addSuggestion(suggestion);
+      const envId =
+        soleEnvironmentOfAccount(prefs.environments, suggestion.account) ??
+        (prefs.environments.enabled && activeEnvId !== ALL_ENVIRONMENTS ? activeEnvId : undefined);
+      planning.addSuggestion(suggestion, envId);
       notify("Tâche ajoutée à la planification", {
         label: "Annuler",
         run: () => planning.unpromote(suggestion),
       });
     },
-    [notify, planning, readOnlyBlocked],
+    [activeEnvId, notify, planning, prefs.environments, readOnlyBlocked],
   );
 
   const dismissSuggestion = useCallback(
@@ -3424,7 +3489,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   const reconnectAccount = useCallback(
     async (target: Pick<Account, "id" | "label">) => {
       if (readOnlyBlocked()) return;
-      const apiAccount = mailAccounts.find((entry) => entry.id === target.id);
+      const apiAccount = accounts.find((entry) => entry.id === target.id);
       if (isMicrosoftAccount(apiAccount)) {
         const run = ++reauthRunRef.current;
         try {
@@ -3494,7 +3559,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         notify(errorText(error));
       }
     },
-    [bootstrap, dismissReauthAlert, mailAccounts, notify, readOnlyBlocked],
+    [bootstrap, dismissReauthAlert, accounts, notify, readOnlyBlocked],
   );
 
   /**
@@ -3616,9 +3681,11 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     [excludedAccounts, receptionMails],
   );
 
-  /** Suggestions affichées : celles de la fenêtre, hors comptes exclus et mails déjà traités, sauf proposition explicite. */
+  /** Suggestions affichées : celles de la fenêtre, hors comptes exclus, environnement actif et mails déjà traités, sauf proposition explicite. */
   const suggestions = useMemo(() => {
-    const visible = suggestionsInWindow(storedSuggestions, prefs.aiTasks.windowHours);
+    const visible = suggestionsInWindow(storedSuggestions, prefs.aiTasks.windowHours).filter(
+      (suggestion) => suggestionInEnvironment(prefs.environments, activeEnvId, suggestion),
+    );
     const kept =
       excludedAccounts.size === 0
         ? visible
@@ -3628,7 +3695,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     return kept.filter(
       (suggestion) => suggestion.explicit === true || !alreadyReplied(inboxIndex.get(suggestion.mailId)),
     );
-  }, [excludedAccounts, inboxIndex, storedSuggestions, prefs.aiTasks.windowHours]);
+  }, [activeEnvId, excludedAccounts, inboxIndex, prefs.aiTasks.windowHours, prefs.environments, storedSuggestions]);
 
   /** Entrée minimale du moteur : expéditeur, destinataires, objet, aperçu et horodatage. */
   const summaryInputs = useCallback(
@@ -4163,6 +4230,9 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       const from = task.from || mail?.name || "";
       const day = ISO_DAY.test(task.due) ? task.due : "";
       const id = `t-${Date.now()}`;
+      const envId =
+        soleEnvironmentOfAccount(prefs.environments, mail?.account) ??
+        (prefs.environments.enabled && activeEnvId !== ALL_ENVIRONMENTS ? activeEnvId : undefined);
       const created: Task = {
         id,
         title,
@@ -4174,6 +4244,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         description: "Analyse IA",
         ...(mailId ? { mailId } : {}),
         ...(task.assignee ? { assignee: task.assignee } : {}),
+        ...(envId ? { environment: envId } : {}),
       };
       setTasks((current) => sortTasks([created, ...current]));
       const matching = planning.suggestions.find(
@@ -4189,7 +4260,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       });
       return true;
     },
-    [inboxIndex, notify, planning, readOnlyBlocked, setTasks],
+    [activeEnvId, inboxIndex, notify, planning, prefs.environments, readOnlyBlocked, setTasks],
   );
 
   const acceptAnalyseEvent = useCallback(
@@ -4342,24 +4413,30 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     };
   }, [folderRecords, mode, openMailAccount, openMailId, openMailThreadId, revision]);
 
+  const visibleMails = useMemo(() => {
+    if (mode !== "demo") return mails;
+    const allowed = new Set(mailAccounts.map((entry) => entry.id));
+    return mails.filter((entry) => allowed.has(entry.account));
+  }, [mailAccounts, mails, mode]);
+
   const resolvedOpenMail = useMemo(
-    () => (openMail ? (mails.find((entry) => entry.id === openMail.id) ?? openMail) : null),
-    [mails, openMail],
+    () => (openMail ? (visibleMails.find((entry) => entry.id === openMail.id) ?? openMail) : null),
+    [visibleMails, openMail],
   );
   const openThread = useMemo(() => {
     if (!resolvedOpenMail) return undefined;
     const enriched = fullThread ? threadOf(fullThread, resolvedOpenMail) : undefined;
-    const thread = enriched ?? threadOf(mails, resolvedOpenMail);
+    const thread = enriched ?? threadOf(visibleMails, resolvedOpenMail);
     if (!thread) return undefined;
     /* Le fil rafraîchi arrive dans l'ordre chronologique : le message ouvert
        reste celui qu'on affiche, la réponse envoyée passe dans les antérieurs. */
     const opened = thread.messages.find((message) => message.id === resolvedOpenMail.id);
     return opened && opened.id !== thread.primary.id ? { ...thread, primary: opened } : thread;
-  }, [fullThread, mails, resolvedOpenMail]);
+  }, [fullThread, visibleMails, resolvedOpenMail]);
 
   const value = useMemo<MailStoreValue>(
     () => ({
-      mails,
+      mails: visibleMails,
       account,
       accountById,
       accounts,
@@ -4485,7 +4562,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       triageMails,
     }),
     [
-      mails,
+      visibleMails,
       account,
       accountById,
       accounts,

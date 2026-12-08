@@ -2,7 +2,19 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { errorText, mailApi } from "@/lib/api";
 import type { CalendarEvent } from "@/lib/calendar";
 import { connectionReady, isRemote } from "@/lib/connection";
-import { PERIMETER_EVENT, perimeterOf, storedPerimeters, type AccountPerimeter } from "@/lib/prefs";
+import {
+  PERIMETER_EVENT,
+  perimeterOf,
+  storedEnvironments,
+  storedPerimeters,
+  storedResolvedEnvironment,
+  type AccountPerimeter,
+} from "@/lib/prefs";
+import {
+  ENVIRONMENTS_EVENT,
+  calendarInEnvironment,
+  type EnvironmentsConfig,
+} from "@/lib/environments";
 import { demoReadOnly } from "@/lib/mail-backend";
 import { subscribeEvents } from "@/lib/sse";
 
@@ -78,8 +90,14 @@ export function calendarActivated(
 export function agendaCalendars(
   list: CalendarDef[],
   perimeters: Record<string, AccountPerimeter> = storedPerimeters(),
+  environments: EnvironmentsConfig = storedEnvironments(),
+  activeEnvId: string = storedResolvedEnvironment().id,
 ): CalendarDef[] {
-  return list.filter((def) => calendarActivated(def, perimeters));
+  return list.filter(
+    (def) =>
+      calendarActivated(def, perimeters) &&
+      calendarInEnvironment(environments, activeEnvId, def.id, calendarAccountId(def)),
+  );
 }
 
 export const TONE_PILL = [
@@ -177,10 +195,12 @@ export function useCalendars(): [CalendarDef[], (next: CalendarDef[]) => void] {
     const sync = () => setState(agendaCalendars(loadCalendars()));
     window.addEventListener("storage", sync);
     window.addEventListener(PERIMETER_EVENT, sync);
+    window.addEventListener(ENVIRONMENTS_EVENT, sync);
     window.addEventListener(CALENDARS_CHANGE_EVENT, sync);
     return () => {
       window.removeEventListener("storage", sync);
       window.removeEventListener(PERIMETER_EVENT, sync);
+      window.removeEventListener(ENVIRONMENTS_EVENT, sync);
       window.removeEventListener(CALENDARS_CHANGE_EVENT, sync);
     };
   }, []);
@@ -306,10 +326,12 @@ export function useCalendarServerSync(): void {
   }, [push, setDefinitions]);
 }
 
-/** Une écriture de l'agenda ne doit pas effacer les sources mises en pause. */
+/** Une écriture de l'agenda ne doit pas effacer les sources mises en pause ou d'un autre environnement. */
 function keepPaused(stored: CalendarDef[], next: CalendarDef[]): CalendarDef[] {
   const pending = new Map(next.map((def) => [def.id, def]));
   const perimeters = storedPerimeters();
+  const environments = storedEnvironments();
+  const activeEnvId = storedResolvedEnvironment().id;
   const out: CalendarDef[] = [];
   for (const def of stored) {
     const written = pending.get(def.id);
@@ -318,7 +340,10 @@ function keepPaused(stored: CalendarDef[], next: CalendarDef[]): CalendarDef[] {
       pending.delete(def.id);
       continue;
     }
-    if (!calendarActivated(def, perimeters)) out.push(def);
+    const visible =
+      calendarActivated(def, perimeters) &&
+      calendarInEnvironment(environments, activeEnvId, def.id, calendarAccountId(def));
+    if (!visible) out.push(def);
   }
   out.push(...pending.values());
   return out;

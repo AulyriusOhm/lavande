@@ -16,6 +16,8 @@ import {
 import { capitalizeFirst } from "@/lib/calendar";
 import { insertAt } from "@/lib/draft";
 import { useMailStore } from "@/lib/store";
+import { ALL_ENVIRONMENTS, environmentToneStyle } from "@/lib/environments";
+import { usePrefs } from "@/lib/prefs";
 import { sourceAccountLabel } from "@/lib/accounts";
 import { useEscapeLayer } from "@/desktop/escape";
 import { cn } from "@/lib/utils";
@@ -508,6 +510,7 @@ function TaskDetail({
   onDelete: () => void;
   onOpenMail: (mail: MailType) => void;
 }) {
+  const { environments } = usePrefs();
   const [title, setTitle] = useState(task.title);
   const subtasks = task.subtasks ?? [];
   const doneCount = subtasks.filter((subtask) => subtask.done).length;
@@ -543,6 +546,39 @@ function TaskDetail({
           );
         })}
       </div>
+
+      {environments.enabled ? (
+        <>
+          <p className={cn(LABEL, "mt-4")}>Environnement</p>
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            <DChip
+              active={!task.environment}
+              onClick={() => onPatch({ environment: undefined })}
+            >
+              Commun
+            </DChip>
+            {environments.items.map((env) => {
+              const active = task.environment === env.id;
+              const style = environmentToneStyle(env.tone);
+              return (
+                <DChip
+                  key={env.id}
+                  active={active}
+                  onClick={() => onPatch({ environment: env.id })}
+                >
+                  <span
+                    className={cn(
+                      "size-1.5 rounded-full",
+                      active ? "bg-accent-contrast/80" : style.dot,
+                    )}
+                  />
+                  {env.name}
+                </DChip>
+              );
+            })}
+          </div>
+        </>
+      ) : null}
 
       <label className={cn(LABEL, "mt-4")} htmlFor="desk-task-title">
         Intitulé
@@ -776,16 +812,23 @@ function NewTaskForm({
   onCreate: (task: Task) => void;
   onClose: () => void;
 }) {
+  const { environments, resolvedEnvironment } = usePrefs();
   const initialDue = draft
     ? draft.dueDate && ISO_DAY.test(draft.dueDate)
       ? draft.dueDate
       : isoToday(0)
     : isoToday(1);
+  const initialEnv =
+    draft?.environment ??
+    (environments.enabled && resolvedEnvironment.id !== ALL_ENVIRONMENTS
+      ? resolvedEnvironment.id
+      : "");
   const [title, setTitle] = useState(draft?.title ?? "");
   const [description, setDescription] = useState(draft?.description ?? "");
   const [state, setState] = useState<TaskState>("todo");
   const [dueDate, setDueDate] = useState(initialDue);
   const [assignee, setAssignee] = useState(draft?.assignee ?? "");
+  const [environment, setEnvironment] = useState(initialEnv);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -809,6 +852,7 @@ function NewTaskForm({
       dueDate: dueDate || undefined,
       description: description.trim() || undefined,
       assignee: assignee.trim() || undefined,
+      ...(environments.enabled && environment ? { environment } : {}),
       ...(draft?.mailId ? { mailId: draft.mailId } : {}),
     });
   };
@@ -914,6 +958,32 @@ function NewTaskForm({
             );
           })}
         </div>
+
+        {environments.enabled ? (
+          <>
+            <p className={cn(LABEL, "mt-4")}>Environnement</p>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              <DChip active={!environment} onClick={() => setEnvironment("")}>
+                Commun
+              </DChip>
+              {environments.items.map((env) => {
+                const active = environment === env.id;
+                const style = environmentToneStyle(env.tone);
+                return (
+                  <DChip key={env.id} active={active} onClick={() => setEnvironment(env.id)}>
+                    <span
+                      className={cn(
+                        "size-1.5 rounded-full",
+                        active ? "bg-accent-contrast/80" : style.dot,
+                      )}
+                    />
+                    {env.name}
+                  </DChip>
+                );
+              })}
+            </div>
+          </>
+        ) : null}
 
         <label className={cn(LABEL, "mt-4")} htmlFor="new-task-description">
           Description

@@ -23,6 +23,8 @@ export type AppShortcutActions = {
   calendarEnabled: boolean;
   planningEnabled: boolean;
   calendarActive: boolean;
+  environmentsEnabled?: boolean;
+  cycleEnvironment?: () => void;
   compose: () => void;
   newTask: () => void;
   newEvent: () => void;
@@ -71,6 +73,16 @@ export function appShortcuts(actions: AppShortcutActions): Shortcut[] {
       description: "Ouvrir les réglages",
       allowInInput: true,
       run: () => actions.navigate("settings"),
+    },
+    {
+      id: "cycle-environment",
+      keys: "mod+shift+e",
+      group: "Navigation",
+      label: "Changer d’environnement",
+      description: "Basculer vers l’environnement suivant",
+      allowInInput: true,
+      when: () => Boolean(actions.environmentsEnabled && actions.cycleEnvironment),
+      run: () => actions.cycleEnvironment?.(),
     },
     {
       id: "compose",

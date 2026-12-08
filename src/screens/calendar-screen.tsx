@@ -28,6 +28,7 @@ import { externalBadge } from "@/lib/ics";
 import { draftFromSuggestion, type EventDraft, type MailSuggestion } from "@/lib/tasks";
 import { sourceAccountLabel } from "@/lib/accounts";
 import { useMailStore } from "@/lib/store";
+import { MobileEnvironmentPill } from "@/components/environment-bar";
 import { cn } from "@/lib/utils";
 import { EventSuggestionRow } from "@/components/event-suggestion-row";
 import { SectionTitle } from "@/components/ui/primitives";
@@ -136,6 +137,7 @@ export function CalendarScreen({
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-1">
+            <MobileEnvironmentPill className="mr-0.5" />
             <button
               type="button"
               onClick={() => shiftMonth(-1)}

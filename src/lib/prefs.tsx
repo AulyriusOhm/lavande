@@ -84,6 +84,19 @@ import {
   type AccountTeamContext,
   type TeamMember,
 } from "@/lib/team";
+import {
+  DEFAULT_ACTIVE_ENVIRONMENT,
+  DEFAULT_ENVIRONMENTS,
+  ENVIRONMENTS_EVENT,
+  buildManualSelection,
+  hasActiveSchedule,
+  parseActiveEnvironment,
+  parseEnvironmentsConfig,
+  resolveActiveEnvironment,
+  type ActiveEnvironmentState,
+  type EnvironmentsConfig,
+  type ResolvedEnvironment,
+} from "@/lib/environments";
 
 export type AccountSignature = { html: string; enabled: boolean };
 
@@ -195,6 +208,10 @@ export type Prefs = {
   imagesAllowedSenders: string[];
   /** Largeurs des trois colonnes de la boîte PC, ajustées à la souris. */
   inboxPanes: InboxPanes;
+  /** Environnements (« Perso », « Travail », personnalisés) et bascule automatique. */
+  environments: EnvironmentsConfig;
+  /** Environnement actif sur cet appareil (reste local à l'appareil). */
+  activeEnvironment: ActiveEnvironmentState;
 };
 
 const DEFAULTS: Prefs = {
@@ -230,6 +247,8 @@ const DEFAULTS: Prefs = {
   mailPreviewStyle: "signaux",
   imagesAllowedSenders: [],
   inboxPanes: DEFAULT_INBOX_PANES,
+  environments: DEFAULT_ENVIRONMENTS,
+  activeEnvironment: DEFAULT_ACTIVE_ENVIRONMENT,
 };
 
 /**
@@ -253,12 +272,14 @@ const SERVER_FIELDS = [
   "folderOrder",
   "perimeters",
   "notifications",
+  "environments",
 ] as const satisfies readonly (keyof Prefs)[];
 
 /** Le PUT attend la fin d'une rafale de réglages : une requête par frappe serait du bruit. */
 const SERVER_PREFS_DELAY = 500;
 
 type PrefsContextValue = Prefs & {
+  resolvedEnvironment: ResolvedEnvironment;
   setSwipe: (side: "left" | "right", action: SwipeActionId) => void;
   setAttachPublicKey: (value: boolean) => void;
   setCalendarEnabled: (value: boolean) => void;
@@ -287,6 +308,12 @@ type PrefsContextValue = Prefs & {
   setMailPreviewStyle: (value: MailPreviewStyle) => void;
   setImagesAllowedSenders: (value: string[]) => void;
   setInboxPanes: (patch: Partial<InboxPanes>) => void;
+  setEnvironments: (
+    next: EnvironmentsConfig | ((current: EnvironmentsConfig) => EnvironmentsConfig),
+  ) => void;
+  selectEnvironment: (id: string) => void;
+  resumeEnvironmentSchedule: () => void;
+  cycleEnvironment: () => void;
 };
 
 const PrefsContext = createContext<PrefsContextValue | null>(null);
@@ -748,12 +775,29 @@ function parsePrefs(stored: Record<string, unknown>): Prefs {
     mailPreviewStyle: asMailPreviewStyle(stored.mailPreviewStyle),
     imagesAllowedSenders: asTrustedList(stored.imagesAllowedSenders, false),
     inboxPanes: asPanes(stored.inboxPanes),
+    environments: parseEnvironmentsConfig(stored.environments),
+    activeEnvironment: parseActiveEnvironment(stored.activeEnvironment),
   };
 }
 
 /** Périmètres rangés, lisibles hors React par les sources de l'agenda. */
 export function storedPerimeters(): Record<string, AccountPerimeter> {
   return asPerimeters(readStored().perimeters);
+}
+
+/** Configuration des environnements, lisible hors React par les calendriers. */
+export function storedEnvironments(): EnvironmentsConfig {
+  return parseEnvironmentsConfig(readStored().environments);
+}
+
+/** Environnement actif résolu, lisible hors React par les calendriers. */
+export function storedResolvedEnvironment(now: Date = new Date()): ResolvedEnvironment {
+  const stored = readStored();
+  return resolveActiveEnvironment(
+    parseEnvironmentsConfig(stored.environments),
+    parseActiveEnvironment(stored.activeEnvironment),
+    now,
+  );
 }
 
 function read(): Prefs {
@@ -1076,9 +1120,87 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
     [],
   );
 
+  // Horloge légère uniquement quand la bascule automatique par créneaux est active :
+  // recalcule à la transition suivante (plafonnée à 60 s pour encaisser une mise en veille).
+  const [envClock, setEnvClock] = useState<number>(() => Date.now());
+  const scheduleActive = hasActiveSchedule(prefs.environments);
+  const resolvedEnvironment = useMemo(
+    () => resolveActiveEnvironment(prefs.environments, prefs.activeEnvironment, new Date(envClock)),
+    [prefs.environments, prefs.activeEnvironment, envClock],
+  );
+
+  useEffect(() => {
+    if (!scheduleActive) return;
+    const nextAt = resolvedEnvironment.nextTransitionAt;
+    const delay =
+      nextAt !== null ? Math.max(1_000, Math.min(60_000, nextAt - Date.now() + 250)) : 60_000;
+    const timer = window.setTimeout(() => setEnvClock(Date.now()), delay);
+    const refresh = () => {
+      if (document.visibilityState !== "hidden") setEnvClock(Date.now());
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [scheduleActive, resolvedEnvironment.nextTransitionAt, envClock]);
+
+  useEffect(() => {
+    window.dispatchEvent(new Event(ENVIRONMENTS_EVENT));
+  }, [prefs.environments, resolvedEnvironment.id]);
+
+  const setEnvironments = useCallback(
+    (next: EnvironmentsConfig | ((current: EnvironmentsConfig) => EnvironmentsConfig)) =>
+      write((current) => ({
+        ...current,
+        environments: typeof next === "function" ? next(current.environments) : next,
+      })),
+    [write],
+  );
+
+  const selectEnvironment = useCallback(
+    (id: string) => {
+      const now = new Date();
+      setEnvClock(now.getTime());
+      write((current) => ({
+        ...current,
+        activeEnvironment: buildManualSelection(current.environments, id, now),
+      }));
+    },
+    [write],
+  );
+
+  const resumeEnvironmentSchedule = useCallback(() => {
+    const now = new Date();
+    setEnvClock(now.getTime());
+    write((current) => ({
+      ...current,
+      activeEnvironment: { id: current.activeEnvironment.id },
+    }));
+  }, [write]);
+
+  const cycleEnvironment = useCallback(() => {
+    const now = new Date();
+    setEnvClock(now.getTime());
+    write((current) => {
+      if (!current.environments.enabled || current.environments.items.length === 0) return current;
+      const resolved = resolveActiveEnvironment(current.environments, current.activeEnvironment, now);
+      const ids = current.environments.items.map((item) => item.id);
+      const idx = ids.indexOf(resolved.id);
+      const nextId = idx === -1 ? ids[0] : ids[(idx + 1) % ids.length];
+      return {
+        ...current,
+        activeEnvironment: buildManualSelection(current.environments, nextId, now),
+      };
+    });
+  }, [write]);
+
   const value = useMemo<PrefsContextValue>(
     () => ({
       ...prefs,
+      resolvedEnvironment,
       setSwipe,
       setAttachPublicKey,
       setCalendarEnabled,
@@ -1107,9 +1229,14 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
       setMailPreviewStyle,
       setImagesAllowedSenders,
       setInboxPanes,
+      setEnvironments,
+      selectEnvironment,
+      resumeEnvironmentSchedule,
+      cycleEnvironment,
     }),
     [
       prefs,
+      resolvedEnvironment,
       setSwipe,
       setAttachPublicKey,
       setCalendarEnabled,
@@ -1138,6 +1265,10 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
       setMailPreviewStyle,
       setImagesAllowedSenders,
       setInboxPanes,
+      setEnvironments,
+      selectEnvironment,
+      resumeEnvironmentSchedule,
+      cycleEnvironment,
     ],
   );
 

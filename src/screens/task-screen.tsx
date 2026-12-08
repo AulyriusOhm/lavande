@@ -2,6 +2,8 @@ import { useState } from "react";
 import { ArrowLeft, ArrowUpRight, Check, ChevronRight, Clock, Mail, Pencil, Plus, Trash2 } from "lucide-react";
 import type { Mail as MailType } from "@/lib/mail";
 import { useMailStore } from "@/lib/store";
+import { environmentToneStyle } from "@/lib/environments";
+import { usePrefs } from "@/lib/prefs";
 import type { Task, TaskState } from "@/lib/tasks";
 import { TASK_STATES, dueToneFor, formatDueDate, stateMeta } from "@/lib/tasks";
 import { cn } from "@/lib/utils";
@@ -47,6 +49,7 @@ export function TaskScreen({
 }) {
   const meta = stateMeta(task.state);
   const { accountById } = useMailStore();
+  const { environments } = usePrefs();
   const done = task.state === "done";
   const subtasks = task.subtasks ?? [];
   const doneCount = subtasks.filter((subtask) => subtask.done).length;
@@ -58,6 +61,7 @@ export function TaskScreen({
     description: task.description ?? "",
     dueDate: task.dueDate ?? "",
     assignee: task.assignee ?? "",
+    environment: task.environment ?? "",
   });
 
   const startEditing = () => {
@@ -66,6 +70,7 @@ export function TaskScreen({
       description: task.description ?? "",
       dueDate: task.dueDate ?? "",
       assignee: task.assignee ?? "",
+      environment: task.environment ?? "",
     });
     setDueEdited(false);
     setEditing(true);
@@ -80,6 +85,7 @@ export function TaskScreen({
       title: draft.title.trim(),
       description: draft.description.trim() || undefined,
       assignee: draft.assignee.trim() || undefined,
+      environment: draft.environment || undefined,
     };
     if (dueEdited) {
       next.due = draft.dueDate ? formatDueDate(draft.dueDate) : "sans échéance";
@@ -198,6 +204,53 @@ export function TaskScreen({
               className={FIELD}
             />
             <TeamDatalist id="task-edit-team-members" />
+
+            {environments.enabled ? (
+              <>
+                <p className={LABEL}>Environnement</p>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    aria-pressed={!draft.environment}
+                    onClick={() => setDraft((current) => ({ ...current, environment: "" }))}
+                    className={cn(
+                      "inline-flex min-h-10 items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-bold transition-all",
+                      !draft.environment
+                        ? "bg-accent text-accent-contrast shadow-[0_6px_16px_-8px_var(--accent)]"
+                        : "border border-line bg-surface text-ink-soft hover:border-accent-ring",
+                    )}
+                  >
+                    Commun
+                  </button>
+                  {environments.items.map((env) => {
+                    const active = draft.environment === env.id;
+                    const style = environmentToneStyle(env.tone);
+                    return (
+                      <button
+                        key={env.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setDraft((current) => ({ ...current, environment: env.id }))}
+                        className={cn(
+                          "inline-flex min-h-10 items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-bold transition-all",
+                          active
+                            ? "bg-accent text-accent-contrast shadow-[0_6px_16px_-8px_var(--accent)]"
+                            : "border border-line bg-surface text-ink-soft hover:border-accent-ring",
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            "size-1.5 rounded-full",
+                            active ? "bg-accent-contrast/80" : style.dot,
+                          )}
+                        />
+                        {env.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            ) : null}
 
             <label className={LABEL} htmlFor="task-edit-description">
               Description

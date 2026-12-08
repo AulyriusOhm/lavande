@@ -1,5 +1,10 @@
 import { useEffect, useRef } from "react";
 import type { CalendarEvent } from "@/lib/calendar";
+import { calendarAccountId, loadCalendars, type CalendarDef } from "@/lib/calendars";
+import {
+  shouldNotifyCalendarInEnvironment,
+  type EnvironmentsConfig,
+} from "@/lib/environments";
 import type { NotificationPrefs } from "@/lib/prefs";
 import { usePrefs } from "@/lib/prefs";
 import { notifyCalendarEvent } from "@/lib/notify";
@@ -26,11 +31,27 @@ export function dueReminders(
   notifications: NotificationPrefs,
   sent: Record<string, number>,
   now = Date.now(),
+  envFilter?: { environments: EnvironmentsConfig; activeEnvId: string; calendars: CalendarDef[] },
 ): CalendarEvent[] {
   if (!notifications.enabled || !notifications.calendar) return [];
   const lead = notifications.calendarMinutes * 60_000;
   return events.filter((event) => {
     if (sent[reminderKey(event)] !== undefined) return false;
+    if (envFilter && event.calendar) {
+      const def = envFilter.calendars.find(
+        (entry) => entry.id === event.calendar || entry.name === event.calendar,
+      );
+      if (
+        !shouldNotifyCalendarInEnvironment(
+          envFilter.environments,
+          envFilter.activeEnvId,
+          def?.id ?? event.calendar,
+          def ? calendarAccountId(def) : undefined,
+        )
+      ) {
+        return false;
+      }
+    }
     const start = eventStartAt(event);
     return start !== null && now >= start - lead && now < start;
   });
@@ -70,15 +91,29 @@ export function reminderBody(event: CalendarEvent): string {
 
 /** Vérifie les rendez-vous à venir tant que l'app tourne, un rappel par occurrence. */
 export function useCalendarReminders(events: CalendarEvent[]): void {
-  const { notifications } = usePrefs();
-  const latest = useRef({ events, notifications });
-  latest.current = { events, notifications };
+  const { notifications, environments, resolvedEnvironment } = usePrefs();
+  const latest = useRef({
+    events,
+    notifications,
+    environments,
+    activeEnvId: resolvedEnvironment.id,
+  });
+  latest.current = {
+    events,
+    notifications,
+    environments,
+    activeEnvId: resolvedEnvironment.id,
+  };
 
   useEffect(() => {
     const tick = () => {
       const now = Date.now();
       const sent = pruneReminders(readSent(), now);
-      const due = dueReminders(latest.current.events, latest.current.notifications, sent, now);
+      const due = dueReminders(latest.current.events, latest.current.notifications, sent, now, {
+        environments: latest.current.environments,
+        activeEnvId: latest.current.activeEnvId,
+        calendars: loadCalendars(),
+      });
       if (due.length === 0) return;
       for (const event of due) {
         sent[reminderKey(event)] = eventStartAt(event) ?? now;

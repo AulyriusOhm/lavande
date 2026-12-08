@@ -15,6 +15,7 @@ import {
   Info,
   KeyRound,
   Keyboard,
+  Layers,
   Link2,
   ListChecks,
   Loader2,
@@ -165,6 +166,7 @@ import { SyncSettings } from "@/components/sync-settings";
 import { DevicesSettings } from "@/components/devices-settings";
 import { AntispamSettings } from "@/components/antispam-settings";
 import { BackupSettings } from "@/components/backup-settings";
+import { EnvironmentsSettings } from "@/components/environments-settings";
 import { ServerConnection } from "@/components/server-connection";
 import { connectionMode, inTauriShell } from "@/lib/connection";
 import { ShortcutList } from "@/components/shortcut-list";
@@ -206,6 +208,7 @@ const SECTION_GROUPS = [
     label: "Comptes",
     sections: [
       { id: "comptes", label: "Comptes" },
+      { id: "environnements", label: "Environnements" },
       { id: "signatures", label: "Signatures" },
       { id: "messagerie", label: "Filtres & absence" },
     ],
@@ -274,6 +277,7 @@ const NAV_GROUPS: readonly { id: string; label: string; sections: readonly Secti
 
 const SECTION_ICONS: Record<SectionId, LucideIcon> = {
   comptes: Mail,
+  environnements: Layers,
   signatures: PenLine,
   messagerie: SlidersHorizontal,
   "moi-equipe": Users,
@@ -298,6 +302,7 @@ const SECTION_ICONS: Record<SectionId, LucideIcon> = {
 
 const SECTION_KEYWORDS: Record<SectionId, string> = {
   comptes: "imap smtp gmail google adresse ajouter boite bal",
+  environnements: "environnements perso travail bascule horaire planning focus switch",
   signatures: "signature pied de page editeur",
   messagerie: "filtres absence vacances sieve zimbra dossiers masquer",
   "moi-equipe": "profil identite role equipe collaborateurs",
@@ -1720,6 +1725,10 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                     )}
                   </div>
                 </BlurFade>
+              </Block>
+
+              <Block id="environnements" label="Environnements" hint="Perso · Travail · bascule auto">
+                <EnvironmentsSettings />
               </Block>
 
               <Block
