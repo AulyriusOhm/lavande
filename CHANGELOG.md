@@ -20,6 +20,18 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [0.9.3] — 2026-12-08 — Refonte des notes de version et historique
+
+Notes de version plus lisibles dans la popup de mise à jour, historique complet consultable dans l'application et nouvelle page dédiée sur le site vitrine.
+
+### Nouveautés
+- **Historique complet dans *Réglages → Mise à jour*** — Consulte toutes les versions publiées directement depuis l'application (PC, mobile et webmail), avec la version installée dépliée par défaut, accordéon repliable et filtres par catégorie.
+- **Page Notes de version sur lavande.lanro.eu** — Nouvelle page `/notes/` regroupant l'ensemble des mises à jour avec recherche et filtres, complétée par un aperçu de la dernière version dans la section Téléchargement.
+
+### Améliorations
+- **Popup de mise à jour par cartes de catégorie** — Les changements sont désormais regroupés en cartes distinctes (*Nouveautés*, *Améliorations*, *Correctifs*, *Sécurité*) avec compteurs et séparation claire entre le titre et l'explication de chaque tâche.
+- **Notes de version unifiées et vérifiées** — Un seul fichier `CHANGELOG.md` alimente désormais la popup de mise à jour, l'historique intégré et le site vitrine, avec contrôle automatique du format avant chaque publication.
+
 ## [0.9.2] — 2026-12-07 — Disponibilité IA serveur et Copilot
 
 Synchronisation en direct du statut Copilot et messages d'erreur clairs lorsque la génération IA échoue.
