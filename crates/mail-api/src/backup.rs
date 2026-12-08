@@ -67,8 +67,8 @@ const MAX_KDF_T_COST: u32 = 20;
 const MIN_KDF_P_COST: u32 = 1;
 const MAX_KDF_P_COST: u32 = 16;
 
-/// Plafond de décompression JSON (512 Mio) contre les bombes gzip.
-const MAX_DECOMPRESSED_BYTES: usize = 512 * 1024 * 1024;
+/// Plafond de décompression JSON (4 Gio) contre les bombes gzip.
+const MAX_DECOMPRESSED_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 /// Longueur minimale de la phrase secrète au chiffrement.
 pub const MIN_PASSPHRASE_LEN: usize = 8;
 
@@ -619,12 +619,12 @@ pub fn decrypt_bundle(archive: &[u8], passphrase: &str) -> Result<LavandeBundle,
         })?;
 
     let decoder = GzDecoder::new(compressed.as_slice());
-    let mut limited = decoder.take((MAX_DECOMPRESSED_BYTES + 1) as u64);
+    let mut limited = decoder.take(MAX_DECOMPRESSED_BYTES + 1);
     let mut json = Vec::new();
     limited
         .read_to_end(&mut json)
         .map_err(|error| ApiError::bad_request("backup", format!("archive illisible : {error}")))?;
-    if json.len() > MAX_DECOMPRESSED_BYTES {
+    if (json.len() as u64) > MAX_DECOMPRESSED_BYTES {
         return Err(ApiError::bad_request(
             "backup",
             "archive décompressée trop volumineuse",

@@ -37,7 +37,7 @@ import {
   readFileAsBase64,
 } from "@/lib/backup";
 import { connectionMode } from "@/lib/connection";
-import { saveBlob } from "@/lib/download";
+import { saveBackupBlob } from "@/lib/download";
 import { demoReadOnly, mailMode } from "@/lib/mail-backend";
 import { cn } from "@/lib/utils";
 import { Switch } from "@/components/ui/primitives";
@@ -255,7 +255,7 @@ export function BackupSettings({ variant = "desktop" }: { variant?: "mobile" | "
       const blob = await mailApi.backupExport(exportPass, scope, clientData);
       const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
       const filename = `lavande-backup-${stamp}.lavande`;
-      const savedPath = await saveBlob(blob, filename);
+      const savedPath = await saveBackupBlob(blob, filename);
       setExportPass("");
       setExportConfirm("");
       setExportNotice(
@@ -424,7 +424,7 @@ export function BackupSettings({ variant = "desktop" }: { variant?: "mobile" | "
     setScheduleError(null);
     try {
       const blob = await mailApi.backupDownloadFile(filename);
-      const savedPath = await saveBlob(blob, filename);
+      const savedPath = await saveBackupBlob(blob, filename);
       setScheduleNotice(
         savedPath ? `Archive téléchargée : ${savedPath}` : `Archive téléchargée (${filename}).`,
       );

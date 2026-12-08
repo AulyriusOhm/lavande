@@ -102,6 +102,40 @@ pub fn save_attachment(
     Ok(path.to_string_lossy().into_owned())
 }
 
+/// Écrit une archive de sauvegarde `.lavande` dans le dossier Téléchargements
+/// en binaire brut (IPC Tauri v2 sans base64 ni plafond arbitraire de taille,
+/// pour supporter des sauvegardes avec un gros cache de mails).
+#[tauri::command]
+pub fn save_backup_file(
+    app: tauri::AppHandle,
+    request: tauri::ipc::Request<'_>,
+) -> Result<String, String> {
+    let bytes = match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => bytes,
+        tauri::ipc::InvokeBody::Json(_) => {
+            return Err("corps binaire attendu pour l'enregistrement de la sauvegarde".to_string())
+        }
+    };
+    let raw_name = request
+        .headers()
+        .get("x-filename")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("lavande-backup.lavande");
+    let mut name = clean_name(raw_name);
+    if !name.to_ascii_lowercase().ends_with(".lavande") {
+        name.push_str(".lavande");
+    }
+    let dir = app
+        .path()
+        .download_dir()
+        .map_err(|error| format!("dossier de téléchargements introuvable : {error}"))?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| format!("dossier de téléchargements inutilisable : {error}"))?;
+    let path = free_path(&dir, &name);
+    std::fs::write(&path, bytes).map_err(|error| format!("enregistrement impossible : {error}"))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
 /// Ouvre une pièce jointe directement : elle est écrite dans un dossier
 /// temporaire purgeable puis confiée à l'application par défaut du poste.
 /// Les exécutables et scripts sont refusés : les ouvrir les lancerait.

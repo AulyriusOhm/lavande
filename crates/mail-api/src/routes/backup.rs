@@ -23,8 +23,12 @@ use crate::dto::ApiJson;
 use crate::error::ApiError;
 use crate::state::AppState;
 
-/// Plafond des corps de sauvegarde (256 Mio) pour autoriser les archives avec cache mail.
-pub const BACKUP_BODY_LIMIT: usize = 256 * 1024 * 1024;
+/// Plafond des corps de sauvegarde (2 Gio sur 64 bits, 512 Mio sur 32 bits)
+/// pour autoriser les archives contenant un gros cache de mails.
+#[cfg(target_pointer_width = "64")]
+pub const BACKUP_BODY_LIMIT: usize = 2 * 1024 * 1024 * 1024;
+#[cfg(not(target_pointer_width = "64"))]
+pub const BACKUP_BODY_LIMIT: usize = 512 * 1024 * 1024;
 
 #[derive(Deserialize)]
 pub struct ExportRequest {

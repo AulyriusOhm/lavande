@@ -42,7 +42,7 @@ vi.mock("@/lib/connection", () => ({
   subscribeConnection: () => () => {},
 }));
 
-vi.mock("@/lib/download", () => ({ saveBlob }));
+vi.mock("@/lib/download", () => ({ saveBackupBlob: saveBlob, saveBlob }));
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();

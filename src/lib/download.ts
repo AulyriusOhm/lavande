@@ -37,6 +37,23 @@ export async function saveBlob(blob: Blob, filename: string): Promise<string | n
 }
 
 /**
+ * Enregistre une archive de sauvegarde `.lavande` : sur poste Tauri les octets
+ * passent en binaire brut à `save_backup_file` (sans plafond 25 Mo ni surcoût
+ * base64) ; sur Android via le plugin natif (partage/enregistrement, plafond
+ * 256 Mo) ; sur navigateur via l'ancre de téléchargement classique.
+ */
+export async function saveBackupBlob(blob: Blob, filename: string): Promise<string | null> {
+  if (isTauriShell() && !isNativeShell()) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    return invoke<string>("save_backup_file", bytes, {
+      headers: { "x-filename": filename },
+    });
+  }
+  return saveBlob(blob, filename);
+}
+
+/**
  * Ouvre un fichier reçu du démon sans détour par les téléchargements.
  * Bureau : commande native (dossier temporaire purgeable + application par
  * défaut, exécutables refusés). Android : le plugin ouvre déjà directement.

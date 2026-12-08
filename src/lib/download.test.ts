@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { openBlob, saveBlob } from "@/lib/download";
+import { openBlob, saveBackupBlob, saveBlob } from "@/lib/download";
 
 const { invokeMock, isNativeShellMock, isTauriShellMock } = vi.hoisted(() => ({
   invokeMock: vi.fn(),
@@ -103,6 +103,32 @@ describe("openBlob — navigateur", () => {
   it("retombe sur l'ancre de téléchargement", async () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     const path = await openBlob(blob(), "facture.pdf");
+    expect(click).toHaveBeenCalledTimes(1);
+    expect(invokeMock).not.toHaveBeenCalled();
+    expect(path).toBeNull();
+  });
+});
+
+describe("saveBackupBlob — archives .lavande volumineuses", () => {
+  it("passe en binaire brut à save_backup_file sur poste Tauri (sans limite 25 Mo)", async () => {
+    isTauriShellMock.mockReturnValue(true);
+    invokeMock.mockResolvedValue("/home/roman/Téléchargements/lavande-backup.lavande");
+    const path = await saveBackupBlob(
+      new Blob([BYTES], { type: "application/octet-stream" }),
+      "lavande-backup.lavande",
+    );
+    expect(invokeMock).toHaveBeenCalledWith("save_backup_file", BYTES, {
+      headers: { "x-filename": "lavande-backup.lavande" },
+    });
+    expect(path).toBe("/home/roman/Téléchargements/lavande-backup.lavande");
+  });
+
+  it("garde l'ancre de téléchargement sur navigateur", async () => {
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const path = await saveBackupBlob(
+      new Blob([BYTES], { type: "application/octet-stream" }),
+      "lavande-backup.lavande",
+    );
     expect(click).toHaveBeenCalledTimes(1);
     expect(invokeMock).not.toHaveBeenCalled();
     expect(path).toBeNull();

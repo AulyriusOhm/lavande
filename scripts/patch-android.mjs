@@ -1221,8 +1221,11 @@ class LavandeAttachmentsPlugin(private val activity: Activity) : Plugin(activity
     } catch (e: IllegalArgumentException) {
       invoke.reject("pièce jointe illisible : \${e.message}"); return
     }
-    if (bytes.size > 25 * 1024 * 1024) {
-      invoke.reject("pièce jointe trop lourde : 25 Mo maximum"); return
+    val isBackup = args.name.endsWith(".lavande", ignoreCase = true)
+    val maxBytes = if (isBackup) 1024 * 1024 * 1024 else 25 * 1024 * 1024
+    if (bytes.size > maxBytes) {
+      val label = if (isBackup) "sauvegarde trop lourde : 1 Go maximum sur Android" else "pièce jointe trop lourde : 25 Mo maximum"
+      invoke.reject(label); return
     }
     try {
       val dir = File(activity.cacheDir, "attachments")
@@ -1230,10 +1233,18 @@ class LavandeAttachmentsPlugin(private val activity: Activity) : Plugin(activity
       val dest = freeFile(dir, cleanName(args.name))
       dest.writeBytes(bytes)
       val uri = FileProvider.getUriForFile(activity, "\${activity.packageName}.fileprovider", dest)
-      val intent = Intent(Intent.ACTION_VIEW)
-        .setDataAndType(uri, args.mime.ifEmpty { "application/octet-stream" })
-        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-      activity.startActivity(Intent.createChooser(intent, "Ouvrir la pièce jointe"))
+      val intent = if (isBackup) {
+        Intent(Intent.ACTION_SEND)
+          .setType("application/octet-stream")
+          .putExtra(Intent.EXTRA_STREAM, uri)
+          .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+      } else {
+        Intent(Intent.ACTION_VIEW)
+          .setDataAndType(uri, args.mime.ifEmpty { "application/octet-stream" })
+          .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      val title = if (isBackup) "Enregistrer ou partager la sauvegarde" else "Ouvrir la pièce jointe"
+      activity.startActivity(Intent.createChooser(intent, title))
       val result = JSObject(); result.put("path", dest.absolutePath); invoke.resolve(result)
     } catch (e: Exception) {
       invoke.reject("ouverture impossible : \${e.message}")

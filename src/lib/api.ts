@@ -1951,21 +1951,21 @@ export const mailApi = {
     requestBlob("/backup/export", {
       method: "POST",
       body: { passphrase, scope, ...(client_data ? { client_data } : {}) },
-      timeout: 300_000,
+      timeout: 600_000,
     }),
 
   backupBundle: (scope: BackupScope, client_data?: ClientBackupData) =>
     request<LavandeBundle>("/backup/bundle", {
       method: "POST",
       body: { scope, ...(client_data ? { client_data } : {}) },
-      timeout: 300_000,
+      timeout: 600_000,
     }),
 
   backupInspect: (input: { passphrase: string; archive_base64?: string; filename?: string }) =>
     request<BundleInspection>("/backup/inspect", {
       method: "POST",
       body: input,
-      timeout: 120_000,
+      timeout: 300_000,
     }),
 
   backupImport: (input: {
@@ -1978,7 +1978,7 @@ export const mailApi = {
     request<BackupImportReport>("/backup/import", {
       method: "POST",
       body: input,
-      timeout: 300_000,
+      timeout: 600_000,
     }),
 
   backupImportBundle: (input: {
@@ -1989,7 +1989,7 @@ export const mailApi = {
     request<BackupImportReport>("/backup/import-bundle", {
       method: "POST",
       body: input,
-      timeout: 300_000,
+      timeout: 600_000,
     }),
 
   backupScheduleGet: () => request<PublicBackupSchedule>("/backup/schedule"),
@@ -2007,7 +2007,7 @@ export const mailApi = {
   backupFiles: () => request<{ directory: string; files: BackupFileInfo[] }>("/backup/files"),
 
   backupDownloadFile: (filename: string) =>
-    requestBlob(`/backup/files/${encodeURIComponent(filename)}`, { timeout: 300_000 }),
+    requestBlob(`/backup/files/${encodeURIComponent(filename)}`, { timeout: 600_000 }),
 
   backupDeleteFile: (filename: string) =>
     request<void>(`/backup/files/${encodeURIComponent(filename)}`, { method: "DELETE" }),
@@ -2016,7 +2016,7 @@ export const mailApi = {
     request<{ file: BackupFileInfo; path: string }>("/backup/run", {
       method: "POST",
       body: client_data ? { client_data } : {},
-      timeout: 300_000,
+      timeout: 600_000,
     }),
 
   backupPutClientSnapshot: (snapshot: ClientBackupData) =>
