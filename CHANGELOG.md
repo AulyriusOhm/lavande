@@ -20,6 +20,16 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [0.9.7] — 2026-12-08 — Environnements et bascule automatique horaire
+
+Sépare tes boîtes mail, agendas et tâches entre plusieurs environnements personnalisables (Perso, Travail…) avec bascule à la volée et planning horaire automatique.
+
+### Nouveautés
+- **Environnements personnalisables** — Crée, renomme et colore tes environnements (Perso, Travail ou sur mesure) dans *Réglages → Comptes → Environnements*, puis affecte tes boîtes mail, tes calendriers et tes tâches de planification.
+- **Bascule instantanée sur PC et mobile** — Change d'environnement d'un clic depuis la barre supérieure sur PC (raccourci clavier inclus) ou depuis la pilule d'en-tête sur mobile, avec une vue « Tous » toujours accessible ; sans activation, rien n'apparaît dans l'interface.
+- **Bascule automatique par jours et horaires** — Programme une ou plusieurs plages horaires par jour de la semaine pour passer automatiquement d'un environnement à l'autre, tout en gardant la priorité temporaire en cas de changement manuel.
+- **Sourdine des notifications inactives** — Coupe automatiquement les notifications de nouveaux mails et les rappels d'agenda des environnements inactifs (désactivable dans les réglages).
+
 ## [0.9.6] — 2026-12-08 — Export et import des sauvegardes volumineuses
 
 Correctif permettant d'exporter et d'importer des sauvegardes chiffrées dépassant 25 Mo (notamment avec le cache des mails inclus), sur PC, Android et serveur.
