@@ -21,7 +21,7 @@ export function McpApprovalDialog() {
   };
 
   return (
-    <div className="absolute inset-0 z-[70] grid place-items-center bg-ink/25 p-5 backdrop-blur-[2px]">
+    <div className="absolute inset-0 z-[70] grid place-items-center bg-scrim p-5 backdrop-blur-[2px]">
       <div
         role="dialog"
         aria-modal="true"

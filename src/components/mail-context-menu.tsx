@@ -150,7 +150,7 @@ export function MailContextMenu({
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
-          className="absolute inset-0 bg-ink/25 backdrop-blur-[2px]"
+          className="absolute inset-0 bg-scrim backdrop-blur-[2px]"
           onClick={onClose}
         />
         <motion.div

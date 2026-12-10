@@ -27,6 +27,7 @@ export function SelectionBar({
   mails,
   folder,
   allSelected,
+  bottomClass = "bottom-24",
   onAction,
   onSelectAll,
   onClear,
@@ -35,6 +36,7 @@ export function SelectionBar({
   mails: Mail[];
   folder: FolderId;
   allSelected: boolean;
+  bottomClass?: string;
   onAction: (kind: BulkKind) => void;
   onSelectAll: () => void;
   onClear: () => void;
@@ -58,7 +60,7 @@ export function SelectionBar({
   ];
 
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-24 z-30 flex justify-center px-4">
+    <div className={cn("pointer-events-none absolute inset-x-0 z-30 flex justify-center px-4", bottomClass)}>
       <BlurFade yOffset={16} className="pointer-events-auto max-w-full">
         <div
           role="toolbar"

@@ -7,6 +7,10 @@ export type DetachedMailSnapshot = {
   accountLabel?: string;
   accountEmail?: string;
   accountZimbra?: boolean;
+  phishingAlert?: boolean;
+  promptInjectionAlert?: boolean;
+  pgpLocked?: boolean;
+  securityReason?: string;
 };
 
 export type MailWindowMessage =

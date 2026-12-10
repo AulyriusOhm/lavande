@@ -74,7 +74,7 @@ function Dialog({
         type="button"
         aria-label={`Fermer ${label}`}
         onClick={onClose}
-        className="absolute inset-0 cursor-default bg-ink/25 backdrop-blur-[2px]"
+        className="absolute inset-0 cursor-default bg-scrim backdrop-blur-[2px]"
       />
       <motion.div
         role="dialog"

@@ -43,6 +43,7 @@ import {
   useExternalCalendarRefresh,
 } from "@/lib/ics";
 import { mailApi, type CaldavCollection } from "@/lib/api";
+import { Switch } from "@/components/ui/primitives";
 
 import {
   DAY_END_MIN,
@@ -1711,6 +1712,7 @@ function NewEventForm({
   const editing = event !== null;
 
   const [initDate, initStart] = (initialDate ?? "").split("T");
+  const [allDay, setAllDay] = useState<boolean>(() => Boolean(event && !event.start));
   const [title, setTitle] = useState(event?.title ?? draft?.title ?? "");
   const [date, setDate] = useState(event?.date ?? draft?.date ?? (initDate || undefined) ?? selectedDate);
   const [start, setStart] = useState(event?.start ?? draft?.start ?? (initStart || undefined) ?? "14:00");
@@ -1758,17 +1760,17 @@ function NewEventForm({
   }, [caldavSourceId, editing]);
 
   const missingCaldavHref = caldavCollections !== null && caldavHref === "";
-  const invalid = !title.trim() || end <= start || missingCaldavHref;
+  const invalid = !title.trim() || (!allDay && end <= start) || missingCaldavHref;
   const clashes =
-    invalid || !date ? [] : overlappingEvents(events.filter((entry) => entry.id !== event?.id), date, start, end);
+    invalid || allDay || !date ? [] : overlappingEvents(events.filter((entry) => entry.id !== event?.id), date, start, end);
   const resolvedTone = tone === "" ? toneOfEvent({ calendar }, calendars) : Number(tone);
 
   const guests = guestEmails(people);
   const caldavInput = () => ({
     title: title.trim(),
     date,
-    start,
-    end,
+    start: allDay ? "" : start,
+    end: allDay ? "" : end,
     location: location.trim() || undefined,
     description: description.trim() || undefined,
     ...(guests.length > 0 ? { attendees: guests } : {}),
@@ -1827,8 +1829,8 @@ function NewEventForm({
       ...(event ?? {}),
       id: event?.id ?? `evt-${Date.now()}`,
       date,
-      start,
-      end,
+      start: allDay ? "" : start,
+      end: allDay ? "" : end,
       title: title.trim(),
       tone: tone === "" ? undefined : Number(tone),
       location: location.trim() || undefined,
@@ -1874,7 +1876,7 @@ function NewEventForm({
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         transition={{ duration: 0.16 }}
-        className="absolute inset-0 cursor-default bg-ink/25 backdrop-blur-[2px]"
+        className="absolute inset-0 cursor-default bg-scrim backdrop-blur-[2px]"
       />
 
       <motion.div
@@ -1926,7 +1928,25 @@ function NewEventForm({
             />
           </Field>
 
-          <div className="grid grid-cols-[1.35fr_1fr_1fr] gap-2.5">
+          <div className="flex items-center justify-between rounded-xl border border-line bg-surface-2/60 px-3 py-2">
+            <div>
+              <p className="text-[12.5px] font-bold text-ink">Journée entière</p>
+              <p className="text-[11px] font-medium text-ink-muted">Sans horaire de début ni de fin</p>
+            </div>
+            <Switch
+              checked={allDay}
+              label="Journée entière"
+              onChange={(checked) => {
+                setAllDay(checked);
+                if (!checked && (!start || !end)) {
+                  setStart("09:00");
+                  setEnd("10:00");
+                }
+              }}
+            />
+          </div>
+
+          <div className={cn("grid gap-2.5", allDay ? "grid-cols-1" : "grid-cols-[1.35fr_1fr_1fr]")}>
             <Field label="Date">
               <TextInput
                 type="date"
@@ -1935,25 +1955,34 @@ function NewEventForm({
                 onChange={(inputEvent) => setDate(inputEvent.target.value)}
               />
             </Field>
-            <Field label="Début">
-              <TextInput
-                type="time"
-                data-testid="event-start-input"
-                value={start}
-                onChange={(inputEvent) => {
-                  setStart(inputEvent.target.value);
-                  setEnd(addMinutes(inputEvent.target.value, 60));
-                }}
-              />
-            </Field>
-            <Field label="Fin">
-              <TextInput
-                type="time"
-                data-testid="event-end-input"
-                value={end}
-                onChange={(inputEvent) => setEnd(inputEvent.target.value)}
-              />
-            </Field>
+            {!allDay ? (
+              <>
+                <Field label="Début">
+                  <TextInput
+                    type="time"
+                    data-testid="event-start-input"
+                    value={start}
+                    onChange={(inputEvent) => {
+                      const nextStart = inputEvent.target.value;
+                      const prevDuration =
+                        start && end && minutesOf(end) > minutesOf(start)
+                          ? minutesOf(end) - minutesOf(start)
+                          : 60;
+                      setStart(nextStart);
+                      setEnd(addMinutes(nextStart, prevDuration));
+                    }}
+                  />
+                </Field>
+                <Field label="Fin">
+                  <TextInput
+                    type="time"
+                    data-testid="event-end-input"
+                    value={end}
+                    onChange={(inputEvent) => setEnd(inputEvent.target.value)}
+                  />
+                </Field>
+              </>
+            ) : null}
           </div>
 
           <div className="grid grid-cols-2 gap-2.5">

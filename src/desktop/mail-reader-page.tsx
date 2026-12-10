@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  AlertTriangle,
   AppWindow,
   CalendarPlus,
   ChevronDown,
@@ -13,7 +14,8 @@ import {
   Lock,
   Paperclip,
   ReplyAll,
-  ShieldCheck,
+  ShieldAlert,
+  ShieldOff,
   Sparkles,
 } from "lucide-react";
 import { InvitationBanner } from "@/components/invitation-banner";
@@ -27,6 +29,7 @@ import {
   SelectionPromptBar,
 } from "@/components/selection-ai";
 import { Notice } from "@/components/ui/notice";
+import { PgpNotice } from "@/components/ui/pgp-badge";
 import { Avatar } from "@/components/ui/primitives";
 import { ShimmerButton } from "@/components/ui/shimmer-button";
 import { useMailSelectionAi } from "@/components/use-selection-ai";
@@ -46,6 +49,7 @@ import {
   type MailWindowBus,
 } from "@/lib/mail-window-bus";
 import { isTauriShell } from "@/lib/open-external";
+import { messagePgpStatus } from "@/lib/pgp";
 import { useMailStore } from "@/lib/store";
 import { eventDraftFromMail, taskDraftFromMail } from "@/lib/triage";
 
@@ -306,6 +310,7 @@ export function DesktopMailPage() {
             excerpt={selectionAi.promptExcerpt}
             busy={Boolean(selectionAi.busyLabel)}
             error={selectionAi.error}
+            injectionWarning={Boolean(snapshot?.promptInjectionAlert)}
             onSubmit={selectionAi.runPrompt}
             onCancel={selectionAi.cancel}
             onClose={selectionAi.closePrompt}
@@ -351,18 +356,10 @@ export function DesktopMailPage() {
             <MailRecipients mail={mail} className="mt-2" />
             <MessageTags source={mail.source} zimbra={Boolean(snapshot?.accountZimbra)} />
 
-            {mail.pgp !== "none" ? (
-              <div className="mt-3.5 flex items-center gap-2.5 rounded-[14px] border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-2.5 text-emerald-700 dark:text-emerald-300">
-                {mail.pgp === "encrypted" ? (
-                  <Lock className="size-4 shrink-0" strokeWidth={2.6} />
-                ) : (
-                  <ShieldCheck className="size-4 shrink-0" strokeWidth={2.6} />
-                )}
-                <p className="text-[12.5px] font-semibold">
-                  {mail.pgp === "encrypted" ? "Chiffré de bout en bout" : "Signature vérifiée"}
-                </p>
-              </div>
-            ) : null}
+            {(() => {
+              const pgpStatus = messagePgpStatus(mail);
+              return pgpStatus ? <PgpNotice status={pgpStatus} className="mb-1" /> : null;
+            })()}
           </div>
 
           {mail.attachments?.length ? (
@@ -402,6 +399,57 @@ export function DesktopMailPage() {
           ) : null}
 
           <div className="border-t border-line bg-surface px-5 py-5">
+            {snapshot?.pgpLocked ? (
+              <div
+                role="status"
+                className="mb-4 flex items-start gap-3 rounded-[16px] border border-accent-ring/50 bg-surface-2 px-4 py-3"
+              >
+                <ShieldOff className="mt-0.5 size-4 shrink-0 text-accent-ink" strokeWidth={2.4} />
+                <div className="min-w-0 flex-1">
+                  <p className="text-[12.5px] leading-snug font-bold text-ink">
+                    Message chiffré · PGP désactivé pour ce compte
+                  </p>
+                  <p className="mt-1 text-[11.5px] leading-snug font-medium text-ink-soft">
+                    Active PGP pour ce compte dans les réglages pour le déchiffrer.
+                  </p>
+                </div>
+              </div>
+            ) : null}
+
+            {snapshot?.phishingAlert ? (
+              <div
+                role="alert"
+                className="mb-4 flex items-start gap-2.5 rounded-[16px] border border-red-500/40 bg-red-500/10 px-4 py-3 text-red-700 dark:text-red-300"
+              >
+                <ShieldAlert className="mt-0.5 size-4.5 shrink-0" strokeWidth={2.4} />
+                <div className="min-w-0 flex-1">
+                  <p className="text-[12.5px] leading-snug font-bold">
+                    Alerte hameçonnage (phishing)
+                  </p>
+                  <p className="mt-1 text-[11.5px] leading-snug font-medium">
+                    Ce message présente des signes d'hameçonnage. Ne clique pas sur les liens et n'ouvre pas les pièces jointes.
+                  </p>
+                </div>
+              </div>
+            ) : null}
+
+            {snapshot?.promptInjectionAlert ? (
+              <div
+                role="status"
+                className="mb-4 flex items-start gap-2.5 rounded-[16px] border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-amber-800 dark:text-amber-300"
+              >
+                <AlertTriangle className="mt-0.5 size-4 shrink-0" strokeWidth={2.4} />
+                <div className="min-w-0 flex-1">
+                  <p className="text-[12px] leading-snug font-bold">
+                    Mail isolé des automatismes IA
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-snug font-medium">
+                    Tentative d'injection de prompt détectée · exclu des résumés et extractions automatiques.
+                  </p>
+                </div>
+              </div>
+            ) : null}
+
             {mail.source ? (
               <InvitationBanner
                 accountId={mail.source.accountId}
@@ -442,22 +490,56 @@ export function DesktopMailPage() {
             </button>
             {historyOpen ? (
               <div className="mt-3 space-y-3">
-                {otherMessages.map((entry) => (
-                  <article key={entry.id} className="rounded-2xl border border-line bg-surface p-4">
-                    <p className="text-[12.5px] font-bold text-ink">
-                      {entry.name} · <span className="font-medium text-ink-muted">{entry.date ?? entry.time}</span>
-                    </p>
-                    <MailBody
-                      className="mt-3 text-[13.5px] leading-[1.68]"
-                      html={entry.html}
-                      paragraphs={entry.body}
-                      source={entry.source}
-                      senderEmail={entry.email}
-                      encrypted={entry.pgp === "encrypted"}
-                      onSelectionContextMenu={selectionAi.setSelectionMenu}
-                    />
-                  </article>
-                ))}
+                {otherMessages.map((entry) => {
+                  const entryPgp = messagePgpStatus(entry);
+                  return (
+                    <article key={entry.id} className="rounded-2xl border border-line bg-surface p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-[12.5px] font-bold text-ink">
+                          {entry.name} · <span className="font-medium text-ink-muted">{entry.date ?? entry.time}</span>
+                        </p>
+                        {!readOnly ? (
+                          <div className="flex items-center gap-1">
+                            <DButton variant="ghost" size="sm" onClick={() => delegateReply(entry)}>
+                              <CornerUpLeft className="size-3.5" />
+                              Répondre
+                            </DButton>
+                            <DButton variant="ghost" size="sm" onClick={() => delegateForward(entry)}>
+                              <CornerUpRight className="size-3.5" />
+                              Transférer
+                            </DButton>
+                          </div>
+                        ) : null}
+                      </div>
+                      {entryPgp ? <PgpNotice status={entryPgp} className="mt-2" /> : null}
+                      {entry.attachments?.length ? (
+                        <div className="mt-2.5 flex flex-wrap gap-1.5">
+                          {entry.attachments.map((file, idx) => (
+                            <button
+                              key={`${file.name}-${idx}`}
+                              type="button"
+                              disabled={downloading === `${entry.id}:${file.name}`}
+                              onClick={() => void runOpenAttachment(entry, file)}
+                              className="focus-ring flex items-center gap-1.5 rounded-[10px] border border-line bg-surface-2 px-2.5 py-1 text-[11.5px] font-semibold text-ink-soft hover:border-accent-ring disabled:opacity-60"
+                            >
+                              <Paperclip className="size-3 shrink-0 text-ink-muted" />
+                              <span className="max-w-[180px] truncate">{file.name}</span>
+                            </button>
+                          ))}
+                        </div>
+                      ) : null}
+                      <MailBody
+                        className="mt-3 text-[13.5px] leading-[1.68]"
+                        html={entry.html}
+                        paragraphs={entry.body}
+                        source={entry.source}
+                        senderEmail={entry.email}
+                        encrypted={entry.pgp === "encrypted"}
+                        onSelectionContextMenu={selectionAi.setSelectionMenu}
+                      />
+                    </article>
+                  );
+                })}
               </div>
             ) : null}
           </section>

@@ -193,7 +193,7 @@ export function EventDetailSheet({
             aria-hidden
             data-testid="event-delete-backdrop"
             onClick={() => setConfirming(false)}
-            className="absolute inset-0 bg-ink/25 backdrop-blur-[2px]"
+            className="absolute inset-0 bg-scrim backdrop-blur-[2px]"
           />
           <div
             role="alertdialog"

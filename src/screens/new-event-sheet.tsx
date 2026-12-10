@@ -6,6 +6,7 @@ import { guestEmails } from "@/lib/mail";
 import { useCalendars } from "@/lib/calendars";
 import type { EventDraft } from "@/lib/tasks";
 import { cn } from "@/lib/utils";
+import { Switch } from "@/components/ui/primitives";
 import { ShimmerButton } from "@/components/ui/shimmer-button";
 
 const DAYS = [
@@ -63,7 +64,7 @@ export function NewEventSheet({
 }) {
   const [calendars] = useCalendars();
   const editing = Boolean(event);
-  const allDay = Boolean(event) && !event?.start;
+  const [allDay, setAllDay] = useState<boolean>(() => Boolean(event && !event.start));
   const locked = Boolean(event?.caldav);
   const draftDate = draft?.date && ISO_DAY.test(draft.date) ? draft.date : null;
   const draftStart = draft?.start && CLOCK.test(draft.start) ? draft.start : "";
@@ -120,8 +121,8 @@ export function NewEventSheet({
       ? {
           ...event,
           date,
-          start,
-          end,
+          start: allDay ? "" : start,
+          end: allDay ? "" : end,
           title: title.trim(),
           location: location.trim() || undefined,
           attendees,
@@ -130,8 +131,8 @@ export function NewEventSheet({
       : {
           id: "e-" + Date.now(),
           date,
-          start,
-          end,
+          start: allDay ? "" : start,
+          end: allDay ? "" : end,
           title: title.trim(),
           location: location.trim() || undefined,
           attendees,
@@ -266,8 +267,26 @@ export function NewEventSheet({
           />
         </div>
 
+        <div className="mt-4 flex items-center justify-between rounded-2xl border border-line bg-surface px-3.5 py-2.5">
+          <div>
+            <p className="text-[12.5px] font-bold text-ink">Journée entière</p>
+            <p className="text-[11px] font-medium text-ink-muted">Sans horaire de début ni de fin</p>
+          </div>
+          <Switch
+            checked={allDay}
+            label="Journée entière"
+            onChange={(checked) => {
+              setAllDay(checked);
+              if (!checked && !start) {
+                setStart("09:00");
+              }
+              reset();
+            }}
+          />
+        </div>
+
         {allDay ? (
-          <p className="mt-4 rounded-2xl border border-line bg-surface px-3 py-2 text-[11px] font-semibold text-ink-muted">
+          <p className="mt-3 rounded-2xl border border-line bg-surface px-3 py-2 text-[11px] font-semibold text-ink-muted">
             Journée entière · les horaires ne s'appliquent pas, le rendez-vous reste sur toute la journée.
           </p>
         ) : (
@@ -276,12 +295,13 @@ export function NewEventSheet({
             <div className="flex items-center gap-2">
               <input
                 type="time"
+                aria-label="Heure de début"
                 value={start}
                 onChange={(event) => {
                   setStart(event.target.value);
                   reset();
                 }}
-                className="rounded-2xl border border-line bg-surface px-3 py-2.5 text-[13px] font-bold text-ink outline-none focus:border-accent-ring"
+                className="min-h-11 rounded-2xl border border-line bg-surface px-3 py-2.5 text-[13px] font-bold text-ink outline-none focus:border-accent-ring"
               />
               <span className="text-[11.5px] font-semibold whitespace-nowrap text-ink-muted">{`→ ${end}`}</span>
             </div>

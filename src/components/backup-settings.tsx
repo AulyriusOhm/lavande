@@ -64,7 +64,7 @@ function ScopeCheckbox({
     <label
       className={cn(
         "flex items-start gap-2.5 rounded-xl border border-line/60 px-2.5 py-2 text-[12px] transition",
-        disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer hover:bg-tint-hover/40",
+        disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer hover:bg-surface-2/70",
       )}
     >
       <input
@@ -435,12 +435,15 @@ export function BackupSettings({ variant = "desktop" }: { variant?: "mobile" | "
     }
   };
 
+  const [confirmDeleteFile, setConfirmDeleteFile] = useState<string | null>(null);
+
   const handleDeleteStored = async (filename: string) => {
     setFileActionBusy(filename);
     setScheduleError(null);
     try {
       await mailApi.backupDeleteFile(filename);
       setFiles((prev) => prev.filter((f) => f.filename !== filename));
+      setConfirmDeleteFile(null);
     } catch (failure) {
       setScheduleError(errorText(failure));
     } finally {
@@ -564,7 +567,7 @@ export function BackupSettings({ variant = "desktop" }: { variant?: "mobile" | "
         )}
 
         {exportScope.accounts && (inventory?.accounts.length ?? 0) > 1 ? (
-          <div className="space-y-1.5 rounded-xl bg-tint/50 p-2.5">
+          <div className="space-y-1.5 rounded-xl bg-surface-2/60 p-2.5">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
               Comptes à inclure
             </p>
@@ -698,7 +701,7 @@ export function BackupSettings({ variant = "desktop" }: { variant?: "mobile" | "
         ) : null}
 
         {inspection ? (
-          <div className="space-y-3 rounded-xl border border-line/70 bg-tint/35 p-3">
+          <div className="space-y-3 rounded-xl border border-line/70 bg-surface-2/60 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
               <span className="font-semibold text-ink">
                 Sauvegarde du {formatBackupDate(inspection.created_at)}
@@ -1122,14 +1125,33 @@ export function BackupSettings({ variant = "desktop" }: { variant?: "mobile" | "
                       <Upload className="size-3.5" />
                       Restaurer
                     </DButton>
-                    <DButton
-                      variant="danger"
-                      disabled={fileActionBusy === file.filename}
-                      aria-label={`Supprimer ${file.filename}`}
-                      onClick={() => void handleDeleteStored(file.filename)}
-                    >
-                      <Trash2 className="size-3.5" />
-                    </DButton>
+                    {confirmDeleteFile === file.filename ? (
+                      <>
+                        <DButton
+                          variant="danger"
+                          disabled={fileActionBusy === file.filename}
+                          onClick={() => void handleDeleteStored(file.filename)}
+                        >
+                          Confirmer
+                        </DButton>
+                        <DButton
+                          variant="ghost"
+                          disabled={fileActionBusy === file.filename}
+                          onClick={() => setConfirmDeleteFile(null)}
+                        >
+                          Annuler
+                        </DButton>
+                      </>
+                    ) : (
+                      <DButton
+                        variant="danger"
+                        disabled={fileActionBusy === file.filename}
+                        aria-label={`Supprimer ${file.filename}`}
+                        onClick={() => setConfirmDeleteFile(file.filename)}
+                      >
+                        <Trash2 className="size-3.5" />
+                      </DButton>
+                    )}
                   </div>
                 </div>
               ))}

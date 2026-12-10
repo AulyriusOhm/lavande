@@ -637,33 +637,33 @@ export function ComposeScreen({
           </div>
           <button
             type="button"
-            onClick={() => {
-              if (showCc) update({ cc: "" });
-              setShowCc((value) => !value);
-            }}
+            onClick={() => setShowCc((value) => !value)}
             aria-pressed={showCc}
-            aria-label={showCc ? "Masquer et vider le champ Cc" : "Afficher le champ Cc"}
+            aria-label={showCc ? "Masquer le champ Cc" : "Afficher le champ Cc"}
             className={cn(
-              "relative inline-flex h-8 items-center justify-center rounded-full px-3 text-[11px] font-bold transition-colors before:absolute before:-inset-y-2 before:-inset-x-1 before:rounded-full before:content-['']",
+              "relative inline-flex h-8 items-center justify-center gap-1 rounded-full px-3 text-[11px] font-bold transition-colors before:absolute before:-inset-y-2 before:-inset-x-1 before:rounded-full before:content-['']",
               showCc ? "bg-accent text-accent-contrast" : "bg-accent-soft text-accent-ink",
             )}
           >
             Cc
+            {!showCc && draft.cc.trim() ? (
+              <span aria-hidden className="size-1.5 rounded-full bg-accent" />
+            ) : null}
           </button>
           <button
             type="button"
-            onClick={() => {
-              if (showCci) update({ cci: "" });
-              setShowCci((value) => !value);
-            }}
+            onClick={() => setShowCci((value) => !value)}
             aria-pressed={showCci}
-            aria-label={showCci ? "Masquer et vider le champ Cci" : "Afficher le champ Cci"}
+            aria-label={showCci ? "Masquer le champ Cci" : "Afficher le champ Cci"}
             className={cn(
-              "relative inline-flex h-8 items-center justify-center rounded-full px-3 text-[11px] font-bold transition-colors before:absolute before:-inset-y-2 before:-inset-x-1 before:rounded-full before:content-['']",
+              "relative inline-flex h-8 items-center justify-center gap-1 rounded-full px-3 text-[11px] font-bold transition-colors before:absolute before:-inset-y-2 before:-inset-x-1 before:rounded-full before:content-['']",
               showCci ? "bg-accent text-accent-contrast" : "bg-accent-soft text-accent-ink",
             )}
           >
             Cci
+            {!showCci && draft.cci.trim() ? (
+              <span aria-hidden className="size-1.5 rounded-full bg-accent" />
+            ) : null}
           </button>
         </div>
 
@@ -682,6 +682,16 @@ export function ComposeScreen({
               />
               {suggestionsFor("cc")}
             </div>
+            {draft.cc.trim() ? (
+              <button
+                type="button"
+                onClick={() => update({ cc: "" })}
+                aria-label="Vider le champ Cc"
+                className="focus-ring grid size-7 shrink-0 place-items-center rounded-full text-ink-muted hover:bg-surface-2 hover:text-ink"
+              >
+                <X className="size-3.5" />
+              </button>
+            ) : null}
           </div>
         )}
 
@@ -700,6 +710,16 @@ export function ComposeScreen({
               />
               {suggestionsFor("cci")}
             </div>
+            {draft.cci.trim() ? (
+              <button
+                type="button"
+                onClick={() => update({ cci: "" })}
+                aria-label="Vider le champ Cci"
+                className="focus-ring grid size-7 shrink-0 place-items-center rounded-full text-ink-muted hover:bg-surface-2 hover:text-ink"
+              >
+                <X className="size-3.5" />
+              </button>
+            ) : null}
           </div>
         )}
 
@@ -1156,7 +1176,7 @@ export function ComposeScreen({
             aria-hidden
             data-testid="compose-close-backdrop"
             onClick={cancelClose}
-            className="absolute inset-0 bg-ink/25 backdrop-blur-[2px]"
+            className="absolute inset-0 bg-scrim backdrop-blur-[2px]"
           />
           <div
             role="alertdialog"

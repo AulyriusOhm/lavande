@@ -79,6 +79,7 @@ export function DesktopCompose() {
     resumeCompose,
     minimizeCompose,
     closeCompose,
+    saveToDrafts,
     detachCompose,
     dockCompose,
     detachClosed,
@@ -93,6 +94,28 @@ export function DesktopCompose() {
   detachedRef.current = composeDetached;
 
   useEscapeLayer(composeOpen && Boolean(composeDraft), minimizeCompose);
+
+  const closePillSafely = () => {
+    if (!composeDraft) {
+      closeCompose();
+      return;
+    }
+    const hasContent = Boolean(
+      composeDraft.to.trim() ||
+        composeDraft.cc.trim() ||
+        composeDraft.cci.trim() ||
+        composeDraft.subject.trim() ||
+        composeDraft.body.trim() ||
+        composeDraft.attachments?.length,
+    );
+    if (!hasContent) {
+      closeCompose();
+      return;
+    }
+    void saveToDrafts(composeDraft).then((saved) => {
+      if (saved) closeCompose();
+    });
+  };
 
   useEffect(() => {
     try {
@@ -272,7 +295,7 @@ export function DesktopCompose() {
           </button>
           <button
             type="button"
-            onClick={closeCompose}
+            onClick={closePillSafely}
             aria-label="Fermer le brouillon"
             title="Fermer le brouillon"
             className="focus-ring grid size-8 shrink-0 place-items-center rounded-full text-ink-muted transition-colors duration-200 hover:bg-surface-2 hover:text-ink"
@@ -283,6 +306,8 @@ export function DesktopCompose() {
       ) : composeOpen && composeDraft ? (
         <motion.div
           key="compose"
+          role="dialog"
+          aria-label={composeTitle || "Rédaction"}
           data-testid="desktop-compose"
           initial={{ opacity: 0, y: 18 }}
           animate={{ opacity: 1, y: 0 }}
@@ -360,7 +385,7 @@ export function DesktopCompose() {
           </button>
           <button
             type="button"
-            onClick={closeCompose}
+            onClick={closePillSafely}
             aria-label="Fermer le brouillon"
             title="Fermer le brouillon"
             className="focus-ring grid size-8 shrink-0 place-items-center rounded-full text-ink-muted transition-colors duration-200 hover:bg-surface-2 hover:text-ink"

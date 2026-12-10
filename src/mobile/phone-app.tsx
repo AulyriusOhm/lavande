@@ -121,6 +121,7 @@ export function PhoneApp({ native }: { native?: boolean }) {
     openComposer,
     minimizeCompose,
     closeCompose,
+    saveToDrafts,
     replyTo,
     forwardMail,
     sendDraft,
@@ -654,7 +655,23 @@ export function PhoneApp({ native }: { native?: boolean }) {
               </button>
               <button
                 type="button"
-                onClick={closeCompose}
+                onClick={() => {
+                  const hasContent = Boolean(
+                    composeDraft.to.trim() ||
+                      composeDraft.cc.trim() ||
+                      composeDraft.cci.trim() ||
+                      composeDraft.subject.trim() ||
+                      composeDraft.body.trim() ||
+                      composeDraft.attachments?.length,
+                  );
+                  if (!hasContent) {
+                    closeCompose();
+                    return;
+                  }
+                  void saveToDrafts(composeDraft).then((saved) => {
+                    if (saved) closeCompose();
+                  });
+                }}
                 aria-label="Fermer le brouillon"
                 className="focus-ring relative grid size-8 shrink-0 place-items-center rounded-full text-ink-muted transition-colors before:absolute before:-inset-1.5 before:rounded-full before:content-[''] hover:bg-surface-2 hover:text-ink"
               >

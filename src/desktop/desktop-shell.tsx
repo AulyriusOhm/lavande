@@ -346,7 +346,7 @@ function DesktopMain() {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.18 }}
-            className="absolute inset-0 z-[60] grid place-items-center bg-ink/25 p-6 backdrop-blur-[2px]"
+            className="absolute inset-0 z-[60] grid place-items-center bg-scrim p-6 backdrop-blur-[2px]"
           >
             <motion.div
               initial={{ opacity: 0, y: 12, scale: 0.98 }}
@@ -369,7 +369,7 @@ function DesktopMain() {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.18 }}
-            className="absolute inset-0 z-[60] grid place-items-center bg-ink/25 p-6 backdrop-blur-[2px]"
+            className="absolute inset-0 z-[60] grid place-items-center bg-scrim p-6 backdrop-blur-[2px]"
           >
             <motion.div
               initial={{ opacity: 0, y: 12, scale: 0.98 }}

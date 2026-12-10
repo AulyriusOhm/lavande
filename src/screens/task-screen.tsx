@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowLeft, ArrowUpRight, Check, ChevronRight, Clock, Mail, Pencil, Plus, Trash2 } from "lucide-react";
+import { ArrowLeft, Check, ChevronRight, Clock, Mail, Pencil, Plus, Trash2 } from "lucide-react";
 import type { Mail as MailType } from "@/lib/mail";
 import { useMailStore } from "@/lib/store";
 import { environmentToneStyle } from "@/lib/environments";
@@ -397,13 +397,6 @@ export function TaskScreen({
               <p className="text-[12px] font-semibold text-ink-muted">
                 Aucun mail rattaché — tâche créée à la main ou depuis un événement.
               </p>
-              <button
-                type="button"
-                className="relative mt-2 inline-flex min-h-11 items-center gap-1 text-[12px] font-extrabold text-accent-ink"
-              >
-                Rattacher un mail
-                <ArrowUpRight className="size-3" />
-              </button>
             </div>
           </>
         )}

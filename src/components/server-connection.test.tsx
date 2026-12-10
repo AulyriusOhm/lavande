@@ -65,7 +65,7 @@ describe("ServerConnection · état local", () => {
     pairWithServer.mockResolvedValue(REMOTE);
     render(<ServerConnection variant="desktop" />);
 
-    await screen.findByText("local · démon embarqué");
+    await screen.findByText("Mode local");
     fillForm();
     fireEvent.click(connectButton());
 
@@ -74,12 +74,12 @@ describe("ServerConnection · état local", () => {
     );
     await screen.findByText("Redémarre Lavande pour appliquer le nouveau mode.");
     expect(relaunch).toHaveBeenCalledTimes(1);
-    expect(screen.getByText("remote · serveur")).toBeTruthy();
+    expect(screen.getByText("Connecté au serveur")).toBeTruthy();
   });
 
   it("le code doit faire six caractères avant d'autoriser l'envoi", async () => {
     render(<ServerConnection />);
-    await screen.findByText("local · démon embarqué");
+    await screen.findByText("Mode local");
     fillForm("https://lavande.exemple", "ABC");
 
     expect((connectButton() as HTMLButtonElement).disabled).toBe(true);
@@ -91,19 +91,19 @@ describe("ServerConnection · état local", () => {
     pairWithServer.mockRejectedValue(new Error("code d'appairage inconnu, expiré ou déjà utilisé"));
     render(<ServerConnection variant="desktop" />);
 
-    await screen.findByText("local · démon embarqué");
+    await screen.findByText("Mode local");
     fillForm();
     fireEvent.click(connectButton());
 
     await screen.findByText("code d'appairage inconnu, expiré ou déjà utilisé");
-    expect(screen.getByText("local · démon embarqué")).toBeTruthy();
+    expect(screen.getByText("Mode local")).toBeTruthy();
   });
 
   it("URL invalide : l'erreur remonte sans changement d'état", async () => {
     pairWithServer.mockRejectedValue(new Error("URL serveur invalide : http(s)://hôte attendu"));
     render(<ServerConnection variant="desktop" />);
 
-    await screen.findByText("local · démon embarqué");
+    await screen.findByText("Mode local");
     fillForm("lavande.exemple");
     fireEvent.click(connectButton());
 
@@ -112,19 +112,22 @@ describe("ServerConnection · état local", () => {
 });
 
 describe("ServerConnection · état remote", () => {
-  it("affiche le serveur appairé et propose la déconnexion", async () => {
+  it("affiche le serveur appairé et demande confirmation avant la déconnexion", async () => {
     readConnection.mockResolvedValue(REMOTE);
     disconnectFromServer.mockResolvedValue(undefined);
     render(<ServerConnection variant="desktop" />);
 
-    await screen.findByText("remote · serveur");
+    await screen.findByText("Connecté au serveur");
     expect(screen.getByText("https://lavande.exemple")).toBeTruthy();
     expect(screen.queryByLabelText("Code d'appairage")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: /déconnecter/i }));
+    fireEvent.click(screen.getByRole("button", { name: /déconnecter du serveur/i }));
+    expect(disconnectFromServer).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /confirmer la déconnexion/i }));
 
     await waitFor(() => expect(disconnectFromServer).toHaveBeenCalledTimes(1));
-    await screen.findByText("local · démon embarqué");
+    await screen.findByText("Mode local");
     await screen.findByText("Redémarre Lavande pour appliquer le nouveau mode.");
   });
 });

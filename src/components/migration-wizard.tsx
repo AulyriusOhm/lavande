@@ -252,7 +252,7 @@ export function MigrationWizard({
       </p>
 
       {serverHasData && remoteInventory ? (
-        <div className="space-y-2 rounded-xl bg-tint/45 p-2.5 text-[11.5px]">
+        <div className="space-y-2 rounded-xl bg-surface-2/60 p-2.5 text-[11.5px]">
           <p className="flex items-center gap-1.5 font-semibold text-ink">
             <Server className="size-3.5 text-ink-muted" />
             Déjà présent sur le serveur : {remoteInventory.accounts.length} compte(s),{" "}

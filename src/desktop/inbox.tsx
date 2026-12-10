@@ -96,7 +96,8 @@ import { formatTotpCode } from "@/components/totp-popup";
 import { InvitationBanner } from "@/components/invitation-banner";
 import { DesktopEnvironmentBar } from "@/components/environment-bar";
 import { BrandMark } from "@/components/brand-mark";
-import { PGP_STATE, formatKeyDate, keyLabel, keyState, shortFingerprint, type PgpKey } from "@/lib/pgp";
+import { PGP_STATE, formatKeyDate, keyLabel, keyState, messagePgpStatus, shortFingerprint, type PgpKey } from "@/lib/pgp";
+import { PgpNotice } from "@/components/ui/pgp-badge";
 import { listKeys } from "@/lib/pgp-api";
 import { useMailStore, type BulkKind } from "@/lib/store";
 import {
@@ -1934,6 +1935,21 @@ export function DesktopInbox({
       const accountInfo = accountById(target.account);
       const threadMsgs =
         openMail?.id === target.id && openThread ? openThread.messages : undefined;
+      const rawDecision = triageDecisionFor(target, decisionIndex.byKey, decisionIndex.byMessageId);
+      const effectiveDecision = rawDecision
+        ? applyTrustRules(rawDecision, target.email, decisionPrefs)
+        : null;
+      const targetPhishing = Boolean(
+        effectiveDecision && isPhishing(effectiveDecision, decisionPrefs.thresholds),
+      );
+      const targetInjection = Boolean(
+        effectiveDecision && isPromptInjection(effectiveDecision, decisionPrefs.thresholds),
+      );
+      const targetPgpLocked = Boolean(
+        target.pgp === "encrypted" &&
+          !target.bodyFetched &&
+          !resolvePgp(prefs, target.account).enabled,
+      );
       void openDetachedMailWindow(
         {
           mail: target,
@@ -1941,6 +1957,10 @@ export function DesktopInbox({
           accountLabel: accountInfo?.label,
           accountEmail: accountInfo?.email,
           accountZimbra: isZimbraAccount(accountInfo),
+          phishingAlert: targetPhishing,
+          promptInjectionAlert: targetInjection,
+          pgpLocked: targetPgpLocked,
+          securityReason: effectiveDecision?.description,
         },
         notify,
       ).then((opened) => {
@@ -1949,7 +1969,7 @@ export function DesktopInbox({
         }
       });
     },
-    [accountById, closeTab, notify, openMail?.id, openTabs, openThread, resumeDraft],
+    [accountById, closeTab, decisionIndex, decisionPrefs, notify, openMail?.id, openTabs, openThread, prefs, resumeDraft],
   );
 
   useEffect(() => {
@@ -2248,6 +2268,7 @@ export function DesktopInbox({
   }, [filter, folder, folderPath, account]);
 
   useEscapeLayer(cleanupOpen, () => setCleanupOpen(false));
+  useEscapeLayer(portraitDrawerOpen, () => setPortraitDrawerOpen(false));
   useEscapeLayer(Boolean(mail), () => {
     setCursor(currentIndex);
     pendingFocus.current = "list";
@@ -2673,7 +2694,7 @@ export function DesktopInbox({
           <div
             aria-hidden
             onClick={() => setPortraitDrawerOpen(false)}
-            className="absolute inset-0 z-30 bg-ink/30 backdrop-blur-[2px]"
+            className="absolute inset-0 z-30 bg-scrim backdrop-blur-[2px]"
           />
         ) : null}
 
@@ -2797,7 +2818,10 @@ export function DesktopInbox({
                 {(mailAccounts.length > 1) && (
                   <RailItem
                     active={account === ALL_ACCOUNTS}
-                    onClick={() => setAccount(ALL_ACCOUNTS)}
+                    onClick={() => {
+                      setAccount(ALL_ACCOUNTS);
+                      if (portraitDrawerOpen) setPortraitDrawerOpen(false);
+                    }}
                     label="Tous les comptes"
                     count={accountUnread(ALL_ACCOUNTS)}
                     icon={<span className="size-2 rounded-full bg-accent" />}
@@ -2807,7 +2831,10 @@ export function DesktopInbox({
                   <RailItem
                     key={entry.id}
                     active={account === entry.id}
-                    onClick={() => setAccount(entry.id)}
+                    onClick={() => {
+                      setAccount(entry.id);
+                      if (portraitDrawerOpen) setPortraitDrawerOpen(false);
+                    }}
                     label={entry.label}
                     count={accountUnread(entry.id)}
                     icon={<span className="size-2 rounded-full" style={{ backgroundColor: entry.color }} />}
@@ -2892,7 +2919,10 @@ export function DesktopInbox({
                         }
                         onClick={
                           entry
-                            ? () => setFolder(entry.id, entry.id === "other" ? entry.path : null)
+                            ? () => {
+                                setFolder(entry.id, entry.id === "other" ? entry.path : null);
+                                if (portraitDrawerOpen) setPortraitDrawerOpen(false);
+                              }
                             : undefined
                         }
                         label={entry?.label ?? row.node.name}
@@ -2913,7 +2943,10 @@ export function DesktopInbox({
                     <RailItem
                       key={entry.path}
                       active={folder === "other" && folderPath === entry.path}
-                      onClick={() => setFolder("other", entry.path)}
+                      onClick={() => {
+                        setFolder("other", entry.path);
+                        if (portraitDrawerOpen) setPortraitDrawerOpen(false);
+                      }}
                       label={entry.label}
                       count={folderStats("other", entry.path).unread}
                       icon={<FOLDER_ICONS.other className="size-4" />}
@@ -3344,7 +3377,13 @@ export function DesktopInbox({
             ) : null}
           </div>
 
-          <div ref={listRef} className="mt-2 min-h-0 flex-1 overflow-y-auto px-2 pb-[104px]">
+          <div
+            ref={listRef}
+            className={cn(
+              "mt-2 min-h-0 flex-1 overflow-y-auto px-2",
+              portrait && Boolean(mail) ? "pb-16" : "pb-[104px]",
+            )}
+          >
             {reception ? (
               <div className="mb-2 px-2">
                 <MorningSummary
@@ -3517,6 +3556,7 @@ export function DesktopInbox({
               mails={selectedMails}
               folder={folder}
               allSelected={selectedIds.size >= visible.length}
+              bottomClass={portrait && Boolean(mail) ? "bottom-3" : "bottom-24"}
               onAction={(kind) => {
                 bulkMailAction(kind, selectedMails);
                 clearSelection();
@@ -4044,24 +4084,10 @@ export function DesktopInbox({
                         onOpenChange={setReaderTagsOpen}
                       />
 
-                      {mail.pgp !== "none" ? (
-                        <div className="mt-3 flex items-center gap-2.5 rounded-[12px] border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-emerald-700 dark:text-emerald-300">
-                          {mail.pgp === "encrypted" ? (
-                            <Lock className="size-4 shrink-0" strokeWidth={2.6} />
-                          ) : (
-                            <ShieldCheck className="size-4 shrink-0" strokeWidth={2.6} />
-                          )}
-                          <p className="text-[12px] font-semibold">
-                            {mail.pgp === "encrypted" ? "Chiffré de bout en bout" : "Signature vérifiée"}
-                            {myKey ? (
-                              <>
-                                {" · "}
-                                <span className="tabular-nums">{shortFingerprint(myKey.fingerprint)}</span>
-                              </>
-                            ) : null}
-                          </p>
-                        </div>
-                      ) : null}
+                      {(() => {
+                        const pgpStatus = messagePgpStatus(mail);
+                        return pgpStatus ? <PgpNotice status={pgpStatus} className="mb-1" /> : null;
+                      })()}
                     </div>
 
                     {mail.attachments?.length ? (
@@ -4336,7 +4362,7 @@ export function DesktopInbox({
           role="dialog"
           aria-modal="true"
           aria-label="Nettoyage de boîte"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/30 p-4 backdrop-blur-[2px]"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4 backdrop-blur-[2px]"
         >
           <div className="h-[min(86vh,760px)] w-full max-w-3xl overflow-hidden rounded-[28px] border border-line bg-canvas shadow-2xl">
             <CleanupScreen

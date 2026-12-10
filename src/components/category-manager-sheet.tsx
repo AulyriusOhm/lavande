@@ -358,7 +358,7 @@ export function CategoryManagerSheet({
       <div
         aria-hidden
         onClick={onClose}
-        className="absolute inset-0 bg-ink/25 backdrop-blur-[2px]"
+        className="absolute inset-0 bg-scrim backdrop-blur-[2px]"
       />
       <div className="relative flex max-h-[88vh] w-full flex-col overflow-hidden rounded-t-[32px] border border-line bg-canvas shadow-2xl sm:max-w-lg sm:rounded-[32px]">
         <div className="mx-auto mt-2.5 h-1 w-10 rounded-full bg-line sm:hidden" />

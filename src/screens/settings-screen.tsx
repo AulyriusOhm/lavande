@@ -28,7 +28,6 @@ import {
   Sun,
   SunMoon,
   Trash2,
-  Type,
   Upload,
   Users,
 } from "lucide-react";
@@ -74,6 +73,7 @@ import { TrustedWhitelistSection } from "@/components/trusted-whitelist";
 import { ImagesAllowedSection } from "@/components/images-allowed";
 import { EnvironmentsSettings } from "@/components/environments-settings";
 import { KanbanSettings } from "@/components/kanban-settings";
+import { SignatureEditor } from "@/components/signature-editor";
 import { isWebmail, mailApi } from "@/lib/api";
 import { DEFAULT_COPILOT_CLIENT_ID, copilotModels, useCopilotSession } from "@/lib/copilot";
 import { openExternal } from "@/lib/open-external";
@@ -90,6 +90,7 @@ import {
   MAIL_DENSITIES,
   MAIL_PREVIEWS,
   MAIL_PREVIEW_STYLES,
+  activeSignature,
   mergeFlags,
   perimeterOf,
   usePrefs,
@@ -163,14 +164,6 @@ const LLM_PATCH: Record<LlmField, (value: string) => Partial<LlmConfig>> = {
   apiKey: (value) => ({ apiKey: value }),
   copilotClientId: (value) => ({ copilotClientId: value }),
 };
-
-const PREVIEW_OPTIONS = [
-  { value: "always", label: "Toujours" },
-  { value: "unlocked", label: "Si déverrouillé" },
-  { value: "never", label: "Jamais" },
-] as const;
-
-type PreviewMode = (typeof PREVIEW_OPTIONS)[number]["value"];
 
 type GroupId =
   | "comptes"
@@ -258,6 +251,7 @@ export function SettingsScreen({
     setMailPreview,
     mailPreviewStyle,
     setMailPreviewStyle,
+    signatures,
     updates,
     setUpdates,
   } = usePrefs();
@@ -272,7 +266,8 @@ export function SettingsScreen({
   const decisionLayerReady = decisionReady(decision);
   const [openGroup, setOpenGroup] = useState<GroupId | null>(null);
   const [teamAccount, setTeamAccount] = useState<string | null>(null);
-  const [preview, setPreview] = useState<PreviewMode>("unlocked");
+  const [signatureAccount, setSignatureAccount] = useState<string | null>(null);
+  const signaturesRef = useRef<HTMLDivElement | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [probing, setProbing] = useState(false);
   const [probe, setProbe] = useState<{ ok: boolean; text: string } | null>(null);
@@ -543,10 +538,18 @@ export function SettingsScreen({
                     `${accounts.length} compte${accounts.length > 1 ? "s" : ""}`}
                 </p>
               </div>
-              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-accent-soft px-2.5 py-1 text-[10.5px] font-bold text-accent-ink">
-                <PenLine className="size-3" />
+              <button
+                type="button"
+                onClick={() => {
+                  const target = accounts.find((entry) => entry.id === account) ?? accounts[0];
+                  if (target) setSignatureAccount(target.id);
+                  signaturesRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                }}
+                className="focus-ring inline-flex min-h-11 shrink-0 items-center gap-1 rounded-full bg-accent-soft px-3 py-1.5 text-[11px] font-bold text-accent-ink transition-colors hover:bg-accent-soft/80"
+              >
+                <PenLine className="size-3.5" />
                 Signature e-mail
-              </span>
+              </button>
             </Card>
           </BlurFade>
 
@@ -733,6 +736,70 @@ export function SettingsScreen({
               </BlurFade>
             </>
           ) : null}
+
+          <div ref={signaturesRef}>
+            <SectionTitle
+              hint={`${accounts.filter((item) => activeSignature(signatures, item.id)).length} sur ${accounts.length} compte${accounts.length > 1 ? "s" : ""}`}
+            >
+              Signatures
+            </SectionTitle>
+            <BlurFade delay={0.11}>
+              <div className="mx-5">
+                {accounts.length > 0 ? (
+                  <>
+                    {accounts.length > 1 ? (
+                      <div className="mb-2.5 flex flex-wrap items-center gap-1.5">
+                        {accounts.map((item) => {
+                          const targetId =
+                            accounts.find((entry) => entry.id === signatureAccount)?.id ??
+                            accounts.find((entry) => entry.id === account)?.id ??
+                            accounts[0].id;
+                          const active = targetId === item.id;
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => setSignatureAccount(item.id)}
+                              className={cn(
+                                "focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3 text-[12px] font-bold transition-colors",
+                                active
+                                  ? "border-accent-ring bg-accent-soft text-accent-ink"
+                                  : "border-line bg-surface text-ink-soft hover:border-accent-ring",
+                              )}
+                            >
+                              <span
+                                className="size-2 rounded-full"
+                                style={{ backgroundColor: item.color }}
+                              />
+                              {item.label}
+                              {activeSignature(signatures, item.id) ? (
+                                <Check className="size-3" strokeWidth={3} />
+                              ) : null}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+                    <SignatureEditor
+                      account={
+                        accounts.find((entry) => entry.id === signatureAccount) ??
+                        accounts.find((entry) => entry.id === account) ??
+                        accounts[0]
+                      }
+                    />
+                  </>
+                ) : (
+                  <Card className="p-4">
+                    <p className="text-[12.5px] font-bold text-ink">Aucun compte</p>
+                    <p className="mt-0.5 text-[12px] font-medium text-ink-muted">
+                      Ajoute un compte pour lui donner sa propre signature.
+                    </p>
+                  </Card>
+                )}
+              </div>
+            </BlurFade>
+          </div>
 
           {hasZimbraAccount(accounts) ? (
             <>
@@ -1315,47 +1382,6 @@ export function SettingsScreen({
                   if (value) void requestNotifications();
                 }}
               />
-              <div className="px-3.5 py-3">
-                <div className="flex items-center gap-3">
-                  <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-surface-2 text-ink-soft">
-                    <Type className="size-4" />
-                  </span>
-                  <div className="min-w-0 flex-1 leading-tight">
-                    <p className="text-[12.5px] font-bold text-ink">Aperçu du texte</p>
-                    <p className="text-[12px] font-medium text-ink-muted">Dans les notifications push</p>
-                  </div>
-                </div>
-                <div
-                  role="radiogroup"
-                  aria-label="Aperçu du texte des notifications"
-                  className={cn("mt-2.5 flex gap-1.5", !notifications.enabled && "opacity-55")}
-                >
-                  {PREVIEW_OPTIONS.map((option) => {
-                    const selected = preview === option.value;
-                    return (
-                      <button
-                        key={option.value}
-                        type="button"
-                        role="radio"
-                        disabled={!notifications.enabled}
-                        aria-checked={selected}
-                        onClick={() => setPreview(option.value)}
-                        className={cn(
-                          "focus-ring min-h-11 flex-1 rounded-xl px-1 text-[11.5px] font-bold transition-colors disabled:cursor-not-allowed",
-                          selected
-                            ? "bg-accent text-accent-contrast"
-                            : "border border-line bg-surface text-ink-soft hover:border-accent-ring",
-                        )}
-                      >
-                        {option.label}
-                      </button>
-                    );
-                  })}
-                </div>
-                <p className="mt-2 text-[12px] leading-relaxed font-medium text-ink-muted">
-                  Les messages chiffrés ne sont jamais inclus en clair dans la notification push.
-                </p>
-              </div>
             </Card>
 
             <Card className="mx-5 mt-3 divide-y divide-line/80 overflow-hidden">

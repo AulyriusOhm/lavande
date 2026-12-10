@@ -547,7 +547,7 @@ export function PlanningScreen({
             type="button"
             aria-label="Fermer"
             onClick={() => setMoving(null)}
-            className="absolute inset-0 bg-ink/25 backdrop-blur-[2px]"
+            className="absolute inset-0 bg-scrim backdrop-blur-[2px]"
           />
           <div className="relative w-full rounded-t-[28px] border-t border-line bg-canvas px-4 pt-3 pb-28 shadow-[0_-20px_60px_-20px_rgba(40,20,80,0.35)]">
             <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-line" />

@@ -152,7 +152,11 @@ export function ServerConnection({ variant = "mobile" }: { variant?: "mobile" | 
     }
   }, [code, serverUrl]);
 
-  const disconnect = () => void apply("disconnect", () => disconnectFromServer().then(() => LOCAL_STATE));
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  const disconnect = () => {
+    setConfirmDisconnect(false);
+    void apply("disconnect", () => disconnectFromServer().then(() => LOCAL_STATE));
+  };
 
   if (!inTauriShell()) return null;
 
@@ -168,7 +172,7 @@ export function ServerConnection({ variant = "mobile" }: { variant?: "mobile" | 
         <SectionLabel>Mode de connexion</SectionLabel>
         <div className="mt-1.5 flex flex-wrap items-center gap-2">
           <Badge tone={remote ? "green" : "neutral"}>
-            {state === null ? "lecture…" : remote ? "remote · serveur" : "local · démon embarqué"}
+            {state === null ? "lecture…" : remote ? "Connecté au serveur" : "Mode local"}
           </Badge>
           {state?.serverUrl ? (
             <span className="min-w-0 truncate font-mono text-[11.5px] font-semibold text-ink-muted">
@@ -178,23 +182,49 @@ export function ServerConnection({ variant = "mobile" }: { variant?: "mobile" | 
         </div>
         <p className={cn("mt-2", hint)}>
           {remote
-            ? "Ce poste lit sa boîte sur lavande-server avec son jeton d'appareil ; le démon embarqué reste arrêté."
-            : "Ce poste relève sa boîte avec le démon embarqué, sur la boucle locale. Appaire-le à un serveur pour partager comptes, planning et préférences avec le webmail et les autres appareils."}
+            ? "Cet appareil est connecté à ton serveur Lavande ; le service local reste arrêté."
+            : "Cet appareil relève tes boîtes en local. Appaire-le à un serveur Lavande pour partager comptes, planning et préférences avec le webmail et tes autres appareils."}
         </p>
         {remote ? (
-          <DButton
-            variant="danger"
-            className={cn("mt-2.5", action)}
-            disabled={busy !== null}
-            onClick={disconnect}
-          >
-            {busy === "disconnect" ? (
-              <Loader2 className="size-3.5 animate-spin" />
-            ) : (
-              <LogOut className="size-3.5" />
-            )}
-            Déconnecter du serveur
-          </DButton>
+          confirmDisconnect ? (
+            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+              <DButton
+                variant="danger"
+                className={action}
+                disabled={busy !== null}
+                onClick={disconnect}
+              >
+                {busy === "disconnect" ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <LogOut className="size-3.5" />
+                )}
+                Confirmer la déconnexion (redémarre l'app)
+              </DButton>
+              <DButton
+                variant="ghost"
+                className={mobile ? "min-h-11 rounded-full" : ""}
+                disabled={busy !== null}
+                onClick={() => setConfirmDisconnect(false)}
+              >
+                Annuler
+              </DButton>
+            </div>
+          ) : (
+            <DButton
+              variant="danger"
+              className={cn("mt-2.5", action)}
+              disabled={busy !== null}
+              onClick={() => setConfirmDisconnect(true)}
+            >
+              {busy === "disconnect" ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <LogOut className="size-3.5" />
+              )}
+              Déconnecter du serveur
+            </DButton>
+          )
         ) : null}
       </Surface>
 
