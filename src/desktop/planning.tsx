@@ -1,6 +1,21 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "motion/react";
-import { Check, EyeOff, Mail, Plus, Sparkles, Trash2, UserRound, X } from "lucide-react";
+import {
+  ArrowRight,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  Copy,
+  EyeOff,
+  Mail,
+  Plus,
+  Search,
+  Sparkles,
+  Trash2,
+  UserRound,
+  X,
+} from "lucide-react";
 import type { Mail as MailType } from "@/lib/mail";
 import type { MailSuggestion, NewTaskDraft, Task, TaskState } from "@/lib/tasks";
 export type { NewTaskDraft };
@@ -44,6 +59,44 @@ const FILTER_CHIP =
   "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[11px] font-bold transition-colors";
 
 type Selection = { kind: "task"; id: string } | { kind: "suggestion"; suggestion: MailSuggestion } | null;
+type QuickFilter = "all" | "late" | "mail";
+type SortMode = "auto" | "due" | "title" | "progress";
+
+const NEXT_STATE: Record<TaskState, TaskState | null> = {
+  todo: "doing",
+  doing: "waiting",
+  waiting: "review",
+  review: "done",
+  done: null,
+};
+
+function matchesQuery(task: Task, query: string): boolean {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return true;
+  if (task.title.toLowerCase().includes(needle)) return true;
+  if (task.meta.toLowerCase().includes(needle)) return true;
+  if (task.description?.toLowerCase().includes(needle)) return true;
+  if (task.assignee?.toLowerCase().includes(needle)) return true;
+  if (task.subtasks?.some((subtask) => subtask.title.toLowerCase().includes(needle))) return true;
+  return false;
+}
+
+function orderColumnTasks(list: Task[], mode: SortMode): Task[] {
+  if (mode === "auto") return list;
+  const copy = [...list];
+  if (mode === "title") {
+    return copy.sort((a, b) => a.title.localeCompare(b.title, "fr"));
+  }
+  if (mode === "progress") {
+    return copy.sort((a, b) => (b.progress ?? -1) - (a.progress ?? -1));
+  }
+  // mode === "due"
+  return copy.sort((a, b) => {
+    const da = a.dueDate ?? "9999-12-31";
+    const db = b.dueDate ?? "9999-12-31";
+    return da.localeCompare(db) || a.title.localeCompare(b.title, "fr");
+  });
+}
 
 export function DesktopPlanning({
   onNewTask,
@@ -54,12 +107,28 @@ export function DesktopPlanning({
 }) {
   const { tasks, setTasks, suggestions, addSuggestion, dismissSuggestion, notify, openMessage, mails, accounts } =
     useMailStore();
+  const { environments, resolvedEnvironment } = usePrefs();
   const [selection, setSelection] = useState<Selection>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const [over, setOver] = useState<TaskState | null>(null);
   const [assigneeFilter, setAssigneeFilter] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [quickFilter, setQuickFilter] = useState<QuickFilter>("all");
+  const [sortMode, setSortMode] = useState<SortMode>("auto");
+  const [suggestionsOpen, setSuggestionsOpen] = useState(true);
+  const [quickAddState, setQuickAddState] = useState<TaskState | null>(null);
+  const [quickAddTitle, setQuickAddTitle] = useState("");
+  const quickAddInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (quickAddState) {
+      quickAddInputRef.current?.focus();
+    }
+  }, [quickAddState]);
 
   const openTasks = tasks.filter((task) => task.state !== "done").length;
+  const lateCount = tasks.filter((task) => task.state !== "done" && task.dueTone === "late").length;
+  const mailLinkedCount = tasks.filter((task) => Boolean(task.mailId)).length;
   const assignees = useMemo(
     () => [...new Set(tasks.flatMap((task) => (task.assignee ? [task.assignee] : [])))],
     [tasks],
@@ -75,14 +144,99 @@ export function DesktopPlanning({
     ? (mailIndex.get(selectedSuggestion.mailId) ?? null)
     : null;
 
+  const filteredTasks = useMemo(
+    () =>
+      tasks.filter((task) => {
+        if (activeAssignee !== null && task.assignee !== activeAssignee) return false;
+        if (quickFilter === "late" && (task.state === "done" || task.dueTone !== "late")) return false;
+        if (quickFilter === "mail" && !task.mailId) return false;
+        if (searchQuery.trim() && !matchesQuery(task, searchQuery)) return false;
+        return true;
+      }),
+    [tasks, activeAssignee, quickFilter, searchQuery],
+  );
+
   useEscapeLayer(Boolean(selection), () => setSelection(null));
+  useEscapeLayer(Boolean(quickAddState) && !selection, () => {
+    setQuickAddState(null);
+    setQuickAddTitle("");
+  });
 
   const changeState = (id: string, state: TaskState) => {
     setTasks((current) => sortTasks(current.map((task) => (task.id === id ? { ...task, state } : task))));
   };
 
+  const moveWithUndo = (task: Task, target: TaskState) => {
+    if (task.state === target) return;
+    const previous = task.state;
+    changeState(task.id, target);
+    notify(`Tâche déplacée · ${stateMeta(target).label}`, {
+      label: "Annuler",
+      run: () => changeState(task.id, previous),
+    });
+  };
+
   const patchTask = (id: string, changes: Partial<Task>) => {
     setTasks((current) => current.map((task) => (task.id === id ? { ...task, ...changes } : task)));
+  };
+
+  const duplicateTask = (task: Task) => {
+    const clone: Task = {
+      ...task,
+      id: `task-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      title: `${task.title} (copie)`,
+      subtasks: task.subtasks?.map((subtask) => ({ ...subtask })),
+    };
+    setTasks((current) => createTask(current, clone));
+    setSelection({ kind: "task", id: clone.id });
+    notify("Tâche dupliquée");
+  };
+
+  const submitQuickAdd = (state: TaskState) => {
+    const title = quickAddTitle.trim();
+    if (!title) {
+      setQuickAddState(null);
+      return;
+    }
+    const envId =
+      environments.enabled && resolvedEnvironment.id !== ALL_ENVIRONMENTS
+        ? resolvedEnvironment.id
+        : undefined;
+    const created: Task = {
+      id: `task-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      title,
+      meta: "manuel",
+      state,
+      due: "sans échéance",
+      dueTone: "none",
+      ...(activeAssignee ? { assignee: activeAssignee } : {}),
+      ...(envId ? { environment: envId } : {}),
+    };
+    setTasks((current) => createTask(current, created));
+    setQuickAddTitle("");
+    setQuickAddState(null);
+    notify(`Tâche ajoutée · ${stateMeta(state).label}`);
+  };
+
+  const clearDoneTasks = () => {
+    const doneTasks = tasks.filter((task) => task.state === "done");
+    if (doneTasks.length === 0) return;
+    const doneIds = new Set(doneTasks.map((task) => task.id));
+    setTasks((current) => current.filter((task) => !doneIds.has(task.id)));
+    if (selectedTask && doneIds.has(selectedTask.id)) setSelection(null);
+    notify(
+      doneTasks.length > 1
+        ? `${doneTasks.length} tâches terminées effacées`
+        : "Tâche terminée effacée",
+      {
+        label: "Annuler",
+        run: () =>
+          setTasks((current) => {
+            const existing = new Set(current.map((entry) => entry.id));
+            return sortTasks([...current, ...doneTasks.filter((entry) => !existing.has(entry.id))]);
+          }),
+      },
+    );
   };
 
   const removeTask = (task: Task) => {
@@ -105,26 +259,61 @@ export function DesktopPlanning({
     setDragging(null);
     const task = tasks.find((entry) => entry.id === id);
     if (!task || task.state === state) return;
-    const previous = task.state;
-    changeState(task.id, state);
-    notify(`Tâche déplacée · ${stateMeta(state).label}`, {
-      label: "Annuler",
-      run: () => changeState(task.id, previous),
-    });
+    moveWithUndo(task, state);
   };
+
+  const hasActiveSearchOrQuick = Boolean(searchQuery.trim()) || quickFilter !== "all";
 
   return (
     <div className="relative flex h-full flex-col overflow-hidden pb-[104px]">
       <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-5 py-3">
         <PaneTitle hint={`${openTasks} ouvertes`}>Planification</PaneTitle>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-ink-muted" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder="Filtrer les tâches…"
+              aria-label="Rechercher une tâche"
+              className="focus-ring h-8 w-[176px] rounded-full border border-line bg-surface pr-7 pl-8 text-[11.5px] font-semibold text-ink placeholder:text-ink-muted focus:w-[220px] transition-[width]"
+            />
+            {searchQuery ? (
+              <button
+                type="button"
+                aria-label="Effacer la recherche"
+                onClick={() => setSearchQuery("")}
+                className="absolute top-1/2 right-2 -translate-y-1/2 text-ink-muted hover:text-ink"
+              >
+                <X className="size-3" />
+              </button>
+            ) : null}
+          </div>
+          <select
+            aria-label="Trier les tâches"
+            value={sortMode}
+            onChange={(event) => setSortMode(event.target.value as SortMode)}
+            className="focus-ring h-8 cursor-pointer rounded-full border border-line bg-surface px-2.5 text-[11px] font-bold text-ink-soft hover:border-accent-ring"
+          >
+            <option value="auto">Tri : défaut</option>
+            <option value="due">Tri : échéance</option>
+            <option value="progress">Tri : progression</option>
+            <option value="title">Tri : titre</option>
+          </select>
           <SyncBadge onOpen={onOpenSync} />
           {taskSuggestions.length > 0 ? (
-            <span className="inline-flex h-8 items-center gap-1.5 rounded-full bg-accent-soft px-3 text-[11px] font-extrabold text-accent-ink">
+            <button
+              type="button"
+              onClick={() => setSuggestionsOpen((open) => !open)}
+              aria-expanded={suggestionsOpen}
+              className="focus-ring inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-accent-soft px-3 text-[11px] font-extrabold text-accent-ink transition-colors hover:bg-accent-soft/80"
+            >
               <Sparkles className="size-3" strokeWidth={2.8} />
               <span className="tabular-nums">{taskSuggestions.length}</span>
               <span className="font-bold">{taskSuggestions.length > 1 ? "suggestions" : "suggestion"}</span>
-            </span>
+              {suggestionsOpen ? <ChevronUp className="size-3" /> : <ChevronDown className="size-3" />}
+            </button>
           ) : null}
           {onNewTask ? (
             <DButton variant="primary" size="md" onClick={onNewTask}>
@@ -135,7 +324,7 @@ export function DesktopPlanning({
         </div>
       </header>
 
-      {taskSuggestions.length > 0 ? (
+      {taskSuggestions.length > 0 && suggestionsOpen ? (
         <div className="mt-3.5 flex shrink-0 gap-2.5 overflow-x-auto px-5 pb-1">
           {taskSuggestions.map((suggestion, index) => (
             <motion.article
@@ -215,8 +404,60 @@ export function DesktopPlanning({
         </div>
       ) : null}
 
-      {assignees.length > 0 ? (
+      {(lateCount > 0 || mailLinkedCount > 0 || hasActiveSearchOrQuick) ? (
         <div className="mt-3 flex shrink-0 flex-wrap items-center gap-1.5 px-5">
+          {lateCount > 0 || quickFilter === "late" ? (
+            <button
+              type="button"
+              data-testid="quick-filter-late"
+              onClick={() => setQuickFilter((current) => (current === "late" ? "all" : "late"))}
+              aria-pressed={quickFilter === "late"}
+              className={cn(
+                FILTER_CHIP,
+                quickFilter === "late"
+                  ? "bg-rose-600 text-white shadow-[0_6px_16px_-8px_rgb(225,29,72)]"
+                  : "border border-rose-500/30 bg-rose-500/10 text-rose-700 hover:border-rose-500/50 dark:text-rose-300",
+              )}
+            >
+              <Clock className="size-2.5" strokeWidth={2.8} />
+              En retard ({lateCount})
+            </button>
+          ) : null}
+          {mailLinkedCount > 0 || quickFilter === "mail" ? (
+            <button
+              type="button"
+              data-testid="quick-filter-mail"
+              onClick={() => setQuickFilter((current) => (current === "mail" ? "all" : "mail"))}
+              aria-pressed={quickFilter === "mail"}
+              className={cn(
+                FILTER_CHIP,
+                quickFilter === "mail"
+                  ? "bg-accent text-accent-contrast shadow-[0_6px_16px_-8px_var(--accent)]"
+                  : "border border-line bg-surface text-ink-soft hover:border-accent-ring",
+              )}
+            >
+              <Mail className="size-2.5" strokeWidth={2.8} />
+              Avec mail ({mailLinkedCount})
+            </button>
+          ) : null}
+          {hasActiveSearchOrQuick ? (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery("");
+                setQuickFilter("all");
+              }}
+              className="inline-flex h-7 items-center gap-1 rounded-full px-2 text-[11px] font-bold text-ink-muted hover:text-ink"
+            >
+              <X className="size-3" />
+              Réinitialiser ({filteredTasks.length}/{tasks.length})
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {assignees.length > 0 ? (
+        <div className="mt-2.5 flex shrink-0 flex-wrap items-center gap-1.5 px-5">
           <button
             type="button"
             onClick={() => setAssigneeFilter(null)}
@@ -253,10 +494,15 @@ export function DesktopPlanning({
 
       <div className="mt-4 grid min-h-0 flex-1 grid-cols-[repeat(5,minmax(220px,1fr))] gap-3.5 overflow-x-auto px-5 pb-2">
         {TASK_STATES.map((state) => {
-          const columnTasks = tasks.filter(
-            (task) => task.state === state.id && (activeAssignee === null || task.assignee === activeAssignee),
+          const columnTasks = orderColumnTasks(
+            filteredTasks.filter((task) => task.state === state.id),
+            sortMode,
           );
+          const columnLate = state.id !== "done"
+            ? columnTasks.filter((task) => task.dueTone === "late").length
+            : 0;
           const active = over === state.id;
+          const addingHere = quickAddState === state.id;
           return (
             <section
               key={state.id}
@@ -278,6 +524,14 @@ export function DesktopPlanning({
               <div className="flex items-center gap-1.5 px-1.5 pt-0.5 pb-2">
                 <span className={cn("size-2 shrink-0 rounded-full", state.dot)} />
                 <SectionLabel className="truncate tracking-[0.1em]">{state.label}</SectionLabel>
+                {columnLate > 0 ? (
+                  <span
+                    title={`${columnLate} en retard`}
+                    className="inline-flex h-[18px] shrink-0 items-center rounded-full bg-rose-500/15 px-1.5 text-[9.5px] font-extrabold text-rose-700 tabular-nums dark:text-rose-300"
+                  >
+                    !{columnLate}
+                  </span>
+                ) : null}
                 <span
                   className={cn(
                     "ml-auto grid h-[18px] min-w-[18px] shrink-0 place-items-center rounded-full px-1 text-[10px] font-extrabold tabular-nums transition-colors duration-200",
@@ -286,7 +540,67 @@ export function DesktopPlanning({
                 >
                   {columnTasks.length}
                 </span>
+                {state.id === "done" && columnTasks.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={clearDoneTasks}
+                    title="Effacer les tâches terminées"
+                    aria-label="Effacer les tâches terminées"
+                    className="focus-ring grid size-6 shrink-0 cursor-pointer place-items-center rounded-lg text-ink-muted transition-colors hover:bg-surface hover:text-rose-600 dark:hover:text-rose-300"
+                  >
+                    <Trash2 className="size-3" />
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuickAddState((current) => (current === state.id ? null : state.id));
+                    setQuickAddTitle("");
+                  }}
+                  title={`Ajouter dans ${state.label}`}
+                  aria-label={`Ajouter une tâche dans ${state.label}`}
+                  className="focus-ring grid size-6 shrink-0 cursor-pointer place-items-center rounded-lg text-ink-muted transition-colors hover:bg-surface hover:text-accent-ink"
+                >
+                  <Plus className="size-3.5" strokeWidth={2.6} />
+                </button>
               </div>
+              {addingHere ? (
+                <form
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    submitQuickAdd(state.id);
+                  }}
+                  className="mb-2 rounded-[16px] border border-accent-ring bg-surface p-2 shadow-[0_12px_28px_-20px_var(--accent)]"
+                >
+                  <input
+                    ref={quickAddInputRef}
+                    value={quickAddTitle}
+                    onChange={(event) => setQuickAddTitle(event.target.value)}
+                    placeholder={`Nouvelle tâche (${state.label})…`}
+                    aria-label={`Titre de la tâche dans ${state.label}`}
+                    className="focus-ring w-full rounded-lg bg-transparent px-1 py-1 text-[12px] font-bold text-ink placeholder:text-ink-muted"
+                  />
+                  <div className="mt-1.5 flex items-center justify-end gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuickAddState(null);
+                        setQuickAddTitle("");
+                      }}
+                      className="rounded-full px-2 py-1 text-[10.5px] font-bold text-ink-muted hover:text-ink"
+                    >
+                      Annuler
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={!quickAddTitle.trim()}
+                      className="rounded-full bg-accent px-2.5 py-1 text-[10.5px] font-extrabold text-accent-contrast disabled:opacity-40"
+                    >
+                      Ajouter
+                    </button>
+                  </div>
+                </form>
+              ) : null}
               <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-0.5">
                 {columnTasks.map((task, index) => (
                   <TaskCard
@@ -294,7 +608,27 @@ export function DesktopPlanning({
                     task={task}
                     index={index}
                     dragging={dragging === task.id}
+                    environmentName={
+                      environments.enabled && task.environment
+                        ? environments.items.find((env) => env.id === task.environment)?.name
+                        : undefined
+                    }
+                    environmentDot={
+                      environments.enabled && task.environment
+                        ? environmentToneStyle(
+                            environments.items.find((env) => env.id === task.environment)?.tone ?? "violet",
+                          ).dot
+                        : undefined
+                    }
                     onOpen={() => setSelection({ kind: "task", id: task.id })}
+                    onAdvance={
+                      NEXT_STATE[task.state]
+                        ? () => moveWithUndo(task, NEXT_STATE[task.state]!)
+                        : undefined
+                    }
+                    onMarkDone={
+                      task.state !== "done" ? () => moveWithUndo(task, "done") : undefined
+                    }
                     onDragStart={(event) => {
                       event.dataTransfer.setData("text/plain", task.id);
                       event.dataTransfer.effectAllowed = "move";
@@ -330,6 +664,7 @@ export function DesktopPlanning({
           onClose={() => setSelection(null)}
           onStateChange={(state) => changeState(selectedTask.id, state)}
           onPatch={(changes) => patchTask(selectedTask.id, changes)}
+          onDuplicate={() => duplicateTask(selectedTask)}
           onDelete={() => removeTask(selectedTask)}
           onOpenMail={(mail) => {
             openMessage(mail);
@@ -366,33 +701,49 @@ function TaskCard({
   task,
   index,
   dragging,
+  environmentName,
+  environmentDot,
   onOpen,
+  onAdvance,
+  onMarkDone,
   onDragStart,
   onDragEnd,
 }: {
   task: Task;
   index: number;
   dragging: boolean;
+  environmentName?: string;
+  environmentDot?: string;
   onOpen: () => void;
-  onDragStart: (event: React.DragEvent<HTMLButtonElement>) => void;
+  onAdvance?: () => void;
+  onMarkDone?: () => void;
+  onDragStart: (event: React.DragEvent<HTMLDivElement>) => void;
   onDragEnd: () => void;
 }) {
   const done = task.state === "done";
   const subtasks = task.subtasks ?? [];
   const doneCount = subtasks.filter((subtask) => subtask.done).length;
+  const nextLabel = NEXT_STATE[task.state] ? stateMeta(NEXT_STATE[task.state]!).label : null;
 
   return (
     <BlurFade delay={Math.min(index, 8) * 0.04} yOffset={8}>
-      <button
-        type="button"
+      <div
+        role="button"
+        tabIndex={0}
         draggable
         data-testid="task-card"
         data-task-id={task.id}
         onDragStart={onDragStart}
         onDragEnd={onDragEnd}
         onClick={onOpen}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            onOpen();
+          }
+        }}
         className={cn(
-          "focus-ring w-full cursor-grab rounded-[18px] border border-line bg-surface px-3 py-2.5 text-left transition-[border-color,box-shadow,background-color,transform] duration-200 active:cursor-grabbing",
+          "group focus-ring relative w-full cursor-grab rounded-[18px] border border-line bg-surface px-3 py-2.5 text-left transition-[border-color,box-shadow,background-color,transform] duration-200 active:cursor-grabbing",
           dragging
             ? "rotate-[-0.75deg] border-accent-ring opacity-70 shadow-[0_22px_44px_-26px_var(--accent)]"
             : "hover:-translate-y-px hover:border-accent-ring hover:shadow-[0_16px_34px_-28px_var(--accent)]",
@@ -439,12 +790,18 @@ function TaskCard({
             </span>
           </span>
         ) : null}
-        <span className="mt-2 flex items-center gap-1.5">
+        <span className="mt-2 flex flex-wrap items-center gap-1.5">
           <Badge tone={DUE_TONE[task.dueTone]}>{task.due}</Badge>
           {subtasks.length > 0 ? (
             <span className="inline-flex items-center gap-1 rounded-md bg-surface-2 px-1.5 py-0.5 text-[10px] font-bold text-ink-muted tabular-nums">
               <Check className="size-2.5" strokeWidth={3.2} />
               {doneCount}/{subtasks.length}
+            </span>
+          ) : null}
+          {environmentName ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-surface-2 px-1.5 py-0.5 text-[10px] font-bold text-ink-soft">
+              {environmentDot ? <span className={cn("size-1.5 rounded-full", environmentDot)} /> : null}
+              {environmentName}
             </span>
           ) : null}
           {task.assignee ? (
@@ -458,7 +815,40 @@ function TaskCard({
             </span>
           ) : null}
         </span>
-      </button>
+        {(onAdvance || onMarkDone) ? (
+          <div className="mt-2 flex items-center justify-end gap-1 border-t border-line/60 pt-1.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+            {onAdvance && nextLabel ? (
+              <button
+                type="button"
+                aria-label={`Passer « ${task.title} » en ${nextLabel}`}
+                title={`Passer en ${nextLabel}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onAdvance();
+                }}
+                className="focus-ring inline-flex h-6 cursor-pointer items-center gap-1 rounded-full bg-surface-2 px-2 text-[10px] font-bold text-ink-soft transition-colors hover:bg-accent-soft hover:text-accent-ink"
+              >
+                <span>{nextLabel}</span>
+                <ArrowRight className="size-2.5" strokeWidth={2.8} />
+              </button>
+            ) : null}
+            {onMarkDone && task.state !== "review" ? (
+              <button
+                type="button"
+                aria-label={`Marquer « ${task.title} » comme fait`}
+                title="Marquer fait"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onMarkDone();
+                }}
+                className="focus-ring grid size-6 cursor-pointer place-items-center rounded-full bg-emerald-500/12 text-emerald-700 transition-colors hover:bg-emerald-500/20 dark:text-emerald-300"
+              >
+                <Check className="size-3" strokeWidth={3} />
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
     </BlurFade>
   );
 }
@@ -499,6 +889,7 @@ function TaskDetail({
   onClose,
   onStateChange,
   onPatch,
+  onDuplicate,
   onDelete,
   onOpenMail,
 }: {
@@ -507,11 +898,13 @@ function TaskDetail({
   onClose: () => void;
   onStateChange: (state: TaskState) => void;
   onPatch: (changes: Partial<Task>) => void;
+  onDuplicate: () => void;
   onDelete: () => void;
   onOpenMail: (mail: MailType) => void;
 }) {
   const { environments } = usePrefs();
   const [title, setTitle] = useState(task.title);
+  const [newSubtask, setNewSubtask] = useState("");
   const subtasks = task.subtasks ?? [];
   const doneCount = subtasks.filter((subtask) => subtask.done).length;
 
@@ -523,12 +916,35 @@ function TaskDetail({
     );
   };
 
-  const toggleSubtask = (index: number) => {
+  const applySubtasks = (next: { title: string; done: boolean }[]) => {
+    if (next.length === 0) {
+      onPatch({ subtasks: undefined, progress: undefined });
+      return;
+    }
+    const completed = next.filter((item) => item.done).length;
     onPatch({
-      subtasks: subtasks.map((subtask, position) =>
+      subtasks: next,
+      progress: Math.round((completed / next.length) * 100),
+    });
+  };
+
+  const toggleSubtask = (index: number) => {
+    applySubtasks(
+      subtasks.map((subtask, position) =>
         position === index ? { ...subtask, done: !subtask.done } : subtask,
       ),
-    });
+    );
+  };
+
+  const addSubtask = () => {
+    const trimmed = newSubtask.trim();
+    if (!trimmed) return;
+    applySubtasks([...subtasks, { title: trimmed, done: false }]);
+    setNewSubtask("");
+  };
+
+  const removeSubtask = (index: number) => {
+    applySubtasks(subtasks.filter((_, position) => position !== index));
   };
 
   return (
@@ -642,22 +1058,26 @@ function TaskDetail({
         onChange={(event) => onPatch({ description: event.target.value || undefined })}
       />
 
+      <div className="mt-4 flex items-baseline justify-between">
+        <SectionLabel>Sous-tâches</SectionLabel>
+        {subtasks.length > 0 ? (
+          <span className="text-[10px] font-bold text-ink-muted tabular-nums">
+            {doneCount}/{subtasks.length}
+          </span>
+        ) : null}
+      </div>
       {subtasks.length > 0 ? (
-        <>
-          <div className="mt-4 flex items-baseline justify-between">
-            <SectionLabel>Sous-tâches</SectionLabel>
-            <span className="text-[10px] font-bold text-ink-muted tabular-nums">
-              {doneCount}/{subtasks.length}
-            </span>
-          </div>
-          <div className="mt-2 space-y-1.5">
-            {subtasks.map((subtask, index) => (
+        <div className="mt-2 space-y-1.5">
+          {subtasks.map((subtask, index) => (
+            <div
+              key={`${subtask.title}-${index}`}
+              className="flex items-center gap-1.5 rounded-[16px] border border-line bg-surface pr-1.5 transition-colors hover:border-accent-ring/70"
+            >
               <button
-                key={subtask.title}
                 type="button"
                 onClick={() => toggleSubtask(index)}
                 aria-pressed={subtask.done}
-                className="focus-ring flex w-full items-center gap-2.5 rounded-[16px] border border-line bg-surface px-2.5 py-2 text-left transition-colors hover:border-accent-ring/70"
+                className="focus-ring flex min-w-0 flex-1 items-center gap-2.5 rounded-[16px] px-2.5 py-2 text-left"
               >
                 <span
                   className={cn(
@@ -678,9 +1098,70 @@ function TaskDetail({
                   {subtask.title}
                 </span>
               </button>
-            ))}
+              <button
+                type="button"
+                aria-label={`Supprimer la sous-tâche ${subtask.title}`}
+                onClick={() => removeSubtask(index)}
+                className="focus-ring grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg text-ink-muted transition-colors hover:bg-surface-2 hover:text-rose-600 dark:hover:text-rose-300"
+              >
+                <X className="size-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          addSubtask();
+        }}
+        className="mt-2 flex items-center gap-1.5"
+      >
+        <TextInput
+          aria-label="Nouvelle sous-tâche"
+          placeholder="Ajouter une sous-tâche…"
+          value={newSubtask}
+          onChange={(event) => setNewSubtask(event.target.value)}
+          className="min-w-0 flex-1"
+        />
+        <DButton type="submit" variant="soft" size="sm" disabled={!newSubtask.trim()}>
+          <Plus className="size-3.5" strokeWidth={2.8} />
+          Ajouter
+        </DButton>
+      </form>
+
+      {subtasks.length === 0 ? (
+        <div className="mt-4">
+          <div className="flex items-baseline justify-between">
+            <label htmlFor="desk-task-progress" className={LABEL}>
+              Progression
+            </label>
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-bold text-ink-muted tabular-nums">
+                {typeof task.progress === "number" ? `${task.progress}%` : "Non définie"}
+              </span>
+              {typeof task.progress === "number" ? (
+                <button
+                  type="button"
+                  onClick={() => onPatch({ progress: undefined })}
+                  className="text-[10.5px] font-bold text-ink-muted hover:text-ink"
+                >
+                  Effacer
+                </button>
+              ) : null}
+            </div>
           </div>
-        </>
+          <input
+            id="desk-task-progress"
+            type="range"
+            min={0}
+            max={100}
+            step={5}
+            value={task.progress ?? 0}
+            onChange={(event) => onPatch({ progress: Number(event.target.value) })}
+            className="mt-2 w-full cursor-pointer accent-[var(--accent)]"
+          />
+        </div>
       ) : null}
 
       {mail ? (
@@ -710,10 +1191,16 @@ function TaskDetail({
         </>
       ) : null}
 
-      <DButton variant="danger" className="mt-5 w-full" onClick={onDelete}>
-        <Trash2 className="size-3.5" />
-        Supprimer
-      </DButton>
+      <div className="mt-5 flex items-center gap-2">
+        <DButton variant="soft" className="flex-1" onClick={onDuplicate}>
+          <Copy className="size-3.5" />
+          Dupliquer
+        </DButton>
+        <DButton variant="danger" className="flex-1" onClick={onDelete}>
+          <Trash2 className="size-3.5" />
+          Supprimer
+        </DButton>
+      </div>
     </Panel>
   );
 }

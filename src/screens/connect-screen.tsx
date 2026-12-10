@@ -4,6 +4,7 @@ import {
   CalendarDays,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   Copy,
   ExternalLink,
@@ -146,18 +147,122 @@ const clockText = (seconds: number) =>
 /** Code affiché pendant le device flow : aucune redirection, l'utilisateur recopie le code. */
 type DeviceCode = { userCode: string; verificationUri: string; expiresAt: number };
 
+type ProviderPresetId = "gmail" | "microsoft" | "ovh" | "icloud" | "other";
+
+interface ProviderPreset {
+  id: ProviderPresetId;
+  name: string;
+  subtitle: string;
+  label?: string;
+  imapHost?: string;
+  imapPort?: number;
+  imapEncryption?: Encryption;
+  smtpHost?: string;
+  smtpPort?: number;
+  smtpEncryption?: Encryption;
+  authHint: "google" | "microsoft" | "password";
+  note?: string;
+}
+
+const PROVIDER_PRESETS: ProviderPreset[] = [
+  {
+    id: "gmail",
+    name: "Google / Gmail",
+    subtitle: "Connexion OAuth2 en 1 clic",
+    label: "Gmail",
+    imapHost: "imap.gmail.com",
+    imapPort: 993,
+    imapEncryption: "tls",
+    smtpHost: "smtp.gmail.com",
+    smtpPort: 465,
+    smtpEncryption: "tls",
+    authHint: "google",
+  },
+  {
+    id: "microsoft",
+    name: "Outlook / M365",
+    subtitle: "Outlook.com & Exchange Online",
+    label: "Outlook",
+    imapHost: "outlook.office365.com",
+    imapPort: 993,
+    imapEncryption: "tls",
+    smtpHost: "smtp.office365.com",
+    smtpPort: 587,
+    smtpEncryption: "start_tls",
+    authHint: "microsoft",
+  },
+  {
+    id: "ovh",
+    name: "OVHcloud",
+    subtitle: "ssl0.ovh.net · IMAP/SMTP",
+    label: "OVH",
+    imapHost: "ssl0.ovh.net",
+    imapPort: 993,
+    imapEncryption: "tls",
+    smtpHost: "ssl0.ovh.net",
+    smtpPort: 465,
+    smtpEncryption: "tls",
+    authHint: "password",
+  },
+  {
+    id: "icloud",
+    name: "iCloud Mail",
+    subtitle: "Mot de passe d'application",
+    label: "iCloud",
+    imapHost: "imap.mail.me.com",
+    imapPort: 993,
+    imapEncryption: "tls",
+    smtpHost: "smtp.mail.me.com",
+    smtpPort: 587,
+    smtpEncryption: "start_tls",
+    authHint: "password",
+    note: "Apple impose un mot de passe d'application (à générer sur account.apple.com → Sécurité).",
+  },
+  {
+    id: "other",
+    name: "Autre / IMAP",
+    subtitle: "Détection auto ou manuel",
+    authHint: "password",
+  },
+];
+
+const OAUTH_DEFAULTS: Record<"google" | "microsoft", {
+  imap: { host: string; port: number; encryption: Encryption };
+  smtp: { host: string; port: number; encryption: Encryption };
+}> = {
+  google: {
+    imap: { host: "imap.gmail.com", port: 993, encryption: "tls" },
+    smtp: { host: "smtp.gmail.com", port: 465, encryption: "tls" },
+  },
+  microsoft: {
+    imap: { host: "outlook.office365.com", port: 993, encryption: "tls" },
+    smtp: { host: "smtp.office365.com", port: 587, encryption: "start_tls" },
+  },
+};
+
+function defaultLabelFromEmail(address: string): string {
+  const domain = address.trim().split("@")[1] ?? "";
+  if (!domain) return address.trim();
+  const base = domain.split(".")[0] ?? domain;
+  return base ? base.charAt(0).toUpperCase() + base.slice(1) : domain;
+}
+
 export function ConnectScreen({
   onClose,
   variant = "mobile",
+  initialScreen = "account",
 }: {
   onClose?: () => void;
   variant?: "mobile" | "desktop";
+  initialScreen?: "account" | "server";
 }) {
   const desktop = variant === "desktop";
   const { createAccount, useDemo, phase, refreshMailbox } = useMailStore();
   const { setAccountPerimeter, aiTasks, setAiTasks } = usePrefs();
   const [perimeter, setPerimeter] = useState<AccountPerimeter>({ ...DEFAULT_PERIMETER });
   const [aiEnabled, setAiEnabled] = useState(true);
+  const [preset, setPreset] = useState<ProviderPresetId | null>(null);
+  const [serversOpen, setServersOpen] = useState(true);
   const [label, setLabel] = useState("");
   const [email, setEmail] = useState("");
   const [username, setUsername] = useState("");
@@ -169,7 +274,7 @@ export function ConnectScreen({
   const [smtpPort, setSmtpPort] = useState(String(ENCRYPTIONS[0].smtp));
   const [smtpEncryption, setSmtpEncryption] = useState<Encryption>(ENCRYPTIONS[0].value);
   const [busy, setBusy] = useState(false);
-  const [screen, setScreen] = useState<"account" | "server">("account");
+  const [screen, setScreen] = useState<"account" | "server">(initialScreen);
   const [step, setStep] = useState<"form" | "folders">("form");
   const [draft, setDraft] = useState<NewAccount | null>(null);
   const [oauthAccount, setOauthAccount] = useState<{
@@ -247,6 +352,25 @@ export function ConnectScreen({
     return () => window.clearInterval(timer);
   }, [device]);
 
+  const selectPreset = (item: ProviderPreset) => {
+    setPreset(item.id);
+    setOauthError(null);
+    setError(null);
+    if (item.imapHost && item.smtpHost) {
+      setImapHost(item.imapHost);
+      setImapPort(String(item.imapPort ?? 993));
+      setImapEncryption(item.imapEncryption ?? "tls");
+      setSmtpHost(item.smtpHost);
+      setSmtpPort(String(item.smtpPort ?? 465));
+      setSmtpEncryption(item.smtpEncryption ?? "tls");
+      if (item.label) setLabel((current) => current.trim() || item.label!);
+      setDiscovery({ tone: "ok", text: `Serveurs ${item.name} préconfigurés` });
+      setServersOpen(false);
+    } else {
+      setServersOpen(true);
+    }
+  };
+
   const applyDiscovery = async () => {
     const address = email.trim();
     if (discovering || !address.includes("@")) return;
@@ -257,6 +381,7 @@ export function ConnectScreen({
       const incoming = found.incoming;
       const outgoing = found.outgoing;
       if (!found.found || !incoming || !outgoing) {
+        setServersOpen(true);
         setDiscovery({
           tone: "none",
           text:
@@ -274,11 +399,21 @@ export function ConnectScreen({
       setSmtpHost(outgoing.host);
       setSmtpPort(String(outgoing.port));
       setSmtpEncryption(outgoing.encryption);
+      if (incoming.host.includes("gmail.com")) setPreset("gmail");
+      else if (incoming.host.includes("office365.com") || incoming.host.includes("outlook.com")) {
+        setPreset("microsoft");
+      } else if (incoming.host.includes("ovh.net")) {
+        setPreset("ovh");
+      } else if (incoming.host.includes("mail.me.com")) {
+        setPreset("icloud");
+      }
+      setServersOpen(false);
       setDiscovery({
         tone: "ok",
         text: `${name} · ${found.source ? ORIGIN_LABEL[found.source] : "détection"}`,
       });
     } catch (failure: unknown) {
+      setServersOpen(true);
       setDiscovery({ tone: "none", text: errorText(failure) });
     } finally {
       setDiscovering(false);
@@ -305,10 +440,10 @@ export function ConnectScreen({
     .join(" et ");
   const manualNames = manualProviders.map((entry) => entry.label).join(" et ");
 
-  /** Les deux flux OAuth ont besoin de l'adresse et des serveurs avant d'appeler le serveur. */
-  const oauthProblem = () => {
+  /** Les deux flux OAuth ont besoin de l'adresse ; Google et Microsoft ont des serveurs par défaut. */
+  const oauthProblem = (provider: OAuthProvider) => {
     if (!email.trim().includes("@")) return "Renseigne d'abord l'adresse e-mail.";
-    if (!imapHost.trim() || !smtpHost.trim()) {
+    if (provider === "custom" && (!imapHost.trim() || !smtpHost.trim())) {
       return "Renseigne d'abord les serveurs (bouton « Détecter les serveurs » sous l'adresse).";
     }
     return null;
@@ -317,13 +452,30 @@ export function ConnectScreen({
   /** Corps commun aux deux flux : mêmes champs, seul l'échange final diffère. */
   const oauthInput = (provider: OAuthProvider): OAuthStartInput => {
     const address = email.trim();
+    const defaults = provider === "google" || provider === "microsoft" ? OAUTH_DEFAULTS[provider] : null;
+    const resolvedImap = imapHost.trim()
+      ? { host: imapHost.trim(), port: Number(imapPort), encryption: imapEncryption }
+      : (defaults?.imap ?? { host: "", port: Number(imapPort), encryption: imapEncryption });
+    const resolvedSmtp = smtpHost.trim()
+      ? { host: smtpHost.trim(), port: Number(smtpPort), encryption: smtpEncryption }
+      : (defaults?.smtp ?? { host: "", port: Number(smtpPort), encryption: smtpEncryption });
+    if (!imapHost.trim() && defaults) {
+      setImapHost(defaults.imap.host);
+      setImapPort(String(defaults.imap.port));
+      setImapEncryption(defaults.imap.encryption);
+    }
+    if (!smtpHost.trim() && defaults) {
+      setSmtpHost(defaults.smtp.host);
+      setSmtpPort(String(defaults.smtp.port));
+      setSmtpEncryption(defaults.smtp.encryption);
+    }
     return {
       provider,
       email: address,
       label: label.trim() || address,
       id: accountSlug(address),
-      imap: { host: imapHost.trim(), port: Number(imapPort), encryption: imapEncryption },
-      smtp: { host: smtpHost.trim(), port: Number(smtpPort), encryption: smtpEncryption },
+      imap: resolvedImap,
+      smtp: resolvedSmtp,
       client_id:
         resolveClientId(provider, manualClientIds[provider], import.meta.env, loopbackRedirect) ||
         undefined,
@@ -369,7 +521,7 @@ export function ConnectScreen({
   };
 
   const startOAuth = async (provider: OAuthProvider) => {
-    const problem = oauthProblem();
+    const problem = oauthProblem(provider);
     if (problem) {
       setOauthError(problem);
       return;
@@ -429,7 +581,7 @@ export function ConnectScreen({
    * le compte soit créé, refusé ou que le code expire.
    */
   const startDeviceOAuth = async () => {
-    const problem = oauthProblem();
+    const problem = oauthProblem("microsoft");
     if (problem) {
       setOauthError(problem);
       return;
@@ -476,11 +628,12 @@ export function ConnectScreen({
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (busy) return;
+    const address = email.trim();
     const input: NewAccount = {
-      id: accountSlug(email),
-      label: label.trim(),
-      email: email.trim(),
-      username: username.trim() || email.trim(),
+      id: accountSlug(address),
+      label: label.trim() || defaultLabelFromEmail(address),
+      email: address,
+      username: username.trim() || address,
       imap: { host: imapHost.trim(), port: Number(imapPort), encryption: imapEncryption },
       smtp: { host: smtpHost.trim(), port: Number(smtpPort), encryption: smtpEncryption },
       auth: { kind: "password", password },
@@ -617,6 +770,39 @@ export function ConnectScreen({
           </h1>
         </div>
       </header>
+
+      {screen === "account" ? (
+        <ol
+          aria-label="Étapes d'ajout du compte"
+          className={cn(
+            "relative flex shrink-0 items-center gap-2 text-[11px] font-bold",
+            desktop ? "mx-auto w-full max-w-[780px] px-10 pb-2" : "px-5 pb-1.5",
+          )}
+        >
+          {[
+            { num: 1, text: "Adresse", active: step === "form" && !imapHost.trim(), done: step === "folders" || Boolean(imapHost.trim()) },
+            { num: 2, text: "Connexion", active: step === "form" && Boolean(imapHost.trim()), done: step === "folders" },
+            { num: 3, text: "Dossiers & réglages", active: step === "folders", done: false },
+          ].map((item, idx) => (
+            <li key={item.num} className="flex items-center gap-1.5">
+              {idx > 0 ? <span aria-hidden="true" className="h-px w-4 bg-line" /> : null}
+              <span
+                className={cn(
+                  "grid size-5 shrink-0 place-items-center rounded-full text-[10px] font-extrabold tabular-nums",
+                  item.done
+                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                    : item.active
+                      ? "bg-accent text-accent-contrast"
+                      : "bg-surface-2 text-ink-muted",
+                )}
+              >
+                {item.done ? <Check className="size-3" strokeWidth={3} /> : item.num}
+              </span>
+              <span className={cn(item.active ? "text-ink" : "text-ink-muted")}>{item.text}</span>
+            </li>
+          ))}
+        </ol>
+      ) : null}
 
       {inTauriShell() && step === "form" ? (
         <div
@@ -866,21 +1052,45 @@ export function ConnectScreen({
           </BlurFade>
 
           <BlurFade delay={0.04}>
-            <div className={cn("mt-4", desktop ? "grid grid-cols-2 gap-3" : "space-y-3")}>
-              <div>
-                <label htmlFor="connect-label" className={LABEL}>
-                  Libellé
-                </label>
-                <input
-                  id="connect-label"
-                  className={cn(FIELD, "mt-1.5")}
-                  value={label}
-                  onChange={(event) => setLabel(event.target.value)}
-                  placeholder="Perso, Studio…"
-                  autoComplete="off"
-                  required
-                />
+            <div className="mt-4">
+              <p className={LABEL}>1 · Fournisseur (optionnel)</p>
+              <div
+                role="group"
+                aria-label="Choisir un fournisseur"
+                className={cn("mt-2 grid gap-2", desktop ? "grid-cols-5" : "grid-cols-2")}
+              >
+                {PROVIDER_PRESETS.map((item) => {
+                  const selectedPreset = preset === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      data-testid={`preset-${item.id}`}
+                      aria-pressed={selectedPreset}
+                      onClick={() => selectPreset(item)}
+                      className={cn(
+                        "focus-ring flex cursor-pointer flex-col rounded-2xl border px-3 py-2.5 text-left transition-colors",
+                        selectedPreset
+                          ? "border-accent-ring bg-accent-soft/70 text-accent-ink"
+                          : "border-line bg-surface hover:border-accent-ring/60",
+                      )}
+                    >
+                      <span className="text-[12px] font-extrabold text-ink">{item.name}</span>
+                      <span className="mt-0.5 text-[10.5px] leading-snug font-medium text-ink-muted">
+                        {item.subtitle}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
+              {preset && PROVIDER_PRESETS.find((item) => item.id === preset)?.note ? (
+                <p className="mt-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] leading-relaxed font-semibold text-amber-800 dark:text-amber-300">
+                  {PROVIDER_PRESETS.find((item) => item.id === preset)?.note}
+                </p>
+              ) : null}
+            </div>
+
+            <div className={cn("mt-4", desktop ? "grid grid-cols-2 gap-3" : "space-y-3")}>
               <div>
                 <label htmlFor="connect-email" className={LABEL}>
                   Adresse e-mail
@@ -924,16 +1134,33 @@ export function ConnectScreen({
                   ) : null}
                 </div>
               </div>
-              <div className={cn("rounded-2xl border border-line bg-surface/60 p-3", desktop && "col-span-2")}>
-                <p className={LABEL}>Connexion par OAuth2</p>
+              <div>
+                <label htmlFor="connect-label" className={LABEL}>
+                  Libellé
+                </label>
+                <input
+                  id="connect-label"
+                  className={cn(FIELD, "mt-1.5")}
+                  value={label}
+                  onChange={(event) => setLabel(event.target.value)}
+                  placeholder="Perso, Studio… (auto si vide)"
+                  autoComplete="off"
+                />
+              </div>
+              <div
+                className={cn(
+                  "rounded-2xl border p-3 transition-colors",
+                  preset === "gmail" || preset === "microsoft"
+                    ? "border-accent-ring bg-accent-soft/45"
+                    : "border-line bg-surface/60",
+                  desktop && "col-span-2",
+                )}
+              >
+                <p className={LABEL}>Connexion rapide par OAuth2 (Google / Microsoft)</p>
                 <p className="mt-1 text-[11px] leading-relaxed font-medium text-ink-muted">
                   {manualProviders.length === 0
-                    ? "Le consentement s'ouvre dans ton navigateur : l'identifiant d'application de chaque fournisseur est embarqué dans Lavande. Aucun mot de passe ne transite par l'interface."
-                    : `Le consentement s'ouvre dans ton navigateur. ${embeddedNames ? `${embeddedNames} : identifiants d'application embarqués. ` : ""}${manualNames} : aucun identifiant embarqué, saisis le tien ci-dessous (et le secret si requis).`}
-                </p>
-                <p className="mt-1 text-[11px] leading-relaxed font-medium text-ink-muted">
-                  Microsoft se connecte sans redirection : un code s'affiche, à saisir sur
-                  microsoft.com/devicelogin.
+                    ? "Connecte Gmail ou Outlook sans mot de passe : le consentement s'ouvre dans ton navigateur (ou par code pour Microsoft)."
+                    : `Le consentement s'ouvre dans ton navigateur. ${embeddedNames ? `${embeddedNames} : prêt en un clic. ` : ""}${manualNames} : saisis ton identifiant d'application ci-dessous (et le secret si requis).`}
                 </p>
                 {manualProviders.map((entry) => (
                   <div key={entry.value}>
@@ -969,26 +1196,36 @@ export function ConnectScreen({
                   <OAuthGuide redirectUri={redirectUri} />
                 ) : null}
                 <div className="mt-2 flex flex-wrap gap-1.5">
-                  {OAUTH_PROVIDERS.map((entry) => (
-                    <button
-                      key={entry.value}
-                      type="button"
-                      onClick={() => {
-                        void (entry.value === "microsoft"
-                          ? startDeviceOAuth()
-                          : startOAuth(entry.value));
-                      }}
-                      disabled={oauthBusy !== null}
-                      className="focus-ring inline-flex min-h-9 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-[11.5px] font-bold text-ink transition-colors hover:border-accent-ring disabled:opacity-50"
-                    >
-                      {oauthBusy === entry.value ? (
-                        <Loader2 className="size-3.5 animate-spin" />
-                      ) : (
-                        <PlugZap className="size-3.5" strokeWidth={2.4} />
-                      )}
-                      {entry.label}
-                    </button>
-                  ))}
+                  {OAUTH_PROVIDERS.map((entry) => {
+                    const emphasized =
+                      (preset === "gmail" && entry.value === "google") ||
+                      (preset === "microsoft" && entry.value === "microsoft");
+                    return (
+                      <button
+                        key={entry.value}
+                        type="button"
+                        onClick={() => {
+                          void (entry.value === "microsoft"
+                            ? startDeviceOAuth()
+                            : startOAuth(entry.value));
+                        }}
+                        disabled={oauthBusy !== null}
+                        className={cn(
+                          "focus-ring inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full border px-3.5 text-[11.5px] font-bold transition-colors disabled:opacity-50",
+                          emphasized
+                            ? "border-accent bg-accent text-accent-contrast shadow-[0_8px_22px_-12px_var(--accent)]"
+                            : "border-line bg-surface text-ink hover:border-accent-ring",
+                        )}
+                      >
+                        {oauthBusy === entry.value ? (
+                          <Loader2 className="size-3.5 animate-spin" />
+                        ) : (
+                          <PlugZap className="size-3.5" strokeWidth={2.4} />
+                        )}
+                        {entry.label}
+                      </button>
+                    );
+                  })}
                   {oauthBusy ? (
                     <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-ink-muted">
                       <CheckCircle2 className="size-3.5" />
@@ -1086,7 +1323,31 @@ export function ConnectScreen({
             </div>
           </BlurFade>
 
-          <div className={cn("mt-5", desktop ? "grid grid-cols-2 gap-3" : "space-y-3")}>
+          <div className="mt-5">
+            {imapHost.trim() && smtpHost.trim() && !serversOpen ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-500/30 bg-emerald-500/8 px-3.5 py-2.5">
+                <div className="flex min-w-0 items-center gap-2 text-[11.5px] font-semibold text-emerald-800 dark:text-emerald-300">
+                  <CheckCircle2 className="size-4 shrink-0" />
+                  <span className="truncate">
+                    Serveurs prêts · IMAP {imapHost}:{imapPort} · SMTP {smtpHost}:{smtpPort}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setServersOpen(true)}
+                  className="focus-ring inline-flex items-center gap-1 rounded-full border border-line bg-surface px-2.5 py-1 text-[11px] font-bold text-ink-soft hover:border-accent-ring hover:text-ink"
+                >
+                  Modifier
+                  <ChevronDown className="size-3" />
+                </button>
+              </div>
+            ) : null}
+            <div
+              className={cn(
+                imapHost.trim() && smtpHost.trim() && !serversOpen && "hidden",
+                desktop ? "grid grid-cols-2 gap-3" : "space-y-3",
+              )}
+            >
           <BlurFade delay={0.08}>
             <fieldset className="rounded-2xl border border-line bg-surface p-3.5">
               <legend className="flex items-center gap-1.5 px-1 text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
@@ -1206,6 +1467,7 @@ export function ConnectScreen({
               </div>
             </fieldset>
           </BlurFade>
+            </div>
           </div>
 
           {errorBlock}

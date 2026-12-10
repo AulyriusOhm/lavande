@@ -47,7 +47,7 @@ describe("ligne de mail · marque répondu", () => {
 
     const mark = screen.getByLabelText("Répondu");
     expect(mark.getAttribute("title")).toBe("Répondu");
-    expect(mark.className).toContain("text-ink-muted");
+    expect(mark.className).toContain("text-accent-ink");
   });
 
   it("n'ajoute aucune marque sans réponse", () => {

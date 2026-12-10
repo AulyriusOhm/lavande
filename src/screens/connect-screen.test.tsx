@@ -880,4 +880,29 @@ describe("Assistant d'ajout de compte · périmètre, IA et dossiers (#96)", () 
       contacts: false,
     });
   });
+
+  it("préremplit les serveurs OVH via le preset et replie les réglages techniques (#98)", () => {
+    renderConnect();
+
+    fireEvent.click(screen.getByTestId("preset-ovh"));
+
+    expect((screen.getByLabelText("Hôte IMAP") as HTMLInputElement).value).toBe("ssl0.ovh.net");
+    expect((screen.getByLabelText("Hôte SMTP") as HTMLInputElement).value).toBe("ssl0.ovh.net");
+    expect(screen.getByText(/Serveurs prêts · IMAP ssl0\.ovh\.net:993/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Modifier" }));
+    expect(screen.queryByText(/Serveurs prêts/)).toBeNull();
+  });
+
+  it("lance OAuth Google avec uniquement l'adresse e-mail en utilisant imap/smtp.gmail.com (#98)", async () => {
+    renderConnect();
+    fireEvent.change(screen.getByLabelText("Adresse e-mail"), {
+      target: { value: "alice@gmail.com" },
+    });
+
+    const sent = await startWith("Google");
+
+    expect(sent.imap).toEqual({ host: "imap.gmail.com", port: 993, encryption: "tls" });
+    expect(sent.smtp).toEqual({ host: "smtp.gmail.com", port: 465, encryption: "tls" });
+  });
 });

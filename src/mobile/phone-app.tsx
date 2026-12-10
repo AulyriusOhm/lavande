@@ -60,6 +60,8 @@ import { useAiSync } from "@/lib/ai-sync";
 import { haptic } from "@/lib/haptics";
 import { AccountRemoveDialog, BackendBanner, BackendLoading, ReadOnlyBanner } from "@/components/backend-status";
 import { ConnectScreen } from "@/screens/connect-screen";
+import { WelcomeOnboarding, hasCompletedWelcome } from "@/screens/welcome-onboarding";
+import { isRemote } from "@/lib/connection";
 import { useShortcuts } from "@/lib/shortcuts";
 import { appShortcuts, type MailNavigation } from "@/lib/app-shortcuts";
 import { ShortcutsOverlay } from "@/components/shortcuts-overlay";
@@ -519,14 +521,32 @@ export function PhoneApp({ native }: { native?: boolean }) {
   const openEmptyTaskDraft = useCallback(() => openTaskDraft(), [openTaskDraft]);
   const openEmptyEventDraft = useCallback(() => openEventDraft(), [openEventDraft]);
 
+  const [welcomeDismissed, setWelcomeDismissed] = useState(() => hasCompletedWelcome());
+  const [connectInitialScreen, setConnectInitialScreen] = useState<"account" | "server">("account");
+
   if (mode === "api" && phase === "loading") {
     return <BackendLoading />;
   }
 
   if (mode === "api" && phase === "empty") {
+    const showWelcome = !welcomeDismissed && !isRemote();
     return (
       <div className={cn("h-full w-full", !native && "pt-[env(safe-area-inset-top,0px)]")}>
-        <ConnectScreen />
+        {showWelcome ? (
+          <WelcomeOnboarding
+            variant="mobile"
+            onAddAccount={() => {
+              setConnectInitialScreen("account");
+              setWelcomeDismissed(true);
+            }}
+            onConnectServer={() => {
+              setConnectInitialScreen("server");
+              setWelcomeDismissed(true);
+            }}
+          />
+        ) : (
+          <ConnectScreen initialScreen={connectInitialScreen} />
+        )}
       </div>
     );
   }

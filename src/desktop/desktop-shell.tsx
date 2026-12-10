@@ -7,6 +7,8 @@ import { usePrefs } from "@/lib/prefs";
 import { Notice } from "@/components/ui/notice";
 import { AccountRemoveDialog, BackendBanner, BackendLoading, ReadOnlyBanner } from "@/components/backend-status";
 import { ConnectScreen } from "@/screens/connect-screen";
+import { WelcomeOnboarding, hasCompletedWelcome } from "@/screens/welcome-onboarding";
+import { isRemote } from "@/lib/connection";
 import { DESKTOP_TABS, DesktopDock, type DesktopView } from "@/desktop/dock";
 import { DesktopInbox } from "@/desktop/inbox";
 import { DesktopSearch } from "@/desktop/search";
@@ -210,6 +212,9 @@ function DesktopMain() {
   useEscapeLayer(pgpOpen, () => setPgpOpen(false));
   useEscapeLayer(helpOpen, () => setHelpOpen(false));
 
+  const [welcomeDismissed, setWelcomeDismissed] = useState(() => hasCompletedWelcome());
+  const [connectInitialScreen, setConnectInitialScreen] = useState<"account" | "server">("account");
+
   if (mode === "api" && phase === "loading") {
     return (
       <div data-desktop className="grid h-full w-full place-items-center bg-canvas">
@@ -219,10 +224,25 @@ function DesktopMain() {
   }
 
   if (mode === "api" && phase === "empty") {
+    const showWelcome = !welcomeDismissed && !isRemote();
     return (
       <div data-desktop className="grid h-full w-full place-items-center bg-canvas p-6">
         <div className="h-[min(760px,100%)] w-[min(900px,100%)] overflow-hidden rounded-[28px] border border-line bg-canvas shadow-[0_40px_100px_-50px_var(--accent)]">
-          <ConnectScreen variant="desktop" />
+          {showWelcome ? (
+            <WelcomeOnboarding
+              variant="desktop"
+              onAddAccount={() => {
+                setConnectInitialScreen("account");
+                setWelcomeDismissed(true);
+              }}
+              onConnectServer={() => {
+                setConnectInitialScreen("server");
+                setWelcomeDismissed(true);
+              }}
+            />
+          ) : (
+            <ConnectScreen variant="desktop" initialScreen={connectInitialScreen} />
+          )}
         </div>
       </div>
     );
