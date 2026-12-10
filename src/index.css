@@ -99,7 +99,7 @@
   --reader-canvas: #000000;
   --surface: #0a0a0d;
   --surface-2: #131318;
-  --line: #22202b;
+  --line: #2c2938;
   --scrim: rgba(0, 0, 0, 0.74);
   --accent-soft: color-mix(in oklab, var(--accent) 22%, #000000);
   --accent-ring: color-mix(in oklab, var(--accent) 46%, #000000);
@@ -155,10 +155,6 @@
     background: var(--canvas);
     color: var(--ink);
     overscroll-behavior: none;
-  }
-
-  ::-webkit-scrollbar {
-    display: none;
   }
 
   :where(button, a, input, select, textarea, [role="button"]):not(

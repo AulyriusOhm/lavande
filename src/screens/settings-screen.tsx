@@ -854,13 +854,13 @@ export function SettingsScreen({
               <Card className="mx-5 mt-3 space-y-3 p-3.5">
                 <label className="block">
                   <span className="text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
-                    Votre nom
+                    Ton nom
                   </span>
                   <input
-                    aria-label="Votre nom"
+                    aria-label="Ton nom"
                     type="text"
                     autoComplete="off"
-                    placeholder="Roman FELDEN"
+                    placeholder="Camille Laurent"
                     value={team.identity}
                     onChange={(event) => updateTeam({ identity: event.target.value })}
                     className="focus-ring mt-1.5 h-11 w-full rounded-xl border border-line bg-surface px-3 text-[13px] font-medium text-ink placeholder:font-medium placeholder:text-ink-muted"
@@ -868,13 +868,13 @@ export function SettingsScreen({
                 </label>
                 <label className="block">
                   <span className="text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
-                    Votre rôle
+                    Ton rôle
                   </span>
                   <input
-                    aria-label="Votre rôle"
+                    aria-label="Ton rôle"
                     type="text"
                     autoComplete="off"
-                    placeholder="DSI"
+                    placeholder="Responsable projet"
                     value={team.role}
                     onChange={(event) => updateTeam({ role: event.target.value })}
                     className="focus-ring mt-1.5 h-11 w-full rounded-xl border border-line bg-surface px-3 text-[13px] font-medium text-ink placeholder:font-medium placeholder:text-ink-muted"
@@ -887,7 +887,7 @@ export function SettingsScreen({
                   <textarea
                     aria-label="Contexte de la boîte"
                     rows={3}
-                    placeholder="Je suis Roman FELDEN, DSI de l'ENSAG…"
+                    placeholder="Je suis Camille Laurent, responsable projet…"
                     value={team.context}
                     onChange={(event) => updateTeam({ context: event.target.value })}
                     className="focus-ring mt-1.5 w-full resize-none rounded-xl border border-line bg-surface px-3 py-2.5 text-[13px] leading-relaxed font-medium text-ink placeholder:font-medium placeholder:text-ink-muted"
@@ -1117,21 +1117,21 @@ export function SettingsScreen({
                 })}
               </div>
             </Card>
-            <Card className="mx-5 mt-2.5 px-4 py-3">
-              <label className="flex cursor-pointer items-center gap-3">
-                <input
-                  type="checkbox"
-                  checked={amoled}
-                  onChange={(event) => setAmoled(event.target.checked)}
-                  className="size-4 shrink-0 accent-[var(--accent)]"
-                />
-                <span className="min-w-0 flex-1">
-                  <span className="block text-[12.5px] font-bold text-ink">Mode nuit AMOLED (Orchidée)</span>
-                  <span className="block text-[11px] font-medium text-ink-muted">
-                    Fond noir pur (#000000) lorsque le thème sombre Orchidée est actif.
-                  </span>
-                </span>
-              </label>
+            <Card className="mx-5 mt-2.5 overflow-hidden">
+              <ToggleRow
+                icon={<Moon className="size-4" />}
+                label="Mode nuit AMOLED (Orchidée)"
+                hint={
+                  themeMode === "light"
+                    ? "Actif uniquement en mode Sombre · passe en Sombre pour l'activer"
+                    : "Fond noir pur (#000000) lorsque le thème sombre Orchidée est actif"
+                }
+                checked={amoled}
+                onChange={(checked) => {
+                  setAmoled(checked);
+                  if (checked && themeMode === "light") setThemeMode("dark");
+                }}
+              />
             </Card>
             <div className="mt-3 flex justify-center px-5">
               <button

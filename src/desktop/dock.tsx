@@ -4,6 +4,7 @@ import { useMailStore } from "@/lib/store";
 import { usePrefs } from "@/lib/prefs";
 import { cn } from "@/lib/utils";
 import { Kbd } from "@/desktop/ui";
+import { detectModKey } from "@/lib/shortcuts";
 
 export const DESKTOP_TABS = [
   { id: "inbox", label: "Boîte", icon: Inbox },
@@ -87,10 +88,10 @@ export function DesktopDock({
             onClick={onSearch}
             className="focus-ring ml-1 flex h-10 items-center gap-2 rounded-full px-3 text-ink-soft transition-colors hover:text-ink"
             aria-label="Rechercher"
-            title="Rechercher (⌘K)"
+            title={`Rechercher (${detectModKey() === "meta" ? "⌘K" : "Ctrl+K"})`}
           >
             <Search className="size-[17px]" strokeWidth={1.9} />
-            <Kbd>⌘K</Kbd>
+            <Kbd>{detectModKey() === "meta" ? "⌘K" : "Ctrl+K"}</Kbd>
           </button>
 
           <AnimatePresence initial={false}>

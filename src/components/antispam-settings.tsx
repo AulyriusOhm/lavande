@@ -251,7 +251,7 @@ export function AntispamSettings({ decision, onUpdate }: Props) {
             Chaîne de traitement (étapes activables)
           </p>
           <p className="mt-0.5 text-[11.5px] text-ink-muted">
-            Chaque mail entrant est analysé localement. Vous recevez toujours tous vos mails : un
+            Chaque mail entrant est analysé localement. Tu reçois toujours tous tes mails : un
             spam est simplement catégorisé, rendu muet et rangé dans Spam.
           </p>
         </div>

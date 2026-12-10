@@ -116,7 +116,7 @@ export function WebmailAuthGate({ children }: { children: ReactNode }) {
   return (
     <AuthCard
       title="Connexion requise"
-      subtitle="Redirection vers votre fournisseur d'identité…"
+      subtitle="Redirection vers ton fournisseur d'identité…"
     >
       <a
         href={`${import.meta.env.BASE_URL}auth/login`}
@@ -166,7 +166,7 @@ function SetupScreen({ onCreated }: { onCreated: () => void }) {
     event.preventDefault();
     setError(null);
     if (!email.trim().includes("@")) {
-      setError("Saisissez une adresse e-mail valide.");
+      setError("Saisis une adresse e-mail valide.");
       return;
     }
     if (password.length < 10) {
@@ -191,12 +191,12 @@ function SetupScreen({ onCreated }: { onCreated: () => void }) {
   return (
     <AuthCard
       title="Bienvenue sur Lavande"
-      subtitle="Créez votre compte propriétaire pour sécuriser ce serveur."
+      subtitle="Crée ton compte propriétaire pour sécuriser ce serveur."
     >
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3.5">
         <div>
           <label className="mb-1 block text-[12px] font-bold text-ink-soft" htmlFor="setup-email">
-            Votre adresse e-mail
+            Ton adresse e-mail
           </label>
           <input
             id="setup-email"
@@ -205,7 +205,7 @@ function SetupScreen({ onCreated }: { onCreated: () => void }) {
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            placeholder="vous@domaine.fr"
+            placeholder="toi@domaine.fr"
             className="w-full rounded-xl border border-line bg-canvas px-3 py-2 text-[13px] text-ink focus-ring focus:border-accent"
           />
         </div>
@@ -313,7 +313,7 @@ function PostSetupTotpScreen({ onDone }: { onDone: () => void }) {
   return (
     <AuthCard
       title="Double authentification (recommandé)"
-      subtitle="Scannez ce QR code avec Aegis, Ente Auth, Bitwarden ou Google Authenticator."
+      subtitle="Scanne ce QR code avec Aegis, Ente Auth, Bitwarden ou Google Authenticator."
     >
       <div className="space-y-4">
         {payload === null && !error ? (
@@ -345,7 +345,7 @@ function PostSetupTotpScreen({ onDone }: { onDone: () => void }) {
         <form onSubmit={(e) => void handleEnable(e)} className="space-y-3">
           <div>
             <label className="mb-1 block text-[12px] font-bold text-ink-soft" htmlFor="totp-init-code">
-              Code à 6 chiffres généré par votre application
+              Code à 6 chiffres généré par ton application
             </label>
             <input
               id="totp-init-code"
@@ -411,7 +411,7 @@ function LoginScreen({
     } catch (err) {
       if (err instanceof LocalAuthError && err.kind === "totp_required") {
         setNeedTotp(true);
-        setError("Saisissez votre code d'authentification à deux facteurs.");
+        setError("Saisis ton code d'authentification à deux facteurs.");
       } else {
         setError(err instanceof Error ? err.message : "Connexion refusée.");
       }
@@ -421,7 +421,7 @@ function LoginScreen({
   };
 
   return (
-    <AuthCard title="Connexion à Lavande" subtitle="Déverrouillez votre boîte auto-hébergée.">
+    <AuthCard title="Connexion à Lavande" subtitle="Déverrouille ta boîte auto-hébergée.">
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3.5">
         <div>
           <label className="mb-1 block text-[12px] font-bold text-ink-soft" htmlFor="login-pass">

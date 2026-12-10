@@ -82,16 +82,20 @@ export function AnchoredMenu({
       onClose();
     };
     window.addEventListener("pointerdown", outside, true);
-    window.addEventListener("scroll", onClose, true);
+    window.addEventListener("scroll", outside, true);
     window.addEventListener("lavande:iframe-pointerdown", onClose);
     return () => {
       window.removeEventListener("pointerdown", outside, true);
-      window.removeEventListener("scroll", onClose, true);
+      window.removeEventListener("scroll", outside, true);
       window.removeEventListener("lavande:iframe-pointerdown", onClose);
     };
   }, [onClose]);
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Tab") {
+      onClose();
+      return;
+    }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     const items = Array.from(
       panelRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [],

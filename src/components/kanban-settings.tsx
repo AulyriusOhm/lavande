@@ -1,4 +1,4 @@
-import { RotateCcw, Sparkles, UserRound } from "lucide-react";
+import { Gauge, RotateCcw, Sparkles, UserRound } from "lucide-react";
 import { TASK_STATES, type TaskState } from "@/lib/tasks";
 import {
   defaultKanbanColumns,
@@ -257,7 +257,7 @@ export function KanbanSettings({ variant = "desktop" }: { variant?: "desktop" | 
           onChange={(value) => setKanban({ showSuggestions: value })}
         />
         <ToggleRow
-          icon={<UserRound className="size-4" />}
+          icon={<Gauge className="size-4" />}
           label="Afficher la barre de progression sur les cartes"
           hint="Montre le pourcentage d'avancement directement sur chaque carte"
           checked={kanban.showProgress}

@@ -649,7 +649,7 @@ export function MailBody({
             disabled={current?.busy}
             onClick={() => void showImages()}
             aria-label="Afficher les images de ce message"
-            className="focus-ring inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10.5px] font-bold text-accent-ink transition-colors hover:bg-accent-soft disabled:opacity-60"
+            className="focus-ring inline-flex max-sm:min-h-11 items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-bold text-accent-ink transition-colors hover:bg-accent-soft disabled:opacity-60"
           >
             {current?.busy && <Loader2 className="size-3 animate-spin" aria-hidden />}
             {current?.busy ? "Chargement…" : current?.error ? "Réessayer" : "Afficher"}
@@ -660,7 +660,7 @@ export function MailBody({
               disabled={current?.busy}
               onClick={allowSender}
               aria-label="Toujours autoriser les images de cet expéditeur"
-              className="focus-ring inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10.5px] font-bold text-accent-ink transition-colors hover:bg-accent-soft disabled:opacity-60"
+              className="focus-ring inline-flex max-sm:min-h-11 items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-bold text-accent-ink transition-colors hover:bg-accent-soft disabled:opacity-60"
             >
               Toujours pour cet expéditeur
             </button>
@@ -676,7 +676,7 @@ export function MailBody({
         srcDoc={frameDocument}
         onLoad={handleFrameLoad}
         className="block w-full border-0 bg-transparent"
-        style={{ height: height ?? "65vh" }}
+        style={{ height: height ?? 120 }}
       />
     </div>
   );

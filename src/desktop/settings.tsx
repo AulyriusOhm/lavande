@@ -746,7 +746,7 @@ function CalendarsSection() {
           <span className="text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">Identifiant</span>
           <TextInput
             aria-label="Identifiant CalDAV"
-            placeholder="romain"
+            placeholder="camille"
             autoComplete="username"
             value={caldav.username}
             onChange={(event) => setCaldav((current) => ({ ...current, username: event.target.value }))}
@@ -1799,22 +1799,22 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                       <div className="grid gap-2.5 md:grid-cols-2">
                         <label className="grid gap-1">
                           <span className="text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">
-                            Votre nom
+                            Ton nom
                           </span>
                           <TextInput
-                            aria-label="Votre nom"
-                            placeholder="Roman FELDEN"
+                            aria-label="Ton nom"
+                            placeholder="Camille Laurent"
                             value={team.identity}
                             onChange={(event) => updateTeam({ identity: event.target.value })}
                           />
                         </label>
                         <label className="grid gap-1">
                           <span className="text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">
-                            Votre rôle
+                            Ton rôle
                           </span>
                           <TextInput
-                            aria-label="Votre rôle"
-                            placeholder="DSI"
+                            aria-label="Ton rôle"
+                            placeholder="Responsable projet"
                             value={team.role}
                             onChange={(event) => updateTeam({ role: event.target.value })}
                           />
@@ -1827,7 +1827,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                         <TextArea
                           aria-label="Contexte de la boîte"
                           rows={3}
-                          placeholder="Je suis Roman FELDEN, DSI de l'ENSAG…"
+                          placeholder="Je suis Camille Laurent, responsable projet…"
                           value={team.context}
                           onChange={(event) => updateTeam({ context: event.target.value })}
                         />
@@ -1941,20 +1941,22 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                       Auto : suit le thème du système.
                     </p>
 
-                    <label className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-[14px] border border-line bg-surface-2/60 px-3 py-2.5 transition-colors hover:border-accent-ring">
-                      <input
-                        type="checkbox"
+                    <div className="mt-3 overflow-hidden rounded-[14px] border border-line bg-surface-2/60">
+                      <ToggleRow
+                        icon={<Moon className="size-4" />}
+                        label="Mode nuit AMOLED (Orchidée)"
+                        hint={
+                          themeMode === "light"
+                            ? "Actif uniquement en mode Sombre · passe en Sombre pour l'activer"
+                            : "Fond noir pur (#000000) lorsque le thème sombre Orchidée est actif"
+                        }
                         checked={amoled}
-                        onChange={(event) => setAmoled(event.target.checked)}
-                        className="mt-0.5 size-4 shrink-0 accent-[var(--accent)]"
+                        onChange={(checked) => {
+                          setAmoled(checked);
+                          if (checked && themeMode === "light") setThemeMode("dark");
+                        }}
                       />
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-[12px] font-bold text-ink">Mode nuit AMOLED (Orchidée)</span>
-                        <span className="block text-[11px] font-medium text-ink-muted">
-                          Fond noir pur (#000000) lorsque le thème sombre Orchidée est actif.
-                        </span>
-                      </span>
-                    </label>
+                    </div>
 
                     <SectionLabel className="mt-4">Couleur d'accent</SectionLabel>
                     <div className="mt-2 grid grid-cols-3 gap-1.5">
@@ -3516,7 +3518,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
 
                 <Surface className="mt-3 p-4">
                   <p className="text-[12px] leading-relaxed font-semibold text-ink-soft">
-                    Avec votre accord, seuls l'expéditeur, l'objet et les premières lignes des messages de
+                    Avec ton accord, seuls l'expéditeur, l'objet et les premières lignes des messages de
                     la période sont envoyés au modèle configuré, sans pièce jointe ni action possible. Le
                     texte renvoyé est affiché tel quel, et les tâches qu'il propose restent des suggestions
                     à valider.
@@ -3577,7 +3579,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                     {isLlmReady
                       ? summaryConfig.llmConsent
                         ? "Modèle configuré · les résumés sont analysés par l'IA."
-                        : "Modèle configuré · en attente de votre accord pour l'analyse."
+                        : "Modèle configuré · en attente de ton accord pour l'analyse."
                       : "Aucun modèle configuré · les résumés restent locaux (section IA)."}
                   </p>
                 </Surface>
@@ -3621,7 +3623,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                   </label>
                   <p className="mt-3 text-[10.5px] font-semibold text-ink-muted">
                     Le LLM analyse vos mails récents pour proposer des tâches ; aucune tâche n'est créée sans
-                    votre validation.
+                    ta validation.
                   </p>
                   <p className="mt-1.5 text-[10.5px] font-semibold text-ink-muted">
                     {isLlmReady

@@ -142,6 +142,7 @@ import {
   openMailInNewTab,
   syncMailTabs,
 } from "@/lib/mail-tabs";
+import { detectModKey } from "@/lib/shortcuts";
 import { openDetachedMailWindow } from "@/lib/mail-window-bus";
 import {
   replyBadgeLabel,
@@ -3107,7 +3108,7 @@ export function DesktopInbox({
               <Search className="size-3.5 shrink-0" />
               <span className="truncate">Rechercher dans tous les mails…</span>
               <span className="ml-auto shrink-0">
-                <Kbd>⌘K</Kbd>
+                <Kbd>{detectModKey() === "meta" ? "⌘K" : "Ctrl+K"}</Kbd>
               </span>
             </button>
 
@@ -4261,7 +4262,7 @@ export function DesktopInbox({
                                     onClick={() => trustDomain(mail.email)}
                                     className="focus-ring inline-flex h-7 items-center rounded-full border border-red-500/20 bg-surface/75 px-2.5 text-[11px] font-semibold text-ink-soft transition-colors hover:border-accent-ring hover:text-ink"
                                   >
-                                    Faire confiance au domaine
+                                    Faire confiance à @{senderDomain(mail.email)}
                                   </button>
                                 ) : null}
                               </div>
@@ -4299,7 +4300,7 @@ export function DesktopInbox({
                                     onClick={() => trustDomain(mail.email)}
                                     className="focus-ring inline-flex h-7 items-center rounded-full border border-amber-500/20 bg-surface/75 px-2.5 text-[11px] font-semibold text-ink-soft transition-colors hover:border-accent-ring hover:text-ink"
                                   >
-                                    Faire confiance au domaine
+                                    Faire confiance à @{senderDomain(mail.email)}
                                   </button>
                                 ) : null}
                               </div>

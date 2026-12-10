@@ -452,7 +452,7 @@ export function PgpScreen({ onClose }: { onClose: () => void }) {
                     className={cn(FIELD, "mt-1.5 text-[12.5px]")}
                     value={name}
                     onChange={(event) => setName(event.target.value)}
-                    placeholder="Roman"
+                    placeholder="Camille"
                     autoComplete="name"
                   />
                 </div>

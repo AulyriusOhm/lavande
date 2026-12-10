@@ -175,7 +175,7 @@ export function PlanningScreen({
                 <MobileEnvironmentPill />
                 <SyncBadge onOpen={onOpenSync} />
                 <span className="text-[11px] font-semibold text-ink-muted">
-                  <NumberTicker value={tasks.filter((task) => task.state !== "done").length} /> ouvertes
+                  <NumberTicker value={tasks.filter((task) => task.state !== "done").length} /> ouverte{tasks.filter((task) => task.state !== "done").length > 1 ? "s" : ""}
                 </span>
               </div>
             </div>
@@ -548,7 +548,7 @@ export function PlanningScreen({
           </span>
           <p className="min-w-0 flex-1 truncate text-[12.5px] font-bold text-ink">Planification</p>
           <span className="shrink-0 rounded-full bg-accent-soft px-2 py-0.5 text-[10px] font-bold text-accent-ink">
-            {tasks.filter((task) => task.state !== "done").length} ouvertes
+            {tasks.filter((task) => task.state !== "done").length} ouverte{tasks.filter((task) => task.state !== "done").length > 1 ? "s" : ""}
           </span>
         </div>
       </motion.div>

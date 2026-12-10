@@ -187,7 +187,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       favicon.type = "image/png";
       favicon.href = dark ? orchideeFavicon : lavandeFavicon;
     }
-    void applySystemBars(dark).catch(() => undefined);
+    void applySystemBars(dark, dark && amoled).catch(() => undefined);
   }, [accent, amoled, dark, mode]);
 
   const setAccent = useCallback((value: string) => setAccentState(value), []);

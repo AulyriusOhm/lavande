@@ -1322,7 +1322,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
                 void notifyNewMail(
                   label ? `Nouveau message · ${label}` : "Nouveau message",
                   inserted === 1
-                    ? "Vous avez reçu un nouveau message."
+                    ? "Tu as reçu un nouveau message."
                     : `${inserted} nouveaux messages dans la boîte de réception.`,
                 );
               }

@@ -6,8 +6,8 @@
  */
 import { shellLayout } from "@/lib/native";
 
-export async function applySystemBars(dark: boolean): Promise<void> {
+export async function applySystemBars(dark: boolean, amoled = false): Promise<void> {
   if (shellLayout() !== "native") return;
   const { invoke } = await import("@tauri-apps/api/core");
-  await invoke("plugin:lavandeuibars|set_bars_appearance", { dark });
+  await invoke("plugin:lavandeuibars|set_bars_appearance", { dark, amoled });
 }

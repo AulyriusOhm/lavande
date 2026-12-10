@@ -217,7 +217,7 @@ export function createSyncEngine(storage: SyncStorage, options: SyncEngineOption
   function apiFor(state: SyncState): SyncApi {
     if (options.api !== undefined) return options.api;
     if (state.account === undefined) {
-      throw new Error("serveur non configuré : créez un compte, connectez-vous ou appairez cet appareil");
+      throw new Error("serveur non configuré : crée un compte, connecte-toi ou appaire cet appareil");
     }
     return createSyncApi({
       baseUrl: state.account.serverUrl,
@@ -470,7 +470,7 @@ export function createSyncEngine(storage: SyncStorage, options: SyncEngineOption
 
   async function createAccount(input: { serverUrl: string; email: string; password: string }): Promise<void> {
     const state = storage.read();
-    if (state.account !== undefined) throw new Error("compte déjà configuré : déconnectez-vous avant d'en créer un autre");
+    if (state.account !== undefined) throw new Error("compte déjà configuré : déconnecte-toi avant d'en créer un autre");
     const api = apiForServer(input.serverUrl, null);
     const accountSalt = randomSalt(16);
     const masterKey = await masterKeyOf(input.password, accountSalt);
