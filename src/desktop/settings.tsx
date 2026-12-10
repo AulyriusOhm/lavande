@@ -173,6 +173,7 @@ import { KanbanSettings } from "@/components/kanban-settings";
 import { ServerConnection } from "@/components/server-connection";
 import { connectionMode, inTauriShell } from "@/lib/connection";
 import { ShortcutList } from "@/components/shortcut-list";
+import { DesktopEnvironmentBar } from "@/components/environment-bar";
 import { BlurFade } from "@/components/ui/blur-fade";
 import { NumberTicker } from "@/components/ui/number-ticker";
 import {
@@ -1082,7 +1083,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
   const updater = useUpdater();
   const updateState = phaseLabel(updater.phase);
   const installedVersion = updater.current ?? APP_VERSION;
-  const { accent, mode: themeMode, brand, setAccent, setMode: setThemeMode, reset } = useTheme();
+  const { accent, amoled, mode: themeMode, brand, setAccent, setAmoled, setMode: setThemeMode, reset } = useTheme();
   const {
     pgpEncrypt,
     pgpSign,
@@ -1502,11 +1503,12 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
 
         <div ref={scrollRef} className="h-full min-w-0 flex-1 overflow-y-auto no-scrollbar">
           <header className="flex items-center justify-between gap-4 pt-6">
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
               <PaneTitle hint={import.meta.env.VITE_DISTRIBUTION === "1" ? undefined : "maquette PC"}>
                 Réglages
               </PaneTitle>
               <Badge tone="accent">{brand}</Badge>
+              <DesktopEnvironmentBar variant="inline" />
             </div>
             <span className="text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
               v{installedVersion}
@@ -1938,6 +1940,21 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                     <p className="mt-1.5 text-[12.5px] leading-snug font-medium text-ink-muted">
                       Auto : suit le thème du système.
                     </p>
+
+                    <label className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-[14px] border border-line bg-surface-2/60 px-3 py-2.5 transition-colors hover:border-accent-ring">
+                      <input
+                        type="checkbox"
+                        checked={amoled}
+                        onChange={(event) => setAmoled(event.target.checked)}
+                        className="mt-0.5 size-4 shrink-0 accent-[var(--accent)]"
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[12px] font-bold text-ink">Mode nuit AMOLED (Orchidée)</span>
+                        <span className="block text-[11px] font-medium text-ink-muted">
+                          Fond noir pur (#000000) lorsque le thème sombre Orchidée est actif.
+                        </span>
+                      </span>
+                    </label>
 
                     <SectionLabel className="mt-4">Couleur d'accent</SectionLabel>
                     <div className="mt-2 grid grid-cols-3 gap-1.5">

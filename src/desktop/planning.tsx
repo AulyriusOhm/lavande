@@ -46,6 +46,7 @@ import { useEscapeLayer } from "@/desktop/escape";
 import { cn } from "@/lib/utils";
 import { Badge, DButton, DChip, DIconButton, PaneTitle, SectionLabel, TextArea, TextInput } from "@/desktop/ui";
 import { SyncBadge } from "@/components/sync-badge";
+import { DesktopEnvironmentBar } from "@/components/environment-bar";
 import { AssigneePicker } from "@/components/assignee-picker";
 import { BorderBeam } from "@/components/ui/border-beam";
 import { BlurFade } from "@/components/ui/blur-fade";
@@ -299,6 +300,7 @@ export function DesktopPlanning({
     <div className="relative flex h-full flex-col overflow-hidden pb-[104px]">
       <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-5 py-3">
         <PaneTitle hint={`${openTasks} ouvertes`}>Planification</PaneTitle>
+        <DesktopEnvironmentBar variant="inline" />
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-ink-muted" />

@@ -458,6 +458,7 @@ const asCustomCategory = (value: unknown): CustomCategory | null => {
   const name = typeof raw.name === "string" ? raw.name.trim().slice(0, 40) : "";
   const description = typeof raw.description === "string" ? raw.description.trim().slice(0, 200) : "";
   if (!id || !name || !description) return null;
+  const folder = typeof raw.folder === "string" ? raw.folder.trim().slice(0, 32) : "";
   return {
     id,
     name,
@@ -466,6 +467,7 @@ const asCustomCategory = (value: unknown): CustomCategory | null => {
     excludeFromPriority: asBoolean(raw.excludeFromPriority, false),
     allowNotifications: asBoolean(raw.allowNotifications, true),
     cleanupEligible: asBoolean(raw.cleanupEligible, false),
+    ...(folder ? { folder } : {}),
   };
 };
 

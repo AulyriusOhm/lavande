@@ -232,9 +232,9 @@ export function DesktopMailPage() {
       className="relative flex h-full w-full flex-col overflow-hidden bg-canvas text-ink"
     >
       <div className="sticky top-0 z-20 shrink-0">
-        <header className="flex items-start gap-3 bg-surface/90 px-6 pt-4 pb-3 backdrop-blur">
+        <header className="flex items-start gap-3 bg-surface px-6 pt-4 pb-3">
           <div className="min-w-0 flex-1">
-            <h1 className="line-clamp-2 text-[22px] leading-[1.22] font-extrabold tracking-[-0.03em] text-ink">
+            <h1 className="break-words text-[20px] leading-[1.28] font-extrabold tracking-[-0.03em] text-ink">
               {mail.subject}
             </h1>
             <p className="mt-1 truncate text-[12px] font-semibold text-ink-muted">
@@ -250,7 +250,7 @@ export function DesktopMailPage() {
           </div>
         </header>
 
-        <div className="flex flex-wrap items-center gap-2 border-b border-line bg-surface/75 px-6 py-2.5 backdrop-blur">
+        <div className="flex flex-wrap items-center gap-2 border-b border-line bg-surface px-6 py-2.5">
           {readOnly ? (
             <p className="flex items-center gap-1.5 text-[11.5px] font-semibold text-ink-muted">
               <Lock className="size-3.5" strokeWidth={2.4} />
@@ -323,105 +323,111 @@ export function DesktopMailPage() {
         ) : null}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
-        <div className="flex items-center gap-3">
-          <Avatar
-            name={mail.folder === "sent" ? "Moi" : mail.name}
-            tone={mail.tone}
-            size={42}
-            rounded="rounded-full"
-          />
-          <div className="min-w-0 flex-1 leading-tight">
-            <div className="flex items-center gap-2">
-              <p className="truncate text-[14px] font-extrabold text-ink">
-                {mail.folder === "sent" ? "Moi" : mail.name}
-              </p>
-              {snapshot?.accountLabel ? <Badge tone="accent">{snapshot.accountLabel}</Badge> : null}
-            </div>
-            <p className="mt-0.5 truncate text-[12.5px] font-medium text-ink-muted">
-              {mail.folder === "sent"
-                ? (mail.date ?? mail.time)
-                : `${mail.email} · ${mail.date ?? mail.time}`}
-            </p>
-          </div>
-        </div>
-
-        <MailRecipients mail={mail} className="mt-2" />
-        <MessageTags source={mail.source} zimbra={Boolean(snapshot?.accountZimbra)} />
-
-        {mail.pgp !== "none" ? (
-          <div className="mt-3.5 flex items-center gap-2.5 rounded-[14px] border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-2.5 text-emerald-700 dark:text-emerald-300">
-            {mail.pgp === "encrypted" ? (
-              <Lock className="size-4 shrink-0" strokeWidth={2.6} />
-            ) : (
-              <ShieldCheck className="size-4 shrink-0" strokeWidth={2.6} />
-            )}
-            <p className="text-[12.5px] font-semibold">
-              {mail.pgp === "encrypted" ? "Chiffré de bout en bout" : "Signature vérifiée"}
-            </p>
-          </div>
-        ) : null}
-
-        {mail.attachments?.length ? (
-          <div className="mt-4 flex flex-wrap gap-2">
-            {mail.attachments.map((file, index) => {
-              const busy = downloading === `${mail.id}:${file.name}`;
-              return (
-                <div key={`${file.name}-${index}`} className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void runOpenAttachment(mail, file)}
-                    className="flex items-center gap-2 rounded-[14px] border border-line bg-surface px-3 py-2 text-[12.5px] font-semibold text-ink-soft transition-colors hover:border-accent-ring disabled:opacity-60"
-                  >
-                    <Paperclip className="size-3.5 shrink-0 text-ink-muted" />
-                    <span>{file.name}</span>
-                    <span className="text-[11px] text-ink-muted">{file.size}</span>
-                    {busy ? (
-                      <Loader2 className="size-3.5 animate-spin text-ink-muted" />
-                    ) : (
-                      <ExternalLink className="size-3.5 text-ink-muted" />
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void runDownloadAttachment(mail, file)}
-                    aria-label={`Télécharger ${file.name}`}
-                    className="focus-ring grid size-9 place-items-center rounded-[12px] border border-line bg-surface text-ink-muted transition-colors hover:border-accent-ring hover:text-ink disabled:opacity-60"
-                  >
-                    <Download className="size-3.5" />
-                  </button>
+      <div className="min-h-0 flex-1 overflow-y-auto bg-reader-canvas px-6 py-5">
+        <article className="overflow-hidden rounded-[18px] border border-line bg-surface shadow-[0_1px_2px_rgba(27,21,35,0.04),0_8px_22px_-16px_rgba(27,21,35,0.14)]">
+          <div className="px-5 py-4">
+            <div className="flex items-center gap-3">
+              <Avatar
+                name={mail.folder === "sent" ? "Moi" : mail.name}
+                tone={mail.tone}
+                size={40}
+                rounded="rounded-full"
+              />
+              <div className="min-w-0 flex-1 leading-tight">
+                <div className="flex items-center gap-2">
+                  <p className="truncate text-[14px] font-extrabold text-ink">
+                    {mail.folder === "sent" ? "Moi" : mail.name}
+                  </p>
+                  {snapshot?.accountLabel ? <Badge tone="accent">{snapshot.accountLabel}</Badge> : null}
                 </div>
-              );
-            })}
+                <p className="mt-0.5 truncate text-[12.5px] font-medium text-ink-muted">
+                  {mail.folder === "sent"
+                    ? (mail.date ?? mail.time)
+                    : `${mail.email} · ${mail.date ?? mail.time}`}
+                </p>
+              </div>
+            </div>
+
+            <MailRecipients mail={mail} className="mt-2" />
+            <MessageTags source={mail.source} zimbra={Boolean(snapshot?.accountZimbra)} />
+
+            {mail.pgp !== "none" ? (
+              <div className="mt-3.5 flex items-center gap-2.5 rounded-[14px] border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-2.5 text-emerald-700 dark:text-emerald-300">
+                {mail.pgp === "encrypted" ? (
+                  <Lock className="size-4 shrink-0" strokeWidth={2.6} />
+                ) : (
+                  <ShieldCheck className="size-4 shrink-0" strokeWidth={2.6} />
+                )}
+                <p className="text-[12.5px] font-semibold">
+                  {mail.pgp === "encrypted" ? "Chiffré de bout en bout" : "Signature vérifiée"}
+                </p>
+              </div>
+            ) : null}
           </div>
-        ) : null}
 
-        {mail.source ? (
-          <InvitationBanner
-            accountId={mail.source.accountId}
-            folderPath={mail.source.folderPath}
-            uid={mail.source.uid}
-            attachments={mail.attachments}
-            selfEmail={snapshot?.accountEmail}
-            readOnly={readOnly}
-          />
-        ) : null}
+          {mail.attachments?.length ? (
+            <div className="flex flex-wrap gap-2 border-t border-line bg-surface-2/55 px-5 py-3">
+              {mail.attachments.map((file, index) => {
+                const busy = downloading === `${mail.id}:${file.name}`;
+                return (
+                  <div key={`${file.name}-${index}`} className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void runOpenAttachment(mail, file)}
+                      className="flex items-center gap-2 rounded-[12px] border border-line bg-surface px-3 py-1.5 text-[12px] font-semibold text-ink-soft transition-colors hover:border-accent-ring disabled:opacity-60"
+                    >
+                      <Paperclip className="size-3.5 shrink-0 text-ink-muted" />
+                      <span>{file.name}</span>
+                      <span className="text-[11px] text-ink-muted">{file.size}</span>
+                      {busy ? (
+                        <Loader2 className="size-3.5 animate-spin text-ink-muted" />
+                      ) : (
+                        <ExternalLink className="size-3.5 text-ink-muted" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void runDownloadAttachment(mail, file)}
+                      aria-label={`Télécharger ${file.name}`}
+                      className="focus-ring grid size-8 place-items-center rounded-[10px] border border-line bg-surface text-ink-muted transition-colors hover:border-accent-ring hover:text-ink disabled:opacity-60"
+                    >
+                      <Download className="size-3.5" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
 
-        {bodyLoading ? (
-          <MailBodyLoading className="mt-6 max-w-[80ch] text-[14.5px] leading-[1.78]" />
-        ) : (
-          <MailBody
-            className="mt-6 w-full text-[14.5px] leading-[1.78]"
-            html={mail.html}
-            paragraphs={mail.body}
-            source={mail.source}
-            senderEmail={mail.email}
-            encrypted={mail.pgp === "encrypted"}
-            onSelectionContextMenu={selectionAi.setSelectionMenu}
-          />
-        )}
+          <div className="border-t border-line bg-surface px-5 py-5">
+            {mail.source ? (
+              <InvitationBanner
+                accountId={mail.source.accountId}
+                folderPath={mail.source.folderPath}
+                uid={mail.source.uid}
+                attachments={mail.attachments}
+                selfEmail={snapshot?.accountEmail}
+                readOnly={readOnly}
+              />
+            ) : null}
+
+            {bodyLoading ? (
+              <MailBodyLoading className="max-w-[80ch] text-[14.5px] leading-[1.78]" />
+            ) : (
+              <MailBody
+                className="w-full text-[14.5px] leading-[1.78]"
+                html={mail.html}
+                paragraphs={mail.body}
+                source={mail.source}
+                senderEmail={mail.email}
+                encrypted={mail.pgp === "encrypted"}
+                onSelectionContextMenu={selectionAi.setSelectionMenu}
+              />
+            )}
+          </div>
+        </article>
 
         {otherMessages.length > 0 ? (
           <section className="mt-8 border-t border-line pt-4">

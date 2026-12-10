@@ -208,7 +208,7 @@ export function SettingsScreen({
   onOpenPgp: () => void;
   onOpenMcp: () => void;
 }) {
-  const { accent, mode: themeMode, brand, setAccent, setMode: setThemeMode, reset } = useTheme();
+  const { accent, amoled, mode: themeMode, brand, setAccent, setAmoled, setMode: setThemeMode, reset } = useTheme();
   const {
     accounts,
     mode,
@@ -1049,6 +1049,22 @@ export function SettingsScreen({
                   );
                 })}
               </div>
+            </Card>
+            <Card className="mx-5 mt-2.5 px-4 py-3">
+              <label className="flex cursor-pointer items-center gap-3">
+                <input
+                  type="checkbox"
+                  checked={amoled}
+                  onChange={(event) => setAmoled(event.target.checked)}
+                  className="size-4 shrink-0 accent-[var(--accent)]"
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[12.5px] font-bold text-ink">Mode nuit AMOLED (Orchidée)</span>
+                  <span className="block text-[11px] font-medium text-ink-muted">
+                    Fond noir pur (#000000) lorsque le thème sombre Orchidée est actif.
+                  </span>
+                </span>
+              </label>
             </Card>
             <div className="mt-3 flex justify-center px-5">
               <button

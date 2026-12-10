@@ -17,11 +17,18 @@ export function MessageTags({
   source,
   className,
   zimbra = false,
+  hideTrigger = false,
+  open: controlledOpen,
+  onOpenChange,
 }: {
   source?: MailSource;
   className?: string;
   /** Compte Zimbra confirmé : sinon aucune étiquette à lire. */
   zimbra?: boolean;
+  /** Masque le bouton « Étiqueter » inline (piloté depuis le menu ··· du lecteur). */
+  hideTrigger?: boolean;
+  open?: boolean;
+  onOpenChange?: (next: boolean) => void;
 }) {
   const readOnly = demoReadOnly || mailMode() !== "api";
   const accountId = source?.accountId ?? null;
@@ -31,7 +38,13 @@ export function MessageTags({
   const [tags, setTags] = useState<ZimbraTag[] | null>(null);
   const [catalog, setCatalog] = useState<ZimbraTag[] | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = controlledOpen !== undefined ? controlledOpen : internalOpen;
+  const setOpen = (next: boolean | ((current: boolean) => boolean)) => {
+    const resolved = typeof next === "function" ? next(open) : next;
+    if (controlledOpen === undefined) setInternalOpen(resolved);
+    onOpenChange?.(resolved);
+  };
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState("");
   const [color, setColor] = useState(1);
@@ -40,7 +53,8 @@ export function MessageTags({
     setTags(null);
     setCatalog(null);
     setFailed(null);
-    setOpen(false);
+    setInternalOpen(false);
+    onOpenChange?.(false);
     setName("");
     if (accountId === null || folder === null || uid === null || readOnly || !zimbra) return;
     let cancelled = false;
@@ -57,16 +71,27 @@ export function MessageTags({
     };
   }, [accountId, folder, uid, readOnly, zimbra]);
 
-  const togglePicker = async () => {
+  useEffect(() => {
+    if (!open || catalog !== null || accountId === null || readOnly || !zimbra) return;
+    let cancelled = false;
+    void mailApi.zimbraTags(accountId).then(
+      (loaded) => {
+        if (!cancelled) {
+          setCatalog(sortedTags(Array.isArray(loaded) ? loaded : []));
+          setFailed(null);
+        }
+      },
+      (error: unknown) => {
+        if (!cancelled) setFailed(errorText(error));
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [open, catalog, accountId, readOnly, zimbra]);
+
+  const togglePicker = () => {
     setOpen((current) => !current);
-    if (catalog !== null || accountId === null) return;
-    try {
-      const loaded = await mailApi.zimbraTags(accountId);
-      setCatalog(sortedTags(Array.isArray(loaded) ? loaded : []));
-      setFailed(null);
-    } catch (error) {
-      setFailed(errorText(error));
-    }
   };
 
   const toggle = async (tag: ZimbraTag) => {
@@ -120,6 +145,7 @@ export function MessageTags({
 
   if (!source || readOnly || !zimbra) return null;
   const current = tags ?? [];
+  if (hideTrigger && current.length === 0 && !open) return null;
 
   return (
     <div className={cn("mt-2 flex flex-wrap items-center gap-1.5", className)} data-testid="message-tags">
@@ -133,16 +159,18 @@ export function MessageTags({
           {tag.name}
         </span>
       ))}
-      <button
-        type="button"
-        aria-label="Étiqueter le message"
-        aria-expanded={open}
-        onClick={() => void togglePicker()}
-        className="focus-ring inline-flex h-6 items-center gap-1 rounded-full border border-line bg-surface px-2 text-[10.5px] font-bold text-ink-muted transition-colors hover:border-accent-ring hover:text-accent-ink"
-      >
-        <TagIcon className="size-3" strokeWidth={2.6} />
-        Étiqueter
-      </button>
+      {!hideTrigger ? (
+        <button
+          type="button"
+          aria-label="Étiqueter le message"
+          aria-expanded={open}
+          onClick={() => togglePicker()}
+          className="focus-ring inline-flex h-6 items-center gap-1 rounded-full border border-line bg-surface px-2 text-[10.5px] font-bold text-ink-muted transition-colors hover:border-accent-ring hover:text-accent-ink"
+        >
+          <TagIcon className="size-3" strokeWidth={2.6} />
+          Étiqueter
+        </button>
+      ) : null}
 
       {open ? (
         <div className="mt-1 w-full rounded-xl border border-line bg-surface p-2">

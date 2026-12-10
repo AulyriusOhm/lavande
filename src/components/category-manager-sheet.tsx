@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Loader2, Pencil, Plus, RefreshCw, Sparkles, Tag, Trash2, X } from "lucide-react";
+import { Folder, Loader2, Pencil, Plus, RefreshCw, Sparkles, Tag, Trash2, X } from "lucide-react";
 import { errorText, mailApi } from "@/lib/api";
 import { useBackLayer } from "@/lib/back";
 import {
@@ -97,6 +97,7 @@ function slugifyCategory(name: string, existingIds: Set<string>): string {
 type CategoryDraft = {
   id: string | null;
   name: string;
+  folder: string;
   description: string;
   color: CategoryColorId;
   excludeFromPriority: boolean;
@@ -107,6 +108,7 @@ type CategoryDraft = {
 const EMPTY_DRAFT: CategoryDraft = {
   id: null,
   name: "",
+  folder: "",
   description: "",
   color: "accent",
   excludeFromPriority: true,
@@ -255,6 +257,7 @@ export function CategoryManagerSheet({
     setDraft({
       id: cat.id,
       name: cat.name,
+      folder: cat.folder ?? "",
       description: cat.description,
       color,
       excludeFromPriority: cat.excludeFromPriority,
@@ -268,6 +271,7 @@ export function CategoryManagerSheet({
   const handleSave = (event: React.FormEvent) => {
     event.preventDefault();
     const name = draft.name.trim().slice(0, 40);
+    const folder = draft.folder.trim().slice(0, 32);
     const description = draft.description.trim().slice(0, 200);
     if (!name) {
       setError("Donne un nom à la catégorie.");
@@ -289,6 +293,7 @@ export function CategoryManagerSheet({
               excludeFromPriority: draft.excludeFromPriority,
               allowNotifications: draft.allowNotifications,
               cleanupEligible: draft.cleanupEligible,
+              ...(folder ? { folder } : { folder: undefined }),
             }
           : cat,
       );
@@ -308,6 +313,7 @@ export function CategoryManagerSheet({
         excludeFromPriority: draft.excludeFromPriority,
         allowNotifications: draft.allowNotifications,
         cleanupEligible: draft.cleanupEligible,
+        ...(folder ? { folder } : {}),
       };
       persistCategories([...categories, created]);
     }
@@ -409,10 +415,16 @@ export function CategoryManagerSheet({
                   >
                     <span className={cn("mt-1.5 size-2.5 shrink-0 rounded-full", style.dot)} />
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-bold", style.pill)}>
                           {cat.name}
                         </span>
+                        {cat.folder ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-line bg-surface-2 px-2 py-0.5 text-[10.5px] font-bold text-ink-soft">
+                            <Folder className="size-3 text-ink-muted" />
+                            {cat.folder}
+                          </span>
+                        ) : null}
                         <span className="truncate font-mono text-[10.5px] text-ink-muted">
                           {cat.id}
                         </span>
@@ -595,6 +607,33 @@ export function CategoryManagerSheet({
                   onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
                   className="focus-ring mt-1 h-10 w-full rounded-xl border border-line bg-surface-2/60 px-3 text-[13px] font-medium text-ink placeholder:text-ink-muted"
                 />
+              </label>
+
+              <label className="block">
+                <span className="text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
+                  Dossier (optionnel)
+                </span>
+                <input
+                  aria-label="Dossier de la catégorie"
+                  type="text"
+                  list="category-folder-suggestions"
+                  maxLength={32}
+                  placeholder="Ex. SI & Infra, Admin & Achats…"
+                  value={draft.folder}
+                  onChange={(e) => setDraft((d) => ({ ...d, folder: e.target.value }))}
+                  className="focus-ring mt-1 h-10 w-full rounded-xl border border-line bg-surface-2/60 px-3 text-[13px] font-medium text-ink placeholder:text-ink-muted"
+                />
+                <datalist id="category-folder-suggestions">
+                  {Array.from(
+                    new Set(
+                      categories
+                        .map((c) => c.folder?.trim())
+                        .filter((value): value is string => Boolean(value)),
+                    ),
+                  ).map((folderName) => (
+                    <option key={folderName} value={folderName} />
+                  ))}
+                </datalist>
               </label>
 
               <label className="block">

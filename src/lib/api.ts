@@ -728,6 +728,7 @@ export type ApiCustomCategory = {
   exclude_from_priority: boolean;
   allow_notifications: boolean;
   cleanup_eligible: boolean;
+  folder?: string;
 };
 
 export type ApiDecisionConfig = {

@@ -26,6 +26,7 @@
 
 :root {
   --canvas: #fbfaff;
+  --reader-canvas: #f4f1fb;
   --surface: #ffffff;
   --surface-2: #f6f3fd;
   --ink: #1b1523;
@@ -58,6 +59,7 @@
 
 .dark {
   --canvas: #0e0c13;
+  --reader-canvas: #0b0910;
   --surface: #16131f;
   --surface-2: #1d1929;
   --ink: #f4f1fa;
@@ -82,10 +84,21 @@
   --sync-error-ink: #fda4af;
 }
 
+.dark.amoled {
+  --canvas: #000000;
+  --reader-canvas: #000000;
+  --surface: #0a0a0d;
+  --surface-2: #131318;
+  --line: #22202b;
+  --accent-soft: color-mix(in oklab, var(--accent) 22%, #000000);
+  --accent-ring: color-mix(in oklab, var(--accent) 46%, #000000);
+}
+
 @theme inline {
   --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
 
   --color-canvas: var(--canvas);
+  --color-reader-canvas: var(--reader-canvas);
   --color-surface: var(--surface);
   --color-surface-2: var(--surface-2);
   --color-ink: var(--ink);

@@ -537,6 +537,13 @@ describe("Résumé du matin · briefing structuré", () => {
     );
     const card = screen.getByTestId("morning-summary");
 
+    // « Pour info » est replié par défaut
+    const infoFold = within(card).getByRole("button", { name: /Pour info/ });
+    expect(infoFold.getAttribute("aria-expanded")).toBe("false");
+    expect(within(card).queryByText("Factures")).toBeNull();
+
+    fireEvent.click(infoFold);
+    expect(infoFold.getAttribute("aria-expanded")).toBe("true");
     expect(within(card).getByText("Factures")).toBeTruthy();
     fireEvent.click(within(card).getByRole("button", { name: "Ranger dans Factures" }));
     expect(onMoveToFolder).toHaveBeenCalledWith(unreadMail("8"), "Factures");

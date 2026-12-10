@@ -239,6 +239,7 @@ export function InboxScreen({
     isCategoriesOnboarded(),
   );
   const [compact, setCompact] = useState(false);
+  const [infosOpen, setInfosOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [sizes, setSizes] = useState({ hero: 0, bar: 0 });
   const [cursor, setCursor] = useState<number | null>(null);
@@ -1312,8 +1313,32 @@ export function InboxScreen({
 
                       {infoRows.length > 0 ? (
                         <section>
-                          <SummaryTitle label="Pour info" count={infoRows.length} />
-                          <div className="space-y-1">{infoRows.map((row) => summaryRow(row, "card"))}</div>
+                          <button
+                            type="button"
+                            onClick={() => setInfosOpen(!infosOpen)}
+                            aria-expanded={infosOpen}
+                            className="focus-ring flex w-full items-center gap-2 rounded-[11px] border border-line bg-surface/65 px-2.5 py-1.5 text-left"
+                          >
+                            <span className="shrink-0 text-[10px] font-bold text-ink">
+                              Pour info
+                            </span>
+                            <span className="rounded-full bg-surface-2 px-1.5 py-0.5 text-[9.5px] font-bold text-ink-muted tabular-nums">
+                              {infoRows.length}
+                            </span>
+                            <span className="min-w-0 flex-1 truncate text-[10px] font-semibold text-ink-muted">
+                              {[...new Set(infoRows.map((row) => row.mail.name))].slice(0, 2).join(", ")}
+                              {new Set(infoRows.map((row) => row.mail.name)).size > 2 ? "…" : ""}
+                            </span>
+                            <ChevronDown
+                              className={cn(
+                                "size-3.5 shrink-0 text-ink-muted transition-transform duration-200",
+                                infosOpen && "rotate-180",
+                              )}
+                            />
+                          </button>
+                          {infosOpen ? (
+                            <div className="mt-1 space-y-1">{infoRows.map((row) => summaryRow(row, "card"))}</div>
+                          ) : null}
                         </section>
                       ) : null}
 

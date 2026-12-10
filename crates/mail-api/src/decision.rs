@@ -137,6 +137,8 @@ pub struct CustomCategory {
     pub allow_notifications: bool,
     #[serde(default)]
     pub cleanup_eligible: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
 }
 
 fn default_category_color() -> String {

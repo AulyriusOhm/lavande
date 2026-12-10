@@ -13,6 +13,7 @@ import {
   CornerUpRight,
   Download,
   ExternalLink,
+  Folder,
   FolderInput,
   FolderOpen,
   Forward,
@@ -24,7 +25,9 @@ import {
   Lock,
   Mail as MailIcon,
   MailOpen,
+  Menu,
   Moon,
+  MoreHorizontal,
   Paperclip,
   PenLine,
   PictureInPicture2,
@@ -40,6 +43,7 @@ import {
   Sparkles,
   Star,
   Sun,
+  Tag,
   Trash2,
   WandSparkles,
   X,
@@ -91,6 +95,7 @@ import type { NewTaskDraft } from "@/desktop/planning";
 import { suggestFolderForMail } from "@/lib/guards";
 import { formatTotpCode } from "@/components/totp-popup";
 import { InvitationBanner } from "@/components/invitation-banner";
+import { DesktopEnvironmentBar } from "@/components/environment-bar";
 import { PGP_STATE, formatKeyDate, keyLabel, keyState, shortFingerprint, type PgpKey } from "@/lib/pgp";
 import { listKeys } from "@/lib/pgp-api";
 import { useMailStore, type BulkKind } from "@/lib/store";
@@ -249,6 +254,11 @@ const NARROW_MAX = 859;
 const MEDIUM_MAX = 1099;
 const NARROW_QUERY = `(max-width: ${NARROW_MAX}px)`;
 const MEDIUM_QUERY = `(max-width: ${MEDIUM_MAX}px)`;
+const PORTRAIT_QUERY = "(orientation: portrait)";
+const PORTRAIT_SPLIT_STORAGE = "lavande.portrait.listHeight";
+const PORTRAIT_LIST_DEFAULT = 300;
+const PORTRAIT_LIST_MIN = 140;
+const PORTRAIT_READER_MIN = 220;
 
 /** Bornes des colonnes dossiers et liste, et largeur minimale gardée au lecteur. */
 const SPLITTER_WIDTH = 8;
@@ -265,6 +275,35 @@ function currentTier(): InboxTier {
   if (window.matchMedia(NARROW_QUERY).matches) return "narrow";
   if (window.matchMedia(MEDIUM_QUERY).matches) return "medium";
   return "wide";
+}
+
+function currentPortrait(): boolean {
+  if (typeof window.matchMedia !== "function") return false;
+  return window.matchMedia(PORTRAIT_QUERY).matches;
+}
+
+function readPortraitListHeight(): number {
+  try {
+    const raw = Number(window.localStorage.getItem(PORTRAIT_SPLIT_STORAGE));
+    return Number.isFinite(raw) && raw >= PORTRAIT_LIST_MIN ? raw : PORTRAIT_LIST_DEFAULT;
+  } catch {
+    return PORTRAIT_LIST_DEFAULT;
+  }
+}
+
+function usePortraitDesktop(): boolean {
+  const [portrait, setPortrait] = useState<boolean>(currentPortrait);
+
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const query = window.matchMedia(PORTRAIT_QUERY);
+    const sync = () => setPortrait(query.matches);
+    sync();
+    query.addEventListener?.("change", sync);
+    return () => query.removeEventListener?.("change", sync);
+  }, []);
+
+  return portrait;
 }
 
 function useInboxTier(): InboxTier {
@@ -452,6 +491,7 @@ export function MorningSummary({
   onMoveToFolder?: (mail: Mail, folderPath: string) => void;
 }) {
   const { summary: summaryConfig } = usePrefs();
+  const [infosOpen, setInfosOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [proposed, setProposed] = useState<Record<string, "added" | "existing">>({});
   const [proposedEvents, setProposedEvents] = useState<Record<string, "added" | "existing">>({});
@@ -998,8 +1038,32 @@ export function MorningSummary({
 
               {infos.length > 0 ? (
                 <section>
-                  <SummaryGroupTitle label="Pour info" count={infos.length} />
-                  <div className="space-y-1">{infos.map((row) => infoRow(row, "card"))}</div>
+                  <button
+                    type="button"
+                    onClick={() => setInfosOpen(!infosOpen)}
+                    aria-expanded={infosOpen}
+                    className="focus-ring flex w-full items-center gap-2 rounded-[11px] border border-line bg-surface/65 px-2.5 py-1.5 text-left transition-colors duration-200 hover:border-accent-ring"
+                  >
+                    <span className="shrink-0 text-[10.5px] font-bold tracking-[0.04em] text-ink">
+                      Pour info
+                    </span>
+                    <span className="rounded-full bg-surface-2 px-1.5 py-0.5 text-[10px] font-bold text-ink-muted tabular-nums">
+                      {infos.length}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate text-[10.5px] font-semibold text-ink-muted">
+                      {[...new Set(infos.map((row) => row.mail.name))].slice(0, 2).join(", ")}
+                      {new Set(infos.map((row) => row.mail.name)).size > 2 ? "…" : ""}
+                    </span>
+                    <ChevronDown
+                      className={cn(
+                        "size-3.5 shrink-0 text-ink-muted transition-transform duration-200",
+                        infosOpen && "rotate-180",
+                      )}
+                    />
+                  </button>
+                  {infosOpen ? (
+                    <div className="mt-1 space-y-1">{infos.map((row) => infoRow(row, "card"))}</div>
+                  ) : null}
                 </section>
               ) : null}
 
@@ -1542,10 +1606,18 @@ export function DesktopInbox({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const selectionAnchor = useRef<string | null>(null);
   const tier = useInboxTier();
+  const portrait = usePortraitDesktop();
   const gridRef = useRef<HTMLDivElement>(null);
   const [gridWidth, setGridWidth] = useState(() => window.innerWidth);
+  const [gridHeight, setGridHeight] = useState(() => window.innerHeight);
   const [draggingPane, setDraggingPane] = useState(false);
   const [panes, setPanes] = useState(prefs.inboxPanes);
+  const [portraitListHeight, setPortraitListHeight] = useState<number>(readPortraitListHeight);
+  const [portraitDrawerOpen, setPortraitDrawerOpen] = useState(false);
+  const [openCategoryFolder, setOpenCategoryFolder] = useState<string | null>(null);
+  const [readerMoreOpen, setReaderMoreOpen] = useState(false);
+  const [readerTagsOpen, setReaderTagsOpen] = useState(false);
+  const readerMoreRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const readerRef = useRef<HTMLElement>(null);
   const pendingFocus = useRef<"reader" | "list" | null>(null);
@@ -1558,13 +1630,51 @@ export function DesktopInbox({
 
   useEffect(() => {
     const measure = () => {
-      const width = gridRef.current?.getBoundingClientRect().width ?? 0;
+      const box = gridRef.current?.getBoundingClientRect();
+      const width = box?.width ?? 0;
+      const height = box?.height ?? 0;
       setGridWidth(width > 0 ? width : window.innerWidth);
+      setGridHeight(height > 0 ? height : window.innerHeight);
     };
     measure();
     window.addEventListener("resize", measure);
     return () => window.removeEventListener("resize", measure);
-  }, [tier]);
+  }, [tier, portrait]);
+
+  useEffect(() => {
+    setReaderMoreOpen(false);
+    setReaderTagsOpen(false);
+  }, [openMail?.id]);
+
+  useEffect(() => {
+    if (!readerMoreOpen) return;
+    const onPointerDown = (event: MouseEvent | TouchEvent) => {
+      if (readerMoreRef.current && !readerMoreRef.current.contains(event.target as Node)) {
+        setReaderMoreOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setReaderMoreOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("touchstart", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("touchstart", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [readerMoreOpen]);
+
+  const portraitListMax = Math.max(PORTRAIT_LIST_MIN + 80, gridHeight - PORTRAIT_READER_MIN - 120);
+  const clampedPortraitListHeight = Math.min(Math.max(portraitListHeight, PORTRAIT_LIST_MIN), portraitListMax);
+  const persistPortraitListHeight = useCallback((height: number) => {
+    try {
+      window.localStorage.setItem(PORTRAIT_SPLIT_STORAGE, String(Math.round(height)));
+    } catch {
+      /* stockage indisponible */
+    }
+  }, []);
 
   const railWidth = Math.min(Math.max(panes.rail, RAIL_MIN), RAIL_MAX);
   const listCeiling = Math.min(
@@ -2492,44 +2602,200 @@ export function DesktopInbox({
     </DIconButton>
   );
 
+  const primarySmartChips = useMemo(
+    () => chipEntries.filter((item) => item.id === "priority" || item.id === "needs_reply"),
+    [chipEntries],
+  );
+  const secondarySmartChips = useMemo(
+    () => chipEntries.filter((item) => item.id !== "priority" && item.id !== "needs_reply"),
+    [chipEntries],
+  );
+  const secondarySmartTotal = useMemo(
+    () => secondarySmartChips.reduce((sum, item) => sum + item.count, 0),
+    [secondarySmartChips],
+  );
+  const customCategoryLayout = useMemo(() => {
+    const ungrouped: CustomCategory[] = [];
+    const folderMap = new Map<string, CustomCategory[]>();
+    for (const cat of decisionPrefs.customCategories) {
+      const folderName = cat.folder?.trim();
+      if (!folderName) {
+        ungrouped.push(cat);
+      } else {
+        const list = folderMap.get(folderName) ?? [];
+        list.push(cat);
+        folderMap.set(folderName, list);
+      }
+    }
+    const folders = Array.from(folderMap.entries()).map(([name, items]) => ({
+      id: `folder:${name}`,
+      name,
+      items,
+      total: items.reduce((sum, item) => sum + (smartCounts.custom[item.id] ?? 0), 0),
+    }));
+    return { ungrouped, folders };
+  }, [decisionPrefs.customCategories, smartCounts.custom]);
+
+  const activeCategoryFolder = useMemo(() => {
+    if (openCategoryFolder) return openCategoryFolder;
+    if (secondarySmartChips.some((item) => filter === item.id) || Boolean(activeGroup)) {
+      return "__builtin__";
+    }
+    const matchedCustom = customCategoryLayout.folders.find((f) =>
+      f.items.some((cat) => filter === `custom:${cat.id}`),
+    );
+    return matchedCustom ? matchedCustom.id : null;
+  }, [openCategoryFolder, secondarySmartChips, filter, activeGroup, customCategoryLayout.folders]);
+
   return (
     <>
       <div
         ref={gridRef}
         className={cn(
-          "relative grid h-full min-h-0",
-          tier === "wide" && draggingPane && "select-none",
-          tier === "medium" && "grid-cols-[minmax(0,360px)_minmax(0,1fr)]",
-          tier === "narrow" && "grid-cols-[minmax(0,1fr)]",
+          "relative h-full min-h-0",
+          portrait ? "flex flex-col" : "grid",
+          (tier === "wide" || portrait) && draggingPane && "select-none",
+          !portrait && tier === "medium" && "grid-cols-[minmax(0,360px)_minmax(0,1fr)]",
+          !portrait && tier === "narrow" && "grid-cols-[minmax(0,1fr)]",
         )}
         style={
-          tier === "wide"
+          !portrait && tier === "wide"
             ? {
                 gridTemplateColumns: `${railWidth}px ${SPLITTER_WIDTH}px ${listWidth}px ${SPLITTER_WIDTH}px minmax(0,1fr)`,
               }
             : undefined
         }
         data-testid="desktop-inbox"
-        data-tier={tier}
-        data-panes={tier === "wide" ? `${railWidth},${listWidth}` : undefined}
+        data-tier={portrait ? "portrait" : tier}
+        data-panes={!portrait && tier === "wide" ? `${railWidth},${listWidth}` : undefined}
       >
-        <aside className={cn("flex min-h-0 flex-col border-r border-line", tier !== "wide" && "hidden")}>
-          <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-2.5 pt-4 pb-2">
+        {portrait && portraitDrawerOpen ? (
+          <div
+            aria-hidden
+            onClick={() => setPortraitDrawerOpen(false)}
+            className="absolute inset-0 z-30 bg-ink/30 backdrop-blur-[2px]"
+          />
+        ) : null}
+
+        {portrait ? (
+          <div
+            data-testid="portrait-topbar"
+            className="flex shrink-0 flex-col gap-2 border-b border-line bg-surface px-3.5 py-2.5"
+          >
+            <div className="flex items-center gap-2">
+              <DIconButton
+                label="Ouvrir les dossiers"
+                onClick={() => setPortraitDrawerOpen(true)}
+                className="size-8"
+              >
+                <Menu className="size-4" />
+              </DIconButton>
+              <span
+                aria-hidden
+                className="size-[20px] shrink-0 rounded-[7px] bg-gradient-to-br from-accent-ring to-accent shadow-[0_7px_16px_-7px_var(--accent)]"
+              />
+              <p className="text-[14.5px] font-extrabold tracking-[-0.035em] text-ink">{brand}</p>
+              <DesktopEnvironmentBar variant="inline" className="ml-auto" />
+              <DIconButton
+                label={dark ? "Passer en thème clair" : "Passer en thème sombre"}
+                onClick={() => setDark(!dark)}
+                className={cn("size-8", !prefs.environments.enabled && "ml-auto")}
+              >
+                {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
+              </DIconButton>
+            </div>
+            {mailAccounts.length > 0 ? (
+              <div
+                data-testid="portrait-accounts-strip"
+                aria-label="Comptes"
+                className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5"
+              >
+                {mailAccounts.length > 1 ? (
+                  <button
+                    type="button"
+                    aria-pressed={account === ALL_ACCOUNTS}
+                    onClick={() => setAccount(ALL_ACCOUNTS)}
+                    className={cn(
+                      "focus-ring inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[12px] font-bold whitespace-nowrap transition-colors",
+                      account === ALL_ACCOUNTS
+                        ? "border-accent-ring bg-accent-soft text-accent-ink"
+                        : "border-line bg-canvas text-ink-soft hover:border-accent-ring hover:text-ink",
+                    )}
+                  >
+                    <span className="size-2 rounded-full bg-accent" />
+                    <span>Tous les comptes</span>
+                    {accountUnread(ALL_ACCOUNTS) > 0 ? (
+                      <span className="text-[10.5px] opacity-80 tabular-nums">
+                        {accountUnread(ALL_ACCOUNTS)}
+                      </span>
+                    ) : null}
+                  </button>
+                ) : null}
+                {mailAccounts.map((entry) => {
+                  const activeAcc = account === entry.id;
+                  const accCount = accountUnread(entry.id);
+                  return (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      aria-pressed={activeAcc}
+                      onClick={() => setAccount(entry.id)}
+                      className={cn(
+                        "focus-ring inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[12px] font-bold whitespace-nowrap transition-colors",
+                        activeAcc
+                          ? "border-accent-ring bg-accent-soft text-accent-ink"
+                          : "border-line bg-canvas text-ink-soft hover:border-accent-ring hover:text-ink",
+                      )}
+                    >
+                      <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: entry.color }} />
+                      <span>{entry.label}</span>
+                      {accCount > 0 ? (
+                        <span className="text-[10.5px] opacity-80 tabular-nums">{accCount}</span>
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        <aside
+          className={cn(
+            "flex min-h-0 flex-col border-r border-line bg-canvas",
+            portrait
+              ? portraitDrawerOpen
+                ? "absolute inset-y-0 left-0 z-40 w-[268px] shadow-2xl"
+                : "hidden"
+              : tier !== "wide" && "hidden",
+          )}
+        >
+          <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-2.5 pt-3 pb-2">
             <div className="flex min-h-full flex-col">
+              <DesktopEnvironmentBar variant="rail" />
               <div className="flex items-center gap-2 px-1.5">
                 <span
                   aria-hidden
                   className="size-[22px] rounded-[8px] bg-gradient-to-br from-accent-ring to-accent shadow-[0_7px_16px_-7px_var(--accent)]"
                 />
                 <p className="text-[15px] font-extrabold tracking-[-0.035em] text-ink">{brand}</p>
-                <span className="rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-bold text-accent-ink">PC</span>
-                <DIconButton
-                  label={dark ? "Passer en thème clair" : "Passer en thème sombre"}
-                  onClick={() => setDark(!dark)}
-                  className="ml-auto size-7"
-                >
-                  {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
-                </DIconButton>
+                {portrait ? (
+                  <DIconButton
+                    label="Fermer les dossiers"
+                    onClick={() => setPortraitDrawerOpen(false)}
+                    className="ml-auto size-7"
+                  >
+                    <X className="size-4" />
+                  </DIconButton>
+                ) : (
+                  <DIconButton
+                    label={dark ? "Passer en thème clair" : "Passer en thème sombre"}
+                    onClick={() => setDark(!dark)}
+                    className="ml-auto size-7"
+                  >
+                    {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
+                  </DIconButton>
+                )}
               </div>
 
               <SectionLabel className="mt-4 mb-1.5 px-2.5">Comptes</SectionLabel>
@@ -2720,7 +2986,7 @@ export function DesktopInbox({
           </div>
         </aside>
 
-        {tier === "wide" ? (
+        {!portrait && tier === "wide" ? (
           <PaneSplitter
             label="Largeur du rail de dossiers"
             value={railWidth}
@@ -2733,7 +2999,13 @@ export function DesktopInbox({
           />
         ) : null}
 
-        <section className="relative flex min-h-0 flex-col border-r border-line">
+        <section
+          className={cn(
+            "relative flex min-h-0 flex-col",
+            portrait ? (mail ? "shrink-0" : "flex-1") : "border-r border-line",
+          )}
+          style={portrait && mail ? { height: clampedPortraitListHeight } : undefined}
+        >
           <div className="shrink-0 px-4 pt-4 pb-2">
             <div className="flex items-center gap-2">
               <PaneTitle
@@ -2768,7 +3040,7 @@ export function DesktopInbox({
               >
                 <Rows3 className="size-4" />
               </DIconButton>
-              {tier !== "wide" ? (
+              {!portrait && tier !== "wide" ? (
                 <DIconButton
                   label={dark ? "Passer en thème clair" : "Passer en thème sombre"}
                   onClick={() => setDark(!dark)}
@@ -2791,7 +3063,7 @@ export function DesktopInbox({
               </span>
             </button>
 
-            {tier !== "wide" && (folderOptions.length > 0 || mailAccounts.length > 0) ? (
+            {!portrait && tier !== "wide" && (folderOptions.length > 0 || mailAccounts.length > 0) ? (
               <div className="mt-2.5 flex flex-wrap gap-1.5" data-testid="inbox-scope">
                 {folderOptions.length > 0 ? (
                   <select
@@ -2801,7 +3073,7 @@ export function DesktopInbox({
                       const [id, path] = event.target.value.split(":");
                       setFolder(id as FolderId, id === "other" ? (path ?? null) : null);
                     }}
-                    className="focus-ring h-9 min-w-0 flex-1 rounded-full border border-line bg-surface px-3 text-[12px] font-semibold text-ink"
+                    className="focus-ring h-9 min-w-[140px] flex-1 rounded-full border border-line bg-surface px-3 text-[12px] font-semibold text-ink"
                   >
                     {folderOptions.map((entry) => (
                       <option key={`${entry.id}:${entry.path}`} value={`${entry.id}:${entry.path}`}>
@@ -2815,7 +3087,7 @@ export function DesktopInbox({
                     aria-label="Compte"
                     value={account}
                     onChange={(event) => setAccount(event.target.value)}
-                    className="focus-ring h-9 min-w-0 flex-1 rounded-full border border-line bg-surface px-3 text-[12px] font-semibold text-ink"
+                    className="focus-ring h-9 min-w-[140px] flex-1 rounded-full border border-line bg-surface px-3 text-[12px] font-semibold text-ink"
                   >
                     {mailAccounts.length > 1 ? (
                       <option value={ALL_ACCOUNTS}>Tous les comptes</option>
@@ -2843,7 +3115,7 @@ export function DesktopInbox({
               ))}
               {smartActive ? (
                 <>
-                  {chipEntries.map((item) => {
+                  {primarySmartChips.map((item) => {
                     const activeChip = filter === item.id;
                     return (
                       <DChip
@@ -2851,20 +3123,63 @@ export function DesktopInbox({
                         active={activeChip}
                         onClick={() => selectFilter(item.id as Filter)}
                       >
-                        {item.color ? (
-                          <span
-                            className={cn(
-                              "size-2 rounded-full",
-                              activeChip ? "bg-accent-contrast" : categoryColorStyle(item.color).dot,
-                            )}
-                          />
-                        ) : null}
                         <span>{item.label}</span>
                         <FilterCount active={activeChip} count={item.count} />
                       </DChip>
                     );
                   })}
-                  {decisionPrefs.customCategories.map((cat) => {
+                  {secondarySmartChips.length > 0 ? (
+                    <DChip
+                      data-testid="cat-folder-builtin"
+                      active={activeCategoryFolder === "__builtin__"}
+                      aria-expanded={activeCategoryFolder === "__builtin__"}
+                      onClick={() =>
+                        setOpenCategoryFolder((current) =>
+                          current === "__builtin__" ? null : "__builtin__",
+                        )
+                      }
+                    >
+                      <Folder className="size-3.5" />
+                      <span>Catégories IA</span>
+                      <FilterCount
+                        active={activeCategoryFolder === "__builtin__"}
+                        count={secondarySmartTotal}
+                      />
+                      <ChevronDown
+                        className={cn(
+                          "size-3 transition-transform duration-150",
+                          activeCategoryFolder === "__builtin__" && "rotate-180",
+                        )}
+                      />
+                    </DChip>
+                  ) : null}
+                  {customCategoryLayout.folders.map((folderGroup) => {
+                    const opened = activeCategoryFolder === folderGroup.id;
+                    return (
+                      <DChip
+                        key={folderGroup.id}
+                        data-testid={`cat-folder-${folderGroup.name}`}
+                        active={opened}
+                        aria-expanded={opened}
+                        onClick={() =>
+                          setOpenCategoryFolder((current) =>
+                            current === folderGroup.id ? null : folderGroup.id,
+                          )
+                        }
+                      >
+                        <Folder className="size-3.5" />
+                        <span>{folderGroup.name}</span>
+                        <FilterCount active={opened} count={folderGroup.total} />
+                        <ChevronDown
+                          className={cn(
+                            "size-3 transition-transform duration-150",
+                            opened && "rotate-180",
+                          )}
+                        />
+                      </DChip>
+                    );
+                  })}
+                  {customCategoryLayout.ungrouped.map((cat) => {
                     const catFilter: Filter = `custom:${cat.id}`;
                     const activeChip = filter === catFilter;
                     const style = categoryColorStyle(cat.color);
@@ -2933,6 +3248,81 @@ export function DesktopInbox({
                 </>
               ) : null}
             </div>
+            {smartActive && activeCategoryFolder === "__builtin__" && secondarySmartChips.length > 0 ? (
+              <div
+                data-testid="cat-folder-drawer"
+                className="mt-1.5 flex flex-wrap items-center gap-1.5 rounded-[14px] border border-line bg-surface-2/75 px-2.5 py-2"
+              >
+                <span className="mr-1 text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">
+                  Catégories IA
+                </span>
+                {secondarySmartChips.map((item) => {
+                  const activeChip = filter === item.id;
+                  return (
+                    <DChip
+                      key={item.id}
+                      active={activeChip}
+                      onClick={() => selectFilter(item.id as Filter)}
+                      className="h-7 px-2.5 text-[11px]"
+                    >
+                      {item.color ? (
+                        <span
+                          className={cn(
+                            "size-2 rounded-full",
+                            activeChip ? "bg-accent-contrast" : categoryColorStyle(item.color).dot,
+                          )}
+                        />
+                      ) : null}
+                      <span>{item.label}</span>
+                      <FilterCount active={activeChip} count={item.count} />
+                    </DChip>
+                  );
+                })}
+              </div>
+            ) : null}
+            {smartActive &&
+            activeCategoryFolder &&
+            activeCategoryFolder.startsWith("folder:") ? (
+              (() => {
+                const folderGroup = customCategoryLayout.folders.find(
+                  (f) => f.id === activeCategoryFolder,
+                );
+                if (!folderGroup) return null;
+                return (
+                  <div
+                    data-testid="cat-folder-drawer"
+                    className="mt-1.5 flex flex-wrap items-center gap-1.5 rounded-[14px] border border-line bg-surface-2/75 px-2.5 py-2"
+                  >
+                    <span className="mr-1 text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">
+                      {folderGroup.name}
+                    </span>
+                    {folderGroup.items.map((cat) => {
+                      const catFilter: Filter = `custom:${cat.id}`;
+                      const activeChip = filter === catFilter;
+                      const style = categoryColorStyle(cat.color);
+                      const count = smartCounts.custom[cat.id] ?? 0;
+                      return (
+                        <DChip
+                          key={cat.id}
+                          active={activeChip}
+                          onClick={() => selectFilter(catFilter)}
+                          className="h-7 px-2.5 text-[11px]"
+                        >
+                          <span
+                            className={cn(
+                              "size-2 rounded-full",
+                              activeChip ? "bg-accent-contrast" : style.dot,
+                            )}
+                          />
+                          <span>{cat.name}</span>
+                          <FilterCount active={activeChip} count={count} />
+                        </DChip>
+                      );
+                    })}
+                  </div>
+                );
+              })()
+            ) : null}
             {smartActive && activeGroup ? (
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5 pb-1">
                 <span className="text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">
@@ -3153,7 +3543,7 @@ export function DesktopInbox({
           ) : null}
         </section>
 
-        {tier === "wide" ? (
+        {!portrait && tier === "wide" ? (
           <PaneSplitter
             label="Largeur de la liste des mails"
             value={listWidth}
@@ -3166,14 +3556,35 @@ export function DesktopInbox({
           />
         ) : null}
 
+        {portrait && mail ? (
+          <PaneSplitter
+            orientation="horizontal"
+            label="Hauteur de la liste des mails"
+            value={clampedPortraitListHeight}
+            min={PORTRAIT_LIST_MIN}
+            max={portraitListMax}
+            onChange={(height) => setPortraitListHeight(height)}
+            onCommit={(height) => {
+              setPortraitListHeight(height);
+              persistPortraitListHeight(height);
+            }}
+            onReset={() => {
+              setPortraitListHeight(PORTRAIT_LIST_DEFAULT);
+              persistPortraitListHeight(PORTRAIT_LIST_DEFAULT);
+            }}
+            onDraggingChange={setDraggingPane}
+          />
+        ) : null}
+
         <section
           ref={readerRef}
           tabIndex={-1}
           aria-label="Panneau de lecture"
           className={cn(
             "flex min-h-0 flex-col outline-none",
-            tier === "narrow" && "absolute inset-0 z-30 bg-canvas",
-            tier === "narrow" && !mail && "hidden",
+            portrait && (mail ? "flex-1" : "hidden"),
+            !portrait && tier === "narrow" && "absolute inset-0 z-30 bg-canvas",
+            !portrait && tier === "narrow" && !mail && "hidden",
           )}
         >
           <AnimatePresence mode="popLayout" initial={false}>
@@ -3250,11 +3661,11 @@ export function DesktopInbox({
                 ) : null}
                 <header
                   className={cn(
-                    "flex items-start gap-3 bg-surface/85 pt-4 pb-3 backdrop-blur",
-                    tier === "wide" ? "px-8" : "px-5",
+                    "flex items-start gap-3 bg-surface pt-4 pb-3",
+                    !portrait && tier === "wide" ? "px-6" : "px-5",
                   )}
                 >
-                  {tier === "narrow" ? (
+                  {!portrait && tier === "narrow" ? (
                     <DIconButton
                       label="Revenir à la liste"
                       onClick={() => {
@@ -3267,11 +3678,11 @@ export function DesktopInbox({
                     </DIconButton>
                   ) : null}
                   <div className="min-w-0 flex-1">
-                    <h1 className="line-clamp-2 text-[24px] leading-[1.22] font-extrabold tracking-[-0.035em] text-ink">
+                    <h1 className="break-words text-[20px] leading-[1.28] font-extrabold tracking-[-0.03em] text-ink">
                       {mail.subject}
                     </h1>
                     <div className="mt-1 flex min-w-0 flex-wrap items-center gap-2">
-                      <p className="truncate text-[12.5px] font-semibold text-ink-muted">
+                      <p className="truncate text-[12px] font-semibold text-ink-muted">
                         {folderLabel(mail.folder)}
                         {openThread && openThread.count > 1 ? ` · ${openThread.count} messages` : ""}
                       </p>
@@ -3305,12 +3716,86 @@ export function DesktopInbox({
                       ) : null}
                     </div>
                   </div>
-                  <div className={cn("flex shrink-0 items-center gap-1", tier === "narrow" && "flex-wrap justify-end")}>
+                  <div
+                    ref={readerMoreRef}
+                    className={cn(
+                      "relative flex shrink-0 items-center gap-0.5",
+                      !portrait && tier === "narrow" && "flex-wrap justify-end",
+                    )}
+                  >
                     {readerActions.map(renderAction)}
+                    {!readOnly ? (
+                      <>
+                        <DIconButton
+                          label="Plus d'actions"
+                          active={readerMoreOpen}
+                          aria-haspopup="menu"
+                          aria-expanded={readerMoreOpen}
+                          onClick={() => setReaderMoreOpen((current) => !current)}
+                        >
+                          <MoreHorizontal className="size-4" />
+                        </DIconButton>
+                        {readerMoreOpen ? (
+                          <div
+                            role="menu"
+                            aria-label="Actions supplémentaires"
+                            className="absolute top-10 right-0 z-40 flex w-52 flex-col gap-0.5 rounded-[14px] border border-line bg-surface p-1.5 shadow-[0_14px_36px_-12px_rgba(27,21,35,0.25)]"
+                          >
+                            {isZimbraAccount(accountById(mail.account)) && mail.source ? (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setReaderMoreOpen(false);
+                                  setReaderTagsOpen((current) => !current);
+                                }}
+                                className="focus-ring flex items-center gap-2 rounded-[9px] px-2.5 py-2 text-left text-[12px] font-semibold text-ink-soft transition-colors hover:bg-surface-2 hover:text-ink"
+                              >
+                                <Tag className="size-3.5 shrink-0" />
+                                <span>Étiqueter</span>
+                              </button>
+                            ) : null}
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setReaderMoreOpen(false);
+                                mailAction("read", mail);
+                              }}
+                              className="focus-ring flex items-center gap-2 rounded-[9px] px-2.5 py-2 text-left text-[12px] font-semibold text-ink-soft transition-colors hover:bg-surface-2 hover:text-ink"
+                            >
+                              {mail.unread ? (
+                                <MailOpen className="size-3.5 shrink-0" />
+                              ) : (
+                                <MailIcon className="size-3.5 shrink-0" />
+                              )}
+                              <span>{mail.unread ? "Marquer comme lu" : "Marquer comme non lu"}</span>
+                            </button>
+                          </div>
+                        ) : null}
+                      </>
+                    ) : null}
+                    {portrait ? (
+                      <DIconButton
+                        label="Fermer le message"
+                        onClick={() => {
+                          setCursor(currentIndex);
+                          pendingFocus.current = "list";
+                          closeMessage();
+                        }}
+                      >
+                        <X className="size-4" />
+                      </DIconButton>
+                    ) : null}
                   </div>
                 </header>
 
-                <div className="flex flex-wrap items-center gap-2 border-b border-line bg-surface/70 px-5 py-2.5 backdrop-blur">
+                <div
+                  className={cn(
+                    "flex flex-wrap items-center gap-1.5 border-b border-line bg-surface py-2.5",
+                    !portrait && tier === "wide" ? "px-6" : "px-5",
+                  )}
+                >
                   {readOnly ? (
                     <p className="flex items-center gap-1.5 text-[11.5px] font-semibold text-ink-muted">
                       <Lock className="size-3.5" strokeWidth={2.4} />
@@ -3347,6 +3832,7 @@ export function DesktopInbox({
                         <CornerUpRight className="size-3.5" />
                         Transférer
                       </DButton>
+                      <span aria-hidden className="mx-1 h-5 w-px bg-line" />
                       <DButton
                         variant="ghost"
                         size="sm"
@@ -3458,13 +3944,13 @@ export function DesktopInbox({
 
               <div
                 className={cn(
-                  "min-h-0 flex-1 overflow-y-auto py-6 pb-[120px]",
-                  tier === "wide" ? "px-8" : "px-5",
+                  "min-h-0 flex-1 overflow-y-auto bg-reader-canvas py-5 pb-[120px]",
+                  !portrait && tier === "wide" ? "px-6" : "px-4",
                 )}
               >
                 <BlurFade yOffset={6}>
                   {leadReply && openReplyStatus ? (
-                    <div className="mb-6">
+                    <div className="mb-5">
                       <section
                         data-testid="lead-reply-card"
                         aria-label={
@@ -3473,10 +3959,10 @@ export function DesktopInbox({
                             : "Ta réponse"
                         }
                         className={cn(
-                          "rounded-[20px] border p-5",
+                          "rounded-[18px] border bg-surface p-5 shadow-[0_1px_2px_rgba(27,21,35,0.04)]",
                           openReplyStatus.kind === "colleague"
-                            ? "border-emerald-500/35 bg-emerald-500/[0.06]"
-                            : "border-accent-ring/50 bg-accent-soft/30",
+                            ? "border-emerald-500/35"
+                            : "border-accent-ring/60",
                         )}
                       >
                         <div className="flex items-center gap-3">
@@ -3510,7 +3996,7 @@ export function DesktopInbox({
                         ) : leadReply.body.length > 0 || leadReply.html ? (
                           <MailBody
                             className={cn(
-                              "mt-4 text-[14px] leading-[1.72]",
+                              "mt-4 border-t border-line pt-4 text-[14px] leading-[1.72]",
                               leadReply.html ? "w-full" : "max-w-[80ch]",
                             )}
                             html={leadReply.html}
@@ -3521,13 +4007,13 @@ export function DesktopInbox({
                             onSelectionContextMenu={selectionAi.setSelectionMenu}
                           />
                         ) : leadReply.preview ? (
-                          <p className="mt-4 max-w-[80ch] whitespace-pre-line text-[14px] leading-[1.72] text-ink-soft">
+                          <p className="mt-4 max-w-[80ch] border-t border-line pt-4 whitespace-pre-line text-[14px] leading-[1.72] text-ink-soft">
                             {leadReply.preview}
                           </p>
                         ) : null}
                       </section>
 
-                      <div className="mt-5 flex items-center gap-3">
+                      <div className="mt-4 flex items-center gap-3">
                         <span className="text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
                           Message d'origine
                         </span>
@@ -3535,230 +4021,248 @@ export function DesktopInbox({
                       </div>
                     </div>
                   ) : null}
-                  <div className="flex items-center gap-3">
-                    <Avatar
-                      name={mail.folder === "sent" ? "Moi" : mail.name}
-                      tone={mail.tone}
-                      size={44}
-                      rounded="rounded-full"
-                    />
-                    <div className="min-w-0 flex-1 leading-tight">
-                      <div className="flex items-center gap-2">
-                        <p className="truncate text-[14px] font-extrabold text-ink">
-                          {mail.folder === "sent" ? "Moi" : mail.name}
-                        </p>
-                        {accountById(mail.account) ? (
-                          <Badge tone={accountTone(mail.account)}>{accountById(mail.account)?.label}</Badge>
+
+                  <article
+                    data-testid="mail-reader-card"
+                    className="overflow-hidden rounded-[18px] border border-line bg-surface shadow-[0_1px_2px_rgba(27,21,35,0.04),0_8px_22px_-16px_rgba(27,21,35,0.14)]"
+                  >
+                    <div className="px-5 py-4">
+                      <div className="flex items-center gap-3">
+                        <Avatar
+                          name={mail.folder === "sent" ? "Moi" : mail.name}
+                          tone={mail.tone}
+                          size={40}
+                          rounded="rounded-full"
+                        />
+                        <div className="min-w-0 flex-1 leading-tight">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="truncate text-[14px] font-extrabold text-ink">
+                              {mail.folder === "sent" ? "Moi" : mail.name}
+                            </p>
+                            {accountById(mail.account) ? (
+                              <Badge tone={accountTone(mail.account)}>{accountById(mail.account)?.label}</Badge>
+                            ) : null}
+                          </div>
+                          <p className="mt-0.5 truncate text-[12px] font-medium text-ink-muted">
+                            {mail.folder === "sent"
+                              ? (mail.date ?? mail.time)
+                              : `${mail.email} · ${mail.date ?? mail.time}`}
+                          </p>
+                        </div>
+                      </div>
+
+                      <MailRecipients mail={mail} className="mt-2" />
+                      <MessageTags
+                        source={mail.source}
+                        zimbra={isZimbraAccount(accountById(mail.account))}
+                        hideTrigger
+                        open={readerTagsOpen}
+                        onOpenChange={setReaderTagsOpen}
+                      />
+
+                      {mail.pgp !== "none" ? (
+                        <div className="mt-3 flex items-center gap-2.5 rounded-[12px] border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-emerald-700 dark:text-emerald-300">
+                          {mail.pgp === "encrypted" ? (
+                            <Lock className="size-4 shrink-0" strokeWidth={2.6} />
+                          ) : (
+                            <ShieldCheck className="size-4 shrink-0" strokeWidth={2.6} />
+                          )}
+                          <p className="text-[12px] font-semibold">
+                            {mail.pgp === "encrypted" ? "Chiffré de bout en bout" : "Signature vérifiée"}
+                            {myKey ? (
+                              <>
+                                {" · "}
+                                <span className="tabular-nums">{shortFingerprint(myKey.fingerprint)}</span>
+                              </>
+                            ) : null}
+                          </p>
+                        </div>
+                      ) : null}
+                    </div>
+
+                    {mail.attachments?.length ? (
+                      <div className="space-y-2 border-t border-line bg-surface-2/55 px-5 py-3">
+                        <div className="flex flex-wrap gap-2">
+                          {mail.attachments.map((file, index) => {
+                            const busy = downloading === `${mail.id}:${file.name}`;
+                            return (
+                              <div key={`${file.name}-${index}`} className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void runOpen(mail, file)}
+                                  aria-label={`Ouvrir ${file.name} (${file.size})`}
+                                  className="flex items-center gap-2 rounded-[12px] border border-line bg-surface px-3 py-2 transition-colors hover:border-accent-ring disabled:opacity-60"
+                                >
+                                  <Paperclip className="size-3.5 shrink-0 text-ink-muted" />
+                                  <span className="text-[12px] font-semibold text-ink-soft">{file.name}</span>
+                                  <span className="text-[11px] font-semibold text-ink-muted">{file.size}</span>
+                                  {busy ? (
+                                    <Loader2 className="size-3.5 animate-spin text-ink-muted" />
+                                  ) : (
+                                    <ExternalLink className="size-3.5 text-ink-muted" />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void runDownload(mail, file)}
+                                  aria-label={`Télécharger ${file.name}`}
+                                  title="Enregistrer dans les téléchargements"
+                                  className="focus-ring grid size-8 shrink-0 place-items-center rounded-[10px] border border-line bg-surface text-ink-muted transition-colors hover:border-accent-ring hover:text-ink disabled:opacity-60"
+                                >
+                                  <Download className="size-3.5" />
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                        {downloadNotice ? (
+                          <p role="status" aria-live="polite" className="text-[11px] font-medium text-ink-muted">
+                            {downloadNotice}
+                          </p>
+                        ) : null}
+                        {downloadPath ? (
+                          <button
+                            type="button"
+                            onClick={() => void openDownloadFolder(downloadPath)}
+                            className="focus-ring inline-flex items-center gap-1.5 text-[11px] font-semibold text-accent-ink transition-colors duration-200 hover:text-accent"
+                          >
+                            <FolderOpen className="size-3.5" />
+                            Ouvrir le dossier
+                          </button>
                         ) : null}
                       </div>
-                      <p className="mt-0.5 truncate text-[12.5px] font-medium text-ink-muted">
-                        {mail.folder === "sent"
-                          ? (mail.date ?? mail.time)
-                          : `${mail.email} · ${mail.date ?? mail.time}`}
-                      </p>
-                    </div>
-                  </div>
+                    ) : null}
 
-                  <MailRecipients mail={mail} className="mt-2" />
-                  <MessageTags source={mail.source} zimbra={isZimbraAccount(accountById(mail.account))} />
-
-                  {mail.pgp !== "none" ? (
-                    <div className="mt-3.5 flex items-center gap-2.5 rounded-[14px] border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-2.5 text-emerald-700 dark:text-emerald-300">
-                      {mail.pgp === "encrypted" ? (
-                        <Lock className="size-4 shrink-0" strokeWidth={2.6} />
-                      ) : (
-                        <ShieldCheck className="size-4 shrink-0" strokeWidth={2.6} />
-                      )}
-                      <p className="text-[12.5px] font-semibold">
-                        {mail.pgp === "encrypted" ? "Chiffré de bout en bout" : "Signature vérifiée"}
-                        {myKey ? (
-                          <>
-                            {" · "}
-                            <span className="tabular-nums">{shortFingerprint(myKey.fingerprint)}</span>
-                          </>
-                        ) : null}
-                      </p>
-                    </div>
-                  ) : null}
-
-                  {mail.attachments?.length ? (
-                    <div className="mt-4 space-y-2">
-                      <div className="flex flex-wrap gap-2">
-                        {mail.attachments.map((file, index) => {
-                          const busy = downloading === `${mail.id}:${file.name}`;
-                          return (
-                            <div key={`${file.name}-${index}`} className="flex items-center gap-1">
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => void runOpen(mail, file)}
-                                aria-label={`Ouvrir ${file.name} (${file.size})`}
-                                className="flex items-center gap-2.5 rounded-[14px] border border-line bg-surface px-3.5 py-2.5 transition-colors hover:border-accent-ring disabled:opacity-60"
-                              >
-                                <Paperclip className="size-3.5 shrink-0 text-ink-muted" />
-                                <span className="text-[12.5px] font-semibold text-ink-soft">{file.name}</span>
-                                <span className="text-[11px] font-semibold text-ink-muted">{file.size}</span>
-                                {busy ? (
-                                  <Loader2 className="size-3.5 animate-spin text-ink-muted" />
-                                ) : (
-                                  <ExternalLink className="size-3.5 text-ink-muted" />
-                                )}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => void runDownload(mail, file)}
-                                aria-label={`Télécharger ${file.name}`}
-                                title="Enregistrer dans les téléchargements"
-                                className="focus-ring grid size-9 shrink-0 place-items-center rounded-[12px] border border-line bg-surface text-ink-muted transition-colors hover:border-accent-ring hover:text-ink disabled:opacity-60"
-                              >
-                                <Download className="size-3.5" />
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                      <p role="status" aria-live="polite" className="text-[11px] font-medium text-ink-muted">
-                        {downloadNotice ?? "Les fichiers sont relus sur le serveur au moment de l'ouverture."}
-                      </p>
-                      {downloadPath ? (
-                        <button
-                          type="button"
-                          onClick={() => void openDownloadFolder(downloadPath)}
-                          className="focus-ring inline-flex items-center gap-1.5 text-[11px] font-semibold text-accent-ink transition-colors duration-200 hover:text-accent"
+                    <div className="border-t border-line bg-surface px-5 py-5">
+                      {pgpLocked ? (
+                        <div
+                          role="status"
+                          className="mb-4 flex items-start gap-3 rounded-[16px] border border-accent-ring/50 bg-surface-2 px-4 py-3"
                         >
-                          <FolderOpen className="size-3.5" />
-                          Ouvrir le dossier
-                        </button>
+                          <ShieldOff className="mt-0.5 size-4 shrink-0 text-accent-ink" strokeWidth={2.4} />
+                          <div className="min-w-0 flex-1">
+                            <p className="text-[12.5px] leading-snug font-bold text-ink">
+                              Message chiffré · PGP désactivé pour ce compte
+                            </p>
+                            <p className="mt-1 text-[11.5px] leading-snug font-medium text-ink-soft">
+                              Active PGP pour ce compte dans les réglages pour le déchiffrer.
+                            </p>
+                          </div>
+                          {onOpenPgp ? (
+                            <DButton size="sm" variant="soft" onClick={onOpenPgp} className="shrink-0">
+                              Ouvrir les réglages
+                            </DButton>
+                          ) : null}
+                        </div>
                       ) : null}
-                    </div>
-                  ) : null}
 
-                  {pgpLocked ? (
-                    <div
-                      role="status"
-                      className="mt-4 flex items-start gap-3 rounded-[18px] border border-accent-ring/50 bg-surface-2 px-4 py-3"
-                    >
-                      <ShieldOff className="mt-0.5 size-4 shrink-0 text-accent-ink" strokeWidth={2.4} />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-[12.5px] leading-snug font-bold text-ink">
-                          Message chiffré · PGP désactivé pour ce compte
-                        </p>
-                        <p className="mt-1 text-[11.5px] leading-snug font-medium text-ink-soft">
-                          Active PGP pour ce compte dans les réglages pour le déchiffrer.
-                        </p>
-                      </div>
-                      {onOpenPgp ? (
-                        <DButton size="sm" variant="soft" onClick={onOpenPgp} className="shrink-0">
-                          Ouvrir les réglages
-                        </DButton>
+                      {mail.source ? (
+                        <InvitationBanner
+                          accountId={mail.source.accountId}
+                          folderPath={mail.source.folderPath}
+                          uid={mail.source.uid}
+                          attachments={mail.attachments}
+                          selfEmail={accountById(mail.account)?.email}
+                          readOnly={readOnly}
+                        />
                       ) : null}
-                    </div>
-                  ) : null}
 
-                  {mail.source ? (
-                    <InvitationBanner
-                      accountId={mail.source.accountId}
-                      folderPath={mail.source.folderPath}
-                      uid={mail.source.uid}
-                      attachments={mail.attachments}
-                      selfEmail={accountById(mail.account)?.email}
-                      readOnly={readOnly}
-                    />
-                  ) : null}
-
-                  {phishingAlert ? (
-                    <div
-                      role="alert"
-                      className="mt-4 flex items-start gap-2.5 rounded-[18px] border border-red-500/40 bg-red-500/10 px-4 py-3 text-red-700 dark:text-red-300"
-                    >
-                      <ShieldAlert className="mt-0.5 size-4.5 shrink-0" strokeWidth={2.4} />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-[12.5px] leading-snug font-bold">
-                          Alerte hameçonnage (phishing)
-                        </p>
-                        <p className="mt-1 text-[11.5px] leading-snug font-medium">
-                          Ce message présente des signes d'hameçonnage. Ne clique pas sur les liens et n'ouvre pas les pièces jointes.
-                        </p>
-                        {!readOnly ? (
-                          <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => trustSender(mail.email)}
-                              className="focus-ring inline-flex h-7 items-center gap-1 rounded-full border border-red-500/30 bg-surface px-2.5 text-[11px] font-bold text-ink transition-colors hover:border-accent-ring"
-                            >
-                              <ShieldCheck className="size-3.5" strokeWidth={2.2} />
-                              Pas suspect
-                            </button>
-                            {senderDomain(mail.email) ? (
-                              <button
-                                type="button"
-                                onClick={() => trustDomain(mail.email)}
-                                className="focus-ring inline-flex h-7 items-center rounded-full border border-red-500/20 bg-surface/75 px-2.5 text-[11px] font-semibold text-ink-soft transition-colors hover:border-accent-ring hover:text-ink"
-                              >
-                                Faire confiance au domaine
-                              </button>
+                      {phishingAlert ? (
+                        <div
+                          role="alert"
+                          className="mb-4 flex items-start gap-2.5 rounded-[16px] border border-red-500/40 bg-red-500/10 px-4 py-3 text-red-700 dark:text-red-300"
+                        >
+                          <ShieldAlert className="mt-0.5 size-4.5 shrink-0" strokeWidth={2.4} />
+                          <div className="min-w-0 flex-1">
+                            <p className="text-[12.5px] leading-snug font-bold">
+                              Alerte hameçonnage (phishing)
+                            </p>
+                            <p className="mt-1 text-[11.5px] leading-snug font-medium">
+                              Ce message présente des signes d'hameçonnage. Ne clique pas sur les liens et n'ouvre pas les pièces jointes.
+                            </p>
+                            {!readOnly ? (
+                              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => trustSender(mail.email)}
+                                  className="focus-ring inline-flex h-7 items-center gap-1 rounded-full border border-red-500/30 bg-surface px-2.5 text-[11px] font-bold text-ink transition-colors hover:border-accent-ring"
+                                >
+                                  <ShieldCheck className="size-3.5" strokeWidth={2.2} />
+                                  Pas suspect
+                                </button>
+                                {senderDomain(mail.email) ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => trustDomain(mail.email)}
+                                    className="focus-ring inline-flex h-7 items-center rounded-full border border-red-500/20 bg-surface/75 px-2.5 text-[11px] font-semibold text-ink-soft transition-colors hover:border-accent-ring hover:text-ink"
+                                  >
+                                    Faire confiance au domaine
+                                  </button>
+                                ) : null}
+                              </div>
                             ) : null}
                           </div>
-                        ) : null}
-                      </div>
-                    </div>
-                  ) : null}
+                        </div>
+                      ) : null}
 
-                  {promptInjectionAlert ? (
-                    <div
-                      role="status"
-                      className="mt-3 flex items-start gap-2.5 rounded-[18px] border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-amber-800 dark:text-amber-300"
-                    >
-                      <AlertTriangle className="mt-0.5 size-4 shrink-0" strokeWidth={2.4} />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-[12px] leading-snug font-bold">
-                          Mail isolé des automatismes IA
-                        </p>
-                        <p className="mt-0.5 text-[11px] leading-snug font-medium">
-                          Tentative d'injection de prompt détectée · exclu des résumés et extractions automatiques.
-                        </p>
-                        {!readOnly ? (
-                          <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => trustSender(mail.email)}
-                              className="focus-ring inline-flex h-7 items-center gap-1 rounded-full border border-amber-500/30 bg-surface px-2.5 text-[11px] font-bold text-ink transition-colors hover:border-accent-ring"
-                            >
-                              <ShieldCheck className="size-3.5" strokeWidth={2.2} />
-                              Pas suspect
-                            </button>
-                            {senderDomain(mail.email) ? (
-                              <button
-                                type="button"
-                                onClick={() => trustDomain(mail.email)}
-                                className="focus-ring inline-flex h-7 items-center rounded-full border border-amber-500/20 bg-surface/75 px-2.5 text-[11px] font-semibold text-ink-soft transition-colors hover:border-accent-ring hover:text-ink"
-                              >
-                                Faire confiance au domaine
-                              </button>
+                      {promptInjectionAlert ? (
+                        <div
+                          role="status"
+                          className="mb-4 flex items-start gap-2.5 rounded-[16px] border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-amber-800 dark:text-amber-300"
+                        >
+                          <AlertTriangle className="mt-0.5 size-4 shrink-0" strokeWidth={2.4} />
+                          <div className="min-w-0 flex-1">
+                            <p className="text-[12px] leading-snug font-bold">
+                              Mail isolé des automatismes IA
+                            </p>
+                            <p className="mt-0.5 text-[11px] leading-snug font-medium">
+                              Tentative d'injection de prompt détectée · exclu des résumés et extractions automatiques.
+                            </p>
+                            {!readOnly ? (
+                              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => trustSender(mail.email)}
+                                  className="focus-ring inline-flex h-7 items-center gap-1 rounded-full border border-amber-500/30 bg-surface px-2.5 text-[11px] font-bold text-ink transition-colors hover:border-accent-ring"
+                                >
+                                  <ShieldCheck className="size-3.5" strokeWidth={2.2} />
+                                  Pas suspect
+                                </button>
+                                {senderDomain(mail.email) ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => trustDomain(mail.email)}
+                                    className="focus-ring inline-flex h-7 items-center rounded-full border border-amber-500/20 bg-surface/75 px-2.5 text-[11px] font-semibold text-ink-soft transition-colors hover:border-accent-ring hover:text-ink"
+                                  >
+                                    Faire confiance au domaine
+                                  </button>
+                                ) : null}
+                              </div>
                             ) : null}
                           </div>
-                        ) : null}
-                      </div>
-                    </div>
-                  ) : null}
+                        </div>
+                      ) : null}
 
-                  {bodyLoading ? (
-                    <MailBodyLoading className="mt-6 max-w-[80ch] text-[14.5px] leading-[1.78]" />
-                  ) : (
-                    <MailBody
-                      className={cn(
-                        "mt-6 text-[14.5px] leading-[1.78]",
-                        mail.html ? "w-full" : "max-w-[80ch]",
+                      {bodyLoading ? (
+                        <MailBodyLoading className="max-w-[80ch] text-[14.5px] leading-[1.78]" />
+                      ) : (
+                        <MailBody
+                          className={cn(
+                            "text-[14.5px] leading-[1.78]",
+                            mail.html ? "w-full" : "max-w-[80ch]",
+                          )}
+                          html={mail.html}
+                          paragraphs={mail.body}
+                          source={mail.source}
+                          senderEmail={mail.email}
+                          encrypted={mail.pgp === "encrypted"}
+                          onSelectionContextMenu={selectionAi.setSelectionMenu}
+                        />
                       )}
-                      html={mail.html}
-                      paragraphs={mail.body}
-                      source={mail.source}
-                      senderEmail={mail.email}
-                      encrypted={mail.pgp === "encrypted"}
-                      onSelectionContextMenu={selectionAi.setSelectionMenu}
-                    />
-                  )}
+                    </div>
+                  </article>
 
                   {historySection(
                     `${earlier.length} message${earlier.length > 1 ? "s" : ""} antérieur${
@@ -3796,7 +4300,7 @@ export function DesktopInbox({
           </AnimatePresence>
         </section>
 
-        {tier === "wide" && draggingPane ? (
+        {(tier === "wide" || portrait) && draggingPane ? (
           <div aria-hidden className="absolute inset-0 z-40" />
         ) : null}
       </div>

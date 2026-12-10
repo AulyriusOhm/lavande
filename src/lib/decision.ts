@@ -35,6 +35,8 @@ export type CustomCategory = {
   excludeFromPriority: boolean;
   allowNotifications: boolean;
   cleanupEligible: boolean;
+  /** Dossier de regroupement optionnel (pour replier les catégories par thème). */
+  folder?: string;
 };
 
 export type DecisionConfig = {

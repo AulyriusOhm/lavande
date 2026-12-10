@@ -1826,6 +1826,7 @@ mod tests {
             exclude_from_priority: true,
             allow_notifications: false,
             cleanup_eligible: false,
+            folder: None,
         });
         dec.trusted_domains.push("lanro.eu".to_string());
         src.save_decision_config(&dec).expect("save decision");

@@ -9,11 +9,18 @@ import { usePrefs } from "@/lib/prefs";
 import { cn } from "@/lib/utils";
 
 /**
- * Barre supérieure fine (PC — proposition 3) : affichée uniquement lorsque les
- * environnements sont activés. Si aucune bascule automatique n'est active,
- * aucun indicateur d'horaire n'est affiché.
+ * Sélecteur d'environnement compact (PC) : affiché uniquement lorsque les
+ * environnements sont activés. Placé au-dessus du logo Lavande dans le rail
+ * gauche (`variant="rail"`) ou dans l'en-tête des autres vues (`variant="inline"`).
+ * Si aucune bascule automatique n'est active, aucun indicateur d'horaire n'est affiché.
  */
-export function DesktopEnvironmentBar() {
+export function DesktopEnvironmentBar({
+  variant = "rail",
+  className,
+}: {
+  variant?: "rail" | "inline";
+  className?: string;
+} = {}) {
   const {
     environments,
     resolvedEnvironment,
@@ -25,27 +32,31 @@ export function DesktopEnvironmentBar() {
 
   const { id: activeId, auto, overridden, nextTransitionAt } = resolvedEnvironment;
   const nextLabel = nextTransitionAt !== null ? formatTransitionTime(nextTransitionAt) : null;
+  const rail = variant === "rail";
 
   return (
     <div
       role="region"
       aria-label="Environnements"
       data-testid="desktop-environment-bar"
-      className="flex h-9 shrink-0 items-center justify-between gap-3 border-b border-line bg-surface/90 px-3.5 backdrop-blur-md"
+      data-variant={variant}
+      className={cn(
+        rail
+          ? "mb-2.5 flex flex-col gap-1.5 border-b border-line pb-2.5"
+          : "flex shrink-0 items-center gap-1.5",
+        className,
+      )}
     >
-      <div className="flex min-w-0 items-center gap-1.5 text-[11px] font-bold text-ink-muted">
-        <Layers className="size-3.5 shrink-0 text-accent-ink" strokeWidth={2.2} />
-        <span className="hidden truncate sm:inline">Environnement</span>
-      </div>
-
       <div
         role="group"
         aria-label="Choisir un environnement"
-        className="no-scrollbar flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full border border-line bg-surface-2/80 p-0.5"
+        className={cn(
+          "no-scrollbar flex max-w-full items-center gap-0.5 overflow-x-auto rounded-[10px] border border-line/80 bg-surface-2 p-0.5",
+          rail && "w-full",
+        )}
       >
         {environments.items.map((env) => {
           const active = activeId === env.id;
-          const style = environmentToneStyle(env.tone);
           return (
             <button
               key={env.id}
@@ -53,14 +64,14 @@ export function DesktopEnvironmentBar() {
               aria-pressed={active}
               onClick={() => selectEnvironment(env.id)}
               className={cn(
-                "focus-ring inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[11px] font-bold whitespace-nowrap transition-colors",
+                "focus-ring inline-flex h-[25px] items-center justify-center rounded-[7.5px] px-2 text-[11px] font-bold whitespace-nowrap transition-colors",
+                rail ? "min-w-0 flex-1 truncate" : "shrink-0",
                 active
-                  ? cn("border shadow-[0_1px_4px_rgba(27,21,35,0.08)]", style.chip)
-                  : "border border-transparent text-ink-soft hover:text-ink",
+                  ? "bg-surface text-ink shadow-[0_1px_3px_rgba(27,21,35,0.1)] ring-1 ring-line/70"
+                  : "text-ink-muted hover:text-ink",
               )}
             >
-              <span aria-hidden className={cn("size-1.5 rounded-full", style.dot)} />
-              {env.name}
+              <span className="truncate">{env.name}</span>
             </button>
           );
         })}
@@ -69,39 +80,41 @@ export function DesktopEnvironmentBar() {
           aria-pressed={activeId === ALL_ENVIRONMENTS}
           onClick={() => selectEnvironment(ALL_ENVIRONMENTS)}
           className={cn(
-            "focus-ring inline-flex h-6 shrink-0 items-center rounded-full px-2.5 text-[11px] font-bold whitespace-nowrap transition-colors",
+            "focus-ring inline-flex h-[25px] items-center justify-center rounded-[7.5px] px-2 text-[11px] font-bold whitespace-nowrap transition-colors",
+            rail ? "min-w-0 flex-1" : "shrink-0",
             activeId === ALL_ENVIRONMENTS
-              ? "border border-accent-ring bg-accent-soft text-accent-ink shadow-[0_1px_4px_rgba(27,21,35,0.08)]"
-              : "border border-transparent text-ink-soft hover:text-ink",
+              ? "bg-surface text-ink shadow-[0_1px_3px_rgba(27,21,35,0.1)] ring-1 ring-line/70"
+              : "text-ink-muted hover:text-ink",
           )}
         >
           Tous
         </button>
       </div>
 
-      <div className="flex min-w-0 items-center justify-end gap-1.5">
-        {auto && !overridden ? (
-          <span
-            data-testid="env-auto-badge"
-            className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/12 px-2 py-0.5 text-[10px] font-bold whitespace-nowrap text-emerald-800 dark:text-emerald-300"
-          >
-            <Clock className="size-3 shrink-0" strokeWidth={2.4} />
-            Auto{nextLabel ? ` · ${nextLabel}` : ""}
-          </span>
-        ) : null}
-        {auto && overridden ? (
-          <button
-            type="button"
-            data-testid="env-override-badge"
-            onClick={resumeEnvironmentSchedule}
-            title="Revenir à l'environnement prévu par le planning"
-            className="focus-ring inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/14 px-2 py-0.5 text-[10px] font-bold whitespace-nowrap text-amber-800 transition-colors hover:bg-amber-500/20 dark:text-amber-300"
-          >
-            <RotateCcw className="size-3 shrink-0" strokeWidth={2.4} />
-            Manuel{nextLabel ? ` · ${nextLabel}` : ""}
-          </button>
-        ) : null}
-      </div>
+      {auto ? (
+        <div className={cn("flex items-center", rail ? "justify-end" : "shrink-0")}>
+          {!overridden ? (
+            <span
+              data-testid="env-auto-badge"
+              className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/12 px-2 py-0.5 text-[10px] font-bold whitespace-nowrap text-emerald-800 dark:text-emerald-300"
+            >
+              <Clock className="size-2.5 shrink-0" strokeWidth={2.4} />
+              Auto{nextLabel ? ` · ${nextLabel}` : ""}
+            </span>
+          ) : (
+            <button
+              type="button"
+              data-testid="env-override-badge"
+              onClick={resumeEnvironmentSchedule}
+              title="Revenir à l'environnement prévu par le planning"
+              className="focus-ring inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/14 px-2 py-0.5 text-[10px] font-bold whitespace-nowrap text-amber-800 transition-colors hover:bg-amber-500/20 dark:text-amber-300"
+            >
+              <RotateCcw className="size-2.5 shrink-0" strokeWidth={2.4} />
+              Manuel{nextLabel ? ` · ${nextLabel}` : ""}
+            </button>
+          )}
+        </div>
+      ) : null}
     </div>
   );
 }

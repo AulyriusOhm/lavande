@@ -68,6 +68,7 @@ import { sourceAccountLabel } from "@/lib/accounts";
 import { guestEmails } from "@/lib/mail";
 import { EventSuggestionCard } from "@/components/event-suggestion-card";
 import { GuestFreeBusy } from "@/components/guest-free-busy";
+import { DesktopEnvironmentBar } from "@/components/environment-bar";
 import { zimbraAccountOf } from "@/components/zimbra-account";
 import { useEscapeLayer } from "@/desktop/escape";
 import {
@@ -1400,6 +1401,7 @@ export function DesktopCalendar({
           <PaneTitle hint={`${visible.length} sur ${allEvents.length} événement${allEvents.length > 1 ? "s" : ""}`}>
             Agenda
           </PaneTitle>
+          <DesktopEnvironmentBar variant="inline" />
 
           <div role="tablist" aria-label="Vue de l'agenda" className="flex shrink-0 items-center gap-0.5 rounded-[15px] border border-line bg-surface-2 p-[3px]">
             {VIEW_TABS.map((tab) => (

@@ -40,7 +40,7 @@ const TAG_SURFACES = {
   light: ["#fbfaff", "#ffffff", "#f6f3fd"],
   dark: ["#0e0c13", "#16131f", "#1d1929"],
 };
-const THEME_COLOR = { light: "#fbfaff", dark: "#0e0c13" };
+const THEME_COLOR = { light: "#fbfaff", dark: "#0e0c13", amoled: "#000000" };
 
 export type ThemeMode = "light" | "dark" | "auto";
 const DARK_QUERY = "(prefers-color-scheme: dark)";
@@ -52,17 +52,19 @@ function systemPrefersDark(): boolean {
 type ThemeContextValue = {
   accent: string;
   dark: boolean;
+  amoled: boolean;
   mode: ThemeMode;
   brand: string;
   setAccent: (value: string) => void;
   setMode: (mode: ThemeMode) => void;
   setDark: (value: boolean) => void;
+  setAmoled: (value: boolean) => void;
   reset: () => void;
 };
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
-type Stored = { accent?: string; dark?: boolean; mode?: ThemeMode };
+type Stored = { accent?: string; dark?: boolean; mode?: ThemeMode; amoled?: boolean };
 
 function readStored(): Stored {
   try {
@@ -136,6 +138,7 @@ function storedMode(): ThemeMode {
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [accent, setAccentState] = useState(() => readStored().accent ?? DEFAULT_ACCENT);
   const [mode, setModeState] = useState<ThemeMode>(storedMode);
+  const [amoled, setAmoledState] = useState(() => readStored().amoled === true);
   const [systemDark, setSystemDark] = useState(systemPrefersDark);
 
   useEffect(() => {
@@ -168,28 +171,42 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const dark = mode === "auto" ? systemDark : mode === "dark";
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ accent, mode }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ accent, mode, amoled }));
     const root = document.documentElement;
     root.style.setProperty("--accent", accent);
     root.style.setProperty("--accent-contrast", accentContrast(accent));
     root.classList.toggle("dark", dark);
+    root.classList.toggle("amoled", dark && amoled);
     document
       .querySelector('meta[name="theme-color"]')
-      ?.setAttribute("content", dark ? THEME_COLOR.dark : THEME_COLOR.light);
+      ?.setAttribute("content", dark ? (amoled ? THEME_COLOR.amoled : THEME_COLOR.dark) : THEME_COLOR.light);
     void applySystemBars(dark).catch(() => undefined);
-  }, [accent, dark, mode]);
+  }, [accent, amoled, dark, mode]);
 
   const setAccent = useCallback((value: string) => setAccentState(value), []);
   const setMode = useCallback((value: ThemeMode) => setModeState(value), []);
   const setDark = useCallback((value: boolean) => setModeState(value ? "dark" : "light"), []);
+  const setAmoled = useCallback((value: boolean) => setAmoledState(value), []);
   const reset = useCallback(() => {
     setAccentState(DEFAULT_ACCENT);
     setModeState("light");
+    setAmoledState(false);
   }, []);
 
   const value = useMemo(
-    () => ({ accent, dark, mode, brand: dark ? "Orchidée" : "Lavande", setAccent, setMode, setDark, reset }),
-    [accent, dark, mode, setAccent, setMode, setDark, reset],
+    () => ({
+      accent,
+      dark,
+      amoled,
+      mode,
+      brand: dark ? "Orchidée" : "Lavande",
+      setAccent,
+      setMode,
+      setDark,
+      setAmoled,
+      reset,
+    }),
+    [accent, amoled, dark, mode, setAccent, setAmoled, setMode, setDark, reset],
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

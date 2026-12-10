@@ -614,6 +614,10 @@ describe("Boîte de réception mobile · résumé périodique", () => {
     expect(within(body).getByText("Suspect · Phishing")).toBeTruthy();
     expect(within(body).getByText("Code · GitHub")).toBeTruthy();
     expect(within(body).getByTestId("summary-totp-code-mobile").textContent).toBe("482 917");
+    const infoFold = within(body).getByRole("button", { name: /Pour info/ });
+    expect(infoFold.getAttribute("aria-expanded")).toBe("false");
+    expect(within(body).queryByText("Factures")).toBeNull();
+    fireEvent.click(infoFold);
     expect(within(body).getByText("Factures")).toBeTruthy();
     expect(within(body).getByRole("button", { name: "Ranger dans Factures" })).toBeTruthy();
     expect(within(body).getByRole("button", { name: "Pas suspect" })).toBeTruthy();

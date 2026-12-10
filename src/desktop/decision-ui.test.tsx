@@ -521,7 +521,9 @@ describe("Boîte & Lecteur PC · catégories, nettoyage, sécurité et rangement
     expect(rowCardText(`${ACCOUNT}:t-1`)).not.toContain("À répondre");
     expect(rowCardText(`${ACCOUNT}:t-5`)).toContain("Suspect");
 
-    // Puces de groupes : compteurs réels et seconde rangée de tags fins
+    // Puces de groupes repliées dans « Catégories IA » par défaut, puis dépliables au clic
+    expect(screen.queryByRole("button", { name: /^Codes & Auth/ })).toBeNull();
+    fireEvent.click(screen.getByTestId("cat-folder-builtin"));
     expect(screen.getByRole("button", { name: /^Codes & Auth/ }).textContent).toContain("1");
     expect(screen.getByRole("button", { name: /^Pub & Promos/ }).textContent).toContain("1");
     expect(screen.getByRole("button", { name: /^Achats/ }).textContent).toContain("0");

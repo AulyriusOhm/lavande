@@ -373,6 +373,7 @@ async fn migration_selective_fusionne_sans_ecraser_et_flag_reauth_oauth() {
                         exclude_from_priority: true,
                         allow_notifications: true,
                         cleanup_eligible: false,
+                        folder: None,
                     });
                     c
                 },

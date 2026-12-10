@@ -11,24 +11,27 @@ type PaneSplitterProps = {
   value: number;
   min: number;
   max: number;
+  orientation?: "vertical" | "horizontal";
   onChange: (value: number) => void;
   onCommit: (value: number) => void;
   onReset: () => void;
   onDraggingChange?: (dragging: boolean) => void;
 };
 
-/** Poignée verticale entre deux colonnes : glisser, flèches, double-clic pour revenir au défaut. */
+/** Poignée entre deux panneaux (verticale entre colonnes ou horizontale entre lignes) : glisser, flèches, double-clic pour revenir au défaut. */
 export function PaneSplitter({
   label,
   value,
   min,
   max,
+  orientation = "vertical",
   onChange,
   onCommit,
   onReset,
   onDraggingChange,
 }: PaneSplitterProps) {
-  const origin = useRef<{ x: number; value: number } | null>(null);
+  const horizontal = orientation === "horizontal";
+  const origin = useRef<{ coord: number; value: number } | null>(null);
   const latest = useRef(value);
   const [dragging, setDragging] = useState(false);
 
@@ -41,7 +44,7 @@ export function PaneSplitter({
     if (event.button !== 0) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture?.(event.pointerId);
-    origin.current = { x: event.clientX, value };
+    origin.current = { coord: horizontal ? event.clientY : event.clientX, value };
     latest.current = value;
     setDragging(true);
     onDraggingChange?.(true);
@@ -50,7 +53,8 @@ export function PaneSplitter({
   const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
     const from = origin.current;
     if (!from) return;
-    emit(from.value + event.clientX - from.x);
+    const coord = horizontal ? event.clientY : event.clientX;
+    emit(from.value + coord - from.coord);
   };
 
   const handlePointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -64,7 +68,17 @@ export function PaneSplitter({
   };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    const step = event.key === "ArrowLeft" ? -KEY_STEP : event.key === "ArrowRight" ? KEY_STEP : 0;
+    const step = horizontal
+      ? event.key === "ArrowUp"
+        ? -KEY_STEP
+        : event.key === "ArrowDown"
+          ? KEY_STEP
+          : 0
+      : event.key === "ArrowLeft"
+        ? -KEY_STEP
+        : event.key === "ArrowRight"
+          ? KEY_STEP
+          : 0;
     if (step === 0) return;
     event.preventDefault();
     emit(value + step);
@@ -74,7 +88,7 @@ export function PaneSplitter({
   return (
     <div
       role="separator"
-      aria-orientation="vertical"
+      aria-orientation={orientation}
       aria-label={label}
       aria-valuenow={Math.round(value)}
       aria-valuemin={min}
@@ -88,19 +102,26 @@ export function PaneSplitter({
       onPointerCancel={handlePointerUp}
       onDoubleClick={onReset}
       onKeyDown={handleKeyDown}
-      className="focus-ring group relative flex cursor-col-resize touch-none items-center justify-center"
+      className={cn(
+        "focus-ring group relative flex touch-none items-center justify-center",
+        horizontal ? "h-3 w-full shrink-0 cursor-row-resize bg-surface-2/80" : "cursor-col-resize",
+      )}
     >
       <span
         aria-hidden
         className={cn(
-          "h-full w-px bg-line transition-colors duration-150 group-hover:bg-accent-ring group-focus-visible:bg-accent",
+          horizontal ? "h-px w-full" : "h-full w-px",
+          "bg-line transition-colors duration-150 group-hover:bg-accent-ring group-focus-visible:bg-accent",
           dragging && "bg-accent",
         )}
       />
       <span
         aria-hidden
         className={cn(
-          "absolute top-1/2 h-8 w-[3px] -translate-y-1/2 rounded-full bg-transparent transition-colors duration-150 group-hover:bg-accent group-focus-visible:bg-accent",
+          horizontal
+            ? "absolute left-1/2 h-[3px] w-10 -translate-x-1/2 rounded-full bg-ink-muted/35"
+            : "absolute top-1/2 h-8 w-[3px] -translate-y-1/2 rounded-full bg-transparent",
+          "transition-colors duration-150 group-hover:bg-accent group-focus-visible:bg-accent",
           dragging && "bg-accent",
         )}
       />

@@ -30,7 +30,6 @@ import { useEscapeLayer } from "@/desktop/escape";
 import { useShortcuts } from "@/lib/shortcuts";
 import { appShortcuts, type MailNavigation } from "@/lib/app-shortcuts";
 import { ShortcutsOverlay } from "@/components/shortcuts-overlay";
-import { DesktopEnvironmentBar } from "@/components/environment-bar";
 
 export function DesktopApp() {
   if (isComposeWindow()) return <DesktopComposePage />;
@@ -255,7 +254,6 @@ function DesktopMain() {
     >
       <BackendBanner variant="desktop" />
       <ReadOnlyBanner variant="desktop" />
-      <DesktopEnvironmentBar />
       <main className="relative min-h-0 flex-1">
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
