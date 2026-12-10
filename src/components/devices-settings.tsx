@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   AlertTriangle,
@@ -13,6 +13,8 @@ import {
 import { errorText, mailApi, type ServerDevice, type ServerPairing } from "@/lib/api";
 import { useMailStore } from "@/lib/store";
 import { useEscapeLayer } from "@/desktop/escape";
+import { useBackLayer } from "@/lib/back";
+import { useFocusTrap } from "@/components/ui/modal-dialog";
 import { cn } from "@/lib/utils";
 import { Badge, DButton, DIconButton, SectionLabel, Surface } from "@/desktop/ui";
 
@@ -60,7 +62,10 @@ function Dialog({
   onClose: () => void;
   children: React.ReactNode;
 }) {
+  const dialogRef = useRef<HTMLDivElement>(null);
   useEscapeLayer(true, onClose);
+  useBackLayer(true, onClose);
+  useFocusTrap(dialogRef, true);
 
   return (
     <motion.div
@@ -77,6 +82,7 @@ function Dialog({
         className="absolute inset-0 cursor-default bg-scrim backdrop-blur-[2px]"
       />
       <motion.div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label={label}

@@ -113,7 +113,7 @@ export function SearchScreen({
               onChange={(event) => setQuery(event.target.value)}
               aria-label="Rechercher un message ou un contact"
               placeholder="Rechercher un message…"
-              className="min-w-0 flex-1 bg-transparent text-[13px] font-medium text-ink outline-none placeholder:text-ink-muted"
+              className="focus-ring min-w-0 flex-1 rounded bg-transparent text-[13px] font-medium text-ink placeholder:text-ink-muted"
             />
             {query ? (
               <button

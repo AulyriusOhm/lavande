@@ -1564,7 +1564,7 @@ export function SettingsScreen({
                     aria-pressed={decision.provider === entry.id}
                     onClick={() => pickDecisionProvider(entry.id)}
                     className={cn(
-                      "focus-ring min-h-9 rounded-full border px-3 text-[12px] font-bold transition-colors",
+                      "focus-ring min-h-11 rounded-full border px-3 text-[12px] font-bold transition-colors",
                       decision.provider === entry.id
                         ? "border-accent bg-accent-soft text-accent-ink"
                         : "border-line bg-surface text-ink-soft",
@@ -1626,7 +1626,7 @@ export function SettingsScreen({
                           aria-pressed={decision.protocol === proto}
                           onClick={() => updateDecision({ protocol: proto })}
                           className={cn(
-                            "focus-ring min-h-9 flex-1 rounded-xl border px-2 text-[11.5px] font-bold",
+                            "focus-ring min-h-11 flex-1 rounded-xl border px-2 text-[11.5px] font-bold",
                             decision.protocol === proto
                               ? "border-accent bg-accent-soft text-accent-ink"
                               : "border-line bg-surface text-ink-soft",
@@ -1655,7 +1655,7 @@ export function SettingsScreen({
                           aria-pressed={decision.authHeader === opt.id}
                           onClick={() => updateDecision({ authHeader: opt.id })}
                           className={cn(
-                            "focus-ring min-h-9 flex-1 rounded-xl border px-1.5 text-[11px] font-bold",
+                            "focus-ring min-h-11 flex-1 rounded-xl border px-1.5 text-[11px] font-bold",
                             decision.authHeader === opt.id
                               ? "border-accent bg-accent-soft text-accent-ink"
                               : "border-line bg-surface text-ink-soft",
@@ -1733,7 +1733,7 @@ export function SettingsScreen({
                       aria-pressed={activeThresholdPreset === preset}
                       onClick={() => applyThresholdPreset(preset)}
                       className={cn(
-                        "focus-ring min-h-9 rounded-full border px-3 text-[12px] font-bold transition-colors",
+                        "focus-ring min-h-11 rounded-full border px-3 text-[12px] font-bold transition-colors",
                         activeThresholdPreset === preset
                           ? "border-accent bg-accent-soft text-accent-ink"
                           : "border-line bg-surface text-ink-soft",
@@ -1743,7 +1743,7 @@ export function SettingsScreen({
                     </button>
                   ))}
                   {activeThresholdPreset === "custom" ? (
-                    <span className="inline-flex min-h-9 items-center rounded-full border border-accent/40 bg-accent-soft/50 px-3 text-[11.5px] font-bold text-accent-ink">
+                    <span className="inline-flex min-h-11 items-center rounded-full border border-accent/40 bg-accent-soft/50 px-3 text-[11.5px] font-bold text-accent-ink">
                       Personnalisé
                     </span>
                   ) : null}
@@ -1805,7 +1805,7 @@ export function SettingsScreen({
                       aria-pressed={decision.defaultInboxFilter === view.id}
                       onClick={() => updateDecision({ defaultInboxFilter: view.id })}
                       className={cn(
-                        "focus-ring min-h-9 rounded-full border px-3 text-[12px] font-bold transition-colors",
+                        "focus-ring min-h-11 rounded-full border px-3 text-[12px] font-bold transition-colors",
                         decision.defaultInboxFilter === view.id
                           ? "border-accent bg-accent-soft text-accent-ink"
                           : "border-line bg-surface text-ink-soft",
@@ -1834,7 +1834,7 @@ export function SettingsScreen({
                       aria-pressed={decision.notifMode === opt.id}
                       onClick={() => updateDecision({ notifMode: opt.id })}
                       className={cn(
-                        "focus-ring min-h-9 rounded-full border px-3 text-[12px] font-bold transition-colors",
+                        "focus-ring min-h-11 rounded-full border px-3 text-[12px] font-bold transition-colors",
                         decision.notifMode === opt.id
                           ? "border-accent bg-accent-soft text-accent-ink"
                           : "border-line bg-surface text-ink-soft",
@@ -1968,7 +1968,7 @@ export function SettingsScreen({
                     aria-pressed={providerOf(llm) === entry.id}
                     onClick={() => pickProvider(entry.id)}
                     className={cn(
-                      "focus-ring min-h-9 rounded-full border px-3 text-[12px] font-bold transition-colors",
+                      "focus-ring min-h-11 rounded-full border px-3 text-[12px] font-bold transition-colors",
                       providerOf(llm) === entry.id
                         ? "border-accent bg-accent-soft text-accent-ink"
                         : "border-line bg-surface text-ink-soft",
@@ -2109,7 +2109,7 @@ export function SettingsScreen({
                         <button
                           type="button"
                           onClick={() => ai.clearLlmKey()}
-                          className="focus-ring min-h-9 rounded-full border border-line bg-surface px-3 text-[12px] font-bold text-ink-soft"
+                          className="focus-ring min-h-11 rounded-full border border-line bg-surface px-3 text-[12px] font-bold text-ink-soft"
                         >
                           Effacer la clé
                         </button>

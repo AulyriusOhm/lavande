@@ -16,37 +16,7 @@ import {
 import { usePrefs } from "@/lib/prefs";
 import { useMailStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
-
-function Switch({
-  checked,
-  onChange,
-  label,
-}: {
-  checked: boolean;
-  onChange: (value: boolean) => void;
-  label: string;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      onClick={() => onChange(!checked)}
-      className={cn(
-        "focus-ring relative h-7 w-12 shrink-0 rounded-full p-1 transition-colors duration-200",
-        checked ? "bg-accent" : "bg-surface-2 border border-line",
-      )}
-    >
-      <span
-        className={cn(
-          "block size-5 rounded-full bg-white shadow transition-transform duration-200",
-          checked ? "translate-x-5" : "translate-x-0",
-        )}
-      />
-    </button>
-  );
-}
+import { Switch } from "@/components/ui/primitives";
 
 /**
  * Réglages complets des environnements (« Perso », « Travail », personnalisés) :
@@ -66,6 +36,7 @@ export function EnvironmentsSettings() {
 
   const [newName, setNewName] = useState("");
   const [newTone, setNewTone] = useState<EnvironmentTone>("amber");
+  const [renameDrafts, setRenameDrafts] = useState<Record<string, string>>({});
 
   const addEnvironment = () => {
     const trimmed = newName.trim();
@@ -256,13 +227,21 @@ export function EnvironmentsSettings() {
                     <input
                       type="text"
                       aria-label={`Nom de l'environnement ${env.name}`}
-                      value={env.name}
+                      value={renameDrafts[env.id] ?? env.name}
                       maxLength={32}
                       onChange={(event) => {
                         const value = event.target.value;
+                        setRenameDrafts((prev) => ({ ...prev, [env.id]: value }));
                         if (value.trim()) updateEnvironment(env.id, { name: value });
                       }}
-                      className="min-w-[110px] flex-1 rounded-xl border border-line bg-surface px-2.5 py-1.5 text-[12.5px] font-bold text-ink outline-none focus:border-accent-ring"
+                      onBlur={() => {
+                        setRenameDrafts((prev) => {
+                          const next = { ...prev };
+                          delete next[env.id];
+                          return next;
+                        });
+                      }}
+                      className="min-w-[110px] flex-1 rounded-xl border border-line bg-surface px-2.5 py-1.5 text-[12.5px] font-bold text-ink focus-ring focus:border-accent-ring"
                     />
                     <div className="flex items-center gap-1" role="group" aria-label={`Couleur de ${env.name}`}>
                       {ENVIRONMENT_TONES.map((tone) => (
@@ -274,7 +253,7 @@ export function EnvironmentsSettings() {
                           aria-pressed={env.tone === tone.id}
                           onClick={() => updateEnvironment(env.id, { tone: tone.id })}
                           className={cn(
-                            "grid size-6 place-items-center rounded-full transition-transform",
+                            "grid size-6 max-sm:min-h-11 max-sm:min-w-11 place-items-center rounded-full transition-transform",
                             env.tone === tone.id
                               ? "ring-2 ring-accent ring-offset-2 ring-offset-surface"
                               : "opacity-65 hover:opacity-100",
@@ -289,7 +268,7 @@ export function EnvironmentsSettings() {
                         type="button"
                         aria-label={`Supprimer ${env.name}`}
                         onClick={() => removeEnvironment(env.id)}
-                        className="focus-ring grid size-8 place-items-center rounded-xl text-ink-muted transition-colors hover:bg-rose-500/12 hover:text-rose-700 dark:hover:text-rose-300"
+                        className="focus-ring grid size-8 max-sm:min-h-11 max-sm:min-w-11 place-items-center rounded-xl text-ink-muted transition-colors hover:bg-rose-500/12 hover:text-rose-700 dark:hover:text-rose-300"
                       >
                         <Trash2 className="size-3.5" />
                       </button>
@@ -309,7 +288,7 @@ export function EnvironmentsSettings() {
                 onKeyDown={(event) => {
                   if (event.key === "Enter") addEnvironment();
                 }}
-                className="min-w-[150px] flex-1 rounded-2xl border border-line bg-surface px-3 py-2 text-[12.5px] font-semibold text-ink outline-none placeholder:text-ink-muted focus:border-accent-ring"
+                className="min-w-[150px] flex-1 rounded-2xl border border-line bg-surface px-3 py-2 text-[12.5px] font-semibold text-ink focus-ring placeholder:text-ink-muted focus:border-accent-ring"
               />
               <div className="flex items-center gap-1">
                 {ENVIRONMENT_TONES.map((tone) => (
@@ -321,7 +300,7 @@ export function EnvironmentsSettings() {
                     aria-pressed={newTone === tone.id}
                     onClick={() => setNewTone(tone.id)}
                     className={cn(
-                      "grid size-6 place-items-center rounded-full",
+                      "grid size-6 max-sm:min-h-11 max-sm:min-w-11 place-items-center rounded-full",
                       newTone === tone.id
                         ? "ring-2 ring-accent ring-offset-2 ring-offset-surface"
                         : "opacity-60 hover:opacity-100",
@@ -583,7 +562,7 @@ export function EnvironmentsSettings() {
                           onChange={(event) =>
                             updateScheduleRule(rule.id, { environmentId: event.target.value })
                           }
-                          className="rounded-xl border border-line bg-surface px-2.5 py-1.5 text-[12px] font-bold text-ink outline-none focus:border-accent-ring"
+                          className="rounded-xl border border-line bg-surface px-2.5 py-1.5 text-[12px] font-bold text-ink focus-ring focus:border-accent-ring"
                         >
                           {environments.items.map((env) => (
                             <option key={env.id} value={env.id}>
@@ -600,7 +579,7 @@ export function EnvironmentsSettings() {
                             onChange={(event) =>
                               updateScheduleRule(rule.id, { start: event.target.value })
                             }
-                            className="rounded-xl border border-line bg-surface px-2 py-1 text-[12px] font-bold text-ink outline-none focus:border-accent-ring"
+                            className="rounded-xl border border-line bg-surface px-2 py-1 text-[12px] font-bold text-ink focus-ring focus:border-accent-ring"
                           />
                           <span className="text-[11px] font-bold text-ink-muted">→</span>
                           <input
@@ -610,7 +589,7 @@ export function EnvironmentsSettings() {
                             onChange={(event) =>
                               updateScheduleRule(rule.id, { end: event.target.value })
                             }
-                            className="rounded-xl border border-line bg-surface px-2 py-1 text-[12px] font-bold text-ink outline-none focus:border-accent-ring"
+                            className="rounded-xl border border-line bg-surface px-2 py-1 text-[12px] font-bold text-ink focus-ring focus:border-accent-ring"
                           />
                         </div>
 
@@ -624,7 +603,7 @@ export function EnvironmentsSettings() {
                             type="button"
                             aria-label="Supprimer cette plage"
                             onClick={() => removeScheduleRule(rule.id)}
-                            className="focus-ring grid size-8 place-items-center rounded-xl text-ink-muted hover:bg-rose-500/12 hover:text-rose-700 dark:hover:text-rose-300"
+                            className="focus-ring grid size-8 max-sm:min-h-11 max-sm:min-w-11 place-items-center rounded-xl text-ink-muted hover:bg-rose-500/12 hover:text-rose-700 dark:hover:text-rose-300"
                           >
                             <Trash2 className="size-3.5" />
                           </button>
@@ -642,7 +621,7 @@ export function EnvironmentsSettings() {
                               aria-pressed={on}
                               onClick={() => toggleRuleDay(rule, day.id)}
                               className={cn(
-                                "grid size-8 place-items-center rounded-full border text-[11px] font-extrabold transition-colors",
+                                "grid size-8 max-sm:min-h-11 max-sm:min-w-11 place-items-center rounded-full border text-[11px] font-extrabold transition-colors",
                                 on
                                   ? "border-accent-ring bg-accent text-accent-contrast"
                                   : "border-line bg-surface text-ink-soft hover:border-accent-ring",

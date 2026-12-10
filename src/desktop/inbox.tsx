@@ -374,7 +374,7 @@ function RailItem({
     <button
       type="button"
       onClick={onClick}
-      aria-current={active}
+      aria-current={active ? "page" : undefined}
       className={cn(
         "focus-ring flex h-9 min-w-0 flex-1 items-center gap-2.5 rounded-[11px] px-2.5 text-[12.5px] font-semibold transition-colors duration-200",
         active ? "bg-accent-soft text-accent-ink" : "text-ink-soft hover:bg-surface-2 hover:text-ink",
@@ -3627,6 +3627,20 @@ export function DesktopInbox({
                     role="tablist"
                     aria-label="Messages ouverts"
                     data-testid="mail-tabs-bar"
+                    onKeyDown={(event) => {
+                      const idx = openTabs.findIndex((t) => t.id === mail.id);
+                      if (idx < 0) return;
+                      let nextIdx = -1;
+                      if (event.key === "ArrowRight") nextIdx = (idx + 1) % openTabs.length;
+                      else if (event.key === "ArrowLeft") nextIdx = (idx - 1 + openTabs.length) % openTabs.length;
+                      else if (event.key === "Home") nextIdx = 0;
+                      else if (event.key === "End") nextIdx = openTabs.length - 1;
+                      if (nextIdx >= 0) {
+                        event.preventDefault();
+                        const nextTab = openTabs[nextIdx];
+                        if (nextTab) activateTab(nextTab);
+                      }
+                    }}
                     className="flex items-center gap-1 overflow-x-auto no-scrollbar border-b border-line bg-surface-2/80 px-3 py-1.5 backdrop-blur"
                   >
                     {openTabs.map((tabMail) => {
@@ -3635,8 +3649,6 @@ export function DesktopInbox({
                       return (
                         <div
                           key={tabMail.id}
-                          role="tab"
-                          aria-selected={active}
                           data-testid={`mail-tab-${tabMail.id}`}
                           onMouseDown={(event) => {
                             if (event.button === 1) event.preventDefault();
@@ -3648,7 +3660,7 @@ export function DesktopInbox({
                           }}
                           title={`${senderLabel} — ${tabMail.subject}`}
                           className={cn(
-                            "group flex max-w-[220px] min-w-[112px] shrink-0 items-center gap-1.5 rounded-lg border px-2 py-1 text-[11.5px] transition-colors",
+                            "group flex max-w-[220px] min-w-[112px] shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-[11.5px] transition-colors",
                             active
                               ? "border-accent-ring/60 bg-surface font-bold text-ink shadow-xs"
                               : "border-transparent bg-transparent font-semibold text-ink-soft hover:bg-surface/70 hover:text-ink",
@@ -3656,6 +3668,9 @@ export function DesktopInbox({
                         >
                           <button
                             type="button"
+                            role="tab"
+                            aria-selected={active}
+                            tabIndex={active ? 0 : -1}
                             onClick={() => activateTab(tabMail)}
                             className="focus-ring flex min-w-0 flex-1 items-center gap-1.5 text-left"
                           >
@@ -3674,7 +3689,7 @@ export function DesktopInbox({
                               closeTab(tabMail.id);
                             }}
                             aria-label={`Fermer l'onglet ${tabMail.subject || "message"}`}
-                            className="focus-ring grid size-4 shrink-0 place-items-center rounded text-ink-muted opacity-70 transition-colors hover:bg-surface-2 hover:text-ink hover:opacity-100"
+                            className="focus-ring grid size-6 shrink-0 place-items-center rounded text-ink-muted opacity-70 transition-colors hover:bg-surface-2 hover:text-ink hover:opacity-100"
                           >
                             <X className="size-3" />
                           </button>

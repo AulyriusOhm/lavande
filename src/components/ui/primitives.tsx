@@ -100,10 +100,12 @@ export function Switch({
   checked,
   onChange,
   label,
+  disabled = false,
 }: {
   checked: boolean;
   onChange: (value: boolean) => void;
   label?: string;
+  disabled?: boolean;
 }) {
   return (
     <button
@@ -111,8 +113,9 @@ export function Switch({
       role="switch"
       aria-checked={checked}
       aria-label={label}
+      disabled={disabled}
       onClick={() => onChange(!checked)}
-      className="focus-ring grid size-11 shrink-0 place-items-center rounded-full"
+      className="focus-ring grid size-11 shrink-0 place-items-center rounded-full disabled:cursor-not-allowed disabled:opacity-50"
     >
       <SwitchTrack checked={checked} />
     </button>

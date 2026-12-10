@@ -62,7 +62,7 @@ export function TotpPopup({ alert, onDismiss, onOpenMail, onMarkRead }: TotpPopu
       aria-live="polite"
       aria-label={`Code de vérification ${serviceName}`}
       className={cn(
-        "pointer-events-auto fixed top-3 right-3 left-3 z-[55] sm:top-5 sm:right-5 sm:left-auto sm:w-[360px]",
+        "pointer-events-auto fixed top-3 right-3 left-3 z-[70] sm:top-5 sm:right-5 sm:left-auto sm:w-[360px]",
         "rounded-3xl border border-accent-ring bg-surface p-4 shadow-xl",
       )}
     >

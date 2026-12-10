@@ -6,6 +6,9 @@ import { ShimmerButton } from "@/components/ui/shimmer-button";
 import { aiRewrite, replaceUserPart, rewriteBody, rewriteOptions, userPart, type ReplySuggestion, type RewriteOption } from "@/lib/assist";
 import { useLlmReady } from "@/lib/llm";
 import { usePrefs } from "@/lib/prefs";
+import { useEscapeLayer } from "@/desktop/escape";
+import { useBackLayer } from "@/lib/back";
+import { useFocusTrap } from "@/components/ui/modal-dialog";
 
 const wordCount = (text: string) => (text.trim() ? text.trim().split(/\s+/).length : 0);
 
@@ -24,12 +27,17 @@ function Sheet({
   onClose: () => void;
   children: ReactNode;
 }) {
+  const sheetRef = useRef<HTMLDivElement>(null);
+  useEscapeLayer(open, onClose);
+  useBackLayer(open, onClose);
+  useFocusTrap(sheetRef, open);
+
   return (
     <AnimatePresence>
       {open && (
         <motion.div key="assist-sheet" className="absolute inset-0 z-50" initial={false}>
           <motion.div
-            className="absolute inset-0 bg-canvas/60 backdrop-blur-sm"
+            className="absolute inset-0 bg-scrim backdrop-blur-sm"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -37,6 +45,7 @@ function Sheet({
             onClick={onClose}
           />
           <motion.div
+            ref={sheetRef}
             role="dialog"
             aria-modal="true"
             aria-label={title}
@@ -189,7 +198,7 @@ export function ReplySuggestSheet({
           }}
           rows={3}
           placeholder="Dis ce que tu veux répondre : « confirmer pour mardi 10 h », « demander le devis avant vendredi »…"
-          className="mt-1.5 w-full resize-none bg-transparent text-[12.5px] leading-[1.6] font-medium text-ink outline-none placeholder:text-ink-soft"
+          className="focus-ring mt-1.5 w-full resize-none rounded-lg bg-transparent text-[12.5px] leading-[1.6] font-medium text-ink placeholder:text-ink-soft"
         />
         <div className="mt-1 flex items-center gap-2">
           <button

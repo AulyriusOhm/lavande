@@ -20,6 +20,8 @@ import type { MailSelectionContext } from "@/components/mail-body";
 import { Badge, DButton, DIconButton } from "@/desktop/ui";
 import type { PreparedAction, SelectionAiPlan } from "@/lib/selection-actions";
 import { dueToneFor, formatDueDate } from "@/lib/tasks";
+import { useEscapeLayer } from "@/desktop/escape";
+import { useBackLayer } from "@/lib/back";
 import { cn } from "@/lib/utils";
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -125,6 +127,9 @@ export function SelectionPromptBar({
   const [injectionConfirmed, setInjectionConfirmed] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
+  useEscapeLayer(true, onClose);
+  useBackLayer(true, onClose);
+
   useEffect(() => {
     inputRef.current?.focus();
   }, []);
@@ -157,7 +162,7 @@ export function SelectionPromptBar({
             </p>
           ) : null}
         </div>
-        <DIconButton label="Fermer le prompt IA" onClick={onClose} className="size-7">
+        <DIconButton label="Fermer le prompt IA" onClick={onClose} className="size-7 max-sm:min-h-11 max-sm:min-w-11">
           <X className="size-3.5" />
         </DIconButton>
       </div>
@@ -286,6 +291,9 @@ export function AiActionPlanPanel({
   onDismissAction: (id: string) => void;
   onClose: () => void;
 }) {
+  useEscapeLayer(true, onClose);
+  useBackLayer(true, onClose);
+
   return (
     <div
       role="region"
@@ -303,7 +311,7 @@ export function AiActionPlanPanel({
             <p className="mt-1 text-[12px] leading-snug font-medium text-ink-soft">{plan.note}</p>
           ) : null}
         </div>
-        <DIconButton label="Fermer les actions IA" onClick={onClose} className="size-7">
+        <DIconButton label="Fermer les actions IA" onClick={onClose} className="size-7 max-sm:min-h-11 max-sm:min-w-11">
           <X className="size-3.5" />
         </DIconButton>
       </div>

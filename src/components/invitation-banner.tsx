@@ -184,9 +184,10 @@ export function InvitationBanner({
                 type="button"
                 disabled={answering !== null}
                 aria-busy={answering === status}
+                aria-pressed={mine?.partstat === status}
                 onClick={() => void answer(status)}
                 className={cn(
-                  "focus-ring inline-flex h-7 items-center gap-1 rounded-full border border-accent-ring/50 bg-surface px-2.5 text-[11px] font-bold text-ink transition-colors hover:border-accent-ring disabled:opacity-60",
+                  "focus-ring inline-flex h-7 max-sm:min-h-11 items-center gap-1 rounded-full border border-accent-ring/50 bg-surface px-2.5 text-[11px] font-bold text-ink transition-colors hover:border-accent-ring disabled:opacity-60",
                   mine?.partstat === status && "border-accent-ring bg-surface-2",
                 )}
               >

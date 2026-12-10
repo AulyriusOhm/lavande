@@ -290,41 +290,39 @@ function MonthView({
           return (
             <div
               key={iso}
-              role="button"
-              tabIndex={0}
               data-date={iso}
-              aria-current={selected ? "date" : undefined}
-              aria-label={`${longDate(iso)} — ${
-                list.length === 0 ? "aucun événement" : `${list.length} événement${list.length > 1 ? "s" : ""}`
-              }`}
               onClick={() => onPick(iso)}
-              onKeyDown={(keyEvent) => {
-                if (keyEvent.key !== "Enter" && keyEvent.key !== " ") return;
-                keyEvent.preventDefault();
-                onPick(iso);
-              }}
               className={cn(
-                "group focus-ring relative flex min-h-[84px] min-w-0 flex-col gap-1 overflow-hidden border-b border-line p-1.5 text-left transition-colors",
+                "group relative flex min-h-[84px] min-w-0 flex-col gap-1 overflow-hidden border-b border-line p-1.5 text-left transition-colors",
                 index % 7 === 6 ? "border-r-0" : "border-r",
                 inMonth ? (isWeekend(iso) ? "bg-surface-2/60" : "bg-surface") : "bg-surface-2/40 opacity-45",
                 selected && "bg-accent-soft ring-1 ring-accent-ring",
               )}
             >
               <div className="flex shrink-0 items-center gap-1">
-                <span
+                <button
+                  type="button"
+                  aria-current={selected ? "date" : undefined}
+                  aria-label={`${longDate(iso)} — ${
+                    list.length === 0 ? "aucun événement" : `${list.length} événement${list.length > 1 ? "s" : ""}`
+                  }`}
+                  onClick={(clickEvent) => {
+                    clickEvent.stopPropagation();
+                    onPick(iso);
+                  }}
                   className={cn(
-                    "grid size-6 shrink-0 place-items-center rounded-full text-[12.5px] font-extrabold tabular-nums",
+                    "focus-ring grid size-6 shrink-0 place-items-center rounded-full text-[12.5px] font-extrabold tabular-nums",
                     today
                       ? "bg-accent text-accent-contrast shadow-[0_6px_16px_-10px_var(--accent)]"
                       : selected
                         ? "bg-accent-soft text-accent-ink ring-1 ring-accent-ring"
                         : inMonth
-                          ? "text-ink"
-                          : "text-ink-muted",
+                          ? "text-ink hover:bg-surface-2"
+                          : "text-ink-muted hover:bg-surface-2",
                   )}
                 >
                   {Number(iso.slice(8))}
-                </span>
+                </button>
                 <button
                   type="button"
                   aria-label={`Ajouter un rendez-vous le ${iso}`}

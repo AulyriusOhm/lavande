@@ -29,7 +29,7 @@ export function AssigneePicker({
   const prefs = usePrefs();
   const people = allAssignablePeople(prefs);
   const current = value.trim().toLowerCase();
-  const chipHeight = variant === "mobile" ? "min-h-9 px-3 py-1 text-[11.5px]" : "h-7 px-2.5 text-[11px]";
+  const chipHeight = variant === "mobile" ? "min-h-11 px-3 py-1 text-[11.5px]" : "h-7 px-2.5 text-[11px]";
 
   return (
     <>

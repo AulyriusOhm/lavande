@@ -137,7 +137,7 @@ export function DesktopSearch({ open, onClose }: { open: boolean; onClose: () =>
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
       setSelected((current) => (current - 1 + threads.length) % threads.length);
-    } else if (event.key === "Enter") {
+    } else if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
       event.preventDefault();
       openThread(selected);
     }
@@ -181,7 +181,7 @@ export function DesktopSearch({ open, onClose }: { open: boolean; onClose: () =>
                 onChange={(event) => setQuery(event.target.value)}
                 aria-label="Rechercher dans tous les comptes"
                 placeholder="Rechercher dans tous les comptes…"
-                className="min-w-0 flex-1 bg-transparent text-[13.5px] font-medium text-ink outline-none placeholder:font-medium placeholder:text-ink-muted"
+                className="focus-ring min-w-0 flex-1 rounded bg-transparent text-[13.5px] font-medium text-ink placeholder:font-medium placeholder:text-ink-muted"
               />
               {query ? (
                 <button
@@ -358,10 +358,22 @@ export function DesktopSearch({ open, onClose }: { open: boolean; onClose: () =>
                                 )}
                               />
                             </RowAction>
-                            <RowAction label="Archiver" onClick={() => mailAction("archive", primary)}>
+                            <RowAction
+                              label="Archiver"
+                              onClick={() => {
+                                mailAction("archive", primary);
+                                setResults((prev) => prev.filter((m) => m.id !== primary.id));
+                              }}
+                            >
                               <Archive className="size-3.5" />
                             </RowAction>
-                            <RowAction label="Supprimer" onClick={() => mailAction("delete", primary)}>
+                            <RowAction
+                              label="Supprimer"
+                              onClick={() => {
+                                mailAction("delete", primary);
+                                setResults((prev) => prev.filter((m) => m.id !== primary.id));
+                              }}
+                            >
                               <Trash2 className="size-3.5" />
                             </RowAction>
                           </span>

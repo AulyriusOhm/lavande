@@ -230,7 +230,7 @@ export function LocalAuthSettings() {
               placeholder="Code à 6 chiffres"
               value={totpCode}
               onChange={(e) => setTotpCode(e.target.value)}
-              className="flex-1 rounded-xl border border-line bg-surface px-3 py-1.5 font-mono text-[13px] tracking-widest outline-none focus:border-accent"
+              className="flex-1 rounded-xl border border-line bg-surface px-3 py-1.5 font-mono text-[13px] tracking-widest focus-ring focus:border-accent"
             />
             <button
               type="submit"
@@ -261,7 +261,7 @@ export function LocalAuthSettings() {
             placeholder="Mot de passe maître"
             value={disablePass}
             onChange={(e) => setDisablePass(e.target.value)}
-            className="flex-1 rounded-xl border border-line bg-surface px-3 py-1.5 text-[12.5px] outline-none focus:border-accent"
+            className="flex-1 rounded-xl border border-line bg-surface px-3 py-1.5 text-[12.5px] focus-ring focus:border-accent"
           />
           <button
             type="submit"
@@ -288,7 +288,7 @@ export function LocalAuthSettings() {
             placeholder="Mot de passe actuel"
             value={currentPass}
             onChange={(e) => setCurrentPass(e.target.value)}
-            className="w-full rounded-xl border border-line bg-surface px-3 py-1.5 text-[12.5px] outline-none focus:border-accent"
+            className="w-full rounded-xl border border-line bg-surface px-3 py-1.5 text-[12.5px] focus-ring focus:border-accent"
           />
           <input
             type="password"
@@ -297,7 +297,7 @@ export function LocalAuthSettings() {
             placeholder="Nouveau mot de passe (10 caractères min.)"
             value={newPass}
             onChange={(e) => setNewPass(e.target.value)}
-            className="w-full rounded-xl border border-line bg-surface px-3 py-1.5 text-[12.5px] outline-none focus:border-accent"
+            className="w-full rounded-xl border border-line bg-surface px-3 py-1.5 text-[12.5px] focus-ring focus:border-accent"
           />
           <input
             type="password"
@@ -306,7 +306,7 @@ export function LocalAuthSettings() {
             placeholder="Confirmer le nouveau mot de passe"
             value={confirmPass}
             onChange={(e) => setConfirmPass(e.target.value)}
-            className="w-full rounded-xl border border-line bg-surface px-3 py-1.5 text-[12.5px] outline-none focus:border-accent"
+            className="w-full rounded-xl border border-line bg-surface px-3 py-1.5 text-[12.5px] focus-ring focus:border-accent"
           />
           <div className="flex justify-end gap-2">
             <button

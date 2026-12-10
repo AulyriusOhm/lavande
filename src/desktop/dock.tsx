@@ -58,7 +58,7 @@ export function DesktopDock({
                 key={tab.id}
                 type="button"
                 onClick={() => onChange(tab.id)}
-                aria-current={isActive}
+                aria-current={isActive ? "page" : undefined}
                 className={cn(
                   "focus-ring relative flex h-10 items-center gap-2 rounded-full px-3.5 transition-colors duration-300",
                   isActive ? "text-accent-ink" : "text-ink-soft hover:text-ink",

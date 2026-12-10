@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "motion/react";
 import {
+  ArrowLeft,
   ArrowRight,
   Check,
   ChevronDown,
@@ -43,6 +44,7 @@ import { primaryMyName } from "@/lib/team";
 import { usePrefs } from "@/lib/prefs";
 import { sourceAccountLabel } from "@/lib/accounts";
 import { useEscapeLayer } from "@/desktop/escape";
+import { useFocusTrap } from "@/components/ui/modal-dialog";
 import { cn } from "@/lib/utils";
 import { Badge, DButton, DChip, DIconButton, PaneTitle, SectionLabel, TextArea, TextInput } from "@/desktop/ui";
 import { SyncBadge } from "@/components/sync-badge";
@@ -531,7 +533,7 @@ export function DesktopPlanning({
           COLUMN_GRID[visibleStates.length] ?? COLUMN_GRID[5],
         )}
       >
-        {visibleStates.map((state) => {
+        {visibleStates.map((state, colIndex) => {
           const colLabel = columnLabelFor(kanban, state.id);
           const wipLimit = columnWipLimit(kanban, state.id);
           const columnTasks = orderColumnTasks(
@@ -544,6 +546,7 @@ export function DesktopPlanning({
             : 0;
           const active = over === state.id;
           const addingHere = quickAddState === state.id;
+          const prevState = colIndex > 0 ? visibleStates[colIndex - 1].id : null;
           const nextState = nextVisibleState.get(state.id) ?? null;
           return (
             <section
@@ -664,6 +667,7 @@ export function DesktopPlanning({
                     dragging={dragging === task.id}
                     density={kanban.density}
                     showProgress={kanban.showProgress}
+                    prevLabel={prevState ? columnLabelFor(kanban, prevState) : null}
                     nextLabel={nextState ? columnLabelFor(kanban, nextState) : null}
                     environmentName={
                       environments.enabled && task.environment
@@ -678,6 +682,7 @@ export function DesktopPlanning({
                         : undefined
                     }
                     onOpen={() => setSelection({ kind: "task", id: task.id })}
+                    onRetreat={prevState ? () => moveWithUndo(task, prevState) : undefined}
                     onAdvance={nextState ? () => moveWithUndo(task, nextState) : undefined}
                     onMarkDone={
                       task.state !== "done" && kanban.columns.done.visible
@@ -758,10 +763,12 @@ function TaskCard({
   dragging,
   density = "comfortable",
   showProgress = true,
+  prevLabel,
   nextLabel,
   environmentName,
   environmentDot,
   onOpen,
+  onRetreat,
   onAdvance,
   onMarkDone,
   onDragStart,
@@ -772,10 +779,12 @@ function TaskCard({
   dragging: boolean;
   density?: KanbanDensity;
   showProgress?: boolean;
+  prevLabel?: string | null;
   nextLabel?: string | null;
   environmentName?: string;
   environmentDot?: string;
   onOpen: () => void;
+  onRetreat?: () => void;
   onAdvance?: () => void;
   onMarkDone?: () => void;
   onDragStart: (event: React.DragEvent<HTMLDivElement>) => void;
@@ -789,23 +798,14 @@ function TaskCard({
   return (
     <BlurFade delay={Math.min(index, 8) * 0.04} yOffset={8}>
       <div
-        role="button"
-        tabIndex={0}
         draggable
         data-testid="task-card"
         data-task-id={task.id}
         data-density={density}
         onDragStart={onDragStart}
         onDragEnd={onDragEnd}
-        onClick={onOpen}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" || event.key === " ") {
-            event.preventDefault();
-            onOpen();
-          }
-        }}
         className={cn(
-          "group focus-ring relative w-full cursor-grab rounded-[18px] border border-line bg-surface text-left transition-[border-color,box-shadow,background-color,transform] duration-200 active:cursor-grabbing",
+          "group relative w-full cursor-grab rounded-[18px] border border-line bg-surface text-left transition-[border-color,box-shadow,background-color,transform] duration-200 active:cursor-grabbing",
           compact ? "px-2.5 py-2" : "px-3 py-2.5",
           dragging
             ? "rotate-[-0.75deg] border-accent-ring opacity-70 shadow-[0_22px_44px_-26px_var(--accent)]"
@@ -813,75 +813,96 @@ function TaskCard({
           done && "bg-surface-2/60",
         )}
       >
-        <span className="flex items-start gap-2">
-          <span
-            className={cn(
-              "min-w-0 flex-1 text-[12.5px] leading-snug font-extrabold tracking-[-0.02em]",
-              done ? "text-ink-muted line-through" : "text-ink",
-            )}
-          >
-            {task.title}
-          </span>
-          {task.mailId ? (
+        <button
+          type="button"
+          onClick={onOpen}
+          className="focus-ring block w-full rounded-xl text-left"
+        >
+          <span className="flex items-start gap-2">
             <span
-              title="Issu d'un mail"
-              className="mt-px grid size-[18px] shrink-0 place-items-center rounded-full bg-accent-soft text-accent-ink"
+              className={cn(
+                "min-w-0 flex-1 text-[12.5px] leading-snug font-extrabold tracking-[-0.02em]",
+                done ? "text-ink-muted line-through" : "text-ink",
+              )}
             >
-              <Mail className="size-2.5" strokeWidth={2.6} />
-              <span className="sr-only">Issu d'un mail</span>
+              {task.title}
             </span>
-          ) : null}
-        </span>
-        {!compact ? (
-          <span className="mt-1 block truncate text-[11px] font-semibold text-ink-muted">{task.meta}</span>
-        ) : null}
-        {showProgress && typeof task.progress === "number" ? (
-          <span className="mt-2 flex items-center gap-2">
-            <span
-              role="progressbar"
-              aria-label={`Progression de ${task.title}`}
-              aria-valuenow={task.progress}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              className="block h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-surface-2"
-            >
+            {task.mailId ? (
               <span
-                className="block h-full rounded-full bg-accent transition-[width] duration-300"
-                style={{ width: `${task.progress}%` }}
-              />
-            </span>
-            <span className="shrink-0 text-[10px] font-extrabold text-ink-muted tabular-nums">
-              {task.progress}%
-            </span>
+                title="Issu d'un mail"
+                className="mt-px grid size-[18px] shrink-0 place-items-center rounded-full bg-accent-soft text-accent-ink"
+              >
+                <Mail className="size-2.5" strokeWidth={2.6} />
+                <span className="sr-only">Issu d'un mail</span>
+              </span>
+            ) : null}
           </span>
-        ) : null}
-        <span className="mt-2 flex flex-wrap items-center gap-1.5">
-          <Badge tone={DUE_TONE[task.dueTone]}>{task.due}</Badge>
-          {subtasks.length > 0 ? (
-            <span className="inline-flex items-center gap-1 rounded-md bg-surface-2 px-1.5 py-0.5 text-[10px] font-bold text-ink-muted tabular-nums">
-              <Check className="size-2.5" strokeWidth={3.2} />
-              {doneCount}/{subtasks.length}
+          {!compact ? (
+            <span className="mt-1 block truncate text-[11px] font-semibold text-ink-muted">{task.meta}</span>
+          ) : null}
+          {showProgress && typeof task.progress === "number" ? (
+            <span className="mt-2 flex items-center gap-2">
+              <span
+                role="progressbar"
+                aria-label={`Progression de ${task.title}`}
+                aria-valuenow={task.progress}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                className="block h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-surface-2"
+              >
+                <span
+                  className="block h-full rounded-full bg-accent transition-[width] duration-300"
+                  style={{ width: `${task.progress}%` }}
+                />
+              </span>
+              <span className="shrink-0 text-[10px] font-extrabold text-ink-muted tabular-nums">
+                {task.progress}%
+              </span>
             </span>
           ) : null}
-          {environmentName ? (
-            <span className="inline-flex items-center gap-1 rounded-full bg-surface-2 px-1.5 py-0.5 text-[10px] font-bold text-ink-soft">
-              {environmentDot ? <span className={cn("size-1.5 rounded-full", environmentDot)} /> : null}
-              {environmentName}
-            </span>
-          ) : null}
-          {task.assignee ? (
-            <span
-              data-testid="assignee-chip"
-              title={`Assigné à ${task.assignee}`}
-              className="ml-auto inline-flex min-w-0 items-center gap-1 rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-bold text-accent-ink"
-            >
-              <UserRound className="size-2.5 shrink-0" strokeWidth={2.8} />
-              <span className="truncate">{task.assignee}</span>
-            </span>
-          ) : null}
-        </span>
-        {(onAdvance || onMarkDone) ? (
-          <div className="mt-2 flex items-center justify-end gap-1 border-t border-line/60 pt-1.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+          <span className="mt-2 flex flex-wrap items-center gap-1.5">
+            <Badge tone={DUE_TONE[task.dueTone]}>{task.due}</Badge>
+            {subtasks.length > 0 ? (
+              <span className="inline-flex items-center gap-1 rounded-md bg-surface-2 px-1.5 py-0.5 text-[10px] font-bold text-ink-muted tabular-nums">
+                <Check className="size-2.5" strokeWidth={3.2} />
+                {doneCount}/{subtasks.length}
+              </span>
+            ) : null}
+            {environmentName ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-surface-2 px-1.5 py-0.5 text-[10px] font-bold text-ink-soft">
+                {environmentDot ? <span className={cn("size-1.5 rounded-full", environmentDot)} /> : null}
+                {environmentName}
+              </span>
+            ) : null}
+            {task.assignee ? (
+              <span
+                data-testid="assignee-chip"
+                title={`Assigné à ${task.assignee}`}
+                className="ml-auto inline-flex min-w-0 items-center gap-1 rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-bold text-accent-ink"
+              >
+                <UserRound className="size-2.5 shrink-0" strokeWidth={2.8} />
+                <span className="truncate">{task.assignee}</span>
+              </span>
+            ) : null}
+          </span>
+        </button>
+        {(onRetreat || onAdvance || onMarkDone) ? (
+          <div className="mt-2 flex items-center justify-end gap-1 border-t border-line/60 pt-1.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100">
+            {onRetreat && prevLabel ? (
+              <button
+                type="button"
+                aria-label={`Revenir « ${task.title} » en ${prevLabel}`}
+                title={`Revenir en ${prevLabel}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onRetreat();
+                }}
+                className="focus-ring mr-auto inline-flex h-6 cursor-pointer items-center gap-1 rounded-full bg-surface-2 px-2 text-[10px] font-bold text-ink-soft transition-colors hover:bg-accent-soft hover:text-accent-ink"
+              >
+                <ArrowLeft className="size-2.5" strokeWidth={2.8} />
+                <span>{prevLabel}</span>
+              </button>
+            ) : null}
             {onAdvance && nextLabel ? (
               <button
                 type="button"
@@ -929,8 +950,14 @@ function Panel({
   onClose: () => void;
   children: React.ReactNode;
 }) {
+  const panelRef = useRef<HTMLElement>(null);
+  useFocusTrap(panelRef, true);
+
   return (
     <motion.aside
+      ref={panelRef}
+      role="dialog"
+      aria-label={label}
       initial={{ x: 430 }}
       animate={{ x: 0 }}
       transition={{ type: "spring", stiffness: 340, damping: 34 }}
@@ -1384,13 +1411,9 @@ function NewTaskForm({
   const [assignee, setAssignee] = useState(initialAssignee);
   const [environment, setEnvironment] = useState(initialEnv);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useEscapeLayer(true, onClose);
+  useFocusTrap(dialogRef, true);
 
   const valid = title.trim().length > 0;
 
@@ -1420,13 +1443,14 @@ function NewTaskForm({
         className="absolute inset-0 cursor-default bg-scrim backdrop-blur-[2px]"
       />
       <motion.div
+        ref={dialogRef}
         role="dialog"
-        aria-modal
+        aria-modal="true"
         aria-label="Nouvelle tâche"
         initial={{ opacity: 0, y: 10, scale: 0.97 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-        className="relative w-[520px] rounded-[26px] border border-line bg-surface p-5 shadow-[0_44px_96px_-48px_var(--accent)]"
+        className="relative max-h-[calc(100%-32px)] w-[520px] max-w-[calc(100%-32px)] overflow-y-auto rounded-[26px] border border-line bg-surface p-5 shadow-[0_44px_96px_-48px_var(--accent)]"
       >
         <div className="flex items-baseline justify-between gap-3">
           <h2 className="text-[19px] leading-tight font-extrabold tracking-[-0.035em] text-ink">

@@ -738,27 +738,53 @@ export function PhoneApp({ native }: { native?: boolean }) {
                 </div>
               ) : null}
               {selectionAi.promptOpen ? (
-                <div className="absolute inset-x-0 bottom-0 z-[39] max-h-[80%] overflow-y-auto rounded-t-[24px] border-t border-line bg-canvas shadow-[0_-20px_60px_-20px_rgba(40,20,80,0.35)]">
-                  <SelectionPromptBar
-                    excerpt={selectionAi.promptExcerpt}
-                    busy={Boolean(selectionAi.busyLabel)}
-                    error={selectionAi.error}
-                    injectionWarning={openMailInjectionAlert}
-                    onSubmit={selectionAi.runPrompt}
-                    onCancel={selectionAi.cancel}
-                    onClose={selectionAi.closePrompt}
+                <div className="absolute inset-0 z-[45] flex flex-col justify-end">
+                  <button
+                    type="button"
+                    aria-label="Fermer le prompt IA"
+                    onClick={selectionAi.closePrompt}
+                    className="absolute inset-0 bg-scrim backdrop-blur-[2px]"
                   />
+                  <div
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="Prompt IA multi-actions"
+                    className="relative max-h-[82%] overflow-y-auto rounded-t-[24px] border-t border-line bg-canvas pb-[calc(env(safe-area-inset-bottom,0px)+1rem)] shadow-[0_-20px_60px_-20px_rgba(40,20,80,0.35)]"
+                  >
+                    <SelectionPromptBar
+                      excerpt={selectionAi.promptExcerpt}
+                      busy={Boolean(selectionAi.busyLabel)}
+                      error={selectionAi.error}
+                      injectionWarning={openMailInjectionAlert}
+                      onSubmit={selectionAi.runPrompt}
+                      onCancel={selectionAi.cancel}
+                      onClose={selectionAi.closePrompt}
+                    />
+                  </div>
                 </div>
               ) : null}
               {selectionAi.plan ? (
-                <div className="absolute inset-x-0 bottom-0 z-[39] max-h-[82%] overflow-y-auto rounded-t-[24px] border-t border-line bg-canvas shadow-[0_-20px_60px_-20px_rgba(40,20,80,0.35)]">
-                  <AiActionPlanPanel
-                    plan={selectionAi.plan}
-                    appliedIds={selectionAi.appliedIds}
-                    onApply={selectionAi.applyAction}
-                    onDismissAction={selectionAi.dismissAction}
-                    onClose={selectionAi.closePlan}
+                <div className="absolute inset-0 z-[45] flex flex-col justify-end">
+                  <button
+                    type="button"
+                    aria-label="Fermer les actions IA"
+                    onClick={selectionAi.closePlan}
+                    className="absolute inset-0 bg-scrim backdrop-blur-[2px]"
                   />
+                  <div
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="Actions préparées par l'IA"
+                    className="relative max-h-[84%] overflow-y-auto rounded-t-[24px] border-t border-line bg-canvas pb-[calc(env(safe-area-inset-bottom,0px)+1rem)] shadow-[0_-20px_60px_-20px_rgba(40,20,80,0.35)]"
+                  >
+                    <AiActionPlanPanel
+                      plan={selectionAi.plan}
+                      appliedIds={selectionAi.appliedIds}
+                      onApply={selectionAi.applyAction}
+                      onDismissAction={selectionAi.dismissAction}
+                      onClose={selectionAi.closePlan}
+                    />
+                  </div>
                 </div>
               ) : null}
               {selectionAi.selectionMenu ? (
@@ -940,7 +966,7 @@ export function PhoneApp({ native }: { native?: boolean }) {
                 type="button"
                 onClick={() => setSearchOpen(false)}
                 aria-label="Fermer la recherche"
-                className="absolute top-3 right-4 z-10 rounded-full bg-surface px-3 py-1.5 text-[11.5px] font-bold text-ink-soft shadow-sm"
+                className="focus-ring absolute top-2 right-4 z-10 inline-flex min-h-11 items-center rounded-full bg-surface px-3.5 text-[12px] font-bold text-ink-soft shadow-sm"
               >
                 Fermer
               </button>

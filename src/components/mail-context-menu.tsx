@@ -146,7 +146,7 @@ export function MailContextMenu({
 
   if (!ancre) {
     return (
-      <div className="absolute inset-0 z-40">
+      <div className="absolute inset-0 z-[80]">
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}

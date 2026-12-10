@@ -74,7 +74,7 @@ export function NewTaskSheet({
         <button
           type="button"
           onClick={onClose}
-          className="ml-auto text-[11.5px] font-bold text-accent-ink"
+          className="focus-ring ml-auto inline-flex min-h-11 items-center rounded-full px-3 text-[12px] font-bold text-accent-ink"
         >
           Annuler
         </button>
@@ -131,7 +131,7 @@ export function NewTaskSheet({
                 aria-pressed={active}
                 onClick={() => setDueDate(entry.iso())}
                 className={cn(
-                  "rounded-full px-3 py-1.5 text-[11.5px] font-bold transition-all",
+                  "focus-ring min-h-11 rounded-full px-3 py-1.5 text-[11.5px] font-bold transition-all",
                   active
                     ? "bg-accent text-accent-contrast shadow-[0_6px_16px_-8px_var(--accent)]"
                     : "border border-line bg-surface text-ink-soft hover:border-accent-ring",
@@ -146,7 +146,7 @@ export function NewTaskSheet({
             aria-pressed={dueDate === ""}
             onClick={() => setDueDate("")}
             className={cn(
-              "rounded-full px-3 py-1.5 text-[11.5px] font-bold transition-all",
+              "focus-ring min-h-11 rounded-full px-3 py-1.5 text-[11.5px] font-bold transition-all",
               dueDate === ""
                 ? "bg-accent text-accent-contrast shadow-[0_6px_16px_-8px_var(--accent)]"
                 : "border border-line bg-surface text-ink-soft hover:border-accent-ring",

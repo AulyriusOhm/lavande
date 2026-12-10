@@ -83,7 +83,7 @@ export const Dock = memo(function Dock({
               type="button"
               onClick={() => onChange(tab.id)}
               aria-label={tab.label}
-              aria-current={isActive}
+              aria-current={isActive ? "page" : undefined}
               className={cn(
                 "focus-ring relative flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-full px-3 transition-colors duration-200",
                 isActive ? "bg-accent-soft text-accent-ink" : "text-ink-muted hover:text-ink-soft",

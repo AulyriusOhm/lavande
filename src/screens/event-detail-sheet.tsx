@@ -1,8 +1,12 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { AlertTriangle, Clock, Link2, Mail, MapPin, Pencil, Repeat, Trash2 } from "lucide-react";
 import { longDate, type CalendarEvent } from "@/lib/calendar";
 import { TONE_DOT, toneOfEvent, useCalendars } from "@/lib/calendars";
 import { externalBadge } from "@/lib/ics";
+import { errorText } from "@/lib/api";
+import { useEscapeLayer } from "@/desktop/escape";
+import { useBackLayer } from "@/lib/back";
+import { useFocusTrap } from "@/components/ui/modal-dialog";
 import { cn } from "@/lib/utils";
 import { Avatar } from "@/components/ui/primitives";
 import { GuestFreeBusy } from "@/components/guest-free-busy";
@@ -28,6 +32,20 @@ export function EventDetailSheet({
   const [calendars] = useCalendars();
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  const handleDismiss = () => {
+    if (confirming) {
+      setConfirming(false);
+      setDeleteError(null);
+      return;
+    }
+    onClose();
+  };
+  useEscapeLayer(true, handleDismiss);
+  useBackLayer(true, handleDismiss);
+  useFocusTrap(dialogRef, true);
 
   const badge = event.external ? externalBadge(event) : null;
   const readOnly = Boolean(badge) && !event.caldav;
@@ -37,13 +55,20 @@ export function EventDetailSheet({
   const remove = async () => {
     if (!onDelete || deleting) return;
     setDeleting(true);
-    await onDelete(event);
-    setDeleting(false);
-    setConfirming(false);
+    setDeleteError(null);
+    try {
+      await onDelete(event);
+      setConfirming(false);
+    } catch (err) {
+      setDeleteError(errorText(err));
+    } finally {
+      setDeleting(false);
+    }
   };
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label="Détail du rendez-vous"
@@ -214,6 +239,11 @@ export function EventDetailSheet({
                   « {event.title} » quitte l'agenda{event.caldav ? " et le calendrier CalDAV" : ""}. Cette action est
                   définitive.
                 </p>
+                {deleteError ? (
+                  <p role="alert" className="mt-2 rounded-xl bg-red-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-red-700 dark:text-red-300">
+                    {deleteError}
+                  </p>
+                ) : null}
               </div>
             </div>
             <div className="mt-4 flex items-center justify-end gap-2">

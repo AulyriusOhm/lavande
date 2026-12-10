@@ -5,12 +5,13 @@
  * la ligne vide plutôt que d'alerter le lecteur.
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Tag as TagIcon } from "lucide-react";
 import { errorText, mailApi, type ZimbraTag } from "@/lib/api";
 import { demoReadOnly, mailMode } from "@/lib/demo-mode";
 import type { MailSource } from "@/lib/mail";
 import { ZIMBRA_TAG_COLORS, sortedTags, tagDot } from "@/lib/zimbra-tags";
+import { useEscapeLayer } from "@/desktop/escape";
 import { cn } from "@/lib/utils";
 
 export function MessageTags({
@@ -48,6 +49,20 @@ export function MessageTags({
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState("");
   const [color, setColor] = useState(1);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEscapeLayer(open, () => setOpen(false));
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [open]);
 
   useEffect(() => {
     setTags(null);
@@ -148,7 +163,7 @@ export function MessageTags({
   if (hideTrigger && current.length === 0 && !open) return null;
 
   return (
-    <div className={cn("mt-2 flex flex-wrap items-center gap-1.5", className)} data-testid="message-tags">
+    <div ref={rootRef} className={cn("mt-2 flex flex-wrap items-center gap-1.5", className)} data-testid="message-tags">
       {current.map((tag) => (
         <span
           key={tag.id}
@@ -165,7 +180,7 @@ export function MessageTags({
           aria-label="Étiqueter le message"
           aria-expanded={open}
           onClick={() => togglePicker()}
-          className="focus-ring inline-flex h-6 items-center gap-1 rounded-full border border-line bg-surface px-2 text-[10.5px] font-bold text-ink-muted transition-colors hover:border-accent-ring hover:text-accent-ink"
+          className="focus-ring inline-flex h-6 max-sm:min-h-11 items-center gap-1 rounded-full border border-line bg-surface px-2.5 text-[10.5px] font-bold text-ink-muted transition-colors hover:border-accent-ring hover:text-accent-ink"
         >
           <TagIcon className="size-3" strokeWidth={2.6} />
           Étiqueter
@@ -215,7 +230,16 @@ export function MessageTags({
               placeholder="Nouvelle étiquette"
               value={name}
               onChange={(event) => setName(event.target.value)}
-              className="focus-ring h-7 min-w-28 flex-1 rounded-lg border border-line bg-surface px-2 text-[11px] font-medium text-ink"
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  void create();
+                } else if (event.key === "Escape") {
+                  event.preventDefault();
+                  setOpen(false);
+                }
+              }}
+              className="focus-ring h-7 max-sm:min-h-11 min-w-28 flex-1 rounded-lg border border-line bg-surface px-2 text-[11px] font-medium text-ink"
             />
             <div role="group" aria-label="Couleur de l'étiquette" className="flex items-center gap-1">
               {ZIMBRA_TAG_COLORS.map((entry) => (
@@ -226,7 +250,7 @@ export function MessageTags({
                   aria-pressed={color === entry.value}
                   onClick={() => setColor(entry.value)}
                   className={cn(
-                    "focus-ring size-5 rounded-full border-2",
+                    "focus-ring grid size-5 max-sm:min-h-11 max-sm:min-w-11 place-items-center rounded-full border-2",
                     color === entry.value ? "border-ink" : "border-transparent",
                   )}
                   style={{ backgroundColor: entry.dot }}
@@ -238,7 +262,7 @@ export function MessageTags({
               aria-label="Créer et étiqueter"
               disabled={busy}
               onClick={() => void create()}
-              className="focus-ring inline-flex h-7 items-center rounded-lg bg-accent px-2 text-[10.5px] font-bold text-accent-contrast disabled:opacity-60"
+              className="focus-ring inline-flex h-7 max-sm:min-h-11 items-center rounded-lg bg-accent px-2.5 text-[10.5px] font-bold text-accent-contrast disabled:opacity-60"
             >
               Créer et étiqueter
             </button>

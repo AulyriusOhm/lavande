@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Folder, Loader2, Pencil, Plus, RefreshCw, Sparkles, Tag, Trash2, X } from "lucide-react";
 import { errorText, mailApi } from "@/lib/api";
 import { useBackLayer } from "@/lib/back";
+import { useEscapeLayer } from "@/desktop/escape";
+import { useFocusTrap } from "@/components/ui/modal-dialog";
 import {
   suggestCategoriesFromMails,
   type SuggestedCategory,
@@ -143,7 +145,10 @@ export function CategoryManagerSheet({
   const [proposals, setProposals] = useState<SuggestedCategory[]>([]);
   const [selectedProposals, setSelectedProposals] = useState<Set<string>>(() => new Set());
 
+  const dialogRef = useRef<HTMLDivElement>(null);
   useBackLayer(open, onClose);
+  useEscapeLayer(open, onClose);
+  useFocusTrap(dialogRef, open);
 
   const runSuggest = useCallback(async () => {
     const remaining = MAX_CUSTOM_CATEGORIES - decision.customCategories.length;
@@ -353,14 +358,14 @@ export function CategoryManagerSheet({
       role="dialog"
       aria-modal="true"
       aria-label="Catégories personnalisées"
-      className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4"
+      className="fixed inset-0 z-[60] flex items-end justify-center sm:items-center sm:p-4"
     >
       <div
         aria-hidden
         onClick={onClose}
         className="absolute inset-0 bg-scrim backdrop-blur-[2px]"
       />
-      <div className="relative flex max-h-[88vh] w-full flex-col overflow-hidden rounded-t-[32px] border border-line bg-canvas shadow-2xl sm:max-w-lg sm:rounded-[32px]">
+      <div ref={dialogRef} className="relative flex max-h-[88vh] w-full flex-col overflow-hidden rounded-t-[32px] border border-line bg-canvas shadow-2xl sm:max-w-lg sm:rounded-[32px]">
         <div className="mx-auto mt-2.5 h-1 w-10 rounded-full bg-line sm:hidden" />
 
         <header className="flex items-center justify-between gap-2 border-b border-line/80 px-5 pt-3.5 pb-3">

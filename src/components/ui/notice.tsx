@@ -39,7 +39,7 @@ export function Notice({
   const long = notice !== null && notice.message.length > COMFORT_CHARS;
 
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[44] flex justify-center px-4 pb-[calc(env(safe-area-inset-bottom,0px)+5.75rem)] sm:pb-[5.5rem]">
+    <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[90] flex justify-center px-4 pb-[calc(env(safe-area-inset-bottom,0px)+5.75rem)] sm:pb-[5.5rem]">
       <AnimatePresence>
         {notice && (
           <motion.div

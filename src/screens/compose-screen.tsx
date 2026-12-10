@@ -611,7 +611,7 @@ export function ComposeScreen({
               const pgp = resolvePgp(prefs, event.target.value);
               update({ account: event.target.value, pgpEncrypt: pgp.encrypt, pgpSign: pgp.sign });
             }}
-            className="min-w-0 flex-1 cursor-pointer bg-transparent text-[13px] font-semibold text-ink outline-none"
+            className="focus-ring min-w-0 flex-1 cursor-pointer rounded bg-transparent text-[13px] font-semibold text-ink"
           >
             {mailAccounts.map((entry) => (
               <option key={entry.id} value={entry.id} className="bg-surface text-ink">
@@ -631,7 +631,7 @@ export function ComposeScreen({
               {...autocomplete.bind("to")}
               value={draft.to}
               placeholder="destinataire@mail.com"
-              className="w-full bg-transparent text-[13.5px] font-medium text-ink outline-none placeholder:text-ink-soft"
+              className="focus-ring w-full rounded bg-transparent text-[13.5px] font-medium text-ink placeholder:text-ink-soft"
             />
             {suggestionsFor("to")}
           </div>
@@ -678,7 +678,7 @@ export function ComposeScreen({
                 {...autocomplete.bind("cc")}
                 value={draft.cc}
                 placeholder="copie@mail.com"
-                className="w-full bg-transparent text-[13.5px] font-medium text-ink outline-none placeholder:text-ink-soft"
+                className="focus-ring w-full rounded bg-transparent text-[13.5px] font-medium text-ink placeholder:text-ink-soft"
               />
               {suggestionsFor("cc")}
             </div>
@@ -706,7 +706,7 @@ export function ComposeScreen({
                 {...autocomplete.bind("cci")}
                 value={draft.cci}
                 placeholder="copie cachée@mail.com"
-                className="w-full bg-transparent text-[13.5px] font-medium text-ink outline-none placeholder:text-ink-soft"
+                className="focus-ring w-full rounded bg-transparent text-[13.5px] font-medium text-ink placeholder:text-ink-soft"
               />
               {suggestionsFor("cci")}
             </div>
@@ -775,7 +775,7 @@ export function ComposeScreen({
             value={draft.subject}
             onChange={(event) => update({ subject: event.target.value })}
             placeholder="Objet du message"
-            className="w-full bg-transparent text-[15px] font-bold tracking-tight text-ink outline-none placeholder:font-semibold placeholder:text-ink-soft"
+            className="focus-ring w-full rounded bg-transparent text-[15px] font-bold tracking-tight text-ink placeholder:font-semibold placeholder:text-ink-soft"
           />
         </div>
 

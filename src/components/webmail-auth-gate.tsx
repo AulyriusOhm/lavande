@@ -206,7 +206,7 @@ function SetupScreen({ onCreated }: { onCreated: () => void }) {
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             placeholder="vous@domaine.fr"
-            className="w-full rounded-xl border border-line bg-canvas px-3 py-2 text-[13px] text-ink outline-none focus:border-accent"
+            className="w-full rounded-xl border border-line bg-canvas px-3 py-2 text-[13px] text-ink focus-ring focus:border-accent"
           />
         </div>
         <div>
@@ -221,7 +221,7 @@ function SetupScreen({ onCreated }: { onCreated: () => void }) {
             minLength={10}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="w-full rounded-xl border border-line bg-canvas px-3 py-2 text-[13px] text-ink outline-none focus:border-accent"
+            className="w-full rounded-xl border border-line bg-canvas px-3 py-2 text-[13px] text-ink focus-ring focus:border-accent"
           />
         </div>
         <div>
@@ -239,7 +239,7 @@ function SetupScreen({ onCreated }: { onCreated: () => void }) {
             minLength={10}
             value={confirm}
             onChange={(e) => setConfirm(e.target.value)}
-            className="w-full rounded-xl border border-line bg-canvas px-3 py-2 text-[13px] text-ink outline-none focus:border-accent"
+            className="w-full rounded-xl border border-line bg-canvas px-3 py-2 text-[13px] text-ink focus-ring focus:border-accent"
           />
         </div>
         {error ? (
@@ -349,7 +349,7 @@ function PostSetupTotpScreen({ onDone }: { onDone: () => void }) {
               placeholder="123 456"
               value={code}
               onChange={(e) => setCode(e.target.value)}
-              className="w-full rounded-xl border border-line bg-canvas px-3 py-2 font-mono text-[15px] tracking-widest text-ink outline-none focus:border-accent"
+              className="w-full rounded-xl border border-line bg-canvas px-3 py-2 font-mono text-[15px] tracking-widest text-ink focus-ring focus:border-accent"
             />
           </div>
           {error ? (
@@ -428,7 +428,7 @@ function LoginScreen({
             required
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="w-full rounded-xl border border-line bg-canvas px-3 py-2 text-[13px] text-ink outline-none focus:border-accent"
+            className="w-full rounded-xl border border-line bg-canvas px-3 py-2 text-[13px] text-ink focus-ring focus:border-accent"
           />
         </div>
         {needTotp ? (
@@ -445,7 +445,7 @@ function LoginScreen({
               placeholder="123 456"
               value={totpCode}
               onChange={(e) => setTotpCode(e.target.value)}
-              className="w-full rounded-xl border border-line bg-canvas px-3 py-2 font-mono text-[15px] tracking-widest text-ink outline-none focus:border-accent"
+              className="w-full rounded-xl border border-line bg-canvas px-3 py-2 font-mono text-[15px] tracking-widest text-ink focus-ring focus:border-accent"
             />
           </div>
         ) : null}

@@ -1,8 +1,12 @@
+import { useRef } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Keyboard, X } from "lucide-react";
 import { type ModKey, type Shortcut } from "@/lib/shortcuts";
 import { Kbd } from "@/desktop/ui";
 import { ShortcutList } from "@/components/shortcut-list";
+import { useEscapeLayer } from "@/desktop/escape";
+import { useBackLayer } from "@/lib/back";
+import { useFocusTrap } from "@/components/ui/modal-dialog";
 
 export function ShortcutsOverlay({
   open,
@@ -15,6 +19,11 @@ export function ShortcutsOverlay({
   shortcuts: readonly Shortcut[];
   mod: ModKey;
 }) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useEscapeLayer(open, onClose);
+  useBackLayer(open, onClose);
+  useFocusTrap(dialogRef, open);
+
   return (
     <AnimatePresence>
       {open && (
@@ -34,6 +43,7 @@ export function ShortcutsOverlay({
           />
 
           <motion.div
+            ref={dialogRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby="shortcuts-title"

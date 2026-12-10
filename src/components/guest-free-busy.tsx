@@ -104,7 +104,23 @@ export function GuestFreeBusy({
       setGuests(Array.isArray(answer) ? answer : []);
     } catch (error) {
       setFailed(`Disponibilités illisibles · ${errorText(error)}`);
-      setGuests([]);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const retry = async () => {
+    setBusy(true);
+    setFailed(null);
+    try {
+      const answer = await mailApi.zimbraFreeBusy(accountId, {
+        emails: attendees,
+        from: bounds.from,
+        to: bounds.to,
+      });
+      setGuests(Array.isArray(answer) ? answer : []);
+    } catch (error) {
+      setFailed(`Disponibilités illisibles · ${errorText(error)}`);
     } finally {
       setBusy(false);
     }
@@ -117,7 +133,7 @@ export function GuestFreeBusy({
         aria-label="Disponibilités des invités"
         aria-expanded={open}
         onClick={() => void toggle()}
-        className="focus-ring flex items-center gap-1.5 text-[10.5px] font-bold tracking-[0.12em] text-ink-muted uppercase transition-colors hover:text-ink"
+        className="focus-ring flex max-sm:min-h-11 items-center gap-1.5 text-[10.5px] font-bold tracking-[0.12em] text-ink-muted uppercase transition-colors hover:text-ink"
       >
         <Users className="size-3.5" strokeWidth={2.4} />
         Disponibilités des invités
@@ -159,9 +175,17 @@ export function GuestFreeBusy({
             </p>
           ) : null}
           {failed ? (
-            <p role="status" aria-live="polite" className="text-[11px] font-semibold text-rose-700 dark:text-rose-300">
-              {failed}
-            </p>
+            <div role="status" aria-live="polite" className="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+              <span>{failed}</span>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void retry()}
+                className="focus-ring inline-flex min-h-7 max-sm:min-h-11 items-center rounded-full border border-rose-500/30 bg-surface px-2.5 text-[11px] font-bold text-ink hover:border-accent-ring disabled:opacity-50"
+              >
+                Réessayer
+              </button>
+            </div>
           ) : null}
         </div>
       ) : null}

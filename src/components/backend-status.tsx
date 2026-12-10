@@ -1,7 +1,10 @@
+import { useRef } from "react";
 import { AlertTriangle, Loader2, Lock, RefreshCw, Trash2 } from "lucide-react";
 import { motion } from "motion/react";
 import { useMailStore } from "@/lib/store";
 import { useEscapeLayer } from "@/desktop/escape";
+import { useBackLayer } from "@/lib/back";
+import { useFocusTrap } from "@/components/ui/modal-dialog";
 import { cn } from "@/lib/utils";
 
 const SPRING = { type: "spring", stiffness: 320, damping: 32 } as const;
@@ -14,7 +17,7 @@ export function BackendBanner({ variant = "mobile" }: { variant?: "mobile" | "de
     <div
       role="alert"
       className={cn(
-        "relative z-[60] flex flex-col gap-2 border-b border-rose-200 bg-rose-500/10 px-4 py-3 text-rose-700 dark:border-rose-500/30 dark:text-rose-200",
+        "relative z-[35] flex flex-col gap-2 border-b border-rose-200 bg-rose-500/10 px-4 py-3 text-rose-700 dark:border-rose-500/30 dark:text-rose-200",
         variant === "desktop" ? "sm:flex-row sm:items-center sm:gap-3" : "",
       )}
     >
@@ -58,7 +61,11 @@ export function BackendBanner({ variant = "mobile" }: { variant?: "mobile" | "de
 
 export function AccountRemoveDialog({ variant = "sheet" }: { variant?: "sheet" | "dialog" }) {
   const { removeTarget, cancelRemoveAccount, confirmRemoveAccount } = useMailStore();
-  useEscapeLayer(variant === "dialog" && Boolean(removeTarget), cancelRemoveAccount);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const active = Boolean(removeTarget);
+  useEscapeLayer(active, cancelRemoveAccount);
+  useBackLayer(active, cancelRemoveAccount);
+  useFocusTrap(dialogRef, active);
   if (!removeTarget) return null;
 
   const body = (
@@ -107,6 +114,7 @@ export function AccountRemoveDialog({ variant = "sheet" }: { variant?: "sheet" |
           className="absolute inset-0 cursor-default bg-scrim backdrop-blur-[2px]"
         />
         <motion.div
+          ref={dialogRef}
           role="dialog"
           aria-modal="true"
           aria-label={`Retirer le compte ${removeTarget.label}`}
@@ -130,6 +138,7 @@ export function AccountRemoveDialog({ variant = "sheet" }: { variant?: "sheet" |
         className="absolute inset-0 cursor-default bg-scrim backdrop-blur-[2px]"
       />
       <motion.div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label={`Retirer le compte ${removeTarget.label}`}
@@ -164,7 +173,7 @@ export function ReadOnlyBanner({ variant = "mobile" }: { variant?: "mobile" | "d
       role="status"
       data-demo-readonly
       className={cn(
-        "relative z-[60] flex items-center gap-2 border-b border-accent-ring/40 bg-accent-soft px-4 py-1.5 text-accent-ink",
+        "relative z-[35] flex items-center gap-2 border-b border-accent-ring/40 bg-accent-soft px-4 py-1.5 text-accent-ink",
         variant === "desktop" && "justify-center",
       )}
     >

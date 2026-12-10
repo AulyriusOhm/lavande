@@ -17,6 +17,7 @@ import { mailApi, type ApiRspamdProbeReply } from "@/lib/api";
 import type { DecisionConfig } from "@/lib/decision";
 import { cn } from "@/lib/utils";
 import { TrustedWhitelistSection } from "@/components/trusted-whitelist";
+import { Switch } from "@/components/ui/primitives";
 
 type Props = {
   decision: DecisionConfig;
@@ -53,26 +54,7 @@ function ChainToggle({ icon, step, label, hint, checked, disabled, onChange }: C
         </div>
         <p className="mt-0.5 text-[11.5px] leading-snug text-ink-muted">{hint}</p>
       </div>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        aria-label={label}
-        disabled={disabled}
-        onClick={() => onChange(!checked)}
-        className={cn(
-          "relative mt-1 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors",
-          checked ? "border-accent bg-accent" : "border-line bg-surface-2",
-          disabled && "cursor-not-allowed",
-        )}
-      >
-        <span
-          className={cn(
-            "inline-block size-3.5 rounded-full bg-white shadow-sm transition-transform",
-            checked ? "translate-x-4" : "translate-x-0.5",
-          )}
-        />
-      </button>
+      <Switch checked={checked} onChange={onChange} label={label} disabled={disabled} />
     </div>
   );
 }
@@ -196,29 +178,16 @@ export function AntispamSettings({ decision, onUpdate }: Props) {
               type="button"
               onClick={() => void runProbe()}
               disabled={probing}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface-2 px-2.5 py-1.5 text-[11.5px] font-semibold text-ink transition-colors hover:bg-surface disabled:opacity-50"
+              className="focus-ring inline-flex max-sm:min-h-11 items-center gap-1.5 rounded-lg border border-line bg-surface-2 px-2.5 py-1.5 text-[11.5px] font-semibold text-ink transition-colors hover:bg-surface disabled:opacity-50"
             >
               <RefreshCw className={cn("size-3.5", probing && "animate-spin")} />
               Tester
             </button>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={enabled}
-              aria-label="Activer la protection Rspamd"
-              onClick={() => onUpdate({ rspamdEnabled: !enabled })}
-              className={cn(
-                "relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors",
-                enabled ? "border-accent bg-accent" : "border-line bg-surface-2",
-              )}
-            >
-              <span
-                className={cn(
-                  "inline-block size-4 rounded-full bg-white shadow-sm transition-transform",
-                  enabled ? "translate-x-5" : "translate-x-0.5",
-                )}
-              />
-            </button>
+            <Switch
+              checked={enabled}
+              label="Activer la protection Rspamd"
+              onChange={(checked) => onUpdate({ rspamdEnabled: checked })}
+            />
           </div>
         </div>
 
@@ -368,7 +337,7 @@ export function AntispamSettings({ decision, onUpdate }: Props) {
                   type="button"
                   onClick={() => onUpdate({ rspamdThreshold: preset.value })}
                   className={cn(
-                    "rounded-lg border px-2.5 py-1 text-[11.5px] font-semibold transition-colors",
+                    "focus-ring max-sm:min-h-11 rounded-lg border px-2.5 py-1 text-[11.5px] font-semibold transition-colors",
                     Math.abs(threshold - preset.value) < 0.05
                       ? "border-accent bg-accent/12 text-accent"
                       : "border-line bg-surface-2/60 text-ink-soft hover:text-ink",
@@ -404,7 +373,7 @@ export function AntispamSettings({ decision, onUpdate }: Props) {
                     onUpdate({ rspamdThreshold: Math.min(50, Math.max(0, parsed)) });
                   }
                 }}
-                className="w-20 rounded-lg border border-line bg-surface-2 px-2 py-1 text-right font-mono text-[12px] font-semibold text-ink outline-none focus:border-accent"
+                className="w-20 rounded-lg border border-line bg-surface-2 px-2 py-1 text-right font-mono text-[12px] font-semibold text-ink focus-ring focus:border-accent"
               />
             </div>
           </div>
@@ -416,7 +385,7 @@ export function AntispamSettings({ decision, onUpdate }: Props) {
               value={url}
               onChange={(e) => onUpdate({ rspamdUrl: e.target.value })}
               placeholder="http://127.0.0.1:11333"
-              className="w-full rounded-lg border border-line bg-surface-2 px-3 py-1.5 font-mono text-[12px] text-ink outline-none focus:border-accent"
+              className="w-full rounded-lg border border-line bg-surface-2 px-3 py-1.5 font-mono text-[12px] text-ink focus-ring focus:border-accent"
             />
           </label>
         </div>

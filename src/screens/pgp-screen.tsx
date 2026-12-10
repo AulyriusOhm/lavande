@@ -348,7 +348,7 @@ export function PgpScreen({ onClose }: { onClose: () => void }) {
                     <button
                       type="button"
                       onClick={() => setConfirmDelete(null)}
-                      className={cn(ACTION, "min-h-9 px-2.5")}
+                      className={cn(ACTION, "min-h-11 px-3")}
                     >
                       <X className="size-3.5" />
                       Annuler
@@ -356,7 +356,7 @@ export function PgpScreen({ onClose }: { onClose: () => void }) {
                     <button
                       type="button"
                       onClick={() => void runDelete(key)}
-                      className="focus-ring flex min-h-9 items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-2.5 text-[11px] font-bold text-rose-700 dark:text-rose-300"
+                      className="focus-ring flex min-h-11 items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 text-[11px] font-bold text-rose-700 dark:text-rose-300"
                     >
                       <Trash2 className="size-3.5" />
                       Supprimer

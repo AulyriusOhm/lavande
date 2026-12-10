@@ -127,6 +127,8 @@ export type RichEditorHandle = {
 export const RichEditor = forwardRef<
   RichEditorHandle,
   {
+    id?: string;
+    ariaLabel?: string;
     value: string;
     onChange: (html: string) => void;
     onDropAttachments?: (files: File[]) => void;
@@ -138,6 +140,8 @@ export const RichEditor = forwardRef<
   }
 >(function RichEditor(
   {
+    id,
+    ariaLabel,
     value,
     onChange,
     onDropAttachments,
@@ -206,7 +210,12 @@ export const RichEditor = forwardRef<
     content: value,
     autofocus: autoFocus,
     editorProps: {
-      attributes: { class: "mail-html rich-editor-content", style: `min-height: ${minHeight}` },
+      attributes: {
+        id: id ?? "compose-body",
+        "aria-label": ariaLabel ?? "Message",
+        class: "mail-html rich-editor-content",
+        style: `min-height: ${minHeight}`,
+      },
       handlePaste: (_view, event) => {
         const instance = editorRef.current;
         if (!instance) return false;
@@ -299,6 +308,16 @@ export const RichEditor = forwardRef<
     setLinkOpen(false);
     if (!href) return;
     const withProtocol = /^[a-z][a-z0-9+.-]*:/i.test(href) ? href : `https://${href}`;
+    if (editor?.state.selection.empty) {
+      run((chain) =>
+        chain.insertContent({
+          type: "text",
+          text: href,
+          marks: [{ type: "link", attrs: { href: withProtocol } }],
+        }),
+      );
+      return;
+    }
     run((chain) => chain.extendMarkRange("link").setLink({ href: withProtocol }));
   };
 
@@ -386,7 +405,11 @@ export const RichEditor = forwardRef<
                   event.preventDefault();
                   applyLink();
                 }
-                if (event.key === "Escape") setLinkOpen(false);
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setLinkOpen(false);
+                }
               }}
               placeholder="https://exemple.fr"
               aria-label="Adresse du lien"

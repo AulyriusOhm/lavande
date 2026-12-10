@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils";
 const DISMISS_PREFIX = "lavande:updater-popup-dismissed:";
 
 const LATER =
-  "focus-ring grid h-10 w-full place-items-center rounded-full border border-line bg-surface-2 text-[12px] font-bold text-ink-soft transition-colors hover:text-ink";
+  "focus-ring grid min-h-11 sm:h-10 w-full place-items-center rounded-full border border-line bg-surface-2 text-[12px] font-bold text-ink-soft transition-colors hover:text-ink";
 
 export type { ReleaseNoteGroup };
 

@@ -176,7 +176,7 @@ export function TaskScreen({
                   setDueEdited(true);
                 }}
                 className={cn(
-                  "shrink-0 rounded-full px-3 py-1.5 text-[11.5px] font-bold transition-all",
+                  "focus-ring min-h-11 shrink-0 rounded-full px-3 py-1.5 text-[11.5px] font-bold transition-all",
                   noDue
                     ? "bg-accent text-accent-contrast shadow-[0_6px_16px_-8px_var(--accent)]"
                     : "border border-line bg-surface text-ink-soft hover:border-accent-ring",
@@ -213,7 +213,7 @@ export function TaskScreen({
                     aria-pressed={!draft.environment}
                     onClick={() => setDraft((current) => ({ ...current, environment: "" }))}
                     className={cn(
-                      "inline-flex min-h-10 items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-bold transition-all",
+                      "focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-bold transition-all",
                       !draft.environment
                         ? "bg-accent text-accent-contrast shadow-[0_6px_16px_-8px_var(--accent)]"
                         : "border border-line bg-surface text-ink-soft hover:border-accent-ring",
@@ -231,7 +231,7 @@ export function TaskScreen({
                         aria-pressed={active}
                         onClick={() => setDraft((current) => ({ ...current, environment: env.id }))}
                         className={cn(
-                          "inline-flex min-h-10 items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-bold transition-all",
+                          "focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-bold transition-all",
                           active
                             ? "bg-accent text-accent-contrast shadow-[0_6px_16px_-8px_var(--accent)]"
                             : "border border-line bg-surface text-ink-soft hover:border-accent-ring",

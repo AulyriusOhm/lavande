@@ -1,6 +1,10 @@
+import { useRef } from "react";
 import { ShieldCheck } from "lucide-react";
 import { resolveMcpApproval, useMcpApprovals } from "@/lib/mcp";
 import { usePrefs } from "@/lib/prefs";
+import { useEscapeLayer } from "@/desktop/escape";
+import { useBackLayer } from "@/lib/back";
+import { useFocusTrap } from "@/components/ui/modal-dialog";
 
 const ACTIONS = {
   refuse: "focus-ring inline-flex h-10 items-center justify-center rounded-full border border-line bg-surface px-4 text-[12px] font-bold text-ink-soft transition-colors hover:bg-surface-2 hover:text-ink",
@@ -12,6 +16,14 @@ export function McpApprovalDialog() {
   const requests = useMcpApprovals();
   const { setMcpAlwaysAllow } = usePrefs();
   const request = requests[0];
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  const refuse = () => {
+    if (request) resolveMcpApproval(request.id, false);
+  };
+  useEscapeLayer(Boolean(request), refuse);
+  useBackLayer(Boolean(request), refuse);
+  useFocusTrap(dialogRef, Boolean(request));
 
   if (!request) return null;
 
@@ -23,6 +35,7 @@ export function McpApprovalDialog() {
   return (
     <div className="absolute inset-0 z-[70] grid place-items-center bg-scrim p-5 backdrop-blur-[2px]">
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={`mcp-approval-title-${request.id}`}

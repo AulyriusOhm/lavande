@@ -13,6 +13,8 @@ import { NumberTicker } from "@/components/ui/number-ticker";
 import { AnimatedGradientText } from "@/components/ui/animated-text";
 import { SyncBadge } from "@/components/sync-badge";
 import { MobileEnvironmentPill } from "@/components/environment-bar";
+import { useEscapeLayer } from "@/desktop/escape";
+import { useBackLayer } from "@/lib/back";
 
 type Filter = TaskState | "all" | "suggestion";
 
@@ -29,7 +31,7 @@ const CHIP =
 export function PlanningScreen({
   tasks,
   setTasks,
-  suggestions,
+  suggestions: rawSuggestions,
   onAddSuggestion,
   onDismissSuggestion,
   onOpenTask,
@@ -51,6 +53,10 @@ export function PlanningScreen({
   onMovingChange?: (task: Task | null) => void;
   onOpenSync?: () => void;
 }) {
+  const suggestions = useMemo(
+    () => rawSuggestions.filter((s) => s.kind !== "event"),
+    [rawSuggestions],
+  );
   const [filter, setFilter] = useState<Filter>("all");
   const [assigneeFilter, setAssigneeFilter] = useState<string | null>(null);
   const { accounts, mails, openMessage } = useMailStore();
@@ -142,6 +148,9 @@ export function PlanningScreen({
     setTasks((current) => sortTasks(current.map((task) => (task.id === id ? { ...task, state } : task))));
     setMoving(null);
   };
+
+  useEscapeLayer(Boolean(moving), () => setMoving(null));
+  useBackLayer(Boolean(moving), () => setMoving(null));
 
   return (
     <div className="relative h-full">
@@ -320,27 +329,20 @@ export function PlanningScreen({
                       run: () => onDismissSuggestion(suggestion),
                     }}
                   >
-                    <div
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => onOpenSuggestion(suggestion)}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter") onOpenSuggestion(suggestion);
-                      }}
-                      className="flex cursor-pointer items-center gap-3 rounded-2xl border border-dashed border-accent-ring/70 bg-accent-soft/50 px-3 py-2.5 transition-colors hover:border-accent hover:bg-accent-soft"
-                    >
+                    <div className="flex items-center gap-3 rounded-2xl border border-dashed border-accent-ring/70 bg-accent-soft/50 px-3 py-2.5 transition-colors hover:border-accent hover:bg-accent-soft">
                       <button
                         type="button"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          onAddSuggestion(suggestion);
-                        }}
+                        onClick={() => onAddSuggestion(suggestion)}
                         aria-label={"Ajouter : " + suggestion.proposal}
                         className="relative grid size-5 shrink-0 place-items-center rounded-md border-2 border-accent-ring bg-surface text-accent-ink transition-colors before:absolute before:-inset-3 before:rounded-full before:content-[''] hover:border-accent hover:bg-accent hover:text-accent-contrast"
                       >
                         <Plus className="size-3" strokeWidth={3.5} />
                       </button>
-                      <div className="min-w-0 flex-1 leading-tight">
+                      <button
+                        type="button"
+                        onClick={() => onOpenSuggestion(suggestion)}
+                        className="focus-ring min-w-0 flex-1 rounded-xl text-left leading-tight"
+                      >
                         <p className="line-clamp-2 text-[12.5px] font-bold text-ink">{suggestion.proposal}</p>
                         <p className="mt-0.5 flex items-start gap-1 text-[12px] leading-snug font-medium text-ink-muted">
                           <Mail className="mt-0.5 size-2.5 shrink-0" />
@@ -361,7 +363,7 @@ export function PlanningScreen({
                             {sourceAccountLabel(accounts, suggestion.account)}
                           </span>
                         </p>
-                      </div>
+                      </button>
                       {suggestion.due ? (
                         <span
                           data-testid="suggestion-due"
@@ -399,14 +401,8 @@ export function PlanningScreen({
             return (
               <BlurFade key={task.id} delay={Math.min(0.3, index * 0.04)} yOffset={10}>
                 <div
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => onOpenTask(task)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") onOpenTask(task);
-                  }}
                   className={cn(
-                    "flex cursor-pointer items-start gap-3 rounded-2xl border px-3 py-2.5 transition-colors",
+                    "flex items-start gap-3 rounded-2xl border px-3 py-2.5 transition-colors",
                     done ? "border-line/70 bg-surface/60" : "border-line bg-surface hover:border-accent-ring/70",
                   )}
                 >
@@ -414,10 +410,7 @@ export function PlanningScreen({
                     type="button"
                     aria-label={done ? "Rouvrir la tâche" : "Marquer comme faite"}
                     aria-pressed={done}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      setState(task.id, done ? "todo" : "done");
-                    }}
+                    onClick={() => setState(task.id, done ? "todo" : "done")}
                     className={cn(
                       "relative mt-0.5 grid size-5 shrink-0 place-items-center rounded-md border-2 transition-colors before:absolute before:-inset-3 before:rounded-full before:content-['']",
                       done ? "border-accent bg-accent text-accent-contrast" : "border-accent-ring/70 hover:border-accent",
@@ -427,32 +420,38 @@ export function PlanningScreen({
                   </button>
 
                   <div className="min-w-0 flex-1">
-                    <p
-                      className={cn(
-                        "line-clamp-2 text-[13px] leading-snug font-bold",
-                        done ? "text-ink-muted line-through" : "text-ink",
-                      )}
+                    <button
+                      type="button"
+                      onClick={() => onOpenTask(task)}
+                      className="focus-ring block w-full rounded-lg text-left"
                     >
-                      {task.title}
-                    </p>
-                    <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug font-medium text-ink-muted">{task.meta}</p>
-                    {typeof task.progress === "number" && !done ? (
-                      <div className="mt-1.5 flex items-center gap-1.5">
-                        <div
-                          role="progressbar"
-                          aria-label={"Progression de " + task.title}
-                          aria-valuenow={task.progress}
-                          aria-valuemin={0}
-                          aria-valuemax={100}
-                          className="h-1 flex-1 overflow-hidden rounded-full bg-surface-2"
-                        >
-                          <div className="h-full rounded-full bg-accent" style={{ width: `${task.progress}%` }} />
+                      <p
+                        className={cn(
+                          "line-clamp-2 text-[13px] leading-snug font-bold",
+                          done ? "text-ink-muted line-through" : "text-ink",
+                        )}
+                      >
+                        {task.title}
+                      </p>
+                      <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug font-medium text-ink-muted">{task.meta}</p>
+                      {typeof task.progress === "number" && !done ? (
+                        <div className="mt-1.5 flex items-center gap-1.5">
+                          <div
+                            role="progressbar"
+                            aria-label={"Progression de " + task.title}
+                            aria-valuenow={task.progress}
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                            className="h-1 flex-1 overflow-hidden rounded-full bg-surface-2"
+                          >
+                            <div className="h-full rounded-full bg-accent" style={{ width: `${task.progress}%` }} />
+                          </div>
+                          <span className="shrink-0 text-[11px] font-bold tabular-nums text-ink-muted">
+                            {task.progress} %
+                          </span>
                         </div>
-                        <span className="shrink-0 text-[11px] font-bold tabular-nums text-ink-muted">
-                          {task.progress} %
-                        </span>
-                      </div>
-                    ) : null}
+                      ) : null}
+                    </button>
                     <div className="mt-2 flex flex-wrap items-center gap-1.5">
                       {task.dueTone !== "none" ? (
                         <span
