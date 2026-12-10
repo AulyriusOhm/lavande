@@ -20,6 +20,17 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [0.9.8] — 2026-12-10 — Multi-mails PC, actions IA sur sélection, suivi d'équipe et auto-hébergement
+
+Ouvre plusieurs mails en parallèle sur PC, pilote brouillons, tâches et rendez-vous directement depuis le texte d'un mail, repère les réponses de tes collègues d'un coup d'œil et héberge ton propre serveur Lavande clé en main.
+
+### Nouveautés
+- **Multi-mails en onglets et fenêtres séparées sur PC** — Ouvre jusqu'à 12 mails en parallèle dans la barre d'onglets du lecteur (clic milieu, double-clic, Alt+clic ou clic droit, fermeture via `Ctrl+W`) et détache n'importe quel mail dans sa propre fenêtre dédiée pour comparer côte à côte ou sur un second écran.
+- **Actions IA sur sélection de texte et prompt multi-actions** — Sélectionne un passage (date, demande, extrait) et fais un clic droit pour copier, ajouter directement à l'agenda ou à la planification, ou utilise le bouton *Prompt IA* pour préparer plusieurs actions en une seule demande (brouillon de réponse, tâche et rendez-vous) toujours soumises à ta validation humaine avant tout envoi ou enregistrement.
+- **Suivi intelligent des réponses et de l'équipe** — Ajoute l'adresse e-mail de tes collègues dans *Réglages → Moi et mon équipe* pour voir immédiatement « Répondu » ou « Répondu par Prénom » dans la liste et le lecteur, avec la dernière réponse affichée directement en tête au-dessus du message d'origine et retrait automatique de la vue *À répondre*.
+- **Glisser-déposer intelligent de fichiers et d'images** — Glisse directement des documents ou images depuis ton ordinateur dans la fenêtre de rédaction : les images déposées dans le corps s'intègrent au texte, les autres fichiers deviennent des pièces jointes, et un dépôt dans l'en-tête (ou en maintenant `Shift`) joint tout en fichier.
+- **Auto-hébergement clé en main avec authentification locale et 2FA** — Déploie ton propre serveur Lavande via Docker sans dépendance externe obligatoire, avec création du compte administrateur au premier lancement, protection par mot de passe et double authentification TOTP dans *Réglages → Sécurité*, et nouveau guide dédié sur `lavande.lanro.eu/auto-hebergement/`.
+
 ## [0.9.7] — 2026-12-08 — Environnements et bascule automatique horaire
 
 Sépare tes boîtes mail, agendas et tâches entre plusieurs environnements personnalisables (Perso, Travail…) avec bascule à la volée et planning horaire automatique.

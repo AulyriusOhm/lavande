@@ -1888,7 +1888,7 @@ dependencies = [
 
 [[package]]
 name = "lavande-mail"
-version = "0.9.7"
+version = "0.9.8"
 dependencies = [
  "ammonia",
  "async-imap",
@@ -1916,7 +1916,7 @@ dependencies = [
 
 [[package]]
 name = "lavande-mail-api"
-version = "0.9.7"
+version = "0.9.8"
 dependencies = [
  "argon2",
  "async-imap",
@@ -1949,7 +1949,7 @@ dependencies = [
 
 [[package]]
 name = "lavande-server"
-version = "0.9.7"
+version = "0.9.8"
 dependencies = [
  "argon2",
  "axum",
