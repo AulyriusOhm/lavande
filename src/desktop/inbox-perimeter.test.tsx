@@ -176,7 +176,7 @@ describe("boîte PC · un seul compte visible", () => {
 
     await waitFor(() => expect(rail(/^Perso/)).toBeTruthy());
 
-    await waitFor(() => expect(rail(/^Perso/)?.getAttribute("aria-current")).toBe("true"));
+    await waitFor(() => expect(rail(/^Perso/)?.getAttribute("aria-current")).toBe("page"));
     expect(rail(/^Tous les comptes/)).toBeNull();
     expect(rail(/^Travail/)).toBeNull();
     expect(rail(/^Studio/)).toBeNull();

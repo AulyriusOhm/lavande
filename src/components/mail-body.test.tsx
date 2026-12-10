@@ -635,7 +635,7 @@ describe("hauteur", () => {
   it("mesure le contenu à l'onload", () => {
     const { container } = renderBody();
     const element = frame(container);
-    expect(element.style.height).toBe("65vh");
+    expect(element.style.height).toBe("120px");
 
     measureWith(container, 420);
     expect(element.style.height).toBe("420px");
@@ -677,7 +677,7 @@ describe("hauteur", () => {
     const element = frame(container);
 
     measureWith(container, 0);
-    expect(element.style.height).toBe("65vh");
+    expect(element.style.height).toBe("120px");
   });
 });
 

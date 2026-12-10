@@ -83,7 +83,7 @@ describe("palette PC · historique et contacts", () => {
     fireEvent.click(screen.getByRole("button", { name: "camille" }));
     await waitFor(() => expect(status()).toMatch(/résultats? pour « camille »$/));
 
-    fireEvent.keyDown(screen.getByTestId("desktop-search"), { key: "Enter" });
+    fireEvent.keyDown(input(), { key: "Enter" });
 
     await waitFor(() =>
       expect(JSON.parse(window.localStorage.getItem(RECENT_KEY)!)).toEqual(["camille", "facture"]),

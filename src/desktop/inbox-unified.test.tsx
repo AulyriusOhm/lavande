@@ -197,7 +197,7 @@ describe("boîte PC · boîte unifiée", () => {
     await waitFor(() => expect(rail(/^Boîte de réception/)).toBeTruthy());
 
     expect(folderRows()[0]).toBe("unified");
-    expect(rail(/^Boîte de réception/)?.getAttribute("aria-current")).toBe("true");
+    expect(rail(/^Boîte de réception/)?.getAttribute("aria-current")).toBe("page");
     expect(screen.queryByText("Boîte unifiée")).toBeNull();
     expect(folderRows().filter((row) => row === "inbox")).toEqual([]);
     expect(screen.getAllByText("Boîte de réception").length).toBeGreaterThan(0);
@@ -244,13 +244,13 @@ describe("boîte PC · boîte unifiée", () => {
     await waitFor(() => expect(rail(/^Perso/)).toBeTruthy());
     fireEvent.click(rail(/^Perso/)!);
 
-    await waitFor(() => expect(rail(/^Perso/)?.getAttribute("aria-current")).toBe("true"));
+    await waitFor(() => expect(rail(/^Perso/)?.getAttribute("aria-current")).toBe("page"));
     expect(folderRows()).not.toContain("unified");
 
     fireEvent.click(rail(/^Tous les comptes/)!);
 
     await waitFor(() =>
-      expect(rail(/^Boîte de réception/)?.getAttribute("aria-current")).toBe("true"),
+      expect(rail(/^Boîte de réception/)?.getAttribute("aria-current")).toBe("page"),
     );
     expect(folderRows()[0]).toBe("unified");
   });

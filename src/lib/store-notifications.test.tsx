@@ -167,7 +167,7 @@ describe("notifications de nouveaux mails · filtrage", () => {
     await waitFor(() => expect(notifyNewMail).toHaveBeenCalledTimes(1));
     expect(notifyNewMail).toHaveBeenCalledWith(
       "Nouveau message · Travail",
-      "Vous avez reçu un nouveau message.",
+      "Tu as reçu un nouveau message.",
     );
   });
 

@@ -144,6 +144,7 @@ export function CategoryManagerSheet({
   const [suggestError, setSuggestError] = useState<string | null>(null);
   const [proposals, setProposals] = useState<SuggestedCategory[]>([]);
   const [selectedProposals, setSelectedProposals] = useState<Set<string>>(() => new Set());
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const dialogRef = useRef<HTMLDivElement>(null);
   useBackLayer(open, onClose);
@@ -328,8 +329,6 @@ export function CategoryManagerSheet({
     setFormOpen(false);
     setError(null);
   };
-
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const handleDelete = (id: string) => {
     const next = categories.filter((cat) => cat.id !== id);

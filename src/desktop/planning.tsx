@@ -799,7 +799,6 @@ function TaskCard({
     <BlurFade delay={Math.min(index, 8) * 0.04} yOffset={8}>
       <div
         draggable
-        data-testid="task-card"
         data-task-id={task.id}
         data-density={density}
         onDragStart={onDragStart}
@@ -815,6 +814,9 @@ function TaskCard({
       >
         <button
           type="button"
+          data-testid="task-card"
+          data-task-id={task.id}
+          data-density={density}
           onClick={onOpen}
           className="focus-ring block w-full rounded-xl text-left"
         >

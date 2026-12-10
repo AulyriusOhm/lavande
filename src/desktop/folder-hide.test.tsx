@@ -121,7 +121,7 @@ describe("rail des dossiers · masquage", () => {
 
     fireEvent.click(hidden);
 
-    await waitFor(() => expect(hidden.getAttribute("aria-current")).toBe("true"));
+    await waitFor(() => expect(hidden.getAttribute("aria-current")).toBe("page"));
   });
 
   it("replie le groupe des masqués au second clic", async () => {

@@ -80,7 +80,7 @@ function mount(docs: Doc[]) {
 const dockTab = (label: string): HTMLElement => {
   const tab = screen
     .getAllByRole("button")
-    .find((button) => button.hasAttribute("aria-current") && button.textContent?.includes(label));
+    .find((button) => button.textContent?.includes(label));
   if (!tab) throw new Error(`onglet introuvable : ${label}`);
   return tab;
 };
@@ -110,16 +110,16 @@ describe("Planification desktop · ouvrir le mail lié", () => {
     await waitFor(() => cardOf("Action s-retour"));
 
     fireEvent.click(screen.getByRole("button", { name: "ouvrir-le-mail-1" }));
-    await waitFor(() => expect(dockTab("Boîte").getAttribute("aria-current")).toBe("true"));
+    await waitFor(() => expect(dockTab("Boîte").getAttribute("aria-current")).toBe("page"));
     expect(screen.getByTestId("open-mail").textContent).toBe("1");
 
     fireEvent.click(dockTab("Planification"));
-    await waitFor(() => expect(dockTab("Planification").getAttribute("aria-current")).toBe("true"));
+    await waitFor(() => expect(dockTab("Planification").getAttribute("aria-current")).toBe("page"));
 
     fireEvent.click(cardOf("Action s-retour").querySelector("button")!);
     fireEvent.click(await screen.findByText("Ouvrir le mail"));
 
-    await waitFor(() => expect(dockTab("Boîte").getAttribute("aria-current")).toBe("true"));
+    await waitFor(() => expect(dockTab("Boîte").getAttribute("aria-current")).toBe("page"));
     expect(screen.getByTestId("open-mail").textContent).toBe("1");
   });
 
@@ -131,7 +131,7 @@ describe("Planification desktop · ouvrir le mail lié", () => {
     fireEvent.click(cardOf("Action s-neuf").querySelector("button")!);
     fireEvent.click(await screen.findByText("Ouvrir le mail"));
 
-    await waitFor(() => expect(dockTab("Boîte").getAttribute("aria-current")).toBe("true"));
+    await waitFor(() => expect(dockTab("Boîte").getAttribute("aria-current")).toBe("page"));
     expect(screen.getByTestId("open-mail").textContent).toBe("1");
   });
 });

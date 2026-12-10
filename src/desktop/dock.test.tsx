@@ -49,7 +49,7 @@ describe("Dock PC · navigation", () => {
     mount();
 
     for (const label of ["Boîte", "Agenda", "Planification", "Réglages"]) {
-      expect(tab(label).getAttribute("aria-current")).toBe(label === "Boîte" ? "true" : "false");
+      expect(tab(label).getAttribute("aria-current")).toBe(label === "Boîte" ? "page" : null);
     }
   });
 

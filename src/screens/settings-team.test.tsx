@@ -44,13 +44,13 @@ describe("Réglages mobile · moi et mon équipe", () => {
   it("ouvre la fiche depuis la liste des groupes", () => {
     mount();
 
-    expect(screen.queryByLabelText("Votre nom")).toBeNull();
+    expect(screen.queryByLabelText("Ton nom")).toBeNull();
 
     open();
 
     expect(screen.getAllByRole("heading", { name: "Moi et mon équipe" }).length).toBeGreaterThan(0);
-    expect(screen.getByLabelText("Votre nom")).toBeTruthy();
-    expect(screen.getByLabelText("Votre rôle")).toBeTruthy();
+    expect(screen.getByLabelText("Ton nom")).toBeTruthy();
+    expect(screen.getByLabelText("Ton rôle")).toBeTruthy();
     expect(screen.getByLabelText("Contexte de la boîte")).toBeTruthy();
     expect(screen.getByRole("group", { name: "Boîte de la fiche" })).toBeTruthy();
   });
@@ -59,10 +59,10 @@ describe("Réglages mobile · moi et mon équipe", () => {
     mount();
     open();
 
-    fireEvent.change(screen.getByLabelText("Votre nom"), { target: { value: "Roman FELDEN" } });
+    fireEvent.change(screen.getByLabelText("Ton nom"), { target: { value: "Roman FELDEN" } });
     await waitFor(() => expect(teamContext().perso).toMatchObject({ identity: "Roman FELDEN" }));
 
-    fireEvent.change(screen.getByLabelText("Votre rôle"), { target: { value: "DSI" } });
+    fireEvent.change(screen.getByLabelText("Ton rôle"), { target: { value: "DSI" } });
     fireEvent.change(screen.getByLabelText("Contexte de la boîte"), {
       target: { value: "Je suis Roman FELDEN, DSI de l'ENSAG." },
     });
@@ -107,14 +107,14 @@ describe("Réglages mobile · moi et mon équipe", () => {
     mount();
     open();
 
-    fireEvent.change(screen.getByLabelText("Votre nom"), { target: { value: "Roman perso" } });
+    fireEvent.change(screen.getByLabelText("Ton nom"), { target: { value: "Roman perso" } });
     await waitFor(() => expect(teamContext().perso).toMatchObject({ identity: "Roman perso" }));
 
     const chips = screen.getByRole("group", { name: "Boîte de la fiche" });
     fireEvent.click(within(chips).getByRole("button", { name: "Studio" }));
 
-    expect((screen.getByLabelText("Votre nom") as HTMLInputElement).value).toBe("");
-    fireEvent.change(screen.getByLabelText("Votre nom"), { target: { value: "Roman studio" } });
+    expect((screen.getByLabelText("Ton nom") as HTMLInputElement).value).toBe("");
+    fireEvent.change(screen.getByLabelText("Ton nom"), { target: { value: "Roman studio" } });
 
     await waitFor(() => expect(teamContext().pro).toMatchObject({ identity: "Roman studio" }));
     expect(teamContext().perso).toMatchObject({ identity: "Roman perso" });

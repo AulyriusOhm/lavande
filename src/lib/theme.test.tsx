@@ -188,7 +188,10 @@ describe("thème auto", () => {
     mount();
 
     await waitFor(() =>
-      expect(invokeMock).toHaveBeenCalledWith("plugin:lavandeuibars|set_bars_appearance", { dark: true }),
+      expect(invokeMock).toHaveBeenCalledWith("plugin:lavandeuibars|set_bars_appearance", {
+        dark: true,
+        amoled: false,
+      }),
     );
   });
 
@@ -201,6 +204,7 @@ describe("thème auto", () => {
     await waitFor(() =>
       expect(invokeMock).toHaveBeenLastCalledWith("plugin:lavandeuibars|set_bars_appearance", {
         dark: false,
+        amoled: false,
       }),
     );
 
@@ -209,6 +213,7 @@ describe("thème auto", () => {
     await waitFor(() =>
       expect(invokeMock).toHaveBeenLastCalledWith("plugin:lavandeuibars|set_bars_appearance", {
         dark: true,
+        amoled: false,
       }),
     );
   });

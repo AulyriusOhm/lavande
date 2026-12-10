@@ -50,7 +50,7 @@ function mount() {
 }
 
 const activeTab = () =>
-  document.querySelector<HTMLElement>('[aria-current="true"]')?.getAttribute("aria-label");
+  document.querySelector<HTMLElement>('[aria-current="page"]')?.getAttribute("aria-label");
 
 beforeEach(() => {
   window.localStorage.clear();

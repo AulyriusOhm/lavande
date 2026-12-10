@@ -45,7 +45,7 @@ const readerOpen = () => screen.queryByRole("button", { name: "Répondre" }) !==
 
 function folderButton(label: string) {
   const rail = inbox().querySelector("aside") as HTMLElement;
-  const button = Array.from(rail.querySelectorAll<HTMLButtonElement>("button[aria-current]")).find(
+  const button = Array.from(rail.querySelectorAll<HTMLButtonElement>("button")).find(
     (entry) => entry.textContent?.startsWith(label),
   );
   if (!button) throw new Error(`Dossier introuvable : ${label}`);

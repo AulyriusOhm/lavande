@@ -217,17 +217,13 @@ describe("Refonte UI Desktop Lavande", () => {
     );
 
     fireEvent.click(screen.getAllByRole("button", { name: "Apparence" })[0]!);
-    const amoledCheckbox = screen.getByLabelText(/Mode nuit AMOLED/) as HTMLInputElement;
-    expect(amoledCheckbox.checked).toBe(false);
+    const amoledSwitch = screen.getByRole("switch", { name: /Mode nuit AMOLED/ });
+    expect(amoledSwitch.getAttribute("aria-checked")).toBe("false");
     expect(document.documentElement.classList.contains("amoled")).toBe(false);
 
-    // En thème clair, cocher AMOLED sauvegarde le réglage sans forcer .amoled avant Orchidée
-    fireEvent.click(amoledCheckbox);
-    expect(amoledCheckbox.checked).toBe(true);
-    expect(document.documentElement.classList.contains("amoled")).toBe(false);
-
-    // Passer en Sombre (Orchidée) → active .dark.amoled
-    fireEvent.click(screen.getByRole("button", { name: "Sombre" }));
+    // En thème clair, activer AMOLED bascule en Sombre (Orchidée) → active .dark.amoled
+    fireEvent.click(amoledSwitch);
+    expect(amoledSwitch.getAttribute("aria-checked")).toBe("true");
     await waitFor(() => {
       expect(document.documentElement.classList.contains("dark")).toBe(true);
       expect(document.documentElement.classList.contains("amoled")).toBe(true);

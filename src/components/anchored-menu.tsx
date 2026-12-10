@@ -78,7 +78,7 @@ export function AnchoredMenu({
 
   useEffect(() => {
     const outside = (event: Event) => {
-      if (panelRef.current?.contains(event.target as Node)) return;
+      if (event.target instanceof Node && panelRef.current?.contains(event.target)) return;
       onClose();
     };
     window.addEventListener("pointerdown", outside, true);

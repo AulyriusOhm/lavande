@@ -375,6 +375,6 @@ describe("périmètre mails · notifications live", () => {
     source.emit("mail", arrival(ALPHA));
 
     await waitFor(() => expect(notifyNewMail).toHaveBeenCalledTimes(1));
-    expect(notifyNewMail).toHaveBeenCalledWith("Nouveau message · alpha", "Vous avez reçu un nouveau message.");
+    expect(notifyNewMail).toHaveBeenCalledWith("Nouveau message · alpha", "Tu as reçu un nouveau message.");
   });
 });

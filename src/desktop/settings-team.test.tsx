@@ -60,10 +60,10 @@ describe("Réglages · moi et mon équipe", () => {
     openSection("Moi et mon équipe");
 
     const fiche = within(panel());
-    fireEvent.change(fiche.getByLabelText("Votre nom"), { target: { value: "Roman FELDEN" } });
+    fireEvent.change(fiche.getByLabelText("Ton nom"), { target: { value: "Roman FELDEN" } });
     await waitFor(() => expect(teamContext().perso).toMatchObject({ identity: "Roman FELDEN" }));
 
-    fireEvent.change(fiche.getByLabelText("Votre rôle"), { target: { value: "DSI" } });
+    fireEvent.change(fiche.getByLabelText("Ton rôle"), { target: { value: "DSI" } });
     await waitFor(() => expect(teamContext().perso).toMatchObject({ role: "DSI" }));
 
     fireEvent.change(fiche.getByLabelText("Contexte de la boîte"), {
@@ -104,13 +104,13 @@ describe("Réglages · moi et mon équipe", () => {
     openSection("Moi et mon équipe");
 
     const fiche = within(panel());
-    fireEvent.change(fiche.getByLabelText("Votre nom"), { target: { value: "Roman perso" } });
+    fireEvent.change(fiche.getByLabelText("Ton nom"), { target: { value: "Roman perso" } });
     await waitFor(() => expect(teamContext().perso).toMatchObject({ identity: "Roman perso" }));
 
     fireEvent.click(fiche.getByRole("button", { name: "Studio" }));
 
-    expect((fiche.getByLabelText("Votre nom") as HTMLInputElement).value).toBe("");
-    fireEvent.change(fiche.getByLabelText("Votre nom"), { target: { value: "Roman studio" } });
+    expect((fiche.getByLabelText("Ton nom") as HTMLInputElement).value).toBe("");
+    fireEvent.change(fiche.getByLabelText("Ton nom"), { target: { value: "Roman studio" } });
 
     await waitFor(() => expect(teamContext().pro).toMatchObject({ identity: "Roman studio" }));
     expect(teamContext().perso).toMatchObject({ identity: "Roman perso" });

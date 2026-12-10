@@ -86,7 +86,7 @@ describe("WebmailAuthGate", () => {
     );
 
     expect(await screen.findByText("Bienvenue sur Lavande")).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("Votre adresse e-mail"), {
+    fireEvent.change(screen.getByLabelText("Ton adresse e-mail"), {
       target: { value: "alice@exemple.fr" },
     });
     fireEvent.change(screen.getByLabelText("Mot de passe maître (10 caractères min.)"), {

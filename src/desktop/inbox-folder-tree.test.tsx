@@ -153,7 +153,7 @@ describe("rail des dossiers · arbre", () => {
     fireEvent.click(await screen.findByRole("button", { name: "2026" }));
 
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "2026" }).getAttribute("aria-current")).toBe("true"),
+      expect(screen.getByRole("button", { name: "2026" }).getAttribute("aria-current")).toBe("page"),
     );
   });
 });

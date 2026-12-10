@@ -84,6 +84,7 @@ const SENT_FIELDS = [
   "environments",
   "folderOrder",
   "hiddenFolders",
+  "kanban",
   "notifications",
   "perimeters",
   "pgpAccounts",

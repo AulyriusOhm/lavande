@@ -50,7 +50,7 @@ const rowButton = (id: string) =>
 const reader = () => screen.queryByLabelText("Retour");
 const groupBack = () => screen.queryByRole("button", { name: "Retour aux réglages" });
 const dockTab = (label: string) =>
-  screen.getByRole("button", { name: label }).getAttribute("aria-current") === "true";
+  screen.getByRole("button", { name: label }).getAttribute("aria-current") === "page";
 
 async function openNative() {
   window.history.replaceState(null, "", "?app");

@@ -47,7 +47,7 @@ describe("boîte PC · boîte unifiée en démo", () => {
 
     await waitFor(() => expect(rail(/^Boîte de réception/)).toBeTruthy());
 
-    expect(rail(/^Boîte de réception/)?.getAttribute("aria-current")).toBe("true");
+    expect(rail(/^Boîte de réception/)?.getAttribute("aria-current")).toBe("page");
     expect(folderRows()[0]).toBe("unified");
     expect(rail(/^Boîte unifiée/)).toBeNull();
     expect(folderRows()).not.toContain("inbox");
