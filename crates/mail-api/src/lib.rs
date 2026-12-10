@@ -10,6 +10,7 @@ pub mod config_file;
 pub mod copilot;
 pub mod decision;
 pub mod discovery;
+pub mod dns;
 pub mod dto;
 pub mod error;
 pub mod events;

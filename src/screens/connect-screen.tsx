@@ -130,6 +130,8 @@ const ORIGIN_LABEL: Record<DiscoverySource, string> = {
   ispdb: "base Thunderbird",
   autoconfig: "configuration du domaine",
   well_known: "configuration du domaine",
+  dns_srv: "enregistrement DNS (SRV)",
+  mx: "hébergeur détecté (MX)",
   guess: "détection par sondage",
 };
 

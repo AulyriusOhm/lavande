@@ -61,6 +61,8 @@ pub enum Source {
     Ispdb,
     Autoconfig,
     WellKnown,
+    DnsSrv,
+    Mx,
     Guess,
 }
 

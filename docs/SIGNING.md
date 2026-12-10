@@ -135,24 +135,22 @@ gpgkey=https://lavande.lanro.eu/rpm/lavande-release.asc
 
 ## Signer une AppImage
 
-Ce qui est publié pour l'updater est le `.tar.gz` (format attendu par `tauri-plugin-updater`), pas
-l'AppImage brute : c'est donc **le `.tar.gz` qui reçoit la signature détachée**, pour que l'utilisateur
-vérifie exactement les octets qu'il télécharge.
+L'AppImage est publiée directement en exécutable `.AppImage` brut (`tauri-plugin-updater` v2 accepte
+le binaire ELF directement, sans enveloppe `.tar.gz`) : **le `.AppImage` reçoit la signature
+détachée `.asc`**, pour que l'utilisateur vérifie exactement les octets qu'il télécharge et lance.
 
 ```bash
 export LAVANDE_GPG_KEY_ID=<empreinte>
-bash scripts/sign-artifacts.sh artifacts/updater/Lavande_0.1.0_amd64.AppImage.tar.gz
-# → Lavande_0.1.0_amd64.AppImage.tar.gz.asc
+bash scripts/sign-artifacts.sh artifacts/updater/Lavande_0.9.8_amd64.AppImage
+# → Lavande_0.9.8_amd64.AppImage.asc
 ```
 
 Vérifier :
 
 ```bash
-gpg --verify Lavande_0.1.0_amd64.AppImage.tar.gz.asc Lavande_0.1.0_amd64.AppImage.tar.gz
+gpg --verify Lavande_0.9.8_amd64.AppImage.asc Lavande_0.9.8_amd64.AppImage
+chmod +x Lavande_0.9.8_amd64.AppImage
 ```
-
-Le script accepte aussi l'AppImage elle-même (`*.AppImage`) : la signature détachée `<fichier>.asc` est
-alors posée à côté, ce qui couvre une distribution manuelle du fichier.
 
 ### Signature embarquée (optionnelle, AppImageUpdate)
 

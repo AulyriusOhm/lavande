@@ -178,11 +178,11 @@ fi
 echo "== étape 7 : vérification locale des signatures"
 shopt -s nullglob
 deb_signatures=(artifacts/updater/*"$VERSION"*.deb.asc)
-appimage_signatures=(artifacts/updater/*"$VERSION"*.AppImage.tar.gz.asc)
+appimage_signatures=(artifacts/updater/*"$VERSION"*.AppImage.asc)
 rpm_packages=(artifacts/updater/*"$VERSION"*.rpm)
 shopt -u nullglob
 [ ${#deb_signatures[@]} -gt 0 ] || die "aucune signature .deb.asc pour $VERSION dans $UPDATER_DIR"
-[ ${#appimage_signatures[@]} -gt 0 ] || die "aucune signature .AppImage.tar.gz.asc pour $VERSION dans $UPDATER_DIR"
+[ ${#appimage_signatures[@]} -gt 0 ] || die "aucune signature .AppImage.asc pour $VERSION dans $UPDATER_DIR"
 [ ${#rpm_packages[@]} -eq 1 ] || die "attendu un RPM $VERSION dans $UPDATER_DIR"
 for signature in "${deb_signatures[@]}" "${appimage_signatures[@]}"; do
   gpg --batch --verify "$signature" "${signature%.asc}"

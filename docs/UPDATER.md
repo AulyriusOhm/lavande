@@ -150,13 +150,14 @@ Le script (`scripts/release-updater.mjs`) :
 - lit la version de `src-tauri/tauri.conf.json` ;
 - vérifie que `plugins.updater.pubkey` correspond bien à
   `.tauri/lavande-updater.key.pub` (sinon les mises à jour seraient rejetées) ;
-- prend `src-tauri/target/release/bundle/rpm/*.rpm` et
-  `src-tauri/target/release/bundle/appimage/*.AppImage`, compresse l'AppImage en
-  `.AppImage.tar.gz` (format attendu par l'updater Linux) ;
+- prend `src-tauri/target/release/bundle/rpm/*.rpm`,
+  `src-tauri/target/release/bundle/deb/*.deb` et
+  `src-tauri/target/release/bundle/appimage/*.AppImage` (publiée directement en `.AppImage`
+  exécutable : `tauri-plugin-updater` v2 supporte le binaire ELF directement, sans `.tar.gz`) ;
 - signe chaque paquet avec `tauri signer sign --app-version <version>`
   (la version signée est vérifiée à l'installation) ;
 - si `LAVANDE_GPG_KEY_ID` est défini, signe d'abord le `.rpm` (`rpmsign --addsign`, via
-  `scripts/sign-artifacts.sh`) et le `.AppImage.tar.gz` (`gpg --detach-sign` → `.asc`) :
+  `scripts/sign-artifacts.sh`), le `.deb` et le `.AppImage` (`gpg --detach-sign` → `.asc`) :
   l'ordre est imposé, `rpmsign` réécrit le paquet et une signature minisign posée
   avant porterait sur d'autres octets. Sans la clé, avertissement explicite ;
   `--require-gpg` le transforme en échec (voir [`SIGNING.md`](./SIGNING.md)) ;

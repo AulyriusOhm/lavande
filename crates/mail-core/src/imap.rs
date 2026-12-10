@@ -250,14 +250,19 @@ async fn connect_once(
                 token_endpoint.clone(),
             );
             let access_token = provider.access_token().await?;
+            let oauth_user = if cfg.username.trim().is_empty() {
+                cfg.email.as_str()
+            } else {
+                cfg.username.as_str()
+            };
             let initial_response = format!(
                 "XOAUTH2 {}",
-                BASE64.encode(xoauth2_payload(&cfg.email, &access_token))
+                BASE64.encode(xoauth2_payload(oauth_user, &access_token))
             );
             let inline = client
                 .authenticate(
                     initial_response,
-                    XOAuth2Authenticator::new(&cfg.email, access_token.clone()),
+                    XOAuth2Authenticator::new(oauth_user, access_token.clone()),
                 )
                 .await;
             let client = match inline {
@@ -268,7 +273,7 @@ async fn connect_once(
             client
                 .authenticate(
                     "XOAUTH2",
-                    XOAuth2Authenticator::new(&cfg.email, access_token),
+                    XOAuth2Authenticator::new(oauth_user, access_token),
                 )
                 .await
                 .map_err(|(error, _)| auth_failure(error.to_string()))

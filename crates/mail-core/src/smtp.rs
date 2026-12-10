@@ -125,8 +125,13 @@ async fn transport(
                 token_endpoint.clone(),
             );
             let access_token = provider.access_token().await?;
+            let oauth_user = if cfg.username.trim().is_empty() {
+                cfg.email.clone()
+            } else {
+                cfg.username.clone()
+            };
             builder
-                .credentials(Credentials::new(cfg.username.clone(), access_token))
+                .credentials(Credentials::new(oauth_user, access_token))
                 .authentication(vec![Mechanism::Xoauth2])
         }
     };

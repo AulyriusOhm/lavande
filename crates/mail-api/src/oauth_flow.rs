@@ -955,8 +955,17 @@ fn jwt_email(id_token: &str) -> Option<String> {
     let encoded = id_token.split('.').nth(1)?;
     let bytes = URL_SAFE_NO_PAD.decode(encoded.trim_end_matches('=')).ok()?;
     let claims: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    let email = claims.get("email")?.as_str()?.trim();
-    (!email.is_empty()).then(|| email.to_string())
+    // Entra ID / Exchange Online renvoie parfois `preferred_username` ou `upn`
+    // sans claim `email`.
+    for key in ["email", "preferred_username", "upn"] {
+        if let Some(value) = claims.get(key).and_then(|v| v.as_str()) {
+            let trimmed = value.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
 }
 
 /// `https://oauth2.googleapis.com/tokeninfo` pour le point de jeton de Google.

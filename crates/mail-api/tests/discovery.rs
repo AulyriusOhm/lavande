@@ -8,7 +8,7 @@ use axum::http::{Request, StatusCode};
 use lavande_mail::config::Encryption;
 use lavande_mail::tls::TlsOptions;
 use lavande_mail_api::app;
-use lavande_mail_api::discovery::{parse, DiscoveryEndpoints};
+use lavande_mail_api::discovery::{config_from_mx, parse, DiscoveryEndpoints};
 use lavande_mail_api::dto::AuthKind;
 use lavande_mail_api::secrets::SecretBackend;
 use lavande_mail_api::state::AppState;
@@ -135,7 +135,7 @@ fn mock_endpoints(base: &str) -> DiscoveryEndpoints {
         well_known: format!(
             "{base}/.well-known/autoconfig/mail/config-v1.1.xml?emailaddress={{email}}"
         ),
-        plain_autoconfig: format!("{base}/mail/config-v1.1.xml"),
+        plain_autoconfig: format!("{base}/mail/config-v1.1.xml?emailaddress={{email}}"),
         guess: false,
     }
 }
@@ -301,6 +301,171 @@ async fn missing_or_invalid_address_is_a_400() {
             .as_str()
             .is_some_and(|text| !text.is_empty()));
     }
+}
+
+#[tokio::test]
+async fn plain_autoconfig_sends_emailaddress_and_normalizes_cache_for_ovh_style_servers() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("port libre");
+    let address = listener.local_addr().expect("adresse");
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut request = [0u8; 2048];
+                let read = socket.read(&mut request).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&request[..read]).into_owned();
+                let response = if head
+                    .contains("/plain/config-v1.1.xml?emailaddress=nils%40fieryaura.eu")
+                {
+                    let body = r#"<?xml version="1.0"?>
+<clientConfig version="1.1">
+  <emailProvider id="fieryaura.eu">
+    <displayName>nils@fieryaura.eu</displayName>
+    <incomingServer type="imap">
+      <hostname>ssl0.ovh.net</hostname>
+      <port>993</port>
+      <socketType>SSL</socketType>
+      <username>nils@fieryaura.eu</username>
+      <authentication>password-cleartext</authentication>
+    </incomingServer>
+    <outgoingServer type="smtp">
+      <hostname>ssl0.ovh.net</hostname>
+      <port>465</port>
+      <socketType>SSL</socketType>
+      <username>nils@fieryaura.eu</username>
+      <authentication>password-cleartext</authentication>
+    </outgoingServer>
+  </emailProvider>
+</clientConfig>"#;
+                    format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: text/xml\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                } else if head.contains("/plain/config-v1.1.xml") {
+                    "HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                        .to_string()
+                } else {
+                    "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                        .to_string()
+                };
+                let _ = socket.write_all(response.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            });
+        }
+    });
+
+    let base = format!("http://{address}");
+    let endpoints = DiscoveryEndpoints {
+        ispdb: format!("{base}/v1.1"),
+        autoconfig: format!("{base}/https-autoconfig?emailaddress={{email}}"),
+        well_known: format!("{base}/.well-known/autoconfig?emailaddress={{email}}"),
+        plain_autoconfig: format!("{base}/plain/config-v1.1.xml?emailaddress={{email}}"),
+        guess: false,
+    };
+    let (_directory, state) = state(endpoints).await;
+
+    let (status, first) = get(&state, "/api/discover?email=nils@fieryaura.eu").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first["found"], true, "{first}");
+    assert_eq!(first["incoming"]["host"], "ssl0.ovh.net");
+    assert_eq!(first["incoming"]["port"], 993);
+    assert_eq!(first["outgoing"]["host"], "ssl0.ovh.net");
+    assert_eq!(first["outgoing"]["port"], 465);
+    assert_eq!(first["incoming"]["username"], "nils@fieryaura.eu");
+
+    // Second user on the same domain hits the cache and must NOT inherit nils@fieryaura.eu
+    let (_, second) = get(&state, "/api/discover?email=alice@fieryaura.eu").await;
+    assert_eq!(second["found"], true, "{second}");
+    assert_eq!(second["incoming"]["username"], "alice@fieryaura.eu");
+    assert_eq!(second["outgoing"]["username"], "alice@fieryaura.eu");
+}
+
+#[tokio::test]
+async fn fast_winner_is_not_blocked_by_stalled_candidate() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("port libre");
+    let address = listener.local_addr().expect("adresse");
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut request = [0u8; 2048];
+                let read = socket.read(&mut request).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&request[..read]).into_owned();
+                if head.contains("/stall") {
+                    tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                    return;
+                }
+                let response = if head.contains("/fast") {
+                    format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: text/xml\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{LANRO}",
+                        LANRO.len()
+                    )
+                } else {
+                    "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                        .to_string()
+                };
+                let _ = socket.write_all(response.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            });
+        }
+    });
+
+    let base = format!("http://{address}");
+    let endpoints = DiscoveryEndpoints {
+        ispdb: format!("{base}/v1.1"),
+        autoconfig: format!("{base}/stall?email={{email}}"),
+        well_known: format!("{base}/stall2?email={{email}}"),
+        plain_autoconfig: format!("{base}/fast?email={{email}}"),
+        guess: false,
+    };
+    let (_directory, state) = state(endpoints).await;
+
+    let started = std::time::Instant::now();
+    let (status, payload) = get(&state, "/api/discover?email=roman@mail.lanro.eu").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(payload["found"], true, "{payload}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "ne doit pas attendre le candidat bloqué : {:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn mx_recognizes_microsoft_365_exchange_online_and_ovh() {
+    let m365 = config_from_mx("entreprise-fr.mail.protection.outlook.com.").expect("m365");
+    assert_eq!(m365.incoming.host, "outlook.office365.com");
+    assert_eq!(m365.incoming.port, 993);
+    assert_eq!(m365.incoming.encryption, Encryption::Tls);
+    assert_eq!(m365.outgoing.host, "smtp.office365.com");
+    assert_eq!(m365.outgoing.port, 587);
+    assert_eq!(m365.outgoing.encryption, Encryption::StartTls);
+    assert_eq!(m365.incoming.auth, vec![AuthKind::OAuth2]);
+
+    let ovh = config_from_mx("mx3.mail.ovh.net").expect("ovh");
+    assert_eq!(ovh.incoming.host, "ssl0.ovh.net");
+    assert_eq!(ovh.outgoing.host, "ssl0.ovh.net");
+    assert_eq!(ovh.outgoing.port, 465);
+
+    assert!(config_from_mx("mx.inexistant.example").is_none());
+}
+
+#[tokio::test]
+#[ignore = "réseau : domaine OVH fieryaura.eu (#97)"]
+async fn fieryaura_ovh_domain_is_discovered_live() {
+    let (_directory, state) = state(DiscoveryEndpoints::default()).await;
+    let started = std::time::Instant::now();
+    let (status, payload) = get(&state, "/api/discover?email=nils@fieryaura.eu").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(payload["found"], true, "{payload}");
+    assert_eq!(payload["incoming"]["host"], "ssl0.ovh.net");
+    assert_eq!(payload["incoming"]["port"], 993);
+    assert_eq!(payload["outgoing"]["host"], "ssl0.ovh.net");
+    assert_eq!(payload["outgoing"]["port"], 465);
+    assert_eq!(payload["incoming"]["username"], "nils@fieryaura.eu");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(3),
+        "découverte trop lente : {:?}",
+        started.elapsed()
+    );
 }
 
 #[tokio::test]

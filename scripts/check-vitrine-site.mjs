@@ -3,7 +3,7 @@
 // liens de téléchargement. Usage : node scripts/check-vitrine-site.mjs
 import { chromium } from "playwright-core";
 import { spawn } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 
 const PORT = 4180;
 const base = `http://127.0.0.1:${PORT}`;
@@ -178,11 +178,12 @@ check("iframe titrée", frameTitle === "Lavande — démo", frameTitle ?? "absen
 const links = await page.evaluate(() =>
   Array.from(document.querySelectorAll("a[href^='/updates/']")).map((a) => a.getAttribute("href")),
 );
+const pkgVersion = JSON.parse(readFileSync("package.json", "utf8")).version;
 const expected = [
-  "/updates/Lavande_0.2.4_amd64.AppImage.tar.gz",
-  "/updates/Lavande-0.2.4-1.x86_64.rpm",
-  "/updates/Lavande_0.2.4_amd64.deb",
-  "/updates/Lavande_0.2.4_x64-setup.exe",
+  `/updates/Lavande_${pkgVersion}_amd64.AppImage`,
+  `/updates/Lavande-${pkgVersion}-1.x86_64.rpm`,
+  `/updates/Lavande_${pkgVersion}_amd64.deb`,
+  `/updates/Lavande_${pkgVersion}_x64-setup.exe`,
   "/updates/Lavande.apk",
   "/updates/latest.json",
   "/updates/lavande-release.asc",

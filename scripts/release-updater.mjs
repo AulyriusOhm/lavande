@@ -179,9 +179,10 @@ if (deb) {
 
 if (appimage) {
   const source = path.join(BUNDLE, "appimage", appimage);
-  const archive = `${appimage}.tar.gz`;
-  run("tar", ["-czf", path.join(outDir, archive), "-C", path.dirname(source), appimage]);
-  bundles["linux-x86_64-appimage"] = archive;
+  const dest = path.join(outDir, appimage);
+  fs.copyFileSync(source, dest);
+  fs.chmodSync(dest, 0o755);
+  bundles["linux-x86_64-appimage"] = appimage;
 }
 
 const windowsDir = path.join(ROOT, "artifacts/windows");

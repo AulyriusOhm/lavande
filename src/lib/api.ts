@@ -443,7 +443,13 @@ export type NewAccount = {
   synced_folders?: string[] | null;
 };
 
-export type DiscoverySource = "ispdb" | "autoconfig" | "well_known" | "guess";
+export type DiscoverySource =
+  | "ispdb"
+  | "autoconfig"
+  | "well_known"
+  | "dns_srv"
+  | "mx"
+  | "guess";
 
 export type ApiDiscoveryEndpoint = ApiEndpoint & { username: string };
 

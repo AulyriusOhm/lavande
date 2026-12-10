@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use futures::stream::{FuturesUnordered, StreamExt};
 use lavande_mail::config::Encryption;
 use lavande_mail::error::MailError;
 use quick_xml::events::{BytesStart, Event};
@@ -20,10 +21,12 @@ use tokio::net::TcpStream;
 use tokio::time::timeout;
 use tokio_rustls::TlsConnector;
 
+use crate::dns;
 use crate::dto::{AuthKind, DiscoverResponse, Source, SuggestedEndpoint};
 
 const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(3);
-const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(4);
+const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(8);
+const HIGHER_PRIORITY_GRACE: Duration = Duration::from_millis(450);
 const SUCCESS_TTL: Duration = Duration::from_secs(3600);
 const FAILURE_TTL: Duration = Duration::from_secs(300);
 const MAX_CACHED_DOMAINS: usize = 512;
@@ -57,7 +60,8 @@ impl Default for DiscoveryEndpoints {
             well_known:
                 "https://{domain}/.well-known/autoconfig/mail/config-v1.1.xml?emailaddress={email}"
                     .to_string(),
-            plain_autoconfig: "http://autoconfig.{domain}/mail/config-v1.1.xml".to_string(),
+            plain_autoconfig:
+                "http://autoconfig.{domain}/mail/config-v1.1.xml?emailaddress={email}".to_string(),
             guess: true,
         }
     }
@@ -218,45 +222,107 @@ impl Discovery {
         let quoted = percent_encode(email);
         let ispdb = format!("{}/{}", self.endpoints.ispdb.trim_end_matches('/'), domain);
         let candidates = [
-            (Source::Ispdb, ispdb),
+            (0usize, Source::Ispdb, ispdb),
             (
+                1usize,
                 Source::Autoconfig,
                 fill(&self.endpoints.autoconfig, domain, &quoted),
             ),
             (
+                2usize,
                 Source::WellKnown,
                 fill(&self.endpoints.well_known, domain, &quoted),
             ),
             (
+                3usize,
                 Source::Autoconfig,
                 fill(&self.endpoints.plain_autoconfig, domain, &quoted),
             ),
         ];
-        let documents = candidates
-            .iter()
-            .map(|(source, url)| self.document(url, *source));
-        if let Some(template) = futures::future::join_all(documents)
-            .await
-            .into_iter()
-            .flatten()
-            .next()
-        {
+
+        if let Some(template) = self.race_documents(email, &candidates).await {
             return Some(template);
         }
         if self.endpoints.guess {
+            if let Some(template) = self.discover_srv(domain).await {
+                return Some(template);
+            }
+            if let Some(template) = self.discover_mx(domain).await {
+                return Some(template);
+            }
             return self.probe(domain).await;
         }
         None
     }
 
-    async fn document(&self, url: &str, source: Source) -> Option<Template> {
+    /// Runs the 4 HTTP `clientConfig` candidates in parallel and returns as soon
+    /// as the highest-priority winner is known, without waiting for slower or
+    /// firewalled endpoints to time out.
+    async fn race_documents(
+        &self,
+        email: &str,
+        candidates: &[(usize, Source, String)],
+    ) -> Option<Template> {
+        let mut pending = FuturesUnordered::new();
+        for (priority, source, url) in candidates {
+            let priority = *priority;
+            let source = *source;
+            let url = url.clone();
+            pending.push(async move { (priority, self.document(&url, source, email).await) });
+        }
+
+        let mut best: Option<(usize, Template)> = None;
+        let mut settled_higher = [false; 4];
+
+        while !pending.is_empty() {
+            let next = if let Some((best_prio, _)) = &best {
+                // If every candidate with higher priority than `best_prio` has already
+                // finished, return immediately. Otherwise wait briefly in case a
+                // higher-priority source (e.g. ISPDB or HTTPS autoconfig) answers soon.
+                if (0..*best_prio).all(|idx| settled_higher[idx]) {
+                    break;
+                }
+                match timeout(HIGHER_PRIORITY_GRACE, pending.next()).await {
+                    Ok(Some(item)) => item,
+                    _ => break,
+                }
+            } else {
+                match pending.next().await {
+                    Some(item) => item,
+                    None => break,
+                }
+            };
+
+            let (priority, result) = next;
+            if priority < settled_higher.len() {
+                settled_higher[priority] = true;
+            }
+            if let Some(template) = result {
+                let replace = best
+                    .as_ref()
+                    .map(|(best_prio, _)| priority < *best_prio)
+                    .unwrap_or(true);
+                if replace {
+                    best = Some((priority, template));
+                    if priority == 0 {
+                        break;
+                    }
+                }
+            }
+        }
+
+        best.map(|(_, template)| template)
+    }
+
+    async fn document(&self, url: &str, source: Source, email: &str) -> Option<Template> {
         let response = self.client.get(url).send().await.ok()?;
         if !response.status().is_success() {
             tracing::debug!(source = ?source, "document clientConfig absent");
             return None;
         }
         let body = response.text().await.ok()?;
-        let config = parse(&body)?;
+        let mut config = parse(&body)?;
+        normalize_template(&mut config, email);
         tracing::debug!(source = ?source, "document clientConfig retenu");
         Some(Template {
             source,
@@ -265,31 +331,113 @@ impl Discovery {
         })
     }
 
-    async fn probe(&self, domain: &str) -> Option<Template> {
-        let mut incoming = None;
-        for host in hosts(domain, &IMAP_HOSTS) {
-            if self.banner(&host, IMAP_PORT, b"* OK").await {
-                incoming = Some(probed(host, IMAP_PORT, Encryption::Tls));
-                break;
-            }
-        }
-        let incoming = incoming?;
+    async fn discover_srv(&self, domain: &str) -> Option<Template> {
+        let imaps_name = format!("_imaps._tcp.{domain}");
+        let imap_name = format!("_imap._tcp.{domain}");
+        let submissions_name = format!("_submissions._tcp.{domain}");
+        let submission_name = format!("_submission._tcp.{domain}");
 
-        let mut outgoing = None;
-        for host in hosts(domain, &SMTP_HOSTS) {
-            if self.banner(&host, SMTP_TLS_PORT, b"220").await {
-                outgoing = Some(probed(host, SMTP_TLS_PORT, Encryption::Tls));
-                break;
+        let (imaps, imap, submissions, submission) = tokio::join!(
+            dns::lookup_srv(&imaps_name),
+            dns::lookup_srv(&imap_name),
+            dns::lookup_srv(&submissions_name),
+            dns::lookup_srv(&submission_name),
+        );
+
+        let incoming = imaps
+            .first()
+            .map(|r| probed(r.target.clone(), r.port, Encryption::Tls))
+            .or_else(|| {
+                imap.first()
+                    .map(|r| probed(r.target.clone(), r.port, Encryption::StartTls))
+            })?;
+
+        let outgoing = submissions
+            .first()
+            .map(|r| probed(r.target.clone(), r.port, Encryption::Tls))
+            .or_else(|| {
+                submission
+                    .first()
+                    .map(|r| probed(r.target.clone(), r.port, Encryption::StartTls))
+            })?;
+
+        tracing::debug!(
+            domain,
+            imap = %incoming.host,
+            smtp = %outgoing.host,
+            "configuration détectée par DNS SRV"
+        );
+        Some(Template {
+            source: Source::DnsSrv,
+            url: None,
+            config: Config {
+                provider: None,
+                display_name: None,
+                incoming,
+                outgoing,
+            },
+        })
+    }
+
+    async fn discover_mx(&self, domain: &str) -> Option<Template> {
+        let records = dns::lookup_mx(domain).await;
+        for record in records {
+            if let Some(config) = config_from_mx(&record.host) {
+                tracing::debug!(
+                    domain,
+                    mx = %record.host,
+                    provider = ?config.provider,
+                    "configuration détectée par MX"
+                );
+                return Some(Template {
+                    source: Source::Mx,
+                    url: None,
+                    config,
+                });
             }
         }
-        if outgoing.is_none() {
-            for host in hosts(domain, &SMTP_HOSTS) {
-                if self.reachable(&host, SMTP_STARTTLS_PORT).await {
-                    outgoing = Some(probed(host, SMTP_STARTTLS_PORT, Encryption::StartTls));
-                    break;
-                }
-            }
-        }
+        None
+    }
+
+    async fn probe(&self, domain: &str) -> Option<Template> {
+        let imap_candidates = hosts(domain, &IMAP_HOSTS);
+        let imap_results = futures::future::join_all(
+            imap_candidates
+                .iter()
+                .map(|host| self.banner(host, IMAP_PORT, b"* OK")),
+        )
+        .await;
+        let incoming = imap_candidates
+            .into_iter()
+            .zip(imap_results)
+            .find_map(|(host, ok)| ok.then(|| probed(host, IMAP_PORT, Encryption::Tls)))?;
+
+        let smtp_candidates = hosts(domain, &SMTP_HOSTS);
+        let (tls_results, starttls_results) = tokio::join!(
+            futures::future::join_all(smtp_candidates.iter().map(|host| self.banner(
+                host,
+                SMTP_TLS_PORT,
+                b"220"
+            )),),
+            futures::future::join_all(
+                smtp_candidates
+                    .iter()
+                    .map(|host| self.reachable(host, SMTP_STARTTLS_PORT)),
+            ),
+        );
+        let outgoing = smtp_candidates
+            .iter()
+            .zip(tls_results)
+            .find_map(|(host, ok)| ok.then(|| probed(host.clone(), SMTP_TLS_PORT, Encryption::Tls)))
+            .or_else(|| {
+                smtp_candidates
+                    .iter()
+                    .zip(starttls_results)
+                    .find_map(|(host, ok)| {
+                        ok.then(|| probed(host.clone(), SMTP_STARTTLS_PORT, Encryption::StartTls))
+                    })
+            })?;
+
         Some(Template {
             source: Source::Guess,
             url: None,
@@ -297,7 +445,7 @@ impl Discovery {
                 provider: None,
                 display_name: None,
                 incoming,
-                outgoing: outgoing?,
+                outgoing,
             },
         })
     }
@@ -334,6 +482,165 @@ fn probed(host: String, port: u16, encryption: Encryption) -> Server {
         username: EMAIL_ADDRESS.to_string(),
         auth: Vec::new(),
     }
+}
+
+/// Replaces literal copies of the queried address (as returned by OVH
+/// `mailconfig.ovh.net`) with `%EMAILADDRESS%` so the domain cache never leaks
+/// one user's address to another user on the same domain.
+fn normalize_template(config: &mut Config, email: &str) {
+    if config.incoming.username.eq_ignore_ascii_case(email) {
+        config.incoming.username = EMAIL_ADDRESS.to_string();
+    }
+    if config.outgoing.username.eq_ignore_ascii_case(email) {
+        config.outgoing.username = EMAIL_ADDRESS.to_string();
+    }
+    if config
+        .display_name
+        .as_deref()
+        .is_some_and(|name| name.eq_ignore_ascii_case(email))
+    {
+        config.display_name = None;
+    }
+    if config
+        .provider
+        .as_deref()
+        .is_some_and(|name| name.eq_ignore_ascii_case(email))
+    {
+        config.provider = None;
+    }
+}
+
+/// Maps well-known mail hosting MX hostnames (Exchange Online / Microsoft 365,
+/// Google Workspace, OVHcloud, Infomaniak, Gandi, iCloud, Fastmail, Zoho) to
+/// their canonical IMAP/SMTP endpoints.
+pub fn config_from_mx(mx_host: &str) -> Option<Config> {
+    let host = mx_host.trim().trim_end_matches('.').to_ascii_lowercase();
+    let matches_suffix = |suffix: &str| host == suffix || host.ends_with(&format!(".{suffix}"));
+
+    let (provider, imap_host, imap_port, imap_enc, smtp_host, smtp_port, smtp_enc, auth) =
+        if matches_suffix("mail.protection.outlook.com")
+            || matches_suffix("olc.protection.outlook.com")
+        {
+            (
+                "Microsoft 365 / Exchange Online",
+                "outlook.office365.com",
+                993,
+                Encryption::Tls,
+                "smtp.office365.com",
+                587,
+                Encryption::StartTls,
+                vec![AuthKind::OAuth2],
+            )
+        } else if matches_suffix("google.com") || matches_suffix("googlemail.com") {
+            (
+                "Google Workspace",
+                "imap.gmail.com",
+                993,
+                Encryption::Tls,
+                "smtp.gmail.com",
+                465,
+                Encryption::Tls,
+                vec![AuthKind::OAuth2],
+            )
+        } else if matches_suffix("mail.ovh.net") {
+            (
+                "OVHcloud",
+                "ssl0.ovh.net",
+                993,
+                Encryption::Tls,
+                "ssl0.ovh.net",
+                465,
+                Encryption::Tls,
+                vec![AuthKind::Password],
+            )
+        } else if matches_suffix("infomaniak.ch") {
+            (
+                "Infomaniak",
+                "mail.infomaniak.com",
+                993,
+                Encryption::Tls,
+                "mail.infomaniak.com",
+                465,
+                Encryption::Tls,
+                vec![AuthKind::Password],
+            )
+        } else if matches_suffix("gandi.net") {
+            (
+                "Gandi",
+                "mail.gandi.net",
+                993,
+                Encryption::Tls,
+                "mail.gandi.net",
+                465,
+                Encryption::Tls,
+                vec![AuthKind::Password],
+            )
+        } else if matches_suffix("icloud.com") {
+            (
+                "iCloud Mail",
+                "imap.mail.me.com",
+                993,
+                Encryption::Tls,
+                "smtp.mail.me.com",
+                587,
+                Encryption::StartTls,
+                vec![AuthKind::Password],
+            )
+        } else if matches_suffix("fastmail.com") || matches_suffix("messagingengine.com") {
+            (
+                "Fastmail",
+                "imap.fastmail.com",
+                993,
+                Encryption::Tls,
+                "smtp.fastmail.com",
+                465,
+                Encryption::Tls,
+                vec![AuthKind::Password],
+            )
+        } else if matches_suffix("zoho.eu") {
+            (
+                "Zoho Mail EU",
+                "imappro.zoho.eu",
+                993,
+                Encryption::Tls,
+                "smtppro.zoho.eu",
+                465,
+                Encryption::Tls,
+                vec![AuthKind::Password],
+            )
+        } else if matches_suffix("zoho.com") {
+            (
+                "Zoho Mail",
+                "imappro.zoho.com",
+                993,
+                Encryption::Tls,
+                "smtppro.zoho.com",
+                465,
+                Encryption::Tls,
+                vec![AuthKind::Password],
+            )
+        } else {
+            return None;
+        };
+
+    Some(Config {
+        provider: Some(provider.to_string()),
+        display_name: Some(provider.to_string()),
+        incoming: Server {
+            host: imap_host.to_string(),
+            port: imap_port,
+            encryption: imap_enc,
+            username: EMAIL_ADDRESS.to_string(),
+            auth: auth.clone(),
+        },
+        outgoing: Server {
+            host: smtp_host.to_string(),
+            port: smtp_port,
+            encryption: smtp_enc,
+            username: EMAIL_ADDRESS.to_string(),
+            auth,
+        },
+    })
 }
 
 fn hosts(domain: &str, prefixes: &[&str]) -> Vec<String> {
