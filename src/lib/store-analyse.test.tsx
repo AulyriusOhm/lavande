@@ -100,7 +100,7 @@ const reply = (body: unknown) =>
 function mockBackend(threads: ApiThread[], analysisJson: unknown = ANALYSIS_JSON, failChat = false) {
   const llmCalls: { system: string; user: string }[] = [];
   const accountIds = threads.length > 0 ? [...new Set(threads.map((thread) => thread.account_id))] : [ALPHA];
-  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const { pathname } = new URL(url, "http://localhost");
     const path = decodeURIComponent(pathname);
@@ -121,7 +121,7 @@ function mockBackend(threads: ApiThread[], analysisJson: unknown = ANALYSIS_JSON
     const list = path.match(/\/api\/accounts\/([^/]+)\/folders\/INBOX\/threads$/);
     if (list) return reply(threads.filter((thread) => thread.account_id === list[1]));
     return reply([]);
-  });
+  }));
   return llmCalls;
 }
 
@@ -391,10 +391,11 @@ describe("analyse à la demande · ajout direct des tâches", () => {
     expect(result.current.composeDraft?.quoted).toContain("a écrit");
   });
 
-  it("demande confirmation avant d'écraser un brouillon en cours", async () => {
+  it("enregistre le brouillon en cours dans Brouillons puis ouvre immédiatement la réponse IA", async () => {
     vi.stubEnv("VITE_MAIL_BACKEND", "api");
     seedPrefs();
     mockBackend([apiThread(1, "Camille", "Maquettes v3", RECEIVED)]);
+    const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
     const { result } = mount();
     const mail = await openMailOf(result);
 
@@ -413,18 +414,21 @@ describe("analyse à la demande · ajout direct des tâches", () => {
       result.current.openReplyWithBody(mail, "Bonjour Camille,");
     });
 
-    expect(result.current.composeDraft?.body).toBe("Brouillon déjà écrit");
-    expect(result.current.notices.some((entry) => entry.message === "Abandonner le brouillon actuel ?")).toBe(true);
-
-    const notice = result.current.notices.find((entry) => entry.message === "Abandonner le brouillon actuel ?");
-    act(() => {
-      notice?.onAction?.();
-    });
-    expect(result.current.composeDraft?.subject).toBe("Re: Maquettes v3");
+    await waitFor(() => expect(result.current.composeDraft?.subject).toBe("Re: Maquettes v3"));
+    expect(result.current.composeOpen).toBe(true);
     expect(result.current.composeDraft?.body).toContain("Bonjour Camille,");
     expect(
-      result.current.notices.filter((entry) => entry.message === "Abandonner le brouillon actuel ?"),
-    ).toHaveLength(1);
+      result.current.notices.some((entry) => entry.message === "Brouillon précédent enregistré dans Brouillons"),
+    ).toBe(true);
+    const draftSaveCall = fetchMock.mock.calls.find((call) => String(call[0]).includes("/drafts"));
+    expect(draftSaveCall).toBeTruthy();
+    const savedPayload = JSON.parse(String((draftSaveCall?.[1] as RequestInit | undefined)?.body ?? "{}")) as {
+      subject?: string;
+      text?: string;
+      html?: string;
+    };
+    expect(savedPayload.subject).toBe("Note en cours");
+    expect(savedPayload.text ?? savedPayload.html ?? "").toContain("Brouillon déjà écrit");
   });
 
   it("n'ajoute pas deux fois la même tâche acceptée", async () => {

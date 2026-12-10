@@ -390,7 +390,7 @@ export function PhoneApp({ native }: { native?: boolean }) {
   const selectionAi = useMailSelectionAi({
     mail: openMail,
     readOnly,
-    onOpenReply: (target, body, replyAll) => replyTo(target, replyAll, body),
+    onOpenReply: (target, body, replyAll) => openReplyWithBody(target, body, replyAll),
     onOpenNewTask: openTaskDraft,
     onOpenNewEvent: openEventDraft,
   });

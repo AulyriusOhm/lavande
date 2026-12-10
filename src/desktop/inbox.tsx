@@ -2099,7 +2099,7 @@ export function DesktopInbox({
   const selectionAi = useMailSelectionAi({
     mail,
     readOnly,
-    onOpenReply: (target, body, replyAll) => replyTo(target, replyAll, body),
+    onOpenReply: (target, body, replyAll) => openReplyWithBody(target, body, replyAll),
     onOpenNewTask,
     onOpenNewEvent,
   });

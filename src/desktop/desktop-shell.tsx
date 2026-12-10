@@ -47,6 +47,7 @@ function DesktopMain() {
     openMail,
     openMessage,
     replyTo,
+    openReplyWithBody,
     forwardMail,
     messageOpenSeq,
     mode,
@@ -93,7 +94,11 @@ function DesktopMain() {
         else openMessage(message.mail);
         focusSelf();
       } else if (message.kind === "reply") {
-        replyTo(message.mail, message.all ?? false, message.body);
+        if (message.body !== undefined) {
+          openReplyWithBody(message.mail, message.body, message.all ?? false);
+        } else {
+          replyTo(message.mail, message.all ?? false);
+        }
         focusSelf();
       } else if (message.kind === "forward") {
         forwardMail(message.mail);
@@ -101,7 +106,7 @@ function DesktopMain() {
       }
     });
     return () => bus?.close();
-  }, [forwardMail, openMessage, replyTo]);
+  }, [forwardMail, openMessage, openReplyWithBody, replyTo]);
 
   useGoogleCalendarAutoAttach(notify);
   useZimbraCalendarAutoAttach(notify);

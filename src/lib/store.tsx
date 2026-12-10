@@ -466,7 +466,7 @@ export type MailStoreValue = {
   /** Un rendez-vous analysé devient une suggestion en attente, jamais un événement. */
   acceptAnalyseEvent: (event: SummaryEvent) => void;
   /** Réponse pré-remplie : ouvre la réponse au mail avec ce corps. */
-  openReplyWithBody: (mail: Mail, body: string) => void;
+  openReplyWithBody: (mail: Mail, body: string, all?: boolean) => void;
   events: CalendarEvent[];
   selectedDate: string;
   openMail: Mail | null;
@@ -2845,13 +2845,76 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   );
 
   /**
-   * Réponse pré-remplie par l'analyse : même garde de brouillon que Répondre,
-   * puis le corps suggéré remplace le corps vide — la relève vers la fenêtre
-   * détachée passe par l'état partagé, comme tout brouillon.
+   * Réponse pré-remplie par l'IA (Prompt IA / Analyse) : si un brouillon non
+   * vide est déjà ouvert ou réduit, il est enregistré dans le dossier
+   * Brouillons avant d'être remplacé immédiatement par la réponse générée.
    */
   const openReplyWithBody = useCallback(
-    (mail: Mail, body: string) => replyTo(mail, false, body),
-    [replyTo],
+    (mail: Mail, body: string, all = false) => {
+      if (readOnlyBlocked()) return;
+      const start = () => {
+        resetDraftSource();
+        resetForwardState();
+        const pgp = resolvePgp(pgpPrefs, mail.account);
+        setComposeDraft({
+          ...retargetDraft(
+            baseDraft(mail.account, pgp.encrypt, pgp.sign),
+            mail,
+            all,
+            accountById(mail.account)?.email,
+          ),
+          body: body ? textToHtml(body) : "",
+        });
+        setComposeTitle(all ? "Répondre à tous" : "Répondre");
+        setComposeOpen(true);
+        if (composeDetached) composeBus.current?.post({ kind: "focus" });
+      };
+
+      if (!composeDraft || emptyDraft(composeDraft)) {
+        start();
+        return;
+      }
+
+      const previous = composeDraft;
+      const previousSource = draftSource;
+      if (mode !== "api") {
+        forgetDraftSource(null);
+        start();
+        notify("Brouillon précédent enregistré dans Brouillons (démo)");
+        return;
+      }
+
+      const targetAccount = previous.account || accounts[0]?.id || mail.account;
+      void (async () => {
+        try {
+          await mailApi.saveDraft(targetAccount, sendInputOf(previous));
+          if (previousSource) forgetDraftSource(previousSource);
+          setRevision((value) => value + 1);
+          start();
+          notify("Brouillon précédent enregistré dans Brouillons");
+        } catch (error) {
+          notify(`Brouillon précédent non enregistré · ${errorText(error)}`, {
+            label: "Remplacer quand même",
+            run: start,
+          });
+        }
+      })();
+    },
+    [
+      accountById,
+      accounts,
+      composeDetached,
+      composeDraft,
+      draftSource,
+      forgetDraftSource,
+      mode,
+      notify,
+      pgpPrefs,
+      readOnlyBlocked,
+      resetDraftSource,
+      resetForwardState,
+      setComposeDraft,
+    ],
   );
 
   const forwardMail = useCallback(
