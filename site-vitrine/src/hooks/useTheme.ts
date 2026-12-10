@@ -30,6 +30,11 @@ export function useTheme() {
     document
       .querySelector('meta[name="theme-color"]')
       ?.setAttribute("content", theme === "light" ? "#fbfaff" : "#0e0c13");
+    const favicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (favicon) {
+      favicon.type = "image/png";
+      favicon.href = `${import.meta.env.BASE_URL}brand/${theme === "light" ? "lavande-favicon.png" : "orchidee-favicon.png"}`;
+    }
     try {
       localStorage.setItem(SITE_KEY, theme);
     } catch {

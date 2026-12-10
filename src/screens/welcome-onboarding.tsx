@@ -11,6 +11,7 @@ import { inTauriShell } from "@/lib/connection";
 import { useMailStore } from "@/lib/store";
 import { MeshGlow } from "@/components/ui/backdrops";
 import { BlurFade } from "@/components/ui/blur-fade";
+import { BrandMark } from "@/components/brand-mark";
 import { ShimmerButton } from "@/components/ui/shimmer-button";
 import { cn } from "@/lib/utils";
 
@@ -86,16 +87,10 @@ export function WelcomeOnboarding({
       <div className={cn("relative mx-auto w-full", desktop ? "max-w-[680px]" : "max-w-[420px]")}>
         <BlurFade yOffset={10}>
           <div className="flex items-center gap-3.5">
-            <span
-              aria-hidden="true"
-              className="grid size-12 shrink-0 place-items-center rounded-[16px] shadow-[0_14px_34px_-14px_var(--accent)]"
-              style={{
-                background:
-                  "linear-gradient(135deg, #cfc0ff 0%, #8b7cf6 52%, #5a45cb 100%)",
-              }}
-            >
-              <Mail className="size-5 text-white" strokeWidth={2.4} />
-            </span>
+            <BrandMark
+              size={48}
+              className="drop-shadow-[0_10px_22px_color-mix(in_oklab,var(--accent)_35%,transparent)]"
+            />
             <div>
               <p className="text-[10.5px] font-bold tracking-[0.18em] text-accent-ink uppercase">
                 Première mise en route

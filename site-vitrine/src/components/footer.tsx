@@ -1,5 +1,6 @@
 import { Icon } from "@/components/icons";
 import { container } from "@/lib/layout";
+import { BrandLogo } from "@/components/brand-logo";
 
 const LINKS = [
   { href: "#fonctionnalites", label: "Fonctionnalités" },
@@ -16,12 +17,7 @@ export function Footer() {
         <div className="flex flex-col gap-8 py-12 md:flex-row md:justify-between">
           <div className="max-w-sm">
             <a href="#top" className="inline-flex items-center gap-2.5 text-ink no-underline">
-              <img
-                src={`${import.meta.env.BASE_URL}favicon.svg`}
-                alt=""
-                aria-hidden="true"
-                className="size-9 rounded-xl shadow-[0_8px_20px_-8px_var(--glow)]"
-              />
+              <BrandLogo className="size-9 rounded-xl shadow-[0_8px_20px_-8px_var(--glow)]" />
               <span className="text-[1.05rem] font-extrabold tracking-[-0.025em]">Lavande</span>
             </a>
             <p className="mt-3 text-sm leading-relaxed text-ink-soft">

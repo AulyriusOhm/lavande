@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useState } from "react";
 
 import { Icon } from "@/components/icons";
+import { BrandLogo } from "@/components/brand-logo";
 import type { Theme } from "@/hooks/useTheme";
 import { container } from "@/lib/layout";
 import { cn } from "@/lib/utils";
@@ -72,12 +73,7 @@ export function Header({ theme, onToggleTheme }: { theme: Theme; onToggleTheme: 
     >
       <div className={`${container} flex min-h-[4.4rem] items-center gap-3`}>
         <a href="#top" className="inline-flex items-center gap-2.5 text-ink no-underline" aria-label="Lavande, revenir en haut de la page">
-          <img
-            src={`${import.meta.env.BASE_URL}favicon.svg`}
-            alt=""
-            aria-hidden="true"
-            className="size-9 rounded-xl shadow-[0_8px_20px_-8px_var(--glow)]"
-          />
+          <BrandLogo className="size-9 rounded-xl shadow-[0_8px_20px_-8px_var(--glow)]" />
           <span className="text-[1.05rem] font-extrabold tracking-[-0.025em]">Lavande</span>
         </a>
 

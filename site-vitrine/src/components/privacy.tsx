@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Icon } from "@/components/icons";
 import { useTheme } from "@/hooks/useTheme";
 import { container } from "@/lib/layout";
+import { BrandLogo } from "@/components/brand-logo";
 import { cn } from "@/lib/utils";
 
 const REPO = "https://git.lanro.eu/Roman/lavande";
@@ -62,12 +63,7 @@ export function PrivacyPage() {
       <header className="border-b border-line">
         <div className={`${container} flex min-h-[4.4rem] items-center gap-3`}>
           <a href="/" className="inline-flex items-center gap-2.5 text-ink no-underline">
-            <img
-              src={`${import.meta.env.BASE_URL}favicon.svg`}
-              alt=""
-              aria-hidden="true"
-              className="size-9 rounded-xl shadow-[0_8px_20px_-8px_var(--glow)]"
-            />
+            <BrandLogo className="size-9 rounded-xl shadow-[0_8px_20px_-8px_var(--glow)]" />
             <span className="text-[1.05rem] font-extrabold tracking-[-0.025em]">Lavande</span>
           </a>
 

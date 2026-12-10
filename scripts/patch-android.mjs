@@ -219,7 +219,7 @@ function patchColors(source) {
   const withoutBand = source.replace(/[ \t]*<color name="lavande_band">[^<]*<\/color>\r?\n?/, "");
   return [
     ["lavande_canvas", "#fbfaff"],
-    ["ic_launcher_background", "#8b7cf6"],
+    ["ic_launcher_background", "#8878ea"],
   ].reduce((acc, [name, value]) => upsertColor(acc, name, value), withoutBand);
 }
 

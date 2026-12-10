@@ -303,9 +303,11 @@ export function MessageScreen({
             </button>
           );
         })}
-        <p role="status" aria-live="polite" className="px-1 text-[12px] leading-snug font-medium text-ink-muted">
-          {hintText ?? "Les fichiers sont relus sur le serveur au moment du téléchargement."}
-        </p>
+        {hintText ? (
+          <p role="status" aria-live="polite" className="px-1 text-[12px] leading-snug font-medium text-ink-muted">
+            {hintText}
+          </p>
+        ) : null}
       </div>
     );
   };
@@ -724,207 +726,206 @@ export function MessageScreen({
           </BlurFade>
         )}
         <BlurFade delay={0.06}>
-          <div className="mt-4 flex items-center gap-3">
-            <Avatar name={mail.name} tone={mail.tone} size={40} rounded="rounded-full" />
-            <button
-              type="button"
-              onClick={() => setDetailsOpen((value) => !value)}
-              aria-expanded={detailsOpen}
-              aria-label={
-                detailsOpen ? "Masquer le détail de l'expéditeur" : "Afficher le détail de l'expéditeur"
-              }
-              className="min-w-0 flex-1 text-left leading-tight"
-            >
-              <span className="flex items-center gap-1">
-                <span className="truncate text-[13px] font-bold text-ink">{mail.name}</span>
-                <ChevronDown
-                  className={cn(
-                    "size-3.5 shrink-0 text-ink-muted transition-transform",
-                    detailsOpen && "rotate-180",
-                  )}
+          <article className="mt-4 overflow-hidden rounded-[20px] border border-line bg-surface shadow-[0_1px_2px_rgba(27,21,35,0.04)]">
+            <div className="px-4 py-3.5">
+              <div className="flex items-center gap-3">
+                <Avatar name={mail.name} tone={mail.tone} size={40} rounded="rounded-full" />
+                <button
+                  type="button"
+                  onClick={() => setDetailsOpen((value) => !value)}
+                  aria-expanded={detailsOpen}
+                  aria-label={
+                    detailsOpen ? "Masquer le détail de l'expéditeur" : "Afficher le détail de l'expéditeur"
+                  }
+                  className="min-w-0 flex-1 text-left leading-tight"
+                >
+                  <span className="flex items-center gap-1">
+                    <span className="truncate text-[13px] font-bold text-ink">{mail.name}</span>
+                    <ChevronDown
+                      className={cn(
+                        "size-3.5 shrink-0 text-ink-muted transition-transform",
+                        detailsOpen && "rotate-180",
+                      )}
+                    />
+                  </span>
+                  <span className="block break-all text-left text-[12px] font-medium text-ink-muted">
+                    {mail.time}
+                  </span>
+                </button>
+              </div>
+
+              <MailRecipients mail={mail} className="mt-2" />
+              <MessageTags source={mail.source} zimbra={accountZimbra} />
+
+              {detailsOpen && (
+                <dl className="mt-2 space-y-1 rounded-2xl bg-surface-2/70 px-3 py-2 text-[11.5px] font-medium text-ink-soft">
+                  <div className="flex gap-2">
+                    <dt className="shrink-0 font-bold text-ink-muted">De</dt>
+                    <dd className="min-w-0 break-all">
+                      {mail.name} &lt;{mail.email}&gt;
+                    </dd>
+                  </div>
+                  <div className="flex gap-2">
+                    <dt className="shrink-0 font-bold text-ink-muted">À</dt>
+                    <dd className="min-w-0 break-all">{mail.to ?? "moi"}</dd>
+                  </div>
+                  <div className="flex gap-2">
+                    <dt className="shrink-0 font-bold text-ink-muted">Date</dt>
+                    <dd className="min-w-0">{mail.date ?? mail.time}</dd>
+                  </div>
+                </dl>
+              )}
+
+              {mailPgp && (
+                <div className="mt-3">
+                  <div className="flex items-center gap-2">
+                    <PgpStatusBadge status={mailPgp} />
+                    <span className="text-[10.5px] font-semibold text-ink-muted">
+                      {mail.pgp === "encrypted" ? "message chiffré" : "message signé"}
+                    </span>
+                  </div>
+                  <PgpNotice status={mailPgp} />
+                </div>
+              )}
+            </div>
+
+            {mail.attachments?.length ? (
+              <div className="border-t border-line bg-surface-2/55 px-4 py-3">
+                {attachmentList(mail)}
+              </div>
+            ) : null}
+
+            <div className="border-t border-line bg-surface px-4 py-4">
+              {pgpLocked ? (
+                <div
+                  role="status"
+                  className="mb-3 flex items-start gap-2.5 rounded-2xl border border-accent-ring/50 bg-surface-2 px-3.5 py-3"
+                >
+                  <ShieldOff className="mt-0.5 size-4 shrink-0 text-accent-ink" strokeWidth={2.4} />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[12.5px] leading-snug font-bold text-ink">
+                      Message chiffré · PGP désactivé pour ce compte
+                    </p>
+                    <p className="mt-1 text-[11.5px] leading-snug font-medium text-ink-soft">
+                      Active PGP pour ce compte dans les réglages pour le déchiffrer.
+                    </p>
+                    {onOpenPgp ? (
+                      <button
+                        type="button"
+                        onClick={onOpenPgp}
+                        className="mt-2 inline-flex min-h-11 items-center gap-1.5 rounded-full bg-accent-soft px-3 text-[12px] font-bold text-accent-ink transition-transform duration-200 active:scale-95"
+                      >
+                        Ouvrir les réglages
+                        <ChevronRight className="size-3.5" />
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+
+              {mail.source ? (
+                <InvitationBanner
+                  variant="mobile"
+                  accountId={mail.source.accountId}
+                  folderPath={mail.source.folderPath}
+                  uid={mail.source.uid}
+                  attachments={mail.attachments}
+                  selfEmail={selfEmail}
+                  readOnly={readOnly}
                 />
-              </span>
-              <span className="block break-all text-left text-[12px] font-medium text-ink-muted">
-                {mail.time}
-              </span>
-            </button>
-          </div>
+              ) : null}
 
-          <MailRecipients mail={mail} className="mt-2" />
-          <MessageTags source={mail.source} zimbra={accountZimbra} />
-
-          {detailsOpen && (
-            <dl className="mt-2 space-y-1 rounded-2xl bg-surface-2/70 px-3 py-2 text-[11.5px] font-medium text-ink-soft">
-              <div className="flex gap-2">
-                <dt className="shrink-0 font-bold text-ink-muted">De</dt>
-                <dd className="min-w-0 break-all">
-                  {mail.name} &lt;{mail.email}&gt;
-                </dd>
-              </div>
-              <div className="flex gap-2">
-                <dt className="shrink-0 font-bold text-ink-muted">À</dt>
-                <dd className="min-w-0 break-all">{mail.to ?? "moi"}</dd>
-              </div>
-              <div className="flex gap-2">
-                <dt className="shrink-0 font-bold text-ink-muted">Date</dt>
-                <dd className="min-w-0">{mail.date ?? mail.time}</dd>
-              </div>
-            </dl>
-          )}
-        </BlurFade>
-
-        {mailPgp && (
-          <BlurFade delay={0.09}>
-            <div className="mt-3 flex items-center gap-2">
-              <PgpStatusBadge status={mailPgp} />
-              <span className="text-[10.5px] font-semibold text-ink-muted">
-                {mail.pgp === "encrypted" ? "message chiffré" : "message signé"}
-              </span>
-            </div>
-            <PgpNotice status={mailPgp} />
-          </BlurFade>
-        )}
-
-        {pgpLocked ? (
-          <BlurFade delay={0.1}>
-            <div
-              role="status"
-              className="mt-3 flex items-start gap-2.5 rounded-2xl border border-accent-ring/50 bg-surface-2 px-3.5 py-3"
-            >
-              <ShieldOff className="mt-0.5 size-4 shrink-0 text-accent-ink" strokeWidth={2.4} />
-              <div className="min-w-0 flex-1">
-                <p className="text-[12.5px] leading-snug font-bold text-ink">
-                  Message chiffré · PGP désactivé pour ce compte
-                </p>
-                <p className="mt-1 text-[11.5px] leading-snug font-medium text-ink-soft">
-                  Active PGP pour ce compte dans les réglages pour le déchiffrer.
-                </p>
-                {onOpenPgp ? (
-                  <button
-                    type="button"
-                    onClick={onOpenPgp}
-                    className="mt-2 inline-flex min-h-11 items-center gap-1.5 rounded-full bg-accent-soft px-3 text-[12px] font-bold text-accent-ink transition-transform duration-200 active:scale-95"
-                  >
-                    Ouvrir les réglages
-                    <ChevronRight className="size-3.5" />
-                  </button>
-                ) : null}
-              </div>
-            </div>
-          </BlurFade>
-        ) : null}
-
-        {mail.source ? (
-          <BlurFade delay={0.08}>
-            <InvitationBanner
-              variant="mobile"
-              accountId={mail.source.accountId}
-              folderPath={mail.source.folderPath}
-              uid={mail.source.uid}
-              attachments={mail.attachments}
-              selfEmail={selfEmail}
-              readOnly={readOnly}
-            />
-          </BlurFade>
-        ) : null}
-
-        {phishingAlert && (
-          <BlurFade delay={0.1}>
-            <div
-              role="alert"
-              className="mt-3 flex items-start gap-2.5 rounded-2xl border border-red-500/40 bg-red-500/10 px-3.5 py-3 text-red-700 dark:text-red-300"
-            >
-              <ShieldAlert className="mt-0.5 size-4.5 shrink-0" strokeWidth={2.4} />
-              <div className="min-w-0 flex-1">
-                <p className="text-[12.5px] leading-snug font-bold">
-                  Alerte hameçonnage (phishing)
-                </p>
-                <p className="mt-1 text-[11.5px] leading-snug font-medium">
-                  Ce message présente des signes d'hameçonnage. Ne clique pas sur les liens et n'ouvre pas les pièces jointes.
-                </p>
-                {!readOnly ? (
-                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={handleTrustSender}
-                      className="inline-flex min-h-8 items-center gap-1 rounded-full border border-red-500/30 bg-surface px-2.5 text-[11px] font-bold text-ink transition-colors hover:border-accent-ring"
-                    >
-                      <ShieldCheck className="size-3.5" strokeWidth={2.2} />
-                      Pas suspect
-                    </button>
-                    {trustedDomain ? (
-                      <button
-                        type="button"
-                        onClick={handleTrustDomain}
-                        className="inline-flex min-h-8 items-center rounded-full border border-red-500/20 bg-surface/75 px-2.5 text-[11px] font-semibold text-ink-soft transition-colors hover:border-accent-ring hover:text-ink"
-                      >
-                        Faire confiance au domaine
-                      </button>
+              {phishingAlert && (
+                <div
+                  role="alert"
+                  className="mb-3 flex items-start gap-2.5 rounded-2xl border border-red-500/40 bg-red-500/10 px-3.5 py-3 text-red-700 dark:text-red-300"
+                >
+                  <ShieldAlert className="mt-0.5 size-4.5 shrink-0" strokeWidth={2.4} />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[12.5px] leading-snug font-bold">
+                      Alerte hameçonnage (phishing)
+                    </p>
+                    <p className="mt-1 text-[11.5px] leading-snug font-medium">
+                      Ce message présente des signes d'hameçonnage. Ne clique pas sur les liens et n'ouvre pas les pièces jointes.
+                    </p>
+                    {!readOnly ? (
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={handleTrustSender}
+                          className="inline-flex min-h-8 items-center gap-1 rounded-full border border-red-500/30 bg-surface px-2.5 text-[11px] font-bold text-ink transition-colors hover:border-accent-ring"
+                        >
+                          <ShieldCheck className="size-3.5" strokeWidth={2.2} />
+                          Pas suspect
+                        </button>
+                        {trustedDomain ? (
+                          <button
+                            type="button"
+                            onClick={handleTrustDomain}
+                            className="inline-flex min-h-8 items-center rounded-full border border-red-500/20 bg-surface/75 px-2.5 text-[11px] font-semibold text-ink-soft transition-colors hover:border-accent-ring hover:text-ink"
+                          >
+                            Faire confiance au domaine
+                          </button>
+                        ) : null}
+                      </div>
                     ) : null}
                   </div>
-                ) : null}
-              </div>
-            </div>
-          </BlurFade>
-        )}
+                </div>
+              )}
 
-        {promptInjectionAlert && (
-          <BlurFade delay={0.1}>
-            <div
-              role="status"
-              className="mt-3 flex items-start gap-2.5 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-amber-800 dark:text-amber-300"
-            >
-              <AlertTriangle className="mt-0.5 size-4 shrink-0" strokeWidth={2.4} />
-              <div className="min-w-0 flex-1">
-                <p className="text-[12px] leading-snug font-bold">
-                  Mail isolé des automatismes IA
-                </p>
-                <p className="mt-0.5 text-[11px] leading-snug font-medium">
-                  Tentative d'injection de prompt détectée · exclu des résumés et extractions automatiques.
-                </p>
-                {!readOnly ? (
-                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={handleTrustSender}
-                      className="inline-flex min-h-8 items-center gap-1 rounded-full border border-amber-500/30 bg-surface px-2.5 text-[11px] font-bold text-ink transition-colors hover:border-accent-ring"
-                    >
-                      <ShieldCheck className="size-3.5" strokeWidth={2.2} />
-                      Pas suspect
-                    </button>
-                    {trustedDomain ? (
-                      <button
-                        type="button"
-                        onClick={handleTrustDomain}
-                        className="inline-flex min-h-8 items-center rounded-full border border-amber-500/20 bg-surface/75 px-2.5 text-[11px] font-semibold text-ink-soft transition-colors hover:border-accent-ring hover:text-ink"
-                      >
-                        Faire confiance au domaine
-                      </button>
+              {promptInjectionAlert && (
+                <div
+                  role="status"
+                  className="mb-3 flex items-start gap-2.5 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-amber-800 dark:text-amber-300"
+                >
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0" strokeWidth={2.4} />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[12px] leading-snug font-bold">
+                      Mail isolé des automatismes IA
+                    </p>
+                    <p className="mt-0.5 text-[11px] leading-snug font-medium">
+                      Tentative d'injection de prompt détectée · exclu des résumés et extractions automatiques.
+                    </p>
+                    {!readOnly ? (
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={handleTrustSender}
+                          className="inline-flex min-h-8 items-center gap-1 rounded-full border border-amber-500/30 bg-surface px-2.5 text-[11px] font-bold text-ink transition-colors hover:border-accent-ring"
+                        >
+                          <ShieldCheck className="size-3.5" strokeWidth={2.2} />
+                          Pas suspect
+                        </button>
+                        {trustedDomain ? (
+                          <button
+                            type="button"
+                            onClick={handleTrustDomain}
+                            className="inline-flex min-h-8 items-center rounded-full border border-amber-500/20 bg-surface/75 px-2.5 text-[11px] font-semibold text-ink-soft transition-colors hover:border-accent-ring hover:text-ink"
+                          >
+                            Faire confiance au domaine
+                          </button>
+                        ) : null}
+                      </div>
                     ) : null}
                   </div>
-                ) : null}
-              </div>
+                </div>
+              )}
+
+              {bodyLoading ? (
+                <MailBodyLoading />
+              ) : (
+                <MailBody
+                  html={mail.html}
+                  paragraphs={mail.body}
+                  source={mail.source}
+                  senderEmail={mail.email}
+                  encrypted={mail.pgp === "encrypted"}
+                  onSelectionContextMenu={onSelectionContextMenu}
+                />
+              )}
             </div>
-          </BlurFade>
-        )}
-
-        <BlurFade delay={0.12}>
-          {bodyLoading ? (
-            <MailBodyLoading className="mt-5" />
-          ) : (
-            <MailBody
-              className="mt-5"
-              html={mail.html}
-              paragraphs={mail.body}
-              source={mail.source}
-              senderEmail={mail.email}
-              encrypted={mail.pgp === "encrypted"}
-              onSelectionContextMenu={onSelectionContextMenu}
-            />
-          )}
+          </article>
         </BlurFade>
-
-        {mail.attachments?.length ? <BlurFade delay={0.18}>{attachmentList(mail)}</BlurFade> : null}
       </div>
 
       <div className="relative border-t border-line/80 px-5 py-3 glass safe-bottom sm:pb-5">

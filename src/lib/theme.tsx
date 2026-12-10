@@ -180,6 +180,12 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     document
       .querySelector('meta[name="theme-color"]')
       ?.setAttribute("content", dark ? (amoled ? THEME_COLOR.amoled : THEME_COLOR.dark) : THEME_COLOR.light);
+    const favicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (favicon) {
+      const base = import.meta.env.BASE_URL ?? "/";
+      favicon.type = "image/png";
+      favicon.href = `${base}brand/${dark ? "orchidee-favicon.png" : "lavande-favicon.png"}`;
+    }
     void applySystemBars(dark).catch(() => undefined);
   }, [accent, amoled, dark, mode]);
 
@@ -216,4 +222,8 @@ export function useTheme() {
   const context = useContext(ThemeContext);
   if (!context) throw new Error("useTheme must be used inside <ThemeProvider>");
   return context;
+}
+
+export function useOptionalTheme() {
+  return useContext(ThemeContext);
 }

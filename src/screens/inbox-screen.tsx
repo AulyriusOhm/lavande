@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { Archive, Check, ChevronDown, ChevronUp, Copy, CornerUpLeft, ExternalLink, FolderInput, Inbox, KeyRound, Layers, Loader2, PenLine, Plus, RotateCcw, Rows3, Search, RefreshCw, Send, ShieldAlert, ShieldCheck, Sparkles, Trash2, type LucideIcon } from "lucide-react";
+import { Archive, Check, ChevronDown, ChevronUp, Copy, CornerUpLeft, ExternalLink, Folder, FolderInput, Inbox, KeyRound, Layers, Loader2, PenLine, Plus, RotateCcw, Rows3, Search, RefreshCw, Send, ShieldAlert, ShieldCheck, Sparkles, Trash2, type LucideIcon } from "lucide-react";
 import type { FolderId, Mail } from "@/lib/mail";
 import { folderLabel } from "@/lib/mail";
 import { currentPeriod, summarySourceLabel, type SummaryRef } from "@/lib/summary";
@@ -34,12 +34,13 @@ import { openExternal } from "@/lib/open-external";
 import type { NewEventDraft } from "@/screens/new-event-sheet";
 import type { NewTaskDraft } from "@/screens/new-task-sheet";
 import { formatTotpCode } from "@/components/totp-popup";
+import { BrandMark } from "@/components/brand-mark";
 import { usePrefs } from "@/lib/prefs";
 import { useMailStore } from "@/lib/store";
 import type { MailNavigation } from "@/lib/app-shortcuts";
 import { accentContrast } from "@/lib/theme";
 import { clockOf, cn, initials } from "@/lib/utils";
-import { Avatar, Chip, IconButton } from "@/components/ui/primitives";
+import { Chip, IconButton } from "@/components/ui/primitives";
 import { AnimatedGradientText } from "@/components/ui/animated-text";
 import { BorderBeam } from "@/components/ui/border-beam";
 import { NumberTicker } from "@/components/ui/number-ticker";
@@ -241,6 +242,7 @@ export function InboxScreen({
   const [compact, setCompact] = useState(false);
   const [infosOpen, setInfosOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [openCatFolder, setOpenCatFolder] = useState<string | null>(null);
   const [sizes, setSizes] = useState({ hero: 0, bar: 0 });
   const [cursor, setCursor] = useState<number | null>(null);
   const [proposed, setProposed] = useState<Record<string, "added" | "existing">>({});
@@ -713,11 +715,9 @@ export function InboxScreen({
                 >
                   <Inbox className="size-[18px]" strokeWidth={2.2} />
                 </IconButton>
-                <Avatar
-                  name="Roman"
-                  size={40}
-                  rounded="rounded-full"
-                  className="ring-2 ring-accent-ring ring-offset-2 ring-offset-canvas max-[379px]:hidden"
+                <BrandMark
+                  size={38}
+                  className="rounded-xl shadow-[0_6px_16px_-8px_var(--accent)] max-[379px]:hidden"
                 />
                 <h1
                   className={cn(
@@ -1491,23 +1491,73 @@ export function InboxScreen({
                   </Chip>
                 );
               })}
-              {decisionPrefs.customCategories.map((cat) => {
-                const catFilter: Filter = `custom:${cat.id}`;
-                const activeChip = filter === catFilter;
-                const style = categoryColorStyle(cat.color);
-                const count = smartCounts.custom[cat.id] ?? 0;
+              {(() => {
+                const ungrouped: CustomCategory[] = [];
+                const folderMap = new Map<string, CustomCategory[]>();
+                for (const cat of decisionPrefs.customCategories) {
+                  const fname = cat.folder?.trim();
+                  if (!fname) ungrouped.push(cat);
+                  else {
+                    const list = folderMap.get(fname) ?? [];
+                    list.push(cat);
+                    folderMap.set(fname, list);
+                  }
+                }
+                const folders = Array.from(folderMap.entries()).map(([name, items]) => ({
+                  name,
+                  items,
+                  total: items.reduce((sum, item) => sum + (smartCounts.custom[item.id] ?? 0), 0),
+                }));
+                const activeFolder =
+                  openCatFolder ??
+                  folders.find((f) => f.items.some((cat) => filter === `custom:${cat.id}`))?.name ??
+                  null;
                 return (
-                  <Chip
-                    key={cat.id}
-                    active={activeChip}
-                    onClick={() => selectFilter(catFilter)}
-                  >
-                    <span className={cn("size-2 rounded-full", activeChip ? "bg-accent-contrast" : style.dot)} />
-                    <span>{cat.name}</span>
-                    <FilterCount active={activeChip} count={count} />
-                  </Chip>
+                  <>
+                    {folders.map((folderGroup) => {
+                      const opened = activeFolder === folderGroup.name;
+                      return (
+                        <Chip
+                          key={`folder:${folderGroup.name}`}
+                          active={opened}
+                          onClick={() =>
+                            setOpenCatFolder((current) =>
+                              current === folderGroup.name ? null : folderGroup.name,
+                            )
+                          }
+                        >
+                          <Folder className="size-3.5" />
+                          <span>{folderGroup.name}</span>
+                          <FilterCount active={opened} count={folderGroup.total} />
+                          <ChevronDown
+                            className={cn(
+                              "size-3 transition-transform duration-150",
+                              opened && "rotate-180",
+                            )}
+                          />
+                        </Chip>
+                      );
+                    })}
+                    {ungrouped.map((cat) => {
+                      const catFilter: Filter = `custom:${cat.id}`;
+                      const activeChip = filter === catFilter;
+                      const style = categoryColorStyle(cat.color);
+                      const count = smartCounts.custom[cat.id] ?? 0;
+                      return (
+                        <Chip
+                          key={cat.id}
+                          active={activeChip}
+                          onClick={() => selectFilter(catFilter)}
+                        >
+                          <span className={cn("size-2 rounded-full", activeChip ? "bg-accent-contrast" : style.dot)} />
+                          <span>{cat.name}</span>
+                          <FilterCount active={activeChip} count={count} />
+                        </Chip>
+                      );
+                    })}
+                  </>
                 );
-              })}
+              })()}
               <Chip
                 onClick={() => {
                   setCategoriesAutoSuggest(false);
@@ -1549,6 +1599,43 @@ export function InboxScreen({
             </>
           ) : null}
         </div>
+        {smartActive ? (() => {
+          const folderItems = decisionPrefs.customCategories.filter(
+            (cat) => cat.folder?.trim() && (cat.folder.trim() === openCatFolder || filter === `custom:${cat.id}`),
+          );
+          const activeName =
+            openCatFolder ??
+            decisionPrefs.customCategories.find((cat) => filter === `custom:${cat.id}`)?.folder?.trim() ??
+            null;
+          const matched = activeName
+            ? decisionPrefs.customCategories.filter((cat) => cat.folder?.trim() === activeName)
+            : [];
+          if (!activeName || matched.length === 0 || folderItems.length === 0) return null;
+          return (
+            <div className="mt-1.5 flex items-center gap-2 overflow-x-auto px-5 pb-1 no-scrollbar">
+              <span className="shrink-0 text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">
+                {activeName}
+              </span>
+              {matched.map((cat) => {
+                const catFilter: Filter = `custom:${cat.id}`;
+                const activeChip = filter === catFilter;
+                const style = categoryColorStyle(cat.color);
+                const count = smartCounts.custom[cat.id] ?? 0;
+                return (
+                  <Chip
+                    key={cat.id}
+                    active={activeChip}
+                    onClick={() => selectFilter(catFilter)}
+                  >
+                    <span className={cn("size-2 rounded-full", activeChip ? "bg-accent-contrast" : style.dot)} />
+                    <span>{cat.name}</span>
+                    <FilterCount active={activeChip} count={count} />
+                  </Chip>
+                );
+              })}
+            </div>
+          );
+        })() : null}
         {smartActive && activeGroup ? (
           <div className="mt-1.5 flex items-center gap-2 overflow-x-auto px-5 pb-1 no-scrollbar">
             <span className="shrink-0 text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">

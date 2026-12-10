@@ -96,6 +96,7 @@ import { suggestFolderForMail } from "@/lib/guards";
 import { formatTotpCode } from "@/components/totp-popup";
 import { InvitationBanner } from "@/components/invitation-banner";
 import { DesktopEnvironmentBar } from "@/components/environment-bar";
+import { BrandMark } from "@/components/brand-mark";
 import { PGP_STATE, formatKeyDate, keyLabel, keyState, shortFingerprint, type PgpKey } from "@/lib/pgp";
 import { listKeys } from "@/lib/pgp-api";
 import { useMailStore, type BulkKind } from "@/lib/store";
@@ -2690,10 +2691,7 @@ export function DesktopInbox({
               >
                 <Menu className="size-4" />
               </DIconButton>
-              <span
-                aria-hidden
-                className="size-[20px] shrink-0 rounded-[7px] bg-gradient-to-br from-accent-ring to-accent shadow-[0_7px_16px_-7px_var(--accent)]"
-              />
+              <BrandMark size={22} />
               <p className="text-[14.5px] font-extrabold tracking-[-0.035em] text-ink">{brand}</p>
               <DesktopEnvironmentBar variant="inline" className="ml-auto" />
               <DIconButton
@@ -2774,10 +2772,7 @@ export function DesktopInbox({
             <div className="flex min-h-full flex-col">
               <DesktopEnvironmentBar variant="rail" />
               <div className="flex items-center gap-2 px-1.5">
-                <span
-                  aria-hidden
-                  className="size-[22px] rounded-[8px] bg-gradient-to-br from-accent-ring to-accent shadow-[0_7px_16px_-7px_var(--accent)]"
-                />
+                <BrandMark size={24} />
                 <p className="text-[15px] font-extrabold tracking-[-0.035em] text-ink">{brand}</p>
                 {portrait ? (
                   <DIconButton
