@@ -164,6 +164,7 @@ import { FolderRow } from "@/components/folder-row";
 import { SignatureEditor } from "@/components/signature-editor";
 import { SyncSettings } from "@/components/sync-settings";
 import { DevicesSettings } from "@/components/devices-settings";
+import { LocalAuthSettings } from "@/components/local-auth-settings";
 import { AntispamSettings } from "@/components/antispam-settings";
 import { BackupSettings } from "@/components/backup-settings";
 import { EnvironmentsSettings } from "@/components/environments-settings";
@@ -2639,7 +2640,10 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
 
               {isWebmail ? (
                 <Block id="appareils" label="Appareils connectés" hint="clients PC & Android">
-                  <DevicesSettings variant="desktop" />
+                  <div className="space-y-4">
+                    <LocalAuthSettings />
+                    <DevicesSettings variant="desktop" />
+                  </div>
                 </Block>
               ) : null}
 

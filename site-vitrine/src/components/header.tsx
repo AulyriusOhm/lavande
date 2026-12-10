@@ -107,6 +107,14 @@ export function Header({ theme, onToggleTheme }: { theme: Theme; onToggleTheme: 
                 </li>
               );
             })}
+            <li>
+              <a
+                href="/auto-hebergement/"
+                className="relative inline-flex items-center rounded-full px-3 py-1.5 text-[0.85rem] font-semibold text-ink-soft no-underline transition-colors hover:bg-surface-2 hover:text-ink"
+              >
+                Auto-hébergement
+              </a>
+            </li>
           </ul>
         </nav>
 
@@ -180,6 +188,16 @@ export function Header({ theme, onToggleTheme }: { theme: Theme; onToggleTheme: 
                   </a>
                 </li>
               ))}
+              <li>
+                <a
+                  href="/auto-hebergement/"
+                  onClick={() => setMenu(false)}
+                  className="flex items-center justify-between rounded-xl px-3 py-2.5 text-[0.95rem] font-semibold text-ink-soft no-underline transition-colors hover:bg-surface-2 hover:text-ink"
+                >
+                  Auto-hébergement
+                  <Icon name="arrowRight" className="size-4 text-accent" />
+                </a>
+              </li>
               <li className="pt-2">
                 <a
                   href="#telecharger"

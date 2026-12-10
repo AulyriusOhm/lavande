@@ -81,6 +81,7 @@ async fn run() -> Result<(), String> {
         oidc,
         ntfy: config.ntfy.clone(),
         pairing_failures: std::sync::Mutex::new(std::collections::VecDeque::new()),
+        local_login_failures: std::sync::Mutex::new(std::collections::VecDeque::new()),
         calendar_refresh_lock: tokio::sync::Mutex::new(()),
     });
 
@@ -94,6 +95,7 @@ async fn run() -> Result<(), String> {
         .layer(cors())
         .merge(
             api_routes(Arc::clone(&mail))
+                .merge(auth::local_api_router().with_state(Arc::clone(&server)))
                 .merge(devices::router().with_state(Arc::clone(&server)))
                 .merge(planning::router().with_state(Arc::clone(&server)))
                 .merge(prefs::router().with_state(Arc::clone(&server)))

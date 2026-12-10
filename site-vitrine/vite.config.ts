@@ -19,6 +19,7 @@ export default defineConfig({
         main: fileURLToPath(new URL("./index.html", import.meta.url)),
         confidentialite: fileURLToPath(new URL("./confidentialite/index.html", import.meta.url)),
         notes: fileURLToPath(new URL("./notes/index.html", import.meta.url)),
+        autoHebergement: fileURLToPath(new URL("./auto-hebergement/index.html", import.meta.url)),
       },
     },
   },

@@ -1,0 +1,45 @@
+# Reverse proxy Caddy pour Lavande Server (HTTPS automatique Let's Encrypt)
+# La variable LAVANDE_DOMAIN est injectée depuis `.env`.
+
+{$LAVANDE_DOMAIN} {
+    encode zstd gzip
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+
+    # Flux temps réel SSE : aucun buffering
+    handle /api/events {
+        reverse_proxy lavande:8795 {
+            flush_interval -1
+            transport http {
+                read_timeout 1h
+            }
+        }
+    }
+
+    # Sauvegardes chiffrées volumineuses (jusqu'à 2 Go)
+    handle /api/backup/* {
+        request_body {
+            max_size 2GB
+        }
+        reverse_proxy lavande:8795 {
+            transport http {
+                read_timeout 10m
+                write_timeout 10m
+            }
+        }
+    }
+
+    # Application Webmail & API
+    handle {
+        request_body {
+            max_size 35MB
+        }
+        reverse_proxy lavande:8795
+    }
+}

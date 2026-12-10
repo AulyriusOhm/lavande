@@ -1,0 +1,112 @@
+# Lavande Server — déploiement auto-hébergé prêt à l'emploi.
+#
+# Démarrage rapide :
+#   cp docker/.env.example .env
+#   # Éditer .env (LAVANDE_DOMAIN / LAVANDE_MAIL_PUBLIC_URL)
+#   docker compose --profile caddy up -d
+#
+# Profils optionnels cumulables :
+#   --profile caddy   Reverse proxy Caddy avec certificat HTTPS Let's Encrypt automatique
+#   --profile rspamd  Anti-spam serveur Rspamd + Valkey (à activer ensuite dans Réglages → Anti-spam : http://rspamd:11333)
+#   --profile ntfy    Réveil push instantané Android (renseigner LAVANDE_NTFY_URL dans .env)
+
+services:
+  lavande:
+    build: .
+    # En production sans compilation locale, remplacez `build: .` par votre image publiée :
+    # image: ghcr.io/votre-org/lavande-server:latest
+    container_name: lavande-server
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      LAVANDE_SERVER_BIND: "0.0.0.0:8795"
+      LAVANDE_SERVER_DATA_DIR: "/data"
+      LAVANDE_SERVER_WEBMAIL_DIR: "/opt/lavande/webmail"
+      LAVANDE_MAIL_SECRETS: "file"
+      LAVANDE_MAIL_PUBLIC_URL: "${LAVANDE_MAIL_PUBLIC_URL:-http://localhost:8795}"
+      # Optionnel : activez le push Android si vous lancez --profile ntfy ou un serveur ntfy externe
+      LAVANDE_NTFY_URL: "${LAVANDE_NTFY_URL:-}"
+      # Optionnel : SSO OIDC externe (Authentik, Authelia, Pocket ID, Keycloak…).
+      # Laissez vide pour utiliser l'authentification locale intégrée (mot de passe Argon2id + TOTP 2FA).
+      LAVANDE_OIDC_ISSUER: "${LAVANDE_OIDC_ISSUER:-}"
+      LAVANDE_OIDC_CLIENT_ID: "${LAVANDE_OIDC_CLIENT_ID:-}"
+      LAVANDE_OIDC_CLIENT_SECRET: "${LAVANDE_OIDC_CLIENT_SECRET:-}"
+      LAVANDE_OWNER_EMAIL: "${LAVANDE_OWNER_EMAIL:-}"
+      LAVANDE_OWNER_SUB: "${LAVANDE_OWNER_SUB:-}"
+    ports:
+      # Exposé en loopback par défaut pour les tests locaux ou un reverse proxy hôte (Nginx/Caddy).
+      # Avec --profile caddy ou Traefik, vous pouvez commenter cette section `ports`.
+      - "${LAVANDE_HOST_BIND:-127.0.0.1:8795}:8795"
+    volumes:
+      - lavande_data:/data
+    # Exemple Traefik (décommentez si vous utilisez Traefik au lieu de --profile caddy) :
+    # labels:
+    #   - "traefik.enable=true"
+    #   - "traefik.http.routers.lavande.rule=Host(`${LAVANDE_DOMAIN}`)"
+    #   - "traefik.http.routers.lavande.entrypoints=websecure"
+    #   - "traefik.http.routers.lavande.tls.certresolver=letsencrypt"
+    #   - "traefik.http.services.lavande.loadbalancer.server.port=8795"
+    #   - "traefik.http.services.lavande.loadbalancer.responseforwarding.flushinterval=-1"
+
+  # Reverse proxy HTTPS automatique (Let's Encrypt)
+  caddy:
+    image: caddy:2-alpine
+    container_name: lavande-caddy
+    profiles: ["caddy"]
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      LAVANDE_DOMAIN: "${LAVANDE_DOMAIN:-localhost}"
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      lavande:
+        condition: service_healthy
+
+  # Anti-spam multi-couches Rspamd + Valkey (optionnel)
+  valkey:
+    image: valkey/valkey:8-alpine
+    container_name: lavande-valkey
+    profiles: ["rspamd"]
+    restart: unless-stopped
+    command: ["valkey-server", "--save", "60", "1", "--appendonly", "yes"]
+    volumes:
+      - valkey_data:/data
+
+  rspamd:
+    image: rspamd/rspamd:latest
+    container_name: lavande-rspamd
+    profiles: ["rspamd"]
+    restart: unless-stopped
+    depends_on:
+      - valkey
+    volumes:
+      - rspamd_data:/var/lib/rspamd
+
+  # Notifications push instantanées Android via UnifiedPush / ntfy (optionnel)
+  ntfy:
+    image: binwiederhier/ntfy:latest
+    container_name: lavande-ntfy
+    profiles: ["ntfy"]
+    restart: unless-stopped
+    command: ["serve"]
+    volumes:
+      - ./docker/ntfy-server.yml:/etc/ntfy/server.yml:ro
+      - ntfy_cache:/var/cache/ntfy
+    ports:
+      - "${NTFY_HOST_BIND:-127.0.0.1:8796}:80"
+
+volumes:
+  lavande_data:
+  caddy_data:
+  caddy_config:
+  valkey_data:
+  rspamd_data:
+  ntfy_cache:

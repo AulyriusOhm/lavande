@@ -40,6 +40,12 @@ export function Footer() {
               </a>
             ))}
             <a
+              href="/auto-hebergement/"
+              className="text-sm font-semibold text-ink-soft no-underline transition-colors hover:text-ink"
+            >
+              Auto-hébergement
+            </a>
+            <a
               href="/notes/"
               className="text-sm font-semibold text-ink-soft no-underline transition-colors hover:text-ink"
             >

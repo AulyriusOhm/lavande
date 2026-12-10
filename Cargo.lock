@@ -1951,9 +1951,11 @@ dependencies = [
 name = "lavande-server"
 version = "0.9.7"
 dependencies = [
+ "argon2",
  "axum",
  "base64 0.22.1",
  "chrono",
+ "hmac",
  "jsonwebtoken",
  "lavande-mail",
  "lavande-mail-api",
@@ -1963,6 +1965,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sha1",
  "sha2",
  "tempfile",
  "tokio",

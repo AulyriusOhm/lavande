@@ -11,13 +11,9 @@ use std::path::{Path, PathBuf};
 
 use lavande_mail::tls::TlsOptions;
 
-/// Loopback par défaut : le nginx du CT 150 est le seul à joindre le serveur,
-/// qui ne doit jamais être exposé directement (plan §9).
+/// Loopback par défaut : un reverse proxy (Caddy/Nginx/Traefik) expose le
+/// service en HTTPS et relaie vers ce port.
 const DEFAULT_BIND: &str = "127.0.0.1:8795";
-
-/// ntfy du CT 150 (`deploy/lavande-server/README.md`) : le réveil push est
-/// actif par défaut chez son exploitant, et `LAVANDE_NTFY_URL=` vide le coupe.
-const DEFAULT_NTFY_URL: &str = "https://ntfy.int.lanro.eu";
 
 pub struct Config {
     pub bind: String,
@@ -182,16 +178,15 @@ fn normalize_issuer(issuer: &str) -> Result<String, String> {
     Ok(format!("{trimmed}/"))
 }
 
-/// `LAVANDE_NTFY_URL` : absente, la valeur par défaut du CT 150 ; présente mais
-/// vide, le push est coupé. La distinction compte, et `env_value` ne peut pas la
-/// porter : il confond « absente » et « vide », et l'exploitant n'aurait alors
-/// plus de moyen de couper le réveil sans reconstruire le binaire.
+/// `LAVANDE_NTFY_URL` : absente ou vide, le réveil push est désactivé par
+/// défaut (aucun couplage à une infrastructure particulière). Renseignée, le
+/// répartiteur pousse les wake-up pings sur cette base URL.
 fn resolve_ntfy_url(value: Option<String>) -> Option<String> {
-    match value.as_deref().map(str::trim) {
-        Some("") => None,
-        Some(url) => Some(url.to_string()),
-        None => Some(DEFAULT_NTFY_URL.to_string()),
-    }
+    value
+        .as_deref()
+        .map(str::trim)
+        .filter(|url| !url.is_empty())
+        .map(str::to_string)
 }
 
 /// Miroir de `tls_options` du démon local : un hôte auto-hébergé peut faire
@@ -210,9 +205,7 @@ fn tls_options() -> Result<TlsOptions, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        resolve_data_dir, resolve_ntfy_url, resolve_oidc, resolve_webmail_dir, DEFAULT_NTFY_URL,
-    };
+    use super::{resolve_data_dir, resolve_ntfy_url, resolve_oidc, resolve_webmail_dir};
     use std::path::Path;
 
     fn text(value: &str) -> Option<String> {
@@ -256,11 +249,11 @@ mod tests {
         );
     }
 
-    /// Une variable absente garde le ntfy du CT 150, une variable vide coupe le
-    /// réveil : les deux cas doivent rester distincts.
+    /// Sans variable (ou vide), le réveil push est désactivé par défaut ; avec
+    /// une URL, il est activé sur cette base.
     #[test]
     fn le_reveil_push_suit_la_variable_d_environnement() {
-        assert_eq!(resolve_ntfy_url(None).as_deref(), Some(DEFAULT_NTFY_URL));
+        assert!(resolve_ntfy_url(None).is_none());
         assert!(resolve_ntfy_url(text("")).is_none());
         assert!(resolve_ntfy_url(text("   ")).is_none());
         assert_eq!(

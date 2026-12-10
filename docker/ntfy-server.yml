@@ -1,0 +1,7 @@
+# Configuration minimale ntfy pour les réveils push Android (UnifiedPush)
+# Lavande n'envoie qu'un ping « wake » sans contenu (ni sujet, ni expéditeur).
+listen-http: ":80"
+behind-proxy: true
+cache-file: "/var/cache/ntfy/cache.db"
+cache-duration: "12h"
+keepalive-interval: "45s"

@@ -121,6 +121,7 @@ import { CaldavCollectionPicker } from "@/components/caldav-collection-picker";
 import { FolderRow } from "@/components/folder-row";
 import { SyncSettings } from "@/components/sync-settings";
 import { DevicesSettings } from "@/components/devices-settings";
+import { LocalAuthSettings } from "@/components/local-auth-settings";
 import { AntispamSettings } from "@/components/antispam-settings";
 import { BackupSettings } from "@/components/backup-settings";
 import { ServerConnection } from "@/components/server-connection";
@@ -1458,7 +1459,8 @@ export function SettingsScreen({
             <>
               <SectionTitle hint="clients PC & Android">Appareils connectés</SectionTitle>
               <BlurFade delay={0.1}>
-                <div className="mx-5">
+                <div className="mx-5 space-y-3">
+                  <LocalAuthSettings />
                   <DevicesSettings variant="mobile" />
                 </div>
               </BlurFade>

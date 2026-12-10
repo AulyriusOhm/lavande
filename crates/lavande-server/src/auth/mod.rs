@@ -6,8 +6,10 @@
 //! restent ici, le cookie ne porte qu'un aléa de 32 octets dont `server.db` ne
 //! connaît que le condensat.
 
+pub mod local;
 mod oidc;
 pub(crate) mod pkce;
+pub mod totp;
 
 use std::sync::Arc;
 
@@ -92,6 +94,12 @@ pub fn router() -> Router<Arc<ServerState>> {
         .route("/auth/callback", get(callback))
         .route("/auth/logout", post(logout))
         .route("/auth/pairing/redeem", post(crate::devices::redeem))
+        .merge(local::public_router())
+}
+
+/// Routes de gestion de l'authentification locale (derrière `require_session_or_token`).
+pub fn local_api_router() -> Router<Arc<ServerState>> {
+    local::api_router()
 }
 
 async fn login(State(state): State<Arc<ServerState>>) -> Response {
@@ -270,8 +278,12 @@ async fn callback(
         );
     }
     tracing::info!(sub = %identity.sub, "session Webmail ouverte");
+    let secure = state.public_url.starts_with("https://");
     (
-        [(header::SET_COOKIE, session_cookie(&token, SESSION_TTL))],
+        [(
+            header::SET_COOKIE,
+            session_cookie(&token, SESSION_TTL, secure),
+        )],
         redirect("/"),
     )
         .into_response()
@@ -291,16 +303,25 @@ async fn logout(State(state): State<Arc<ServerState>>, headers: HeaderMap) -> Re
             tracing::warn!(error = %error, "session non supprimée en base");
         }
     }
-    ([(header::SET_COOKIE, session_cookie("", 0))], redirect("/")).into_response()
+    let secure = state.public_url.starts_with("https://");
+    (
+        [(header::SET_COOKIE, session_cookie("", 0, secure))],
+        redirect("/"),
+    )
+        .into_response()
 }
 
-/// Cookie de session. `Secure` est inconditionnel : le service n'est joignable
-/// que derrière le TLS de nginx (plan §9), et un cookie qui accepterait le clair
-/// finirait par y circuler. `SameSite=Lax` suffit pour la navigation de retour
-/// depuis Authentik tout en fermant les POST d'un autre site — la garde CSRF
-/// couvre le reste.
-fn session_cookie(token: &str, max_age: i64) -> String {
-    format!("{SESSION_COOKIE}={token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age={max_age}")
+/// Cookie de session. `Secure` est posé dès que la base publique est HTTPS
+/// (déploiement standard derrière Caddy/Nginx/Traefik), tout en autorisant un
+/// test local en HTTP sur LAN. `SameSite=Lax` ferme les POST cross-site.
+pub(crate) fn session_cookie(token: &str, max_age: i64, secure: bool) -> String {
+    if secure {
+        format!(
+            "{SESSION_COOKIE}={token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age={max_age}"
+        )
+    } else {
+        format!("{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}")
+    }
 }
 
 /// Jeton présenté en `Authorization: Bearer`. Aucun repli sur la query string :

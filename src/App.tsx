@@ -11,6 +11,7 @@ import { ReauthPopup } from "@/components/reauth-popup";
 import { DotPattern, MeshGlow } from "@/components/ui/backdrops";
 import { shellLayout } from "@/lib/native";
 import { UpdatePopup } from "@/components/update-popup";
+import { WebmailAuthGate } from "@/components/webmail-auth-gate";
 import { useExternalLinks } from "@/lib/open-external";
 
 const DesktopShell = lazy(() =>
@@ -63,24 +64,26 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user">
       <ThemeProvider>
-        <PrefsProvider>
-          <PlanningProvider>
-            <MailStoreProvider>
-              <Suspense fallback={<div className="h-full w-full bg-canvas" />}>
-                {layout === "desktop" ? (
-                  <DesktopShell />
-                ) : layout === "native" ? (
-                  <NativeShell />
-                ) : (
-                  <Stage />
-                )}
-              </Suspense>
-              <ReauthHost />
-              <TotpHost />
-              <UpdatePopup />
-            </MailStoreProvider>
-          </PlanningProvider>
-        </PrefsProvider>
+        <WebmailAuthGate>
+          <PrefsProvider>
+            <PlanningProvider>
+              <MailStoreProvider>
+                <Suspense fallback={<div className="h-full w-full bg-canvas" />}>
+                  {layout === "desktop" ? (
+                    <DesktopShell />
+                  ) : layout === "native" ? (
+                    <NativeShell />
+                  ) : (
+                    <Stage />
+                  )}
+                </Suspense>
+                <ReauthHost />
+                <TotpHost />
+                <UpdatePopup />
+              </MailStoreProvider>
+            </PlanningProvider>
+          </PrefsProvider>
+        </WebmailAuthGate>
       </ThemeProvider>
     </MotionConfig>
   );

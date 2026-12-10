@@ -32,6 +32,8 @@ pub struct ServerState {
     /// Fenêtre glissante des échecs d'appairage (`POST /auth/pairing/redeem`)
     /// pour bloquer la force brute sur les codes à 6 caractères.
     pub pairing_failures: Mutex<VecDeque<Instant>>,
+    /// Fenêtre glissante des échecs de connexion locale (`POST /auth/local/login`).
+    pub local_login_failures: Mutex<VecDeque<Instant>>,
     /// Sérialise les rafraîchissements du cache d'agenda (`POST /api/calendar/refresh`
     /// et worker périodique) pour éviter les lectures concurrentes en double.
     pub calendar_refresh_lock: tokio::sync::Mutex<()>,

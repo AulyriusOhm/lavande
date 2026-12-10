@@ -24,6 +24,7 @@ EnvironmentFile=/etc/lavande-server.env
 Environment=LAVANDE_SERVER_BIND=127.0.0.1:8795
 Environment=LAVANDE_SERVER_DATA_DIR=/var/lib/lavande-server
 Environment=LAVANDE_MAIL_PUBLIC_URL=https://lavande.int.lanro.eu
+Environment=LAVANDE_NTFY_URL=https://ntfy.int.lanro.eu
 Environment=LAVANDE_MAIL_SECRETS=file
 Environment=LAVANDE_SECRETS_KEY_FILE=%d/secrets_key
 LoadCredential=secrets_key:/etc/lavande/secrets.key

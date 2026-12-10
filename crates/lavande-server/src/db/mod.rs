@@ -27,6 +27,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0005_ai.sql"),
     include_str!("migrations/0006_descriptions.sql"),
     include_str!("migrations/0007_planning_events.sql"),
+    include_str!("migrations/0008_local_auth.sql"),
 ];
 
 /// Horodatage des lignes `expires_at` : des secondes Unix, comparaison entière
@@ -70,6 +71,16 @@ pub struct PendingState {
 pub struct WebSession {
     pub sub: String,
     pub email: String,
+}
+
+/// Compte propriétaire local (auto-hébergement sans SSO externe).
+pub struct LocalAuthRow {
+    pub email: String,
+    pub password_hash: String,
+    pub totp_secret: Option<String>,
+    pub totp_enabled: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
 }
 
 /// Appareil appairé (plan §5). `revoked_at` est `None` tant que le jeton ouvre
@@ -303,6 +314,100 @@ impl ServerDb {
             )
             .map_err(|error| format!("session non supprimée : {error}"))?;
         Ok(())
+    }
+
+    pub fn delete_other_sessions(&self, keep_token_hash: Option<&str>) -> Result<usize, String> {
+        let conn = self.conn()?;
+        match keep_token_hash {
+            Some(hash) => conn
+                .execute("DELETE FROM web_sessions WHERE token_hash != ?1", [hash])
+                .map_err(|error| format!("autres sessions non supprimées : {error}")),
+            None => conn
+                .execute("DELETE FROM web_sessions", [])
+                .map_err(|error| format!("sessions non supprimées : {error}")),
+        }
+    }
+
+    pub fn local_auth(&self) -> Result<Option<LocalAuthRow>, String> {
+        self.conn()?
+            .query_row(
+                "SELECT email, password_hash, totp_secret, totp_enabled, created_at, updated_at \
+                 FROM local_auth WHERE id = 1",
+                [],
+                |row| {
+                    Ok(LocalAuthRow {
+                        email: row.get(0)?,
+                        password_hash: row.get(1)?,
+                        totp_secret: row.get(2)?,
+                        totp_enabled: row.get::<_, i64>(3)? != 0,
+                        created_at: row.get(4)?,
+                        updated_at: row.get(5)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(|error| format!("auth locale illisible : {error}"))
+    }
+
+    pub fn create_local_auth(
+        &self,
+        email: &str,
+        password_hash: &str,
+        now: i64,
+    ) -> Result<bool, String> {
+        let inserted = self
+            .conn()?
+            .execute(
+                "INSERT OR IGNORE INTO local_auth (id, email, password_hash, totp_secret, totp_enabled, created_at, updated_at) \
+                 VALUES (1, ?1, ?2, NULL, 0, ?3, ?3)",
+                rusqlite::params![email, password_hash, now],
+            )
+            .map_err(|error| format!("auth locale non créée : {error}"))?;
+        Ok(inserted > 0)
+    }
+
+    pub fn update_local_password(&self, password_hash: &str, now: i64) -> Result<bool, String> {
+        let updated = self
+            .conn()?
+            .execute(
+                "UPDATE local_auth SET password_hash = ?1, updated_at = ?2 WHERE id = 1",
+                rusqlite::params![password_hash, now],
+            )
+            .map_err(|error| format!("mot de passe non mis à jour : {error}"))?;
+        Ok(updated > 0)
+    }
+
+    pub fn set_local_totp_pending(&self, secret: &str, now: i64) -> Result<bool, String> {
+        let updated = self
+            .conn()?
+            .execute(
+                "UPDATE local_auth SET totp_secret = ?1, totp_enabled = 0, updated_at = ?2 WHERE id = 1",
+                rusqlite::params![secret, now],
+            )
+            .map_err(|error| format!("secret TOTP non enregistré : {error}"))?;
+        Ok(updated > 0)
+    }
+
+    pub fn enable_local_totp(&self, now: i64) -> Result<bool, String> {
+        let updated = self
+            .conn()?
+            .execute(
+                "UPDATE local_auth SET totp_enabled = 1, updated_at = ?1 WHERE id = 1 AND totp_secret IS NOT NULL",
+                rusqlite::params![now],
+            )
+            .map_err(|error| format!("TOTP non activé : {error}"))?;
+        Ok(updated > 0)
+    }
+
+    pub fn disable_local_totp(&self, now: i64) -> Result<bool, String> {
+        let updated = self
+            .conn()?
+            .execute(
+                "UPDATE local_auth SET totp_secret = NULL, totp_enabled = 0, updated_at = ?1 WHERE id = 1",
+                rusqlite::params![now],
+            )
+            .map_err(|error| format!("TOTP non désactivé : {error}"))?;
+        Ok(updated > 0)
     }
 
     /// Enregistre un appareil appairé : seul le condensat du jeton `lvd_…` est
