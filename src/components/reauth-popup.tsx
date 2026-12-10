@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Check, Copy, ExternalLink, RefreshCw, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Check, Copy, ExternalLink, Loader2, RefreshCw, X } from "lucide-react";
 import { openExternal } from "@/lib/open-external";
 import { cn } from "@/lib/utils";
 
@@ -24,11 +24,27 @@ export type ReauthPopupProps = {
 
 export function ReauthPopup({ alert, onDismiss, onReconnect }: ReauthPopupProps) {
   const [copied, setCopied] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+
+  const expiresAt = alert?.deviceCode?.expiresAt ?? null;
+  useEffect(() => {
+    setBusy(false);
+  }, [alert?.accountId, alert?.deviceCode?.userCode]);
+
+  useEffect(() => {
+    if (!expiresAt) return;
+    setNow(Date.now());
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [expiresAt]);
 
   if (!alert) return null;
 
   const accountName = alert.label.trim() || alert.accountId;
   const device = alert.deviceCode;
+  const remainingSec = device ? Math.max(0, Math.ceil((device.expiresAt - now) / 1000)) : 0;
+  const remainingLabel = `${Math.floor(remainingSec / 60)}:${String(remainingSec % 60).padStart(2, "0")}`;
 
   const copyCode = () => {
     if (!device) return;
@@ -78,7 +94,13 @@ export function ReauthPopup({ alert, onDismiss, onReconnect }: ReauthPopupProps)
       {device ? (
         <div className="mt-3 space-y-2.5">
           <p className="text-[11.5px] leading-relaxed font-medium text-ink-muted">
-            Saisis ce code sur Microsoft pour reconnecter ce compte :
+            Saisis ce code sur Microsoft pour reconnecter ce compte
+            {remainingSec > 0 ? (
+              <span className="ml-1 font-bold text-ink tabular-nums">({remainingLabel})</span>
+            ) : (
+              <span className="ml-1 font-bold text-rose-600 dark:text-rose-300">(expiré)</span>
+            )}
+            {" :"}
           </p>
           <div className="flex items-center justify-between gap-2 rounded-2xl border border-line bg-surface-2 px-3.5 py-2.5">
             <code className="font-mono text-[16px] font-extrabold tracking-[0.14em] text-ink select-all">
@@ -111,11 +133,19 @@ export function ReauthPopup({ alert, onDismiss, onReconnect }: ReauthPopupProps)
           <div className="mt-3 flex flex-wrap items-center gap-1.5">
             <button
               type="button"
-              onClick={() => onReconnect(alert.accountId)}
-              className="focus-ring inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-full bg-accent px-3.5 text-[12.5px] font-bold text-accent-contrast shadow-[0_8px_20px_-10px_var(--accent)] transition-all hover:brightness-105 active:scale-95"
+              disabled={busy}
+              onClick={() => {
+                setBusy(true);
+                onReconnect(alert.accountId);
+              }}
+              className="focus-ring inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-full bg-accent px-3.5 text-[12.5px] font-bold text-accent-contrast shadow-[0_8px_20px_-10px_var(--accent)] transition-all hover:brightness-105 active:scale-95 disabled:opacity-60"
             >
-              <RefreshCw className="size-4" strokeWidth={2.2} />
-              <span>Se reconnecter</span>
+              {busy ? (
+                <Loader2 className="size-4 animate-spin" strokeWidth={2.2} />
+              ) : (
+                <RefreshCw className="size-4" strokeWidth={2.2} />
+              )}
+              <span>{busy ? "Reconnexion…" : "Se reconnecter"}</span>
             </button>
           </div>
         </>

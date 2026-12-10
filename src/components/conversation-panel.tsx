@@ -42,6 +42,7 @@ export function ConversationPanel({
 }) {
   const { account, threadId } = draft;
   const [messages, setMessages] = useState<Mail[]>([]);
+  const [loadingThread, setLoadingThread] = useState(Boolean(threadId && mode === "api"));
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState<string[]>([]);
   const [bodies, setBodies] = useState<Record<string, BodyState>>({});
@@ -51,18 +52,26 @@ export function ConversationPanel({
     setOpen(false);
     setExpanded([]);
     setBodies({});
-    if (!threadId) return;
+    if (!threadId) {
+      setLoadingThread(false);
+      return;
+    }
     if (mode !== "api") {
       setMessages(chronological(demoThread(account, threadId)));
+      setLoadingThread(false);
       return;
     }
     let cancelled = false;
+    setLoadingThread(true);
     threadMails(account, threadId, records)
       .then((mails) => {
         if (!cancelled) setMessages(chronological(mails));
       })
       .catch(() => {
         if (!cancelled) setMessages([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingThread(false);
       });
     return () => {
       cancelled = true;
@@ -102,6 +111,7 @@ export function ConversationPanel({
     readBody(target);
   }, [messages, targetId]);
 
+  if (loadingThread) return null;
   if (!threadId || messages.length === 0) return <QuotedBlock quoted={draft.quoted} />;
 
   const summary = `Voir la conversation · ${messages.length} message${messages.length > 1 ? "s" : ""}`;
@@ -113,7 +123,7 @@ export function ConversationPanel({
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
         aria-label={open ? "Masquer la conversation" : summary}
-        className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-accent-soft px-3 text-[11.5px] font-bold text-accent-ink transition-colors"
+        className="focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-full bg-accent-soft px-3 text-[11.5px] font-bold text-accent-ink transition-colors"
       >
         <ChevronDown
           className={cn("size-3.5 transition-transform", open && "rotate-180")}
@@ -189,15 +199,22 @@ export function ConversationPanel({
                       </p>
                     ) : null}
                     {onRetarget && !readOnly ? (
-                      <button
-                        type="button"
-                        onClick={() => onRetarget(mail)}
-                        aria-label={`Répondre à ce message · ${mail.folder === "sent" ? "Moi" : mail.name}`}
-                        className="mt-2 inline-flex min-h-11 items-center gap-1.5 rounded-full bg-accent-soft px-3 text-[11.5px] font-bold text-accent-ink"
-                      >
-                        <CornerUpLeft className="size-3.5" strokeWidth={2.6} />
-                        Répondre à ce message
-                      </button>
+                      mail.id === draft.replyTargetId ? (
+                        <span className="mt-2 inline-flex min-h-9 items-center gap-1.5 rounded-full border border-accent-ring/50 bg-accent-soft/60 px-3 text-[11.5px] font-bold text-accent-ink">
+                          <CornerUpLeft className="size-3.5" strokeWidth={2.6} />
+                          Cible de ta réponse
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onRetarget(mail)}
+                          aria-label={`Répondre à ce message · ${mail.folder === "sent" ? "Moi" : mail.name}`}
+                          className="focus-ring mt-2 inline-flex min-h-11 items-center gap-1.5 rounded-full bg-accent-soft px-3 text-[11.5px] font-bold text-accent-ink"
+                        >
+                          <CornerUpLeft className="size-3.5" strokeWidth={2.6} />
+                          Répondre à ce message
+                        </button>
+                      )
                     ) : null}
                   </div>
                 )}

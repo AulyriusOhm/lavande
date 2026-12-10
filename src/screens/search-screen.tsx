@@ -54,9 +54,29 @@ export function SearchScreen({
 
   const trimmed = query.trim();
 
-  const { searchMails } = useMailStore();
+  const { searchMails, loadMoreSearch, searchHasMore } = useMailStore();
   const [found, setFound] = useState<Mail[]>([]);
   const [searching, setSearching] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+
+  const rememberQuery = (value: string) => {
+    const clean = value.trim();
+    if (!clean) return;
+    commitRecent([clean, ...recent.filter((entry) => entry !== clean)].slice(0, 6));
+  };
+
+  const handleLoadMore = () => {
+    if (!trimmed || loadingMore) return;
+    setLoadingMore(true);
+    void loadMoreSearch().then((more) => {
+      setFound((current) => {
+        const seen = new Set(current.map((entry) => entry.id));
+        const extra = more.filter((entry) => !seen.has(entry.id));
+        return extra.length > 0 ? [...current, ...extra] : current;
+      });
+      setLoadingMore(false);
+    });
+  };
 
   useEffect(() => {
     if (!trimmed) {
@@ -109,6 +129,7 @@ export function SearchScreen({
           <div className="flex h-12 flex-1 items-center gap-2.5 rounded-2xl border border-line bg-surface px-3.5 shadow-[0_8px_24px_-22px_var(--accent)] focus-within:border-accent-ring focus-within:shadow-[0_10px_28px_-18px_var(--accent)]">
             <Search className="size-4.5 shrink-0 text-ink-muted" />
             <input
+              autoFocus
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               aria-label="Rechercher un message ou un contact"
@@ -231,7 +252,16 @@ export function SearchScreen({
             <div className="space-y-1">
               {contacts.map((contact, index) => (
                 <BlurFade key={contact.email} delay={index * 0.04} yOffset={14}>
-                  <div className="flex items-center gap-3 rounded-[22px] px-3 py-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextQuery = `from:${contact.email}`;
+                      setScope("Tout");
+                      setQuery(nextQuery);
+                      rememberQuery(nextQuery);
+                    }}
+                    className="focus-ring flex min-h-11 w-full items-center gap-3 rounded-[22px] px-3 py-3 text-left transition-colors hover:bg-surface-2"
+                  >
                     <Avatar name={contact.name ?? contact.email} tone={contact.tone} size={42} />
                     <div className="min-w-0 flex-1 leading-tight">
                       <p className="truncate text-[13.5px] font-bold text-ink">
@@ -241,7 +271,7 @@ export function SearchScreen({
                         <p className="truncate text-[11.5px] font-medium text-ink-muted">{contact.email}</p>
                       ) : null}
                     </div>
-                  </div>
+                  </button>
                 </BlurFade>
               ))}
             </div>
@@ -253,7 +283,10 @@ export function SearchScreen({
                   thread={thread}
                   delay={index * 0.04}
                   density={mailDensity}
-                  onOpen={() => onOpen(thread.primary)}
+                  onOpen={() => {
+                    rememberQuery(trimmed);
+                    onOpen(thread.primary);
+                  }}
                   onToggleStar={() => onToggleStar(thread.primary.id)}
                   onDelete={() => onMailAction("delete", thread.primary)}
                   onArchive={() => onMailAction("archive", thread.primary)}
@@ -263,6 +296,18 @@ export function SearchScreen({
                   onRestore={onRestore ? () => onRestore(thread.primary) : undefined}
                 />
               ))}
+              {searchHasMore && !searching ? (
+                <div className="flex justify-center pt-3 pb-2">
+                  <button
+                    type="button"
+                    disabled={loadingMore}
+                    onClick={handleLoadMore}
+                    className="focus-ring inline-flex min-h-11 items-center rounded-full border border-line bg-surface px-4 text-[12px] font-bold text-ink-soft hover:border-accent-ring hover:text-ink disabled:opacity-50"
+                  >
+                    {loadingMore ? "Chargement…" : "Charger plus"}
+                  </button>
+                </div>
+              ) : null}
             </div>
           )}
 

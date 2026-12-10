@@ -69,6 +69,7 @@ import {
   type MailDecision,
 } from "@/lib/decision";
 import { countCleanupByFilter } from "@/lib/cleanup";
+import { decisionDb, type CleanupReview } from "@/lib/decision-db";
 import { decisionMailKey } from "@/lib/decision-db";
 import {
   applyTrustRules,
@@ -1814,20 +1815,39 @@ export function DesktopInbox({
   const chipEntries = inboxChipEntries(smartCounts);
   const activeGroup = inboxGroupForFilter(filter);
 
+  const [cleanupReviews, setCleanupReviews] = useState<CleanupReview[]>([]);
+  const [cleanupProtected, setCleanupProtected] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!smartActive) return;
+    let cancelled = false;
+    const db = decisionDb();
+    Promise.all([db.listCleanupReviews(), db.listProtectedSenders()])
+      .then(([loadedReviews, loadedProtected]) => {
+        if (cancelled) return;
+        setCleanupReviews(loadedReviews);
+        setCleanupProtected(loadedProtected);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [smartActive, cleanupOpen]);
+
   const cleanupCount = useMemo(
     () =>
       smartActive
         ? countCleanupByFilter(
             mails,
             decisions,
-            [],
-            [],
+            cleanupReviews,
+            cleanupProtected,
             decisionPrefs.thresholds,
             Date.now(),
             decisionPrefs.customCategories,
           ).all
         : 0,
-    [smartActive, mails, decisions, decisionPrefs.thresholds, decisionPrefs.customCategories],
+    [smartActive, mails, decisions, cleanupReviews, cleanupProtected, decisionPrefs.thresholds, decisionPrefs.customCategories],
   );
 
   const handleScanMoreCleanup = useCallback(async () => {
@@ -1836,7 +1856,10 @@ export function DesktopInbox({
       (entry) =>
         entry.source && !triageDecisionFor(entry, decisionIndex.byKey, decisionIndex.byMessageId),
     );
-    if (untriaged.length === 0) return;
+    if (untriaged.length === 0) {
+      notify("Tous les mails chargés ont déjà été analysés.");
+      return;
+    }
     setCleanupScanning(true);
     try {
       await triageMails(untriaged, false);
@@ -2690,7 +2713,7 @@ export function DesktopInbox({
         data-tier={portrait ? "portrait" : tier}
         data-panes={!portrait && tier === "wide" ? `${railWidth},${listWidth}` : undefined}
       >
-        {portrait && portraitDrawerOpen ? (
+        {(portrait || tier !== "wide") && portraitDrawerOpen ? (
           <div
             aria-hidden
             onClick={() => setPortraitDrawerOpen(false)}
@@ -2781,11 +2804,11 @@ export function DesktopInbox({
         <aside
           className={cn(
             "flex min-h-0 flex-col border-r border-line bg-canvas",
-            portrait
+            portrait || tier !== "wide"
               ? portraitDrawerOpen
                 ? "absolute inset-y-0 left-0 z-40 w-[268px] shadow-2xl"
                 : "hidden"
-              : tier !== "wide" && "hidden",
+              : undefined,
           )}
         >
           <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-2.5 pt-3 pb-2">
@@ -2794,7 +2817,7 @@ export function DesktopInbox({
               <div className="flex items-center gap-2 px-1.5">
                 <BrandMark size={24} />
                 <p className="text-[15px] font-extrabold tracking-[-0.035em] text-ink">{brand}</p>
-                {portrait ? (
+                {portrait || tier !== "wide" ? (
                   <DIconButton
                     label="Fermer les dossiers"
                     onClick={() => setPortraitDrawerOpen(false)}
@@ -3035,6 +3058,14 @@ export function DesktopInbox({
         >
           <div className="shrink-0 px-4 pt-4 pb-2">
             <div className="flex items-center gap-2">
+              {!portrait && tier !== "wide" ? (
+                <DIconButton
+                  label="Ouvrir les dossiers et environnements"
+                  onClick={() => setPortraitDrawerOpen(true)}
+                >
+                  <Menu className="size-4" />
+                </DIconButton>
+              ) : null}
               <PaneTitle
                 small={prefs.mailDensity === "compact"}
                 hint={
@@ -3875,7 +3906,11 @@ export function DesktopInbox({
                       <DButton
                         variant="ghost"
                         size="sm"
-                        onClick={handleAnalyseClick}
+                        onClick={() => {
+                          selectionAi.closePrompt();
+                          selectionAi.closePlan();
+                          handleAnalyseClick();
+                        }}
                       >
                         <Sparkles className="size-3.5" />
                         Analyse
@@ -3883,7 +3918,10 @@ export function DesktopInbox({
                       <DButton
                         variant="ghost"
                         size="sm"
-                        onClick={() => selectionAi.openPrompt()}
+                        onClick={() => {
+                          closeAnalyse();
+                          selectionAi.openPrompt();
+                        }}
                       >
                         <WandSparkles className="size-3.5" />
                         Prompt IA

@@ -392,9 +392,9 @@ describe("Agenda PC · compteurs de filtres", () => {
     mount(1440);
 
     expect(countOf("Depuis un mail")).toBe(1);
-    expect(countOf("Conflits")).toBe(1);
-    expect(countOf("Avec invités")).toBe(1);
-    expect(countOf("Depuis un mail") + countOf("Conflits") + countOf("Avec invités")).toBe(groupCount("Filtres"));
+    expect(countOf("Conflits")).toBe(2);
+    expect(countOf("Avec invités")).toBe(3);
+    expect(groupCount("Filtres")).toBe(3);
   });
 });
 

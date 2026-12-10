@@ -38,6 +38,22 @@ export function CaldavCollectionPicker({
 
   if (readOnly) return null;
 
+  const fetchCollections = async () => {
+    setBusy(true);
+    setFailed(null);
+    try {
+      const list = await load();
+      setCollections(list);
+      if (list === null) {
+        setFailed("Calendriers illisibles · vérifie les réglages des calendriers");
+      }
+    } catch {
+      setFailed("Calendriers illisibles · vérifie la connexion au serveur CalDAV");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const toggle = async () => {
     if (open) {
       setOpen(false);
@@ -45,17 +61,7 @@ export function CaldavCollectionPicker({
     }
     setOpen(true);
     if (collections !== null) return;
-    setBusy(true);
-    setFailed(null);
-    try {
-      const list = await load();
-      setCollections(list);
-      if (list === null) {
-        setFailed("Calendriers illisibles · voir la notice des calendriers");
-      }
-    } finally {
-      setBusy(false);
-    }
+    await fetchCollections();
   };
 
   const choose = (value: string) => {
@@ -99,9 +105,17 @@ export function CaldavCollectionPicker({
       </div>
 
       {failed ? (
-        <p role="status" aria-live="polite" className="text-[10.5px] font-semibold text-rose-700 dark:text-rose-300">
-          {failed}
-        </p>
+        <div role="status" aria-live="polite" className="flex flex-wrap items-center gap-2 text-[10.5px] font-semibold text-rose-700 dark:text-rose-300">
+          <span>{failed}</span>
+          <button
+            type="button"
+            disabled={disabled || busy}
+            onClick={() => void fetchCollections()}
+            className="focus-ring inline-flex min-h-7 max-sm:min-h-11 items-center rounded-full border border-rose-500/30 bg-surface px-2.5 text-[10.5px] font-bold text-ink hover:border-accent-ring disabled:opacity-50"
+          >
+            Réessayer
+          </button>
+        </div>
       ) : null}
 
       {open ? (

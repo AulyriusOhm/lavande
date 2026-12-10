@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { AlertTriangle, Check, Clock, Loader2, MapPin, Sparkles, X } from "lucide-react";
 import type { AnalyseResult, AnalyseTask, FreeSlot } from "@/lib/analyse";
 import type { SummaryEvent } from "@/lib/summary";
@@ -9,6 +9,8 @@ import { TASK_STATES, dueToneFor, formatDueDate, stateMeta } from "@/lib/tasks";
 import { clockOf, cn } from "@/lib/utils";
 import { isoTime } from "@/lib/calendar";
 import { Badge, DButton, DIconButton } from "@/desktop/ui";
+import { useEscapeLayer } from "@/desktop/escape";
+import { useBackLayer } from "@/lib/back";
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -88,11 +90,14 @@ function EventCard({
   event,
   result,
   onAccept,
+  onPickSlot,
 }: {
   event: SummaryEvent;
   result: AnalyseResult;
   onAccept: () => void;
+  onPickSlot: (slot: FreeSlot) => void;
 }) {
+  const [added, setAdded] = useState(false);
   const conflict = result.conflicts.find(
     (entry) =>
       entry.proposed.title === event.title &&
@@ -137,18 +142,35 @@ function EventCard({
       {slots.length > 0 ? (
         <div className="mt-1.5 flex flex-wrap gap-1">
           {slots.map((slot) => (
-            <span
+            <button
               key={`${slot.date}-${slot.start}`}
-              className="inline-flex items-center rounded-full border border-line bg-surface px-1.5 py-0.5 text-[10px] font-bold text-ink-soft tabular-nums"
+              type="button"
+              onClick={() => onPickSlot(slot)}
+              className="focus-ring inline-flex max-sm:min-h-11 items-center rounded-full border border-line bg-surface px-2 py-0.5 text-[10.5px] font-bold text-ink-soft tabular-nums transition-colors hover:border-accent-ring hover:text-accent-ink"
             >
               {slotLabel(slot)}
-            </span>
+            </button>
           ))}
         </div>
       ) : null}
-      <DButton size="sm" variant="soft" className="mt-2 max-sm:min-h-11" onClick={onAccept}>
-        Proposer à l'agenda
-      </DButton>
+      {added ? (
+        <p className="mt-2 inline-flex items-center gap-1 text-[11.5px] font-bold text-emerald-700 dark:text-emerald-300">
+          <Check className="size-3.5" strokeWidth={2.6} />
+          Proposé à l'agenda
+        </p>
+      ) : (
+        <DButton
+          size="sm"
+          variant="soft"
+          className="mt-2 max-sm:min-h-11"
+          onClick={() => {
+            setAdded(true);
+            onAccept();
+          }}
+        >
+          Proposer à l'agenda
+        </DButton>
+      )}
     </div>
   );
 }
@@ -175,14 +197,8 @@ export function AnalysePanel({
   const result = analyse.result;
   const mobile = variant === "mobile";
 
-  useEffect(() => {
-    if (!mobile) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [mobile, onClose]);
+  useEscapeLayer(true, onClose);
+  useBackLayer(mobile, onClose);
 
   const empty =
     result !== null &&
@@ -245,6 +261,14 @@ export function AnalysePanel({
                   event={event}
                   result={result}
                   onAccept={() => onAcceptEvent(event)}
+                  onPickSlot={(slot) =>
+                    onAcceptEvent({
+                      ...event,
+                      date: slot.date,
+                      start: slot.start,
+                      end: slot.end,
+                    })
+                  }
                 />
               ))}
             </div>
@@ -255,12 +279,22 @@ export function AnalysePanel({
               <SectionTitle>Créneaux libres</SectionTitle>
               <div className="flex flex-wrap gap-1">
                 {result.slots.map((slot) => (
-                  <span
+                  <button
                     key={`${slot.date}-${slot.start}`}
-                    className="inline-flex items-center rounded-full border border-line bg-surface px-1.5 py-0.5 text-[10px] font-bold text-ink-soft tabular-nums"
+                    type="button"
+                    onClick={() =>
+                      onAcceptEvent({
+                        title: mail.subject || "Rendez-vous",
+                        from: mail.name || mail.email,
+                        date: slot.date,
+                        start: slot.start,
+                        end: slot.end,
+                      })
+                    }
+                    className="focus-ring inline-flex max-sm:min-h-11 items-center rounded-full border border-line bg-surface px-2 py-0.5 text-[10.5px] font-bold text-ink-soft tabular-nums transition-colors hover:border-accent-ring hover:text-accent-ink"
                   >
                     {slotLabel(slot)}
-                  </span>
+                  </button>
                 ))}
               </div>
             </div>

@@ -174,7 +174,9 @@ export function ComposeScreen({
     () => replySuggestions({ subject: draft.subject, to: draft.to, body: htmlToText(draft.body) }),
     [draft.subject, draft.to, draft.body],
   );
-  const isReply = /^re\s*:/i.test(draft.subject) || Boolean(draft.quoted?.trim());
+  const isReply =
+    /^re\s*:/i.test(draft.subject) ||
+    Boolean(draft.quoted?.trim() || draft.threadId || draft.replyTargetId);
   const { text: rewriteText, images: rewriteImages } = useMemo(() => extractImageTokens(draft.body), [draft.body]);
 
   const update = (patch: Partial<ComposeDraft>) => {
@@ -452,6 +454,15 @@ export function ComposeScreen({
     send();
   };
 
+  const confirmEmptyAndSend = () => {
+    setConfirmSend(false);
+    if (decisionReady(prefs.decision) && prefs.decision?.preSendGuard) {
+      void runGuardAndSend();
+      return;
+    }
+    send();
+  };
+
   const requestSend = () => {
     if (!validRecipients || sent || sending || checkingGuard || forwardBusy) return;
     if (!draft.subject.trim() || !draft.body.trim()) {
@@ -511,6 +522,12 @@ export function ComposeScreen({
   return (
     <div
       className="relative flex h-full flex-col bg-canvas"
+      onKeyDown={(event) => {
+        if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+          event.preventDefault();
+          requestSend();
+        }
+      }}
       onDragEnter={handleComposeDragEnter}
       onDragOver={handleComposeDragOver}
       onDragLeave={handleComposeDragLeave}
@@ -592,7 +609,14 @@ export function ComposeScreen({
             hidden
             data-testid="compose-image-input"
             onChange={(event) => {
-              void addFiles(event.target.files);
+              const files = event.target.files ? Array.from(event.target.files) : [];
+              if (files.length > 0) {
+                if (richEditorRef.current) {
+                  void richEditorRef.current.insertImages(files);
+                } else {
+                  void addFiles(files);
+                }
+              }
               event.target.value = "";
             }}
           />
@@ -1067,8 +1091,8 @@ export function ComposeScreen({
             </button>
             <button
               type="button"
-              onClick={send}
-              disabled={sending}
+              onClick={confirmEmptyAndSend}
+              disabled={sending || checkingGuard}
               className="inline-flex min-h-11 items-center rounded-full bg-accent px-3 text-[12px] font-bold text-accent-contrast disabled:pointer-events-none disabled:opacity-50"
             >
               Envoyer

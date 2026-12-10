@@ -86,6 +86,7 @@ export function NewEventSheet({
       (initialMinutes ? { label: `${initialMinutes} min`, minutes: initialMinutes } : DURATIONS[1]),
   );
   const [location, setLocation] = useState(event?.location ?? draft?.location ?? "");
+  const [description, setDescription] = useState(event?.description ?? draft?.description ?? "");
   const [people, setPeople] = useState((event?.attendees ?? draft?.attendees ?? []).join(", "));
   const [calendar, setCalendar] = useState<string | undefined>(event?.calendar ?? calendars[0]?.name);
   const [confirmed, setConfirmed] = useState(false);
@@ -125,6 +126,7 @@ export function NewEventSheet({
           end: allDay ? "" : end,
           title: title.trim(),
           location: location.trim() || undefined,
+          description: description.trim() || undefined,
           attendees,
           calendar,
         }
@@ -135,6 +137,7 @@ export function NewEventSheet({
           end: allDay ? "" : end,
           title: title.trim(),
           location: location.trim() || undefined,
+          description: description.trim() || undefined,
           attendees,
           tone: undefined,
           calendar,
@@ -344,6 +347,21 @@ export function NewEventSheet({
           </>
         )}
 
+        <label
+          htmlFor="event-description"
+          className="mt-4 mb-1.5 block text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase"
+        >
+          Description
+        </label>
+        <textarea
+          id="event-description"
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          placeholder="Notes, ordre du jour, lien visio…"
+          rows={3}
+          className="focus-ring w-full resize-none rounded-2xl border border-line bg-surface px-3.5 py-2.5 text-[12.5px] leading-relaxed font-medium text-ink placeholder:text-ink-soft"
+        />
+
         {calendars.length > 0 ? (
           <>
             <p className="mt-4 mb-2 text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">Calendrier</p>
@@ -383,7 +401,7 @@ export function NewEventSheet({
               {clashes.length > 1
                 ? `${clashes.length} événements se chevauchent, dont « ${clashes[0].title} »`
                 : `« ${clashes[0].title} » (${clashes[0].start} → ${clashes[0].end})`}
-              . Cliquez sur « {confirmLabel} » pour confirmer.
+              . Clique sur « {confirmLabel} » pour confirmer.
             </p>
           </div>
         )}

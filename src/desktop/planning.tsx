@@ -1042,7 +1042,9 @@ function TaskDetail({
   return (
     <Panel label="Tâche" dot={stateMeta(task.state).dot} onClose={onClose}>
       <div className="flex flex-wrap gap-1.5 rounded-[18px] border border-line bg-surface-2/40 p-2">
-        {TASK_STATES.map((state) => {
+        {TASK_STATES.filter(
+          (state) => kanban.columns[state.id].visible || state.id === task.state,
+        ).map((state) => {
           const active = state.id === task.state;
           return (
             <DChip key={state.id} active={active} onClick={() => onStateChange(state.id)}>
@@ -1509,6 +1511,29 @@ function NewTaskForm({
           </span>
         </div>
 
+        <div className="mt-1.5 flex flex-wrap gap-1.5">
+          {[
+            { label: "Aujourd'hui", value: isoToday() },
+            {
+              label: "Demain",
+              value: (() => {
+                const d = new Date(`${isoToday()}T12:00:00`);
+                d.setDate(d.getDate() + 1);
+                return d.toISOString().slice(0, 10);
+              })(),
+            },
+            { label: "Sans échéance", value: "" },
+          ].map((shortcut) => (
+            <DChip
+              key={shortcut.label}
+              active={dueDate === shortcut.value}
+              onClick={() => setDueDate(shortcut.value)}
+            >
+              {shortcut.label}
+            </DChip>
+          ))}
+        </div>
+
         <label className={cn(LABEL, "mt-4")} htmlFor="new-task-assignee">
           Assignée à
         </label>
@@ -1523,7 +1548,7 @@ function NewTaskForm({
 
         <p className={cn(LABEL, "mt-4")}>État</p>
         <div className="mt-1.5 flex flex-wrap gap-1.5">
-          {TASK_STATES.map((entry) => {
+          {visibleKanbanStates(kanban).map((entry) => {
             const active = entry.id === state;
             return (
               <DChip key={entry.id} active={active} onClick={() => setState(entry.id)}>

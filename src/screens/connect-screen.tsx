@@ -667,6 +667,9 @@ export function ConnectScreen({
           synced_folders: perimeter.mails ? selected : [],
         });
         await applyAccountSetup(accountId, false);
+        setConnected(true);
+        await sleep(800);
+        onClose?.();
         return;
       }
       if (oauthAccount) {
@@ -780,8 +783,18 @@ export function ConnectScreen({
           )}
         >
           {[
-            { num: 1, text: "Adresse", active: step === "form" && !imapHost.trim(), done: step === "folders" || Boolean(imapHost.trim()) },
-            { num: 2, text: "Connexion", active: step === "form" && Boolean(imapHost.trim()), done: step === "folders" },
+            {
+              num: 1,
+              text: "Adresse",
+              active: step === "form" && !(email.trim().includes("@") && Boolean(imapHost.trim())),
+              done: step === "folders" || (email.trim().includes("@") && Boolean(imapHost.trim())),
+            },
+            {
+              num: 2,
+              text: "Connexion",
+              active: step === "form" && email.trim().includes("@") && Boolean(imapHost.trim()),
+              done: step === "folders",
+            },
             { num: 3, text: "Dossiers & réglages", active: step === "folders", done: false },
           ].map((item, idx) => (
             <li key={item.num} className="flex items-center gap-1.5">
@@ -1292,34 +1305,73 @@ export function ConnectScreen({
                   </p>
                 ) : null}
               </div>
-              <div>
-                <label htmlFor="connect-username" className={LABEL}>
-                  Identifiant
-                </label>
-                <input
-                  id="connect-username"
-                  className={cn(FIELD, "mt-1.5")}
-                  value={username}
-                  onChange={(event) => setUsername(event.target.value)}
-                  placeholder="souvent l'adresse complète"
-                  autoComplete="username"
-                />
-              </div>
-              <div>
-                <label htmlFor="connect-password" className={LABEL}>
-                  Mot de passe
-                </label>
-                <input
-                  id="connect-password"
-                  type="password"
-                  className={cn(FIELD, "mt-1.5")}
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  placeholder="••••••••"
-                  autoComplete="current-password"
-                  required
-                />
-              </div>
+              {preset === "gmail" || preset === "microsoft" ? (
+                <details className={cn("rounded-2xl border border-line bg-surface/50 px-3.5 py-2.5", desktop && "col-span-2")}>
+                  <summary className="focus-ring cursor-pointer list-none text-[12px] font-bold text-ink-soft hover:text-ink">
+                    Connexion manuelle (mot de passe d'application)
+                  </summary>
+                  <div className={cn("mt-3 grid gap-3", desktop ? "grid-cols-2" : "grid-cols-1")}>
+                    <div>
+                      <label htmlFor="connect-username" className={LABEL}>
+                        Identifiant
+                      </label>
+                      <input
+                        id="connect-username"
+                        className={cn(FIELD, "mt-1.5")}
+                        value={username}
+                        onChange={(event) => setUsername(event.target.value)}
+                        placeholder="souvent l'adresse complète"
+                        autoComplete="username"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="connect-password" className={LABEL}>
+                        Mot de passe
+                      </label>
+                      <input
+                        id="connect-password"
+                        type="password"
+                        className={cn(FIELD, "mt-1.5")}
+                        value={password}
+                        onChange={(event) => setPassword(event.target.value)}
+                        placeholder="••••••••"
+                        autoComplete="current-password"
+                      />
+                    </div>
+                  </div>
+                </details>
+              ) : (
+                <>
+                  <div>
+                    <label htmlFor="connect-username" className={LABEL}>
+                      Identifiant
+                    </label>
+                    <input
+                      id="connect-username"
+                      className={cn(FIELD, "mt-1.5")}
+                      value={username}
+                      onChange={(event) => setUsername(event.target.value)}
+                      placeholder="souvent l'adresse complète"
+                      autoComplete="username"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="connect-password" className={LABEL}>
+                      Mot de passe
+                    </label>
+                    <input
+                      id="connect-password"
+                      type="password"
+                      className={cn(FIELD, "mt-1.5")}
+                      value={password}
+                      onChange={(event) => setPassword(event.target.value)}
+                      placeholder="••••••••"
+                      autoComplete="current-password"
+                      required
+                    />
+                  </div>
+                </>
+              )}
             </div>
           </BlurFade>
 

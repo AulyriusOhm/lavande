@@ -4,6 +4,7 @@ import type { Mail as MailType } from "@/lib/mail";
 import { useMailStore } from "@/lib/store";
 import { environmentToneStyle } from "@/lib/environments";
 import { usePrefs } from "@/lib/prefs";
+import { columnLabelFor } from "@/lib/kanban";
 import type { Task, TaskState } from "@/lib/tasks";
 import { TASK_STATES, dueToneFor, formatDueDate, stateMeta } from "@/lib/tasks";
 import { cn } from "@/lib/utils";
@@ -49,7 +50,7 @@ export function TaskScreen({
 }) {
   const meta = stateMeta(task.state);
   const { accountById } = useMailStore();
-  const { environments } = usePrefs();
+  const { environments, kanban } = usePrefs();
   const done = task.state === "done";
   const subtasks = task.subtasks ?? [];
   const doneCount = subtasks.filter((subtask) => subtask.done).length;
@@ -293,7 +294,9 @@ export function TaskScreen({
 
         {!suggestion && <SectionTitle>État</SectionTitle>}
         <div className={cn("flex flex-wrap gap-1.5 px-5", suggestion && "hidden")}>
-          {TASK_STATES.map((state) => {
+          {TASK_STATES.filter(
+            (state) => kanban.columns[state.id].visible || state.id === task.state,
+          ).map((state) => {
             const active = state.id === task.state;
             return (
               <button
@@ -302,14 +305,14 @@ export function TaskScreen({
                 aria-pressed={active}
                 onClick={() => onChangeState?.(state.id)}
                 className={cn(
-                  "inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 py-1.5 text-[11.5px] font-bold transition-all",
+                  "focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 py-1.5 text-[11.5px] font-bold transition-all",
                   active
                     ? "bg-accent text-accent-contrast shadow-[0_6px_16px_-8px_var(--accent)]"
                     : "border border-line bg-surface text-ink-soft hover:border-accent-ring",
                 )}
               >
                 <span className={cn("size-1.5 rounded-full", active ? "bg-accent-contrast/80" : state.dot)} />
-                {state.label}
+                {columnLabelFor(kanban, state.id)}
               </button>
             );
           })}
@@ -332,7 +335,7 @@ export function TaskScreen({
             <div className="mx-4 space-y-1.5">
               {subtasks.map((subtask, index) => (
                 <button
-                  key={subtask.title}
+                  key={`${subtask.title}-${index}`}
                   type="button"
                   onClick={() => onToggleSubtask?.(index)}
                   className="flex w-full items-center gap-2.5 rounded-2xl border border-line bg-surface px-3 py-2.5 text-left transition-colors hover:border-accent-ring/70"

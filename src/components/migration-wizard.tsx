@@ -211,7 +211,7 @@ export function MigrationWizard({
         ) : null}
 
         {error ? (
-          <p className="flex items-start gap-1.5 rounded-xl bg-rose-500/10 px-2.5 py-2 text-[11.5px] font-semibold text-rose-700 dark:text-rose-300">
+          <p role="alert" className="flex items-start gap-1.5 rounded-xl bg-rose-500/10 px-2.5 py-2 text-[11.5px] font-semibold text-rose-700 dark:text-rose-300">
             <AlertTriangle className="mt-px size-3.5 shrink-0" />
             {error}
           </p>
@@ -227,7 +227,7 @@ export function MigrationWizard({
           ) : (
             <ArrowRight className="size-3.5" />
           )}
-          Terminer et basculer sur le serveur
+          Terminer et redémarrer sur le serveur
         </DButton>
       </Surface>
     );
@@ -263,9 +263,10 @@ export function MigrationWizard({
             <span className="font-medium text-ink-muted">En cas de doublon :</span>
             <button
               type="button"
+              aria-pressed={strategy === "merge"}
               onClick={() => setStrategy("merge")}
               className={cn(
-                "rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition",
+                "focus-ring rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition",
                 strategy === "merge"
                   ? "border-accent bg-accent-soft text-accent-ink"
                   : "border-line/70 text-ink-muted hover:text-ink",
@@ -275,9 +276,10 @@ export function MigrationWizard({
             </button>
             <button
               type="button"
+              aria-pressed={strategy === "replace"}
               onClick={() => setStrategy("replace")}
               className={cn(
-                "rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition",
+                "focus-ring rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition",
                 strategy === "replace"
                   ? "border-amber-500/60 bg-amber-500/12 text-amber-800 dark:text-amber-300"
                   : "border-line/70 text-ink-muted hover:text-ink",
@@ -450,7 +452,7 @@ export function MigrationWizard({
       </div>
 
       {error ? (
-        <p className="flex items-start gap-1.5 rounded-xl bg-rose-500/10 px-2.5 py-2 text-[11.5px] font-semibold text-rose-700 dark:text-rose-300">
+        <p role="alert" className="flex items-start gap-1.5 rounded-xl bg-rose-500/10 px-2.5 py-2 text-[11.5px] font-semibold text-rose-700 dark:text-rose-300">
           <AlertTriangle className="mt-px size-3.5 shrink-0" />
           {error}
         </p>
@@ -467,7 +469,7 @@ export function MigrationWizard({
           ) : (
             <Upload className="size-3.5" />
           )}
-          Migrer la sélection
+          Migrer la sélection (redémarre l'app)
         </DButton>
         <DButton
           variant="soft"
@@ -475,7 +477,7 @@ export function MigrationWizard({
           onClick={() => void handleSkip()}
         >
           {busy === "skip" ? <Loader2 className="size-3.5 animate-spin" /> : null}
-          Connecter sans migrer
+          Connecter sans migrer (redémarre l'app)
         </DButton>
         <DButton variant="ghost" disabled={busy !== null} onClick={onCancel}>
           Annuler

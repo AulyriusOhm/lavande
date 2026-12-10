@@ -26,7 +26,7 @@ export function QuotedBlock({ quoted }: { quoted?: string }) {
       {open && (
         <div
           data-testid="compose-quoted"
-          className="pointer-events-none mt-2 rounded-2xl border border-line bg-surface-2 px-3 py-2.5 text-[12.5px] leading-relaxed text-ink-soft [&_a]:text-accent-ink [&_blockquote]:border-l-2 [&_blockquote]:border-line [&_blockquote]:pl-2.5 [&_img]:max-w-full"
+          className="mt-2 select-text rounded-2xl border border-line bg-surface-2 px-3 py-2.5 text-[12.5px] leading-relaxed text-ink-soft [&_a]:text-accent-ink [&_blockquote]:border-l-2 [&_blockquote]:border-line [&_blockquote]:pl-2.5 [&_img]:max-w-full"
           dangerouslySetInnerHTML={{ __html: sanitizeHtml(quoted) }}
         />
       )}

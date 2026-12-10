@@ -221,7 +221,8 @@ describe("historique cité replié", () => {
     expect(quoted.querySelector("[contenteditable]")).toBeNull();
     expect(quoted.querySelector("input, textarea, button")).toBeNull();
     expect(quoted.innerHTML).not.toContain("contenteditable=");
-    expect(quoted.className).toContain("pointer-events-none");
+    expect(quoted.className).toContain("select-text");
+    expect(quoted.className).not.toContain("pointer-events-none");
     expect(quoted.className).toContain("text-ink-soft");
     expect(quoted.className).toContain("bg-surface-2");
     expect(quoted.className).toContain("rounded-2xl");

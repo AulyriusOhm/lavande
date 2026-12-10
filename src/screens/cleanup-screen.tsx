@@ -420,7 +420,7 @@ export function CleanupScreen({
             <p className="text-[12px] font-medium text-ink-muted">
               {stats.trashed > 0
                 ? `${stats.trashed} à la corbeille · ${formatCleanupSize(stats.trashed)} libérés`
-                : "Aucune suppression automatique · tout passe par votre geste"}
+                : "Aucune suppression automatique · tout passe par ton geste"}
             </p>
           </div>
         </div>
@@ -682,7 +682,7 @@ export function CleanupScreen({
           <div className="flex items-center justify-between rounded-2xl border border-line bg-surface px-3.5 py-2">
             <span className="truncate text-[12px] font-medium text-ink-muted">
               {lastUndo
-                ? `Dernière action : ${lastUndo.cards.length} ${ACTION_LABEL[lastUndo.action]}`
+                ? `Dernière action : ${lastUndo.cards.length} ${ACTION_LABEL[lastUndo.action]}${lastUndo.cards.length > 1 ? "s" : ""}`
                 : "Aucune action récente à annuler"}
             </span>
             <button

@@ -156,7 +156,8 @@ export function DesktopComposePage() {
             setSendError(`Envoi impossible · ${errorText(error)}`);
           });
       } else {
-        closeSelf();
+        setSent(true);
+        window.setTimeout(closeSelf, 700);
       }
       return;
     }

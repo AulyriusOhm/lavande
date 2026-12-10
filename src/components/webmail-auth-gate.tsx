@@ -1,5 +1,5 @@
 import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from "react";
-import { Check, Copy, KeyRound, Lock, ShieldCheck } from "lucide-react";
+import { Check, Copy, KeyRound, Loader2, Lock, ShieldCheck } from "lucide-react";
 import { isWebmail } from "@/lib/api";
 import {
   type AuthStatus,
@@ -316,6 +316,12 @@ function PostSetupTotpScreen({ onDone }: { onDone: () => void }) {
       subtitle="Scannez ce QR code avec Aegis, Ente Auth, Bitwarden ou Google Authenticator."
     >
       <div className="space-y-4">
+        {payload === null && !error ? (
+          <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-line bg-canvas px-4 py-8 text-ink-muted">
+            <Loader2 className="size-5 animate-spin text-accent" />
+            <p className="text-[12px] font-semibold">Génération du QR code…</p>
+          </div>
+        ) : null}
         {qrUrl ? (
           <div className="flex flex-col items-center gap-2 rounded-xl border border-line bg-white p-3">
             <img src={qrUrl} alt="QR code TOTP" className="size-44" />

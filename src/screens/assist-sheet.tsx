@@ -146,34 +146,34 @@ export function ReplySuggestSheet({
     setError(null);
   }, [open]);
 
-  useEffect(
-    () => () => {
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
       if (timer.current) window.clearTimeout(timer.current);
-    },
-    [],
-  );
+    };
+  }, []);
 
   const run = () => {
     if (!brief.trim() || generating) return;
-    if (timer.current) window.clearTimeout(timer.current);
     setGenerating(true);
     setCustom(null);
     setSelected(null);
     setError(null);
-    timer.current = window.setTimeout(() => {
-      void Promise.resolve(generate(brief))
-        .then((result) => {
-          setCustom(result);
-          setSelected("custom");
-        })
-        .catch((failure: unknown) => {
-          setError(failure instanceof Error && failure.message.trim() ? failure.message : "Impossible de générer la réponse.");
-        })
-        .finally(() => {
-          setGenerating(false);
-          timer.current = null;
-        });
-    }, 450);
+    void Promise.resolve(generate(brief))
+      .then((result) => {
+        if (!mountedRef.current) return;
+        setCustom(result);
+        setSelected("custom");
+      })
+      .catch((failure: unknown) => {
+        if (!mountedRef.current) return;
+        setError(failure instanceof Error && failure.message.trim() ? failure.message : "Impossible de générer la réponse.");
+      })
+      .finally(() => {
+        if (mountedRef.current) setGenerating(false);
+      });
   };
 
   return (
@@ -281,16 +281,21 @@ export function RewriteSheet({
   const before = wordCount(userPart(body));
   const after = selected ? wordCount(userPart(preview)) : before;
 
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
+
   useEffect(() => {
     if (open) {
       setSelected(null);
       setAiText(null);
+      setAiError(null);
     }
   }, [open]);
 
   useEffect(() => {
     if (!selected || !isLlmReady) {
       setAiText(null);
+      setAiError(null);
       return;
     }
     const option = options.find((entry) => entry.id === selected);
@@ -298,12 +303,20 @@ export function RewriteSheet({
     let cancelled = false;
     setAiLoading(true);
     setAiText(null);
+    setAiError(null);
     aiRewrite(llm, option.label, userPart(body))
       .then((result) => {
         if (!cancelled) setAiText(replaceUserPart(body, result));
       })
-      .catch(() => {
-        if (!cancelled) setAiText(null);
+      .catch((failure: unknown) => {
+        if (!cancelled) {
+          setAiText(null);
+          setAiError(
+            failure instanceof Error && failure.message.trim()
+              ? failure.message
+              : "L'assistant IA n'a pas pu reformuler ce message.",
+          );
+        }
       })
       .finally(() => {
         if (!cancelled) setAiLoading(false);
@@ -311,7 +324,7 @@ export function RewriteSheet({
     return () => {
       cancelled = true;
     };
-  }, [selected, llm, body, isLlmReady]);
+  }, [selected, llm, body, isLlmReady, retryCount]);
 
 
   return (
@@ -321,6 +334,18 @@ export function RewriteSheet({
       subtitle={isLlmReady ? "Réécriture par IA · la citation n'est pas modifiée" : "La citation du message d'origine n'est pas modifiée"}
       onClose={onClose}
     >
+      {aiError ? (
+        <div role="alert" className="mt-3 flex flex-wrap items-center gap-2 rounded-2xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-[11.5px] font-semibold text-rose-700 dark:text-rose-300">
+          <span className="min-w-0 flex-1">{aiError}</span>
+          <button
+            type="button"
+            onClick={() => setRetryCount((n) => n + 1)}
+            className="focus-ring inline-flex min-h-9 max-sm:min-h-11 items-center rounded-full border border-rose-500/30 bg-surface px-3 text-[11px] font-bold text-ink hover:border-accent-ring"
+          >
+            Réessayer
+          </button>
+        </div>
+      ) : null}
       <div role="radiogroup" aria-label="Réécritures proposées" className="mt-3 space-y-2">
         {options.map((option) => (
           <OptionCard

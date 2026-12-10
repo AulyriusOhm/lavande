@@ -113,7 +113,7 @@ describe("MigrationWizard (#106)", () => {
     await screen.findByText("Migration vers le serveur terminée");
     expect(screen.getByText(/Ré-authentification OAuth à effectuer/)).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: /Terminer et basculer sur le serveur/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Terminer et redémarrer sur le serveur/i }));
     await waitFor(() => expect(onFinish).toHaveBeenCalledTimes(1));
   });
 

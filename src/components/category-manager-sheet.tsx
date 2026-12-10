@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Folder, Loader2, Pencil, Plus, RefreshCw, Sparkles, Tag, Trash2, X } from "lucide-react";
+import { BellOff, Filter, Folder, Loader2, Pencil, Plus, RefreshCw, Sparkles, Trash2, X } from "lucide-react";
 import { errorText, mailApi } from "@/lib/api";
 import { useBackLayer } from "@/lib/back";
 import { useEscapeLayer } from "@/desktop/escape";
@@ -329,6 +329,8 @@ export function CategoryManagerSheet({
     setError(null);
   };
 
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
   const handleDelete = (id: string) => {
     const next = categories.filter((cat) => cat.id !== id);
     persistCategories(next);
@@ -339,6 +341,8 @@ export function CategoryManagerSheet({
       setDraft(EMPTY_DRAFT);
       setFormOpen(false);
     }
+    setConfirmDeleteId(null);
+    setChanged(true);
   };
 
   const handleRetriage = async () => {
@@ -430,9 +434,6 @@ export function CategoryManagerSheet({
                             {cat.folder}
                           </span>
                         ) : null}
-                        <span className="truncate font-mono text-[10.5px] text-ink-muted">
-                          {cat.id}
-                        </span>
                       </div>
                       <p className="mt-1 text-[12px] leading-snug font-medium text-ink-soft">
                         {cat.description}
@@ -450,22 +451,43 @@ export function CategoryManagerSheet({
                       </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-0.5">
-                      <button
-                        type="button"
-                        aria-label={`Modifier ${cat.name}`}
-                        onClick={() => startEdit(cat)}
-                        className="focus-ring grid size-9 place-items-center rounded-full text-ink-muted transition-colors hover:bg-surface-2 hover:text-ink"
-                      >
-                        <Pencil className="size-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Supprimer ${cat.name}`}
-                        onClick={() => handleDelete(cat.id)}
-                        className="focus-ring grid size-9 place-items-center rounded-full text-ink-muted transition-colors hover:bg-rose-500/10 hover:text-rose-700 dark:hover:text-rose-300"
-                      >
-                        <Trash2 className="size-3.5" />
-                      </button>
+                      {confirmDeleteId === cat.id ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(cat.id)}
+                            className="focus-ring inline-flex min-h-9 max-sm:min-h-11 items-center rounded-full bg-rose-600 px-2.5 text-[11px] font-bold text-white"
+                          >
+                            Confirmer
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="focus-ring inline-flex min-h-9 max-sm:min-h-11 items-center rounded-full px-2 text-[11px] font-bold text-ink-soft"
+                          >
+                            Annuler
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            aria-label={`Modifier ${cat.name}`}
+                            onClick={() => startEdit(cat)}
+                            className="focus-ring grid size-9 max-sm:min-h-11 max-sm:min-w-11 place-items-center rounded-full text-ink-muted transition-colors hover:bg-surface-2 hover:text-ink"
+                          >
+                            <Pencil className="size-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Supprimer ${cat.name}`}
+                            onClick={() => setConfirmDeleteId(cat.id)}
+                            className="focus-ring grid size-9 max-sm:min-h-11 max-sm:min-w-11 place-items-center rounded-full text-ink-muted transition-colors hover:bg-rose-500/10 hover:text-rose-700 dark:hover:text-rose-300"
+                          >
+                            <Trash2 className="size-3.5" />
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
                 );
@@ -687,21 +709,21 @@ export function CategoryManagerSheet({
 
               <div className="divide-y divide-line/80 overflow-hidden rounded-2xl border border-line">
                 <ToggleRow
-                  icon={<Tag className="size-4" />}
+                  icon={<Filter className="size-4" />}
                   label="Exclure de la vue Prioritaire"
                   hint="Masque ces messages dans l'onglet Prioritaire"
                   checked={draft.excludeFromPriority}
                   onChange={(value) => setDraft((d) => ({ ...d, excludeFromPriority: value }))}
                 />
                 <ToggleRow
-                  icon={<Tag className="size-4" />}
+                  icon={<BellOff className="size-4" />}
                   label="Autoriser les notifications"
                   hint="Notifie en mode Notifications intelligentes"
                   checked={draft.allowNotifications}
                   onChange={(value) => setDraft((d) => ({ ...d, allowNotifications: value }))}
                 />
                 <ToggleRow
-                  icon={<Tag className="size-4" />}
+                  icon={<Sparkles className="size-4" />}
                   label="Inclure dans le nettoyage"
                   hint="Propose ces messages dans le mode Nettoyage"
                   checked={draft.cleanupEligible}

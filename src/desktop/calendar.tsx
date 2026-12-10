@@ -404,7 +404,9 @@ function Timeline({
         style={{ gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))` }}
       >
         {days.map((day) => {
-          const list = byDay.get(day) ?? [];
+          const allForDay = byDay.get(day) ?? [];
+          const allDayEvents = allForDay.filter((event) => !event.start);
+          const list = allForDay.filter((event) => Boolean(event.start));
           const layout = layoutDay(list);
           const today = day === TODAY_ISO;
 
@@ -422,6 +424,27 @@ function Timeline({
               )}
               style={{ height: TIMELINE_HEIGHT, backgroundImage: HOUR_LINES }}
             >
+              {allDayEvents.length > 0 ? (
+                <div className="sticky top-0 z-[6] flex flex-col gap-0.5 border-b border-line bg-canvas/95 p-1 backdrop-blur-xs">
+                  {allDayEvents.map((event) => (
+                    <button
+                      key={event.id}
+                      type="button"
+                      title={`${event.title} · Journée entière`}
+                      onClick={(clickEvent) => {
+                        clickEvent.stopPropagation();
+                        onOpen(event);
+                      }}
+                      className={cn(
+                        "focus-ring truncate rounded-lg px-2 py-0.5 text-left text-[10.5px] font-extrabold transition-[filter] hover:brightness-[0.97]",
+                        TONE_PILL[toneOfEvent(event, calendars)],
+                      )}
+                    >
+                      {event.title}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
               {today ? (
                 <div
                   className="pointer-events-none absolute inset-x-0 z-[5] h-0.5 bg-accent"
@@ -680,8 +703,16 @@ function ListView({
                   className="focus-ring mb-1.5 flex w-full items-center gap-3 rounded-[18px] border border-line bg-surface px-3.5 py-2.5 text-left transition-colors hover:border-accent-ring hover:bg-surface-2/40"
                 >
                   <span className="flex min-w-[92px] shrink-0 items-baseline gap-1 text-[11.5px] font-extrabold text-ink tabular-nums">
-                    {event.start}
-                    <em className="text-[10.5px] font-bold text-ink-muted not-italic">→ {event.end}</em>
+                    {event.start ? (
+                      <>
+                        {event.start}
+                        {event.end ? (
+                          <em className="text-[10.5px] font-bold text-ink-muted not-italic">→ {event.end}</em>
+                        ) : null}
+                      </>
+                    ) : (
+                      <span className="text-[10.5px] font-bold text-accent-ink">Journée entière</span>
+                    )}
                   </span>
                   <span className={cn("size-2 shrink-0 rounded-full", TONE_DOT[tone])} />
                   <span className="min-w-0 flex-1">
@@ -995,6 +1026,7 @@ function DayPanel({
             ) : null}
 
             <GuestFreeBusy
+              key={detail.id}
               accountId={freeBusyAccount}
               attendees={detail.attendees ?? []}
               date={detail.date}
@@ -1255,16 +1287,12 @@ export function DesktopCalendar({
   );
   const orphanPeriodCount = allEvents.filter((event) => !event.calendar && inPeriod(event.date)).length;
   const filterPeriodEvents = periodEvents.filter(
-    (event) => event.fromMail || conflicts.has(event.id) || Boolean(event.attendees?.length),
+    (event) => Boolean(event.fromMail || event.mailId) || conflicts.has(event.id) || Boolean(event.attendees?.length),
   );
-  const mailPeriodEvents = filterPeriodEvents.filter((event) => event.fromMail);
-  const conflictPeriodEvents = filterPeriodEvents.filter(
-    (event) => !event.fromMail && conflicts.has(event.id),
-  );
-  const attendeePeriodEvents = filterPeriodEvents.filter(
-    (event) => !event.fromMail && !conflicts.has(event.id) && Boolean(event.attendees?.length),
-  );
-  const filterCount = mailPeriodEvents.length + conflictPeriodEvents.length + attendeePeriodEvents.length;
+  const mailPeriodEvents = periodEvents.filter((event) => Boolean(event.fromMail || event.mailId));
+  const conflictPeriodEvents = periodEvents.filter((event) => conflicts.has(event.id));
+  const attendeePeriodEvents = periodEvents.filter((event) => Boolean(event.attendees?.length));
+  const filterCount = filterPeriodEvents.length;
   const hasFilters =
     Boolean(query.trim()) || fromMail || conflictsOnly || attendeesOnly || hiddenCalendars.size > 0;
 
@@ -1349,7 +1377,13 @@ export function DesktopCalendar({
   const removeEvent = (target: CalendarEvent) => {
     if (!target.caldav) {
       setEvents((current) => current.filter((event) => event.id !== target.id));
-      notify("Rendez-vous supprimé");
+      notify("Rendez-vous supprimé", {
+        label: "Annuler",
+        run: () =>
+          setEvents((current) =>
+            current.some((entry) => entry.id === target.id) ? current : [...current, target],
+          ),
+      });
       setDetailId(null);
       return;
     }
@@ -1361,7 +1395,7 @@ export function DesktopCalendar({
     if (!target?.caldav) return;
     const def = calendars.find((entry) => caldavSourceIdOf(entry) === target.caldav?.sourceId);
     if (!def) {
-      notify("Calendrier CalDAV introuvable · relisez les réglages des calendriers");
+      notify("Calendrier CalDAV introuvable · relis les réglages des calendriers");
       setPendingDelete(null);
       return;
     }

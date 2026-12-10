@@ -43,15 +43,18 @@ export function KanbanSettings({ variant = "desktop" }: { variant?: "desktop" | 
     setKanban((current) => {
       const target = current.columns[id];
       const nextVisible = patch.visible ?? target.visible;
-      // Empêche de masquer la dernière colonne visible
+      // Empêche de masquer la dernière colonne visible et bascule defaultState si masquée
+      let nextDefault = current.defaultState;
       if (!nextVisible) {
         const remaining = TASK_STATES.filter(
           (state) => state.id !== id && current.columns[state.id].visible,
         );
         if (remaining.length === 0) return current;
+        if (nextDefault === id) nextDefault = remaining[0].id;
       }
       return {
         ...current,
+        defaultState: nextDefault,
         columns: {
           ...current.columns,
           [id]: {

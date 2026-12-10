@@ -5,6 +5,8 @@ import type { MailSuggestion, Task, TaskState } from "@/lib/tasks";
 import { TASK_STATES, sortTasks, stateMeta } from "@/lib/tasks";
 import { sourceAccountLabel } from "@/lib/accounts";
 import { useMailStore } from "@/lib/store";
+import { usePrefs } from "@/lib/prefs";
+import { columnLabelFor, visibleKanbanStates } from "@/lib/kanban";
 import { cn } from "@/lib/utils";
 import { BlurFade } from "@/components/ui/blur-fade";
 import { SwipeAction } from "@/components/ui/swipe-action";
@@ -60,6 +62,8 @@ export function PlanningScreen({
   const [filter, setFilter] = useState<Filter>("all");
   const [assigneeFilter, setAssigneeFilter] = useState<string | null>(null);
   const { accounts, mails, openMessage } = useMailStore();
+  const { kanban } = usePrefs();
+  const visibleStates = useMemo(() => visibleKanbanStates(kanban), [kanban]);
   const mailIndex = useMemo(() => new Map(mails.map((mail) => [mail.id, mail])), [mails]);
   const [localMoving, setLocalMoving] = useState<Task | null>(null);
   const [headerH, setHeaderH] = useState(0);
@@ -142,7 +146,7 @@ export function PlanningScreen({
   const visibleTasks = stateTasks.filter(
     (task) => activeAssignee === null || task.assignee === activeAssignee,
   );
-  const showSuggestions = filter === "all" || filter === "suggestion";
+  const showSuggestions = kanban.showSuggestions && (filter === "all" || filter === "suggestion");
 
   const setState = (id: string, state: TaskState) => {
     setTasks((current) => sortTasks(current.map((task) => (task.id === id ? { ...task, state } : task))));
@@ -211,33 +215,35 @@ export function PlanningScreen({
               </span>
             </button>
 
-            <button
-              type="button"
-              ref={(element) => {
-                chips.current.suggestion = element;
-              }}
-              onClick={() => setFilter("suggestion")}
-              aria-pressed={filter === "suggestion"}
-              className={cn(
-                CHIP,
-                filter === "suggestion"
-                  ? "bg-accent text-accent-contrast shadow-[0_6px_16px_-8px_var(--accent)]"
-                  : "border border-dashed border-accent-ring/80 bg-surface text-accent-ink hover:border-accent",
-              )}
-            >
-              <Sparkles className="size-3" strokeWidth={2.4} />
-              Suggestions
-              <span
+            {kanban.showSuggestions ? (
+              <button
+                type="button"
+                ref={(element) => {
+                  chips.current.suggestion = element;
+                }}
+                onClick={() => setFilter("suggestion")}
+                aria-pressed={filter === "suggestion"}
                 className={cn(
-                  "rounded-full px-1.5 text-[10px] font-bold",
-                  filter === "suggestion" ? "bg-ink/10 text-accent-contrast" : "bg-accent-soft text-accent-ink",
+                  CHIP,
+                  filter === "suggestion"
+                    ? "bg-accent text-accent-contrast shadow-[0_6px_16px_-8px_var(--accent)]"
+                    : "border border-dashed border-accent-ring/80 bg-surface text-accent-ink hover:border-accent",
                 )}
               >
-                {suggestions.length}
-              </span>
-            </button>
+                <Sparkles className="size-3" strokeWidth={2.4} />
+                Suggestions
+                <span
+                  className={cn(
+                    "rounded-full px-1.5 text-[10px] font-bold",
+                    filter === "suggestion" ? "bg-ink/10 text-accent-contrast" : "bg-accent-soft text-accent-ink",
+                  )}
+                >
+                  {suggestions.length}
+                </span>
+              </button>
+            ) : null}
 
-            {TASK_STATES.map((state) => {
+            {visibleStates.map((state) => {
               const active = filter === state.id;
               return (
                 <button
@@ -256,7 +262,7 @@ export function PlanningScreen({
                   )}
                 >
                   <span className={cn("size-1.5 rounded-full", active ? "bg-accent-contrast/80" : state.dot)} />
-                  {state.label}
+                  {columnLabelFor(kanban, state.id)}
                   <span
                     className={cn(
                       "rounded-full px-1.5 text-[10px] font-bold",
@@ -268,6 +274,10 @@ export function PlanningScreen({
                 </button>
               );
             })}
+
+            {assignees.length > 0 ? (
+              <span aria-hidden className="my-2 w-px shrink-0 bg-line" />
+            ) : null}
 
             {assignees.map((name) => {
               const active = activeAssignee === name;
@@ -434,7 +444,7 @@ export function PlanningScreen({
                         {task.title}
                       </p>
                       <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug font-medium text-ink-muted">{task.meta}</p>
-                      {typeof task.progress === "number" && !done ? (
+                      {kanban.showProgress && typeof task.progress === "number" && !done ? (
                         <div className="mt-1.5 flex items-center gap-1.5">
                           <div
                             role="progressbar"
@@ -485,7 +495,7 @@ export function PlanningScreen({
                           meta.chip,
                         )}
                       >
-                        {meta.label}
+                        {columnLabelFor(kanban, task.state)}
                         <ChevronRight className="size-2.5 opacity-70" />
                       </button>
                     </div>
@@ -498,15 +508,18 @@ export function PlanningScreen({
           {visibleTasks.length === 0 && !(showSuggestions && suggestions.length > 0) && (
             <div className="px-4 py-10 text-center">
               <p className="text-[13px] font-medium text-ink-muted">
-                {showSuggestions ? "Aucune suggestion pour l'instant." : "Aucune tâche dans ce filtre."}
+                {filter === "suggestion" ? "Aucune suggestion pour l'instant." : "Aucune tâche dans ce filtre."}
               </p>
-              {filter !== "all" && (
+              {(filter !== "all" || activeAssignee !== null) && (
                 <button
                   type="button"
-                  onClick={() => setFilter("all")}
-                  className="mt-3 rounded-full border border-line bg-surface px-3 py-1.5 text-[11.5px] font-bold text-accent-ink transition-colors hover:border-accent-ring"
+                  onClick={() => {
+                    setFilter("all");
+                    setAssigneeFilter(null);
+                  }}
+                  className="focus-ring mt-3 min-h-11 rounded-full border border-line bg-surface px-4 py-1.5 text-[12px] font-bold text-accent-ink transition-colors hover:border-accent-ring"
                 >
-                  Réinitialiser le filtre
+                  Réinitialiser les filtres
                 </button>
               )}
             </div>
@@ -553,19 +566,21 @@ export function PlanningScreen({
             <p className="px-1 pb-1 text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">Changer l'état</p>
             <p className="line-clamp-2 px-1 pb-3 text-[12.5px] font-bold text-ink">{moving.title}</p>
             <div className="space-y-1">
-              {TASK_STATES.map((state) => (
+              {TASK_STATES.filter(
+                (state) => kanban.columns[state.id].visible || state.id === moving.state,
+              ).map((state) => (
                 <button
                   key={state.id}
                   type="button"
                   aria-pressed={moving.state === state.id}
                   onClick={() => setState(moving.id, state.id)}
                   className={cn(
-                    "flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-[12.5px] font-semibold transition-colors",
+                    "focus-ring flex min-h-11 w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-[12.5px] font-semibold transition-colors",
                     moving.state === state.id ? "bg-accent-soft text-accent-ink" : "hover:bg-surface-2",
                   )}
                 >
                   <span className={cn("size-2 rounded-full", state.dot)} />
-                  {state.label}
+                  {columnLabelFor(kanban, state.id)}
                   {moving.state === state.id ? <Check className="ml-auto size-3.5" /> : null}
                 </button>
               ))}

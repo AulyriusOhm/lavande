@@ -16,6 +16,7 @@ import {
   type MailDecision,
 } from "@/lib/decision";
 import { countCleanupByFilter } from "@/lib/cleanup";
+import { decisionDb, type CleanupReview } from "@/lib/decision-db";
 import {
   applyTrustRules,
   eventDraftFromMail,
@@ -64,6 +65,7 @@ type Filter =
   | "all"
   | "unread"
   | "starred"
+  | "attachments"
   | "encrypted"
   | "priority"
   | "needs_reply"
@@ -360,6 +362,7 @@ export function InboxScreen({
     )?.label ?? folderLabel(folder);
   const unreadCount = threads.filter((thread) => thread.unread > 0).length;
   const starredCount = threads.filter((thread) => thread.starred).length;
+  const attachmentCount = threads.filter((thread) => thread.attachments > 0).length;
   const encryptedCount = threads.filter((thread) => thread.encrypted > 0).length;
 
   const decisionIndex = useMemo(() => indexDecisions(decisions), [decisions]);
@@ -424,20 +427,39 @@ export function InboxScreen({
   const chipEntries = inboxChipEntries(smartCounts);
   const activeGroup = inboxGroupForFilter(filter);
 
+  const [cleanupReviews, setCleanupReviews] = useState<CleanupReview[]>([]);
+  const [cleanupProtected, setCleanupProtected] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!smartActive) return;
+    let cancelled = false;
+    const db = decisionDb();
+    Promise.all([db.listCleanupReviews(), db.listProtectedSenders()])
+      .then(([loadedReviews, loadedProtected]) => {
+        if (cancelled) return;
+        setCleanupReviews(loadedReviews);
+        setCleanupProtected(loadedProtected);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [smartActive, active]);
+
   const cleanupCount = useMemo(
     () =>
       smartActive
         ? countCleanupByFilter(
             mails,
             decisions,
-            [],
-            [],
+            cleanupReviews,
+            cleanupProtected,
             decisionPrefs.thresholds,
             Date.now(),
             decisionPrefs.customCategories,
           ).all
         : 0,
-    [smartActive, mails, decisions, decisionPrefs.thresholds, decisionPrefs.customCategories],
+    [smartActive, mails, decisions, cleanupReviews, cleanupProtected, decisionPrefs.thresholds, decisionPrefs.customCategories],
   );
   const summaryById = useMemo(() => new Map(summaryMails.map((mail) => [mail.id, mail])), [summaryMails]);
   const summaryRows = (refs: SummaryRef[]) =>
@@ -558,6 +580,7 @@ export function InboxScreen({
   const visible = threads.filter((thread) => {
     if (filter === "unread") return thread.unread > 0;
     if (filter === "starred") return thread.starred;
+    if (filter === "attachments") return thread.attachments > 0;
     if (filter === "encrypted") return thread.encrypted > 0;
     if (filter === "all") return true;
     const dec = decisionForThread(thread);
@@ -1443,6 +1466,21 @@ export function InboxScreen({
               {starredCount} conversation{starredCount > 1 ? "s" : ""} étoilée{starredCount > 1 ? "s" : ""}
             </span>
           </Chip>
+          <Chip active={filter === "attachments"} onClick={() => selectFilter("attachments")}>
+            <span>Fichiers</span>
+            <span
+              aria-hidden
+              className={cn(
+                "rounded-full px-1.5 py-0.2 text-[10px] font-bold",
+                filter === "attachments" ? "bg-ink/10 text-accent-contrast" : "bg-accent-soft text-accent-ink",
+              )}
+            >
+              {attachmentCount}
+            </span>
+            <span className="sr-only">
+              {attachmentCount} conversation{attachmentCount > 1 ? "s" : ""} avec pièces jointes
+            </span>
+          </Chip>
           <Chip active={filter === "encrypted"} onClick={() => selectFilter("encrypted")}>
             Chiffrés
             <span
@@ -1790,7 +1828,8 @@ export function InboxScreen({
               {folderStats("spam").unread > 0 ? ` · ${folderStats("spam").unread} spam` : ""}
             </p>
           </div>
-          <div className="flex shrink-0 items-center">
+          <div className="flex shrink-0 items-center gap-0.5">
+            <MobileEnvironmentPill />
             <IconButton aria-label="Rechercher" onClick={onSearch} className="size-10 min-w-10">
               <Search className="size-4" />
             </IconButton>
