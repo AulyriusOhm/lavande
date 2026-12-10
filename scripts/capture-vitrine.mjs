@@ -54,38 +54,43 @@ function encode(rawPath, outPath, width, maxKb) {
 
 const images = [];
 
-async function capture(context, name, theme, spec, ready, act) {
-  const url = spec === PC ? `${BASE}/?desktop` : BASE;
+async function capture(context, name, theme, spec, ready, act, hash = "") {
+  const url = spec === PC ? `${BASE}/?desktop${hash}` : `${BASE}/${hash}`;
   const raw = `${RAW_DIR}/${name}-${theme}.png`;
   const out = `${OUT_DIR}/${name}-${theme}.webp`;
   let lastError = "";
 
-  for (let attempt = 1; attempt <= 3; attempt += 1) {
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror", (error) => errors.push(String(error)));
     try {
-      await page.goto(url, { waitUntil: "networkidle", timeout: 90_000 });
-      await page.waitForSelector(ready, { timeout: 20_000 });
+      await page.route("**/api/**", (route) => route.abort());
+      await page.goto(url, { waitUntil: "domcontentloaded", timeout: 20_000 });
+      await page.waitForSelector(ready, { timeout: 15_000 });
       if (await page.locator("vite-error-overlay").count()) throw new Error("overlay d'erreur Vite");
       if (act) await act(page);
       await page.waitForTimeout(SETTLE);
       if (await page.locator("vite-error-overlay").count()) throw new Error("overlay d'erreur Vite");
-      if ((await page.evaluate(() => document.body.innerText.length)) < 200) throw new Error("page vide");
+      if ((await page.evaluate(() => document.body.innerText.length)) < 150) throw new Error("page vide");
       await page.screenshot({ path: raw });
       const encoded = encode(raw, out, spec.width, spec.maxKb);
       images.push({ file: out, ...encoded });
       const detail = `q${encoded.quality}${attempt > 1 ? ` · essai ${attempt}` : ""}${errors.length ? ` · erreurs JS : ${errors[0]}` : ""}`;
-      results.push(`${encoded.ok && errors.length === 0 ? "PASS" : "FAIL"} · ${name}-${theme} · ${encoded.kb} Ko · ${detail}`);
+      const line = `${encoded.ok && errors.length === 0 ? "PASS" : "FAIL"} · ${name}-${theme} · ${encoded.kb} Ko · ${detail}`;
+      results.push(line);
+      console.log(line);
       return;
     } catch (error) {
       lastError = String(error).split("\n")[0];
-      await page.waitForTimeout(1000);
+      await page.waitForTimeout(400);
     } finally {
       await page.close();
     }
   }
-  results.push(`FAIL · ${name}-${theme} · ${lastError}`);
+  const failLine = `FAIL · ${name}-${theme} · ${lastError}`;
+  results.push(failLine);
+  console.log(failLine);
 }
 
 async function clickUntil(page, act, selector, attempts = 3) {
@@ -119,46 +124,29 @@ const PC_SHOTS = [
   },
   {
     name: "pc-agenda",
-    ready: '[data-desktop] button[aria-current]',
+    hash: "#calendar",
+    ready: '[data-testid="view-week"]',
     act: async (page) => {
-      await clickUntil(
-        page,
-        () => page.getByRole("button", { name: "Agenda", exact: true }).click(),
-        '[data-testid="view-week"]',
-      );
-      await page.getByTestId("view-week").click();
+      await page.getByTestId("view-week").click({ timeout: 6000 });
       await page.waitForTimeout(SETTLE);
     },
   },
   {
     name: "pc-planning",
-    ready: '[data-desktop] button[aria-current]',
-    act: async (page) => {
-      await clickUntil(
-        page,
-        () => page.getByRole("button", { name: "Planification", exact: true }).click(),
-        '[data-testid="column-doing"]',
-      );
-    },
+    hash: "#planning",
+    ready: '[data-testid="column-doing"]',
   },
   {
     name: "pc-settings",
-    ready: '[data-desktop] button[aria-current]',
-    act: async (page) => {
-      await clickUntil(
-        page,
-        () => page.getByRole("button", { name: "Réglages", exact: true }).click(),
-        "#reglages-comptes",
-      );
-      await page.locator("#reglages-comptes").scrollIntoViewIfNeeded();
-    },
+    hash: "#settings",
+    ready: "h1",
   },
   {
     name: "pc-compose",
-    ready: '[data-desktop] button[aria-current]',
+    ready: "[data-mail-row]",
     act: async (page) => {
-      await page.getByRole("button", { name: "Nouveau message" }).click();
-      await page.waitForSelector('[data-testid="desktop-compose"]', { timeout: 15_000 });
+      await page.getByRole("button", { name: /Nouveau message/ }).click({ timeout: 6000 });
+      await page.waitForSelector('[data-testid="desktop-compose"]', { timeout: 10_000 });
       await page.locator("#compose-to").fill("camille@studio-lilas.fr");
       await page.locator('input[placeholder="Objet du message"]').fill("Planning phase 2 — accès serveur");
       const body = page.locator('[data-testid="desktop-compose"] .ProseMirror');
@@ -178,18 +166,18 @@ const MOBILE_SHOTS = [
     act: async (page) => {
       await clickUntil(
         page,
-        () => page.getByRole("button", { name: "Agenda" }).click(),
+        () => page.getByRole("button", { name: /Agenda/ }).first().click({ timeout: 6000 }),
         '[aria-label="Mois suivant"]',
       );
     },
   },
   {
     name: "mobile-planning",
-    ready: "text=Planification",
+    ready: "[data-mail-row]",
     act: async (page) => {
       await clickUntil(
         page,
-        () => page.getByRole("button", { name: "Planif.", exact: true }).click(),
+        () => page.getByRole("button", { name: /Planif/ }).first().click({ timeout: 6000 }),
         "text=Planification",
       );
     },
@@ -200,13 +188,13 @@ const MOBILE_SHOTS = [
     act: async (page) => {
       await clickUntil(
         page,
-        () => page.getByRole("button", { name: "Réglages" }).click(),
+        () => page.getByRole("button", { name: /Réglages/ }).first().click({ timeout: 6000 }),
         "text=Réglages",
         2,
       );
       await clickUntil(
         page,
-        () => page.getByRole("button", { name: /^Comptes/ }).click(),
+        () => page.getByRole("button", { name: /^Comptes/ }).first().click({ timeout: 6000 }),
         '[aria-label="Retour aux réglages"]',
       );
     },
@@ -221,14 +209,21 @@ const server = await createServer({
 });
 await server.listen();
 
-const browser = await chromium.launch({
-  executablePath: `${process.env.HOME}/.cache/ms-playwright/chromium-1254/chrome-linux64/chrome`,
-  env: {
-    ...process.env,
-    LD_LIBRARY_PATH: "/tmp/chromedeps/root/usr/lib/x86_64-linux-gnu",
-    FONTCONFIG_FILE: "/tmp/chromedeps/fonts.conf",
-  },
-});
+const browser = process.env.CDP_URL
+  ? await chromium.connectOverCDP(process.env.CDP_URL)
+  : await chromium.launch({
+      executablePath: `${process.env.HOME}/.cache/ms-playwright/chromium-1254/chrome-linux64/chrome`,
+      env: {
+        ...process.env,
+        LD_LIBRARY_PATH: "/tmp/chromedeps/root/usr/lib/x86_64-linux-gnu",
+        FONTCONFIG_FILE: "/tmp/chromedeps/fonts.conf",
+      },
+    });
+
+const filterSet = process.env.SHOTS_FILTER
+  ? new Set(process.env.SHOTS_FILTER.split(",").map((s) => s.trim()).filter(Boolean))
+  : null;
+const wanted = (shot) => !filterSet || filterSet.has(shot.name);
 
 try {
   for (const theme of THEMES) {
@@ -240,15 +235,21 @@ try {
       }
     };
 
-    const pc = await browser.newContext({ ...PC, reducedMotion: "reduce", colorScheme: theme });
-    await pc.addInitScript(init, theme);
-    for (const shot of PC_SHOTS) await capture(pc, shot.name, theme, PC, shot.ready, shot.act);
-    await pc.close();
+    const pcShots = PC_SHOTS.filter(wanted);
+    if (pcShots.length > 0) {
+      const pc = await browser.newContext({ ...PC, reducedMotion: "reduce", colorScheme: theme });
+      await pc.addInitScript(init, theme);
+      for (const shot of pcShots) await capture(pc, shot.name, theme, PC, shot.ready, shot.act, shot.hash ?? "");
+      await pc.close();
+    }
 
-    const mobile = await browser.newContext({ ...MOBILE, reducedMotion: "reduce", colorScheme: theme });
-    await mobile.addInitScript(init, theme);
-    for (const shot of MOBILE_SHOTS) await capture(mobile, shot.name, theme, MOBILE, shot.ready, shot.act);
-    await mobile.close();
+    const mobileShots = MOBILE_SHOTS.filter(wanted);
+    if (mobileShots.length > 0) {
+      const mobile = await browser.newContext({ ...MOBILE, reducedMotion: "reduce", colorScheme: theme });
+      await mobile.addInitScript(init, theme);
+      for (const shot of mobileShots) await capture(mobile, shot.name, theme, MOBILE, shot.ready, shot.act, shot.hash ?? "");
+      await mobile.close();
+    }
   }
 } finally {
   await browser.close();

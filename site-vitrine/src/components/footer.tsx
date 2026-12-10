@@ -3,7 +3,7 @@ import { container } from "@/lib/layout";
 
 const LINKS = [
   { href: "#fonctionnalites", label: "Fonctionnalités" },
-  { href: "#demo", label: "Démo" },
+  { href: "#essayer", label: "Démo" },
   { href: "#mobile", label: "Mobile" },
   { href: "#telecharger", label: "Téléchargement" },
   { href: "#securite", label: "Sécurité" },

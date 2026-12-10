@@ -9,20 +9,20 @@ import { container, sectionPad } from "@/lib/layout";
 const STEPS: { title: string; copy: string; meta: string; icon: IconName }[] = [
   {
     title: "Le message arrive",
-    copy: "La boîte unifie vos comptes. Signé ou chiffré : l’état PGP s’affiche avant la lecture, pas après.",
-    meta: "Camille Roux · v3 avant la démo",
+    copy: "La boîte unifie vos comptes et affiche d’emblée le statut PGP, le score anti-spam et si un collègue a déjà répondu au fil.",
+    meta: "Camille Roux · Répondu par Stéphane",
     icon: "mail",
   },
   {
-    title: "La suggestion apparaît",
-    copy: "L’assistant propose une tâche ou un rendez-vous, échéance déduite du texte. Un clic sur le + et c’est planifié.",
+    title: "L’action se prépare",
+    copy: "Sélectionnez un passage (clic droit) ou cliquez sur une suggestion : brouillon, tâche ou rendez-vous se préremplit — toujours sous votre validation.",
     meta: "Tâche « Valider la v3 » · vendredi",
     icon: "sparkles",
   },
   {
     title: "La planification suit",
-    copy: "La tâche rejoint le kanban, garde le lien vers son mail et se synchronise chiffrée entre vos appareils.",
-    meta: "À faire · En cours · Fait",
+    copy: "La tâche rejoint votre kanban 5 colonnes (filtré par environnement), garde le lien vers son mail et reste synchronisée sur vos appareils.",
+    meta: "À faire · En cours · À valider · Fait",
     icon: "columns",
   },
 ];

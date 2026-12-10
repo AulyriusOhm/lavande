@@ -11,7 +11,20 @@ import { stagger, staggerItem } from "@/components/ui/reveal";
 import type { Theme } from "@/hooks/useTheme";
 import { container } from "@/lib/layout";
 
-const PROTOCOLS = ["IMAP", "SMTP", "OAuth2", "CalDAV", "Google Agenda", "ICS", "OpenPGP", "MCP", "IA locale"];
+const PROTOCOLS = [
+  "IMAP · SMTP",
+  "OAuth2",
+  "CalDAV · CardDAV",
+  "Google Agenda",
+  "OpenPGP",
+  "Multi-onglets PC",
+  "Environnements",
+  "Actions IA",
+  "Rspamd",
+  "Sauvegarde chiffrée",
+  "Webmail Docker",
+  "MCP",
+];
 
 const AURORA_DARK = ["#bda9ff", "#8b7cf6", "#e879f9", "#8b7cf6"];
 const AURORA_LIGHT = ["#6247dd", "#7457ea", "#c026d3", "#4f46e5"];
@@ -48,9 +61,10 @@ export function Hero({ theme }: { theme: Theme }) {
               machines.
             </motion.p>
 
-            <motion.p variants={staggerItem} className="mt-4 max-w-[36ch] text-[0.96rem] leading-relaxed text-ink-soft">
-              Vos messages deviennent des tâches et des rendez-vous sans quitter la boîte. PGP par compte, IA au
-              choix — rien ne sort de chez vous.
+            <motion.p variants={staggerItem} className="mt-4 max-w-[38ch] text-[0.96rem] leading-relaxed text-ink-soft">
+              Multi-onglets et fenêtres séparées sur PC, suivi des réponses d’équipe, environnements
+              Perso/Travail à bascule horaire et auto-hébergement clé en main — rien ne sort de chez
+              vous.
             </motion.p>
 
             <motion.div variants={staggerItem} className="mt-8 flex flex-wrap items-center gap-3">
@@ -83,7 +97,7 @@ export function Hero({ theme }: { theme: Theme }) {
                   <Brand name="windows" className="size-3.5" />
                   <Brand name="android" className="size-4" />
                 </span>
-                Linux · Windows · Android
+                Linux · Windows · Android · Webmail auto-hébergé
               </li>
             </motion.ul>
           </motion.div>

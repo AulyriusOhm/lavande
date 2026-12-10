@@ -55,35 +55,51 @@ export function Features() {
           <BentoGrid>
             <BentoCard
               className="sm:col-span-2 lg:col-span-4"
-              name="Mail"
+              name="Mail, multi-onglets & équipe"
               Icon={bentoIcon("mail")}
-              description="Vos boîtes unifiées : IMAP et SMTP directs, OAuth2 Google et Microsoft. Fils de discussion, pièces jointes, recherche côté serveur, notifications à l’arrivée. L’état PGP — signé, chiffré — s’affiche avant la lecture."
-              tags={["IMAP · SMTP", "OAuth2", "Multi-comptes", "OpenPGP"]}
+              description="Boîtes unifiées (IMAP/SMTP, OAuth2 Google & Microsoft, autodétection DNS), jusqu’à 12 mails ouverts en onglets ou en fenêtres séparées sur PC, glisser-déposer intelligent d’images et pièces jointes, suivi « Répondu / Répondu par Prénom » promu en tête, OpenPGP et anti-spam Rspamd."
+              tags={["Multi-onglets PC", "Suivi d’équipe", "Glisser-déposer", "OpenPGP"]}
               background={<WideShot name="pc-inbox" alt="Boîte de réception Lavande : comptes unifiés, résumé IA et fil de discussion ouvert dans le panneau de lecture." />}
             />
             <BentoCard
               className="lg:col-span-2"
               name="Agenda"
               Icon={bentoIcon("calendar")}
-              description="Mois, semaine, jour. Calendriers locaux et externes côte à côte. Un rendez-vous reçu par mail se crée en un geste, avec son lien vers le message d’origine."
-              tags={["CalDAV", "Google Agenda", "ICS"]}
+              description="Mois, semaine, jour et liste. Calendriers locaux, CalDAV, Google Agenda et ICS côte à côte. Réponses RSVP multi-calendriers et création depuis un mail."
+              tags={["CalDAV", "Google Agenda", "ICS · RSVP"]}
               background={<PhoneShot name="mobile-agenda" alt="Agenda Lavande sur téléphone : vue du mois et rendez-vous de la journée." />}
             />
             <BentoCard
               className="lg:col-span-2"
               name="Planification"
               Icon={bentoIcon("columns")}
-              description="Cinq états, du kanban sur PC à la liste filtrée sur mobile. Glisser-déposer, échéances, sous-tâches — et chaque tâche garde le lien vers son mail."
-              tags={["Kanban", "5 états", "Suggestions"]}
+              description="Kanban 5 états sur PC avec recherche, filtres, ajout rapide par colonne et sous-tâches à progression automatique — synchronisé en liste filtrée sur mobile."
+              tags={["Kanban 5 états", "Sous-tâches", "Suggestions"]}
               background={<PhoneShot name="mobile-planning" alt="Planification Lavande sur téléphone : tâches classées par état, suggestions issues des mails." />}
             />
             <BentoCard
               className="sm:col-span-2 lg:col-span-4"
-              name="IA, à votre main"
+              name="IA à votre main & actions sur sélection"
               Icon={bentoIcon("sparkles")}
-              description="Résumés de fil, propositions de réponse, réécriture — correction, concis, formel, chaleureux. Vous branchez l’endpoint compatible OpenAI de votre choix, modèle local compris. Rien d’imposé, rien qui fuite."
-              tags={["Résumés", "Réponses", "Réécriture", "Endpoint au choix"]}
+              description="Résumés ciblés (boîtes partagées et équipe), clic droit sur n’importe quel passage pour préparer une tâche, un rendez-vous ou un brouillon, prompt multi-actions toujours soumis à votre validation. Branchez votre endpoint OpenAI, un modèle local ou GitHub Copilot."
+              tags={["Actions sur sélection", "Prompt multi-actions", "Réécriture", "Endpoint au choix"]}
               background={<WideShot name="pc-compose" alt="Rédaction Lavande : suggestion de réponse et outils de réécriture assistée." />}
+            />
+            <BentoCard
+              className="sm:col-span-2 lg:col-span-3"
+              name="Environnements & bascule horaire"
+              Icon={bentoIcon("shield")}
+              description="Séparez Perso, Travail ou vos propres contextes en un raccourci (⌘⇧E sur PC, pilule sur mobile) : boîtes, agendas et tâches se filtrent à la volée, avec bascule automatique selon vos horaires et mise en sourdine des notifications hors plage."
+              tags={["Perso / Travail", "Planning horaire", "Mode focus"]}
+              background={<WideShot name="pc-planning" alt="Kanban Lavande sur PC : cinq colonnes, recherche, filtres et sous-tâches." />}
+            />
+            <BentoCard
+              className="sm:col-span-2 lg:col-span-3"
+              name="Auto-hébergement & sauvegardes .lavande"
+              Icon={bentoIcon("server")}
+              description="Déployez lavande-server clé en main via Docker (webmail, authentification locale Argon2id + 2FA TOTP ou OIDC, Rspamd, push) pour synchroniser tous vos appareils. Exportez et planifiez des sauvegardes chiffrées (.lavande, Argon2id + XChaCha20-Poly1305)."
+              tags={["Docker", "Webmail + 2FA", "Archives .lavande"]}
+              background={<WideShot name="pc-settings" alt="Réglages Lavande sur PC : comptes, environnements, sauvegarde chiffrée et serveur." />}
             />
           </BentoGrid>
         </Reveal>

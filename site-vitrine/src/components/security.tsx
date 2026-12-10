@@ -14,18 +14,18 @@ const ITEMS: { title: string; copy: string; icon: IconName }[] = [
     icon: "shield",
   },
   {
-    title: "Chiffrement de bout en bout",
-    copy: "La planification synchronisée est chiffrée côté client : le serveur ne voit ni les titres, ni les échéances, ni les contenus.",
+    title: "Sauvegardes chiffrées .lavande",
+    copy: "Export sélectif et sauvegardes automatiques chiffrées Argon2id + XChaCha20-Poly1305 (comptes, agendas, tâches, réglages, clés PGP et cache mail optionnel).",
     icon: "lock",
   },
   {
-    title: "Démon en boucle locale",
-    copy: "Le moteur mail n’écoute que sur 127.0.0.1 et exige un jeton. Jamais exposé au réseau, même application ouverte.",
+    title: "Local ou auto-hébergé avec 2FA",
+    copy: "En local, le démon n’écoute que sur 127.0.0.1. En mode serveur (Docker), authentification locale Argon2id + 2FA TOTP ou OIDC et filtrage anti-spam Rspamd.",
     icon: "server",
   },
   {
-    title: "IA au choix",
-    copy: "L’endpoint compatible OpenAI est le vôtre : auto-hébergé, modèle local ou fournisseur, décidé compte par compte. Aucun intermédiaire imposé.",
+    title: "IA au choix, jamais autonome",
+    copy: "Endpoint OpenAI libre, modèle local ou GitHub Copilot, décidé compte par compte. Les outils IA préparent brouillons, tâches et rendez-vous sans jamais envoyer ni créer sans votre clic.",
     icon: "cpu",
   },
   {
@@ -35,7 +35,7 @@ const ITEMS: { title: string; copy: string; icon: IconName }[] = [
   },
   {
     title: "Paquets signés",
-    copy: "RPM et AppImage signés GPG, mises à jour minisign vérifiées à l’installation, APK signé. Trois chaînes de confiance indépendantes.",
+    copy: "AppImage exécutable directe, RPM, DEB et Windows signés GPG, mises à jour minisign vérifiées à l’installation, APK signé. Trois chaînes de confiance indépendantes.",
     icon: "package",
   },
   {

@@ -37,8 +37,8 @@ export function MobileSection() {
       />
       <div className={container}>
         <SectionHead index="03" kicker="Android" title="Dans votre poche" titleId="mobile-title" align="center">
-          La même interface, en plein écran, avec le moteur mail embarqué. L’APK se réinstalle à la
-          main à chaque version.
+          La même interface, en plein écran, en autonome (moteur mail embarqué) ou appairée en 1 scan
+          QR à votre serveur Lavande. Mises à jour signées intégrées dans les réglages.
         </SectionHead>
 
         <motion.ul

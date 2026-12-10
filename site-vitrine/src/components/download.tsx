@@ -60,7 +60,7 @@ const PLATFORMS: Platform[] = [
     name: "Android · APK",
     os: "arm64",
     brand: "android",
-    copy: "La même interface, en plein écran, avec le moteur mail embarqué. L’APK se réinstalle à la main à chaque version.",
+    copy: "La même interface en plein écran, autonome ou appairée à votre serveur Lavande. Mises à jour signées minisign intégrées depuis Réglages → Mise à jour.",
     file: "Lavande.apk",
     href: "/updates/Lavande.apk",
     cta: "Télécharger l’APK",
