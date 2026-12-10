@@ -20,6 +20,36 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [0.9.11] — 2026-12-10 — Corrections UI/UX, sécurité PGP, mode AMOLED et accessibilité
+
+Grande passe de fiabilisation de l'interface sur PC, mobile et webmail : bandeau PGP fidèle sur bureau, événements journée entière, signatures sur mobile, mode sombre/AMOLED corrigé, accessibilité clavier/tactile et protection contre la perte de données.
+
+### Nouveautés
+- **Éditeur de signatures sur mobile** — Configure et active la signature e-mail de chacun de tes comptes directement depuis *Réglages → Comptes* sur mobile.
+- **Événements « Journée entière » sur PC et mobile** — Active l'interrupteur *Journée entière* lors de la création ou l'édition d'un rendez-vous ; ils s'affichent désormais dans une bande dédiée en tête des vues Semaine, Jour et Liste.
+- **Raccourci d'envoi clavier** — Appuie sur `Ctrl+Entrée` (ou `⌘+Entrée` sur Mac) dans la fenêtre de rédaction pour envoyer directement ton message.
+- **Filtre « Fichiers » sur mobile** — Filtre en un geste les conversations contenant des pièces jointes depuis la boîte de réception mobile.
+
+### Améliorations
+- **Mode sombre et AMOLED véritablement sombres** — Les voiles d'arrière-plan des fenêtres et feuilles assombrissent désormais l'écran au lieu d'afficher un voile clair, les bordures AMOLED gagnent en lisibilité et les barres système Android s'adaptent au noir pur.
+- **Navigation PC sur petits écrans et écrans verticaux** — Le tiroir des dossiers et environnements est accessible sur les fenêtres étroites, se ferme automatiquement à la sélection ou avec `Échap`, et la barre de sélection multiple ne recouvre plus les messages en split vertical.
+- **Recherche mobile enrichie** — L'historique des recherches est mémorisé, les contacts trouvés sont cliquables pour filtrer leurs messages et le bouton *Charger plus* étend les résultats.
+- **Accessibilité clavier et confort tactile** — Navigation par flèches dans les onglets multi-mails, piégeage du focus dans les dialogues, touche `Échap` et bouton Retour Android unifiés, et cibles tactiles d'au moins 44 px sur mobile.
+- **Parcours de connexion et voix produit harmonisés** — Connexion Google/Microsoft mise en avant sans mélanger les champs mot de passe, chargement explicite du QR code 2FA, tutoiement uniforme et messages clairs sans jargon technique.
+- **Réglages Kanban appliqués sur mobile** — Tes colonnes visibles, renommages, barres de progression et suggestions configurés dans *Réglages* s'appliquent désormais aussi dans la planification mobile.
+
+### Correctifs
+- **Insertion d'image inline depuis le bouton Image** — Le bouton *Ajouter une image* de la rédaction insère désormais l'image directement dans le corps du message (notamment sur mobile) au lieu de la joindre en fichier séparé.
+- **Protection contre la perte accidentelle de données** — Masquer *Cc* ou *Cci* n'efface plus les destinataires saisis, fermer la pilule d'un brouillon réduit l'enregistre en brouillon, et la suppression d'une sauvegarde, d'une catégorie ou la déconnexion du serveur demandent désormais confirmation.
+- **Double défilement mobile et sauts de hauteur** — Suppression du double défilement sur mobile dans le corps des messages HTML et réduction des sauts de mise en page à l'ouverture.
+- **Retrait des contrôles inactifs sur mobile** — Suppression du bouton non fonctionnel *Rattacher un mail* dans les tâches mobile et du réglage factice d'aperçu de notification.
+- **Disponibilités invités et calendriers CalDAV** — Changement de rendez-vous sans conserver le cache précédent et ajout d'un bouton *Réessayer* en cas d'erreur réseau.
+- **Priorité d'affichage des notifications** — Les bannières de confirmation (toasts) restent toujours visibles au-dessus des feuilles mobiles et des fenêtres modales.
+
+### Sécurité
+- **Statut PGP fidèle sur PC et fenêtre détachée** — Le bandeau de lecture affiche désormais l'état réel de la signature (vérifiée, non vérifiée ou invalide) et l'identité du signataire au lieu d'indiquer systématiquement « Signature vérifiée ».
+- **Alertes de sécurité en fenêtre détachée** — Les bandeaux d'alerte hameçonnage, d'injection de prompt IA et de message chiffré verrouillé s'affichent désormais aussi lorsqu'un mail est ouvert dans une fenêtre séparée.
+
 ## [0.9.10] — 2026-12-10 — Affichage des nouveaux logos sur PC et cache d'icônes Linux
 
 Correctif garantissant l'affichage des nouveaux logos Lavande et Orchidée dans les paquets installés et le rafraîchissement automatique de l'icône système après mise à jour sous Linux.
