@@ -20,6 +20,30 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [0.9.9] — 2026-12-10 — Refonte de l'interface, nouveaux logos, mode vertical, AMOLED et Kanban avancé
+
+Nouvelle identité visuelle Lavande et Orchidée, lecteur de mail segmenté, mode écran vertical redimensionnable, thème nuit AMOLED, dossiers de catégories repliables, Kanban entièrement configurable et autodétection serveur renforcée.
+
+### Nouveautés
+- **Mode nuit AMOLED pour Orchidée** — Nouvelle case à cocher dans *Réglages → Apparence* (PC et mobile) pour activer un fond noir pur lorsque le thème sombre Orchidée est actif.
+- **Mode écran vertical redimensionnable sur PC** — Sur un écran au format portrait, les comptes s'affichent en entier sans troncature et toutes les conversations occupent la hauteur par défaut ; ouvrir un mail active un partage vertical ajustable à la souris ou au clavier avec bouton de fermeture rapide.
+- **Dossiers de catégories repliables** — Regroupe tes catégories personnalisées dans des dossiers depuis le gestionnaire de catégories, et retrouve les catégories IA secondaires réunies dans un dossier repliable dédié pour alléger la liste.
+- **Réglages du Kanban et assignation Moi + équipe** — Personnalise les colonnes du tableau (visibilité, noms, limites de tâches en cours), la densité, le tri et les valeurs par défaut dans *Réglages → Apparence → Kanban* (PC et mobile), et assigne une tâche en un clic à toi-même ou à n'importe quel membre de ton équipe.
+- **Écran de bienvenue et ajout de boîte guidé** — Assistant d'accueil au premier lancement et configuration guidée en trois étapes avec préréglages en un clic (Google, Microsoft 365, OVHcloud, iCloud, IMAP) et réglages techniques repliés par défaut.
+
+### Améliorations
+- **Nouveaux logos Lavande et Orchidée** — Nouvelle identité visuelle haute définition qui bascule automatiquement entre Lavande (clair) et Orchidée (sombre) dans l'application, l'onglet du navigateur, le site vitrine et les icônes adaptatives Android.
+- **Sélecteur d'environnement compact** — Le bandeau supérieur plein écran laisse place à un sélecteur discret placé juste au-dessus du logo dans la colonne gauche (et dans l'en-tête d'*Agenda*, *Planification* et *Réglages*), toujours invisible si les environnements sont désactivés.
+- **Lecteur de mail segmenté et épuré** — Chaque message est présenté dans une carte en trois zones distinctes (*Expéditeur*, *Pièces jointes* et *Corps*) avec objet dynamique multi-lignes jamais tronqué, retrait du badge inutile à côté du logo et rangement du bouton *Étiqueter* dans le menu `···` (PC et mobile).
+- **Catégorie « Pour info » repliée par défaut dans les résumés IA** — Les messages informatifs restent condensés sur une ligne compacte avec compteur et aperçu des expéditeurs, dépliable au clic sur PC et mobile.
+- **Tableau Kanban PC enrichi** — Recherche texte, filtres rapides *En retard* et *Avec mail*, tri multi-critères, ajout rapide par colonne, actions au survol, gestion complète des sous-tâches avec progression automatique et vidage de *Fait* annulable.
+- **AppImage Linux exécutable directement** — Le paquet Linux AppImage est désormais distribué et mis à jour directement sans archive intermédiaire.
+
+### Correctifs
+- **Sauvegarde automatique du brouillon lors d'un Prompt IA** — Lorsqu'un brouillon est déjà ouvert ou réduit et que le Prompt IA ou l'Analyse prépare une réponse, l'ancien brouillon est automatiquement enregistré dans *Brouillons* avant d'ouvrir la nouvelle réponse générée.
+- **Autodétection OVHcloud et serveurs mail par DNS** — La détection automatique IMAP/SMTP fonctionne désormais sur les domaines hébergés chez OVHcloud et s'appuie en complément sur les enregistrements DNS SRV et MX (Microsoft 365, Google Workspace, Infomaniak, Gandi, iCloud, Fastmail, Zoho).
+- **Compatibilité Microsoft Exchange renforcée** — Authentification OAuth2 harmonisée entre IMAP et SMTP, lecture élargie de l'adresse Entra ID et détection automatique des domaines Microsoft 365.
+
 ## [0.9.8] — 2026-12-10 — Multi-mails PC, actions IA sur sélection, suivi d'équipe et auto-hébergement
 
 Ouvre plusieurs mails en parallèle sur PC, pilote brouillons, tâches et rendez-vous directement depuis le texte d'un mail, repère les réponses de tes collègues d'un coup d'œil et héberge ton propre serveur Lavande clé en main.
