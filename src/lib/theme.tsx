@@ -1,4 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import lavandeFavicon from "@/assets/brand/lavande-favicon.png";
+import orchideeFavicon from "@/assets/brand/orchidee-favicon.png";
 import { shellLayout } from "@/lib/native";
 import { isTauriShell } from "@/lib/open-external";
 import { applySystemBars } from "@/lib/system-bars";
@@ -182,9 +184,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       ?.setAttribute("content", dark ? (amoled ? THEME_COLOR.amoled : THEME_COLOR.dark) : THEME_COLOR.light);
     const favicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
     if (favicon) {
-      const base = import.meta.env.BASE_URL ?? "/";
       favicon.type = "image/png";
-      favicon.href = `${base}brand/${dark ? "orchidee-favicon.png" : "lavande-favicon.png"}`;
+      favicon.href = dark ? orchideeFavicon : lavandeFavicon;
     }
     void applySystemBars(dark).catch(() => undefined);
   }, [accent, amoled, dark, mode]);

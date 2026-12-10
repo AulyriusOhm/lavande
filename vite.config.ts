@@ -65,7 +65,7 @@ function webmailAssets(): Plugin {
       outDir = path.resolve(config.root, config.build.outDir);
     },
     closeBundle() {
-      for (const entry of ["manifest.webmanifest", "favicon.svg", "pwa"]) {
+      for (const entry of ["manifest.webmanifest", "favicon.svg", "pwa", "brand"]) {
         fs.cpSync(path.resolve(import.meta.dirname, "public", entry), path.join(outDir, entry), {
           recursive: true,
         });
