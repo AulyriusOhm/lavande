@@ -19,6 +19,14 @@ import { Dock, TABS, type TabId } from "@/components/dock";
 import { AccountSwitchSheet, InboxScreen as InboxView, MailboxSheet } from "@/screens/inbox-screen";
 import { MailContextMenu } from "@/components/mail-context-menu";
 import { AnalysePanel } from "@/components/analyse-panel";
+import {
+  AiActionPlanPanel,
+  SelectionAiBusyBanner,
+  SelectionContextMenu,
+  SelectionPromptBar,
+} from "@/components/selection-ai";
+import { useMailSelectionAi } from "@/components/use-selection-ai";
+import { isPromptInjection } from "@/lib/decision";
 import { SearchScreen } from "@/screens/search-screen";
 import { CalendarScreen as CalendarView } from "@/screens/calendar-screen";
 import { McpApprovalHost, McpScreen } from "@/screens/mcp-screen";
@@ -376,6 +384,17 @@ export function PhoneApp({ native }: { native?: boolean }) {
     },
     [readOnly, setSelectedDate],
   );
+
+  const selectionAi = useMailSelectionAi({
+    mail: openMail,
+    readOnly,
+    onOpenReply: (target, body, replyAll) => replyTo(target, replyAll, body),
+    onOpenNewTask: openTaskDraft,
+    onOpenNewEvent: openEventDraft,
+  });
+  const openMailInjectionAlert = Boolean(
+    openMailDecision && isPromptInjection(openMailDecision, prefs.decision.thresholds),
+  );
   const openMailFromEvent = useCallback(
     (event: CalendarEvent) => {
       const mail = mails.find((entry) => entry.id === event.mailId);
@@ -671,9 +690,53 @@ export function PhoneApp({ native }: { native?: boolean }) {
                         openTaskDraft(taskDraftFromMail(mail, undefined, openMailDecision ?? undefined))
                 }
                 onSchedule={readOnly ? undefined : (mail) => openEventDraft(eventDraftFromMail(mail))}
+                onPromptAi={readOnly ? undefined : () => selectionAi.openPrompt()}
+                onSelectionContextMenu={selectionAi.setSelectionMenu}
                 onTrustSender={readOnly ? undefined : (mail) => trustSender(mail.email)}
                 onTrustDomain={readOnly ? undefined : (mail) => trustDomain(mail.email)}
               />
+              {selectionAi.busyLabel && !selectionAi.promptOpen ? (
+                <div className="absolute inset-x-0 top-14 z-[38] shadow-lg">
+                  <SelectionAiBusyBanner label={selectionAi.busyLabel} onCancel={selectionAi.cancel} />
+                </div>
+              ) : null}
+              {selectionAi.promptOpen ? (
+                <div className="absolute inset-x-0 bottom-0 z-[39] max-h-[80%] overflow-y-auto rounded-t-[24px] border-t border-line bg-canvas shadow-[0_-20px_60px_-20px_rgba(40,20,80,0.35)]">
+                  <SelectionPromptBar
+                    excerpt={selectionAi.promptExcerpt}
+                    busy={Boolean(selectionAi.busyLabel)}
+                    error={selectionAi.error}
+                    injectionWarning={openMailInjectionAlert}
+                    onSubmit={selectionAi.runPrompt}
+                    onCancel={selectionAi.cancel}
+                    onClose={selectionAi.closePrompt}
+                  />
+                </div>
+              ) : null}
+              {selectionAi.plan ? (
+                <div className="absolute inset-x-0 bottom-0 z-[39] max-h-[82%] overflow-y-auto rounded-t-[24px] border-t border-line bg-canvas shadow-[0_-20px_60px_-20px_rgba(40,20,80,0.35)]">
+                  <AiActionPlanPanel
+                    plan={selectionAi.plan}
+                    appliedIds={selectionAi.appliedIds}
+                    onApply={selectionAi.applyAction}
+                    onDismissAction={selectionAi.dismissAction}
+                    onClose={selectionAi.closePlan}
+                  />
+                </div>
+              ) : null}
+              {selectionAi.selectionMenu ? (
+                <SelectionContextMenu
+                  selection={selectionAi.selectionMenu}
+                  readOnly={readOnly}
+                  calendarEnabled={selectionAi.calendarEnabled}
+                  planningEnabled={selectionAi.planningEnabled}
+                  onCopy={selectionAi.copySelection}
+                  onAddCalendar={selectionAi.runCalendar}
+                  onAddTask={selectionAi.runTask}
+                  onOpenPrompt={selectionAi.openPrompt}
+                  onClose={() => selectionAi.setSelectionMenu(null)}
+                />
+              ) : null}
               {analyse && analyse.mailId === openMail.id ? (
                 <AnalysePanel
                   analyse={analyse}

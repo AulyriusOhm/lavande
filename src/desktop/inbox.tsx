@@ -27,6 +27,7 @@ import {
   Moon,
   Paperclip,
   PenLine,
+  PictureInPicture2,
   Plus,
   RefreshCw,
   ReplyAll,
@@ -40,6 +41,7 @@ import {
   Star,
   Sun,
   Trash2,
+  WandSparkles,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -120,6 +122,20 @@ import { isZimbraAccount } from "@/lib/zimbra";
 import { OutboxBadge } from "@/components/outbox-badge";
 import { MailContextMenu } from "@/components/mail-context-menu";
 import { AnalysePanel } from "@/components/analyse-panel";
+import {
+  AiActionPlanPanel,
+  SelectionAiBusyBanner,
+  SelectionContextMenu,
+  SelectionPromptBar,
+} from "@/components/selection-ai";
+import { useMailSelectionAi } from "@/components/use-selection-ai";
+import {
+  closeMailTab,
+  openMailInCurrentTab,
+  openMailInNewTab,
+  syncMailTabs,
+} from "@/lib/mail-tabs";
+import { openDetachedMailWindow } from "@/lib/mail-window-bus";
 import {
   CategoryManagerSheet,
   categoryColorStyle,
@@ -1117,6 +1133,7 @@ function ThreadRow({
   preview = "ai",
   previewStyle = "signaux",
   onOpen,
+  onOpenNewTab,
   onStar,
   onRead,
   onArchive,
@@ -1137,6 +1154,7 @@ function ThreadRow({
   preview?: MailPreview;
   previewStyle?: MailPreviewStyle;
   onOpen: (event: React.MouseEvent | null) => void;
+  onOpenNewTab?: () => void;
   onStar: () => void;
   onRead: () => void;
   onArchive: () => void;
@@ -1232,6 +1250,19 @@ function ThreadRow({
         <button
           type="button"
           onClick={(event) => onOpen(event)}
+          onDoubleClick={(event) => {
+            if (!onOpenNewTab) return;
+            event.preventDefault();
+            onOpenNewTab();
+          }}
+          onMouseDown={(event) => {
+            if (event.button === 1 && onOpenNewTab) event.preventDefault();
+          }}
+          onAuxClick={(event) => {
+            if (event.button !== 1 || !onOpenNewTab) return;
+            event.preventDefault();
+            onOpenNewTab();
+          }}
           onKeyDown={(event) => {
             if (event.key !== "Enter" && event.key !== " ") return;
             event.preventDefault();
@@ -1371,12 +1402,14 @@ function ThreadRow({
 export function DesktopInbox({
   onOpenSearch,
   navigationRef,
+  openTabRef,
   onOpenPgp,
   onOpenNewTask,
   onOpenNewEvent,
 }: {
   onOpenSearch: () => void;
   navigationRef?: React.RefObject<MailNavigation | null>;
+  openTabRef?: React.RefObject<((mail: Mail) => void) | null>;
   onOpenPgp?: () => void;
   onOpenNewTask?: (draft: NewTaskDraft) => void;
   onOpenNewEvent?: (draft: NewEventInit) => void;
@@ -1439,6 +1472,7 @@ export function DesktopInbox({
     triageMails,
     trustSender,
     trustDomain,
+    notify,
   } = useMailStore();
   const { dark, setDark, brand } = useTheme();
   const prefs = usePrefs();
@@ -1694,7 +1728,133 @@ export function DesktopInbox({
   const selection = useRef({ ids: selectedIds, mails: selectedMails });
   selection.current = { ids: selectedIds, mails: selectedMails };
 
+  const [openTabs, setOpenTabs] = useState<Mail[]>(() => (openMail ? [openMail] : []));
+  const activeTabIdRef = useRef<string | null>(openMail?.id ?? null);
+  const openingNewTabRef = useRef<string | null>(null);
+
+  const openInNewTab = useCallback(
+    (target: Mail) => {
+      if (target.folder === "drafts") {
+        resumeDraft(target);
+        return;
+      }
+      openingNewTabRef.current = target.id;
+      setOpenTabs((current) => {
+        const next = openMailInNewTab(current, target, activeTabIdRef.current);
+        activeTabIdRef.current = next.activeId;
+        return next.tabs;
+      });
+      openMessage(target);
+    },
+    [openMessage, resumeDraft],
+  );
+
+  const activateTab = useCallback(
+    (target: Mail) => {
+      activeTabIdRef.current = target.id;
+      openMessage(target);
+    },
+    [openMessage],
+  );
+
+  const closeTab = useCallback(
+    (id: string) => {
+      let nextToOpen: Mail | null = null;
+      let closingActive = false;
+      setOpenTabs((current) => {
+        closingActive = id === activeTabIdRef.current;
+        const result = closeMailTab(current, activeTabIdRef.current, id);
+        activeTabIdRef.current = result.activeId;
+        nextToOpen = result.nextMail;
+        return result.tabs;
+      });
+      if (closingActive) {
+        if (nextToOpen) openMessage(nextToOpen);
+        else closeMessage();
+      }
+    },
+    [closeMessage, openMessage],
+  );
+
+  const detachMail = useCallback(
+    (target: Mail) => {
+      if (target.folder === "drafts") {
+        resumeDraft(target);
+        return;
+      }
+      const accountInfo = accountById(target.account);
+      const threadMsgs =
+        openMail?.id === target.id && openThread ? openThread.messages : undefined;
+      void openDetachedMailWindow(
+        {
+          mail: target,
+          threadMessages: threadMsgs,
+          accountLabel: accountInfo?.label,
+          accountEmail: accountInfo?.email,
+          accountZimbra: isZimbraAccount(accountInfo),
+        },
+        notify,
+      ).then((opened) => {
+        if (opened && openTabs.length >= 2 && openTabs.some((entry) => entry.id === target.id)) {
+          closeTab(target.id);
+        }
+      });
+    },
+    [accountById, closeTab, notify, openMail?.id, openTabs, openThread, resumeDraft],
+  );
+
+  useEffect(() => {
+    if (!openTabRef) return;
+    openTabRef.current = openInNewTab;
+    return () => {
+      if (openTabRef.current === openInNewTab) openTabRef.current = null;
+    };
+  }, [openInNewTab, openTabRef]);
+
+  useEffect(() => {
+    if (!openMail) {
+      activeTabIdRef.current = null;
+      setOpenTabs([]);
+      return;
+    }
+    setOpenTabs((current) => {
+      if (openingNewTabRef.current === openMail.id) {
+        openingNewTabRef.current = null;
+        const next = openMailInNewTab(current, openMail, activeTabIdRef.current);
+        activeTabIdRef.current = next.activeId;
+        return next.tabs;
+      }
+      const next = openMailInCurrentTab(current, activeTabIdRef.current, openMail);
+      activeTabIdRef.current = next.activeId;
+      return next.tabs;
+    });
+  }, [openMail]);
+
+  useEffect(() => {
+    setOpenTabs((current) => syncMailTabs(current, mails, openMail));
+  }, [mails, openMail]);
+
+  useEffect(() => {
+    if (openTabs.length < 2 || !openMail) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "w") {
+        const target = event.target as HTMLElement | null;
+        if (target?.isContentEditable || target?.tagName === "INPUT" || target?.tagName === "TEXTAREA") return;
+        event.preventDefault();
+        closeTab(openMail.id);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [closeTab, openMail, openTabs.length]);
+
   const selectThread = (thread: Thread, index: number, event: React.MouseEvent | null) => {
+    if (event && event.altKey && !event.ctrlKey && !event.metaKey) {
+      clearSelection();
+      setCursor(index);
+      openInNewTab(thread.primary);
+      return;
+    }
     if (event && (event.ctrlKey || event.metaKey)) {
       setSelectedIds((current) => {
         const next = new Set(current);
@@ -1786,6 +1946,13 @@ export function DesktopInbox({
     pgpState === "expired" ? "amber" : pgpState === "revoked" ? "rose" : "green";
 
   const mail = openMail;
+  const selectionAi = useMailSelectionAi({
+    mail,
+    readOnly,
+    onOpenReply: (target, body, replyAll) => replyTo(target, replyAll, body),
+    onOpenNewTask,
+    onOpenNewEvent,
+  });
   const bodyLoading = Boolean(mail && bodyFetching === mail.id);
   const pgpLocked = Boolean(
     mail && mail.pgp === "encrypted" && !mail.bodyFetched && !resolvePgp(prefs, mail.account).enabled,
@@ -2153,6 +2320,7 @@ export function DesktopInbox({
                 source={message.source}
                 senderEmail={message.email}
                 encrypted={message.pgp === "encrypted"}
+                onSelectionContextMenu={selectionAi.setSelectionMenu}
               />
             ) : message.pgp === "encrypted" && !resolvePgp(prefs, message.account).enabled ? (
               <p className="text-[12.5px] leading-snug font-medium text-ink-muted">
@@ -2230,6 +2398,15 @@ export function DesktopInbox({
 
   const readerActions: QuickAction[] = mail && !readOnly
     ? [
+        ...(mail.folder !== "drafts"
+          ? [
+              {
+                label: "Détacher dans une fenêtre",
+                icon: PictureInPicture2,
+                run: () => detachMail(mail),
+              } satisfies QuickAction,
+            ]
+          : []),
         {
           label: mail.starred ? "Retirer l'étoile" : "Marquer d'une étoile",
           icon: Star,
@@ -2855,6 +3032,7 @@ export function DesktopInbox({
                         preview={listPreview}
                         previewStyle={prefs.mailPreviewStyle}
                         onOpen={(event) => selectThread(thread, index, event)}
+                        onOpenNewTab={() => openInNewTab(thread.primary)}
                         onStar={() => toggleStar(thread.primary.id)}
                         onRead={() => mailAction("read", thread.primary)}
                         onArchive={() => mailAction("archive", thread.primary)}
@@ -2960,6 +3138,67 @@ export function DesktopInbox({
                 transition={{ duration: reduceMotion ? 0 : 0.15 }}
               >
               <div className="sticky top-0 z-20 shrink-0">
+                {openTabs.length >= 2 ? (
+                  <div
+                    role="tablist"
+                    aria-label="Messages ouverts"
+                    data-testid="mail-tabs-bar"
+                    className="flex items-center gap-1 overflow-x-auto no-scrollbar border-b border-line bg-surface-2/80 px-3 py-1.5 backdrop-blur"
+                  >
+                    {openTabs.map((tabMail) => {
+                      const active = tabMail.id === mail.id;
+                      const senderLabel = tabMail.folder === "sent" ? "Moi" : tabMail.name;
+                      return (
+                        <div
+                          key={tabMail.id}
+                          role="tab"
+                          aria-selected={active}
+                          data-testid={`mail-tab-${tabMail.id}`}
+                          onMouseDown={(event) => {
+                            if (event.button === 1) event.preventDefault();
+                          }}
+                          onAuxClick={(event) => {
+                            if (event.button !== 1) return;
+                            event.preventDefault();
+                            closeTab(tabMail.id);
+                          }}
+                          title={`${senderLabel} — ${tabMail.subject}`}
+                          className={cn(
+                            "group flex max-w-[220px] min-w-[112px] shrink-0 items-center gap-1.5 rounded-lg border px-2 py-1 text-[11.5px] transition-colors",
+                            active
+                              ? "border-accent-ring/60 bg-surface font-bold text-ink shadow-xs"
+                              : "border-transparent bg-transparent font-semibold text-ink-soft hover:bg-surface/70 hover:text-ink",
+                          )}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => activateTab(tabMail)}
+                            className="focus-ring flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                          >
+                            <span
+                              className={cn(
+                                "size-1.5 shrink-0 rounded-full",
+                                active ? "bg-accent" : "bg-ink-muted/40",
+                              )}
+                            />
+                            <span className="truncate">{tabMail.subject || "(sans objet)"}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              closeTab(tabMail.id);
+                            }}
+                            aria-label={`Fermer l'onglet ${tabMail.subject || "message"}`}
+                            className="focus-ring grid size-4 shrink-0 place-items-center rounded text-ink-muted opacity-70 transition-colors hover:bg-surface-2 hover:text-ink hover:opacity-100"
+                          >
+                            <X className="size-3" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : null}
                 <header
                   className={cn(
                     "flex items-start gap-3 bg-surface/85 pt-4 pb-3 backdrop-blur",
@@ -3055,6 +3294,14 @@ export function DesktopInbox({
                         <Sparkles className="size-3.5" />
                         Analyse
                       </DButton>
+                      <DButton
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => selectionAi.openPrompt()}
+                      >
+                        <WandSparkles className="size-3.5" />
+                        Prompt IA
+                      </DButton>
                       {onOpenNewTask ? (
                         <DButton
                           variant="ghost"
@@ -3118,6 +3365,32 @@ export function DesktopInbox({
                     onAcceptEvent={acceptAnalyseEvent}
                     onUseReply={(body) => openReplyWithBody(mail, body)}
                     onRetry={() => void runAnalyse(mail, true)}
+                  />
+                ) : null}
+
+                {selectionAi.busyLabel && !selectionAi.promptOpen ? (
+                  <SelectionAiBusyBanner label={selectionAi.busyLabel} onCancel={selectionAi.cancel} />
+                ) : null}
+
+                {selectionAi.promptOpen ? (
+                  <SelectionPromptBar
+                    excerpt={selectionAi.promptExcerpt}
+                    busy={Boolean(selectionAi.busyLabel)}
+                    error={selectionAi.error}
+                    injectionWarning={promptInjectionAlert}
+                    onSubmit={selectionAi.runPrompt}
+                    onCancel={selectionAi.cancel}
+                    onClose={selectionAi.closePrompt}
+                  />
+                ) : null}
+
+                {selectionAi.plan ? (
+                  <AiActionPlanPanel
+                    plan={selectionAi.plan}
+                    appliedIds={selectionAi.appliedIds}
+                    onApply={selectionAi.applyAction}
+                    onDismissAction={selectionAi.dismissAction}
+                    onClose={selectionAi.closePlan}
                   />
                 ) : null}
               </div>
@@ -3350,6 +3623,7 @@ export function DesktopInbox({
                       source={mail.source}
                       senderEmail={mail.email}
                       encrypted={mail.pgp === "encrypted"}
+                      onSelectionContextMenu={selectionAi.setSelectionMenu}
                     />
                   )}
 
@@ -3398,7 +3672,23 @@ export function DesktopInbox({
         <MailContextMenu
           mail={menu.mail}
           ancre={{ x: menu.x, y: menu.y }}
+          onOpenNewTab={openInNewTab}
+          onDetach={detachMail}
           onClose={() => setMenu(null)}
+        />
+      ) : null}
+
+      {selectionAi.selectionMenu ? (
+        <SelectionContextMenu
+          selection={selectionAi.selectionMenu}
+          readOnly={readOnly}
+          calendarEnabled={selectionAi.calendarEnabled}
+          planningEnabled={selectionAi.planningEnabled}
+          onCopy={selectionAi.copySelection}
+          onAddCalendar={selectionAi.runCalendar}
+          onAddTask={selectionAi.runTask}
+          onOpenPrompt={selectionAi.openPrompt}
+          onClose={() => selectionAi.setSelectionMenu(null)}
         />
       ) : null}
 

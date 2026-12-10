@@ -5,7 +5,7 @@ import { CalendarScreen } from "@/screens/calendar-screen";
 import { TODAY_ISO, type CalendarEvent } from "@/lib/calendar";
 import { agendaCalendars, loadCalendars } from "@/lib/calendars";
 import { externalCalendarEvents, loadIcsState } from "@/lib/ics";
-import { MAIL_SUGGESTIONS, type MailSuggestion } from "@/lib/tasks";
+import { MAIL_SUGGESTIONS, type EventDraft, type MailSuggestion } from "@/lib/tasks";
 import { MailStoreProvider, useMailStore } from "@/lib/store";
 import { PlanningProvider } from "@/lib/planning-store";
 import { PrefsProvider } from "@/lib/prefs";
@@ -54,7 +54,7 @@ function mount({
   sourceCount = 0,
 }: {
   suggestions?: MailSuggestion[];
-  onAcceptSuggestion?: (draft: Record<string, string | undefined>) => void;
+  onAcceptSuggestion?: (draft: EventDraft) => void;
   onDismissSuggestion?: (suggestion: MailSuggestion) => void;
   onOpenEvent?: (event: CalendarEvent) => void;
   events?: CalendarEvent[];

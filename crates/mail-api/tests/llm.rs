@@ -560,3 +560,49 @@ async fn probe_reports_an_unreachable_endpoint() {
     let error = payload["error"].as_str().expect("message d'erreur");
     assert!(error.contains("injoignable"), "{error}");
 }
+
+/// `/api/ai/chat` relaie `tools` et `tool_choice` au fournisseur OpenAI-compatible.
+#[tokio::test]
+async fn chat_forwards_tools_and_tool_choice() {
+    let mock = start_mock().await;
+    let (_dir, _state, router, token) = setup().await;
+    configure(
+        &router,
+        &token,
+        json!({
+            "config": { "endpoint": mock.url, "model": "modele-1", "provider": "custom" },
+            "api_key": "sk-secret"
+        }),
+    )
+    .await;
+
+    let (status, payload) = send_json(
+        &router,
+        &token,
+        Method::POST,
+        "/api/ai/chat",
+        Some(json!({
+            "system": "Assistant",
+            "user": "Prépare une tâche",
+            "tools": [{
+                "type": "function",
+                "function": {
+                    "name": "prepare_task",
+                    "description": "Prépare une tâche",
+                    "parameters": { "type": "object" }
+                }
+            }],
+            "tool_choice": "auto"
+        })),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK, "{payload}");
+    let calls = mock.calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        calls[0].body["tools"][0]["function"]["name"],
+        "prepare_task"
+    );
+    assert_eq!(calls[0].body["tool_choice"], "auto");
+}

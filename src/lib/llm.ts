@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { isTauriShell } from "@/lib/open-external";
 import { READ_ONLY_NOTICE, demoReadOnly } from "@/lib/mail-backend";
-import { ApiError, mailApi } from "@/lib/api";
+import { ApiError, mailApi, type AiChatReply, type AiToolCall, type AiToolDefinition } from "@/lib/api";
 import { aiServerMode } from "@/lib/ai-server";
 import { endpointHost } from "@/lib/ai-stats";
 import {
@@ -282,6 +282,150 @@ export async function llmChat(
   const content = data.choices?.[0]?.message?.content;
   if (typeof content !== "string" || !content.trim()) throw new Error("Réponse du modèle vide");
   return content.trim();
+}
+
+export type LlmToolDefinition = AiToolDefinition;
+
+export type LlmToolCall = {
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+};
+
+export type LlmToolChatResult = {
+  content: string;
+  toolCalls: LlmToolCall[];
+};
+
+export type LlmToolChoice =
+  | "auto"
+  | "none"
+  | "required"
+  | { type: "function"; function: { name: string } };
+
+/** Extrait et valide les appels d'outils d'une réponse OpenAI (`tool_calls`). */
+export function parseToolCalls(raw: AiToolCall[] | undefined): LlmToolCall[] {
+  if (!Array.isArray(raw)) return [];
+  const calls: LlmToolCall[] = [];
+  for (let index = 0; index < raw.length; index += 1) {
+    const entry = raw[index];
+    const name = entry?.function?.name?.trim();
+    if (!name) continue;
+    let args: Record<string, unknown> = {};
+    const rawArgs = entry.function?.arguments;
+    if (typeof rawArgs === "string") {
+      try {
+        const parsed: unknown = JSON.parse(rawArgs);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          args = parsed as Record<string, unknown>;
+        }
+      } catch {
+        continue;
+      }
+    } else if (rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)) {
+      args = rawArgs;
+    }
+    calls.push({
+      id: entry.id?.trim() || `call-${index + 1}`,
+      name,
+      arguments: args,
+    });
+  }
+  return calls;
+}
+
+function extractToolReply(reply: AiChatReply): LlmToolChatResult {
+  publishUsage(reply.usage);
+  const message = reply.choices?.[0]?.message;
+  const content = typeof message?.content === "string" ? message.content.trim() : "";
+  const toolCalls = parseToolCalls(message?.tool_calls);
+  if (!content && toolCalls.length === 0) throw new Error("Réponse du modèle vide");
+  return { content, toolCalls };
+}
+
+/**
+ * Chat OpenAI avec appels d'outils (`tools` / `tool_calls`), compatible mode
+ * serveur/webmail, proxy Copilot et endpoints OpenAI/custom directs.
+ */
+export async function llmChatWithTools(
+  config: LlmConfig,
+  system: string,
+  user: string,
+  tools: LlmToolDefinition[],
+  options?: { toolChoice?: LlmToolChoice; temperature?: number; signal?: AbortSignal },
+): Promise<LlmToolChatResult> {
+  if (demoReadOnly) throw new Error(READ_ONLY_NOTICE);
+  const temperature = options?.temperature ?? 0.2;
+  const toolChoice = options?.toolChoice ?? "auto";
+  const signal = options?.signal;
+
+  if (aiServerMode()) {
+    const reply = await mailApi
+      .aiChat(
+        {
+          system,
+          user,
+          temperature,
+          tools,
+          tool_choice: toolChoice,
+        },
+        signal,
+      )
+      .catch((failure: unknown) => {
+        if (failure instanceof ApiError && failure.status === 409) throw new Error(NOT_CONNECTED);
+        throw failure;
+      });
+    return extractToolReply(reply);
+  }
+  if (providerOf(config) === "copilot") {
+    const reply = await mailApi
+      .aiChat(
+        {
+          model: config.model.trim(),
+          messages: [
+            { role: "system", content: system },
+            { role: "user", content: user },
+          ],
+          temperature,
+          tools,
+          tool_choice: toolChoice,
+        },
+        signal,
+      )
+      .catch((failure: unknown) => {
+        if (failure instanceof ApiError && failure.status === 409) throw new Error(NOT_CONNECTED);
+        throw failure;
+      });
+    return extractToolReply(reply);
+  }
+  const base = config.endpoint.trim().replace(/\/+$/, "");
+  const response = await llmFetch(`${base}/chat/completions`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${config.apiKey.trim()}`,
+      "x-opencode-session": opencodeSession(),
+    },
+    body: JSON.stringify({
+      model: config.model.trim(),
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: user },
+      ],
+      temperature,
+      tools,
+      tool_choice: toolChoice,
+    }),
+    signal,
+  });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    throw new Error(
+      `Le modèle a répondu ${response.status}${detail.trim() ? ` · ${detail.trim().slice(0, 200)}` : ""}`,
+    );
+  }
+  const data = (await response.json()) as AiChatReply;
+  return extractToolReply(data);
 }
 
 /** Modèles proposés par l'endpoint (`GET {base}/models`), triés ; la saisie libre reste possible. */

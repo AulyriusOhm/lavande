@@ -264,6 +264,8 @@ export type EventDraft = {
   start?: string;
   end?: string;
   location?: string;
+  attendees?: string[];
+  description?: string;
   mailId?: string;
   mailFrom?: string;
   mailSubject?: string;

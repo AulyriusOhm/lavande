@@ -19,7 +19,11 @@ import { DesktopSettings } from "@/desktop/settings";
 import { PgpScreen } from "@/screens/pgp-screen";
 import { McpApprovalHost } from "@/screens/mcp-screen";
 import { DesktopComposePage } from "@/desktop/compose-page";
+import { DesktopMailPage } from "@/desktop/mail-reader-page";
 import { isComposeWindow } from "@/lib/compose-bus";
+import { isMailWindow, openMailWindowBus } from "@/lib/mail-window-bus";
+import type { Mail } from "@/lib/mail";
+import { isTauriShell } from "@/lib/open-external";
 import { useEscapeLayer } from "@/desktop/escape";
 import { useShortcuts } from "@/lib/shortcuts";
 import { appShortcuts, type MailNavigation } from "@/lib/app-shortcuts";
@@ -28,6 +32,7 @@ import { DesktopEnvironmentBar } from "@/components/environment-bar";
 
 export function DesktopApp() {
   if (isComposeWindow()) return <DesktopComposePage />;
+  if (isMailWindow()) return <DesktopMailPage />;
   return <DesktopMain />;
 }
 
@@ -39,6 +44,9 @@ function DesktopMain() {
     dismissNotice,
     openComposer,
     openMail,
+    openMessage,
+    replyTo,
+    forwardMail,
     messageOpenSeq,
     mode,
     phase,
@@ -65,6 +73,34 @@ function DesktopMain() {
   const [pgpOpen, setPgpOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const mailNav = useRef<MailNavigation | null>(null);
+  const openTabRef = useRef<((mail: Mail) => void) | null>(null);
+
+  useEffect(() => {
+    const focusSelf = () => {
+      if (isTauriShell()) {
+        void import("@tauri-apps/api/window")
+          .then(({ getCurrentWindow }) => getCurrentWindow().setFocus())
+          .catch(() => {});
+      } else {
+        window.focus();
+      }
+    };
+    const bus = openMailWindowBus((message) => {
+      if (message.kind === "dock") {
+        setView("inbox");
+        if (openTabRef.current) openTabRef.current(message.mail);
+        else openMessage(message.mail);
+        focusSelf();
+      } else if (message.kind === "reply") {
+        replyTo(message.mail, message.all ?? false, message.body);
+        focusSelf();
+      } else if (message.kind === "forward") {
+        forwardMail(message.mail);
+        focusSelf();
+      }
+    });
+    return () => bus?.close();
+  }, [forwardMail, openMessage, replyTo]);
 
   useGoogleCalendarAutoAttach(notify);
   useZimbraCalendarAutoAttach(notify);
@@ -214,6 +250,7 @@ function DesktopMain() {
               <DesktopInbox
                 onOpenSearch={() => setSearchOpen(true)}
                 navigationRef={mailNav}
+                openTabRef={openTabRef}
                 onOpenPgp={() => changeView("settings")}
                 onOpenNewTask={openNewTask}
                 onOpenNewEvent={openNewEvent}

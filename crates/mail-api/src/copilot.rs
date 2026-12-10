@@ -115,6 +115,10 @@ pub struct ChatRequest {
     pub messages: Vec<Value>,
     #[serde(default)]
     pub temperature: Option<f64>,
+    #[serde(default)]
+    pub tools: Option<Vec<Value>>,
+    #[serde(default)]
+    pub tool_choice: Option<Value>,
 }
 
 enum Phase {
@@ -397,6 +401,12 @@ pub async fn chat(state: &AppState, request: ChatRequest) -> Result<Value, ApiEr
     let mut body = json!({ "model": request.model, "messages": request.messages });
     if let Some(temperature) = request.temperature {
         body["temperature"] = json!(temperature);
+    }
+    if let Some(tools) = request.tools.filter(|list| !list.is_empty()) {
+        body["tools"] = json!(tools);
+        if let Some(tool_choice) = request.tool_choice {
+            body["tool_choice"] = tool_choice;
+        }
     }
     let response = http_client(settings.chat_timeout)?
         .post(format!("{}/chat/completions", settings.copilot))

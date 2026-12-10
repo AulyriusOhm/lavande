@@ -24,6 +24,7 @@ import {
   Sparkles,
   Star,
   Trash2,
+  WandSparkles,
 } from "lucide-react";
 import { downloadAttachment } from "@/lib/attachments";
 import { isPhishing, isPromptInjection, type MailDecision } from "@/lib/decision";
@@ -36,7 +37,7 @@ import type { Thread } from "@/lib/threads";
 import { cn } from "@/lib/utils";
 import { Avatar, IconButton } from "@/components/ui/primitives";
 import { BlurFade } from "@/components/ui/blur-fade";
-import { MailBody, MailBodyLoading } from "@/components/mail-body";
+import { MailBody, MailBodyLoading, type MailSelectionContext } from "@/components/mail-body";
 import { MailRecipients } from "@/components/mail-recipients";
 import { MessageTags } from "@/components/message-tags";
 import { PgpNotice, PgpStatusBadge } from "@/components/ui/pgp-badge";
@@ -71,6 +72,8 @@ export function MessageScreen({
   onSuggestFolder,
   onPlan,
   onSchedule,
+  onPromptAi,
+  onSelectionContextMenu,
   onTrustSender,
   onTrustDomain,
 }: {
@@ -115,6 +118,8 @@ export function MessageScreen({
   ) => Promise<{ folderPath: string; folderLabel: string; confidence: number } | null>;
   onPlan?: (mail: Mail) => void;
   onSchedule?: (mail: Mail) => void;
+  onPromptAi?: (mail: Mail) => void;
+  onSelectionContextMenu?: (selection: MailSelectionContext) => void;
   onTrustSender?: (mail: Mail) => void;
   onTrustDomain?: (mail: Mail) => void;
 }) {
@@ -821,6 +826,7 @@ export function MessageScreen({
               source={mail.source}
               senderEmail={mail.email}
               encrypted={mail.pgp === "encrypted"}
+              onSelectionContextMenu={onSelectionContextMenu}
             />
           )}
         </BlurFade>
@@ -864,8 +870,18 @@ export function MessageScreen({
           </p>
         ) : (
         <>
-        {mail.folder !== "drafts" && (onPlan || onSchedule) ? (
-          <div className="mb-2 flex items-center gap-1.5">
+        {mail.folder !== "drafts" && (onPlan || onSchedule || onPromptAi) ? (
+          <div className="mb-2 flex flex-wrap items-center gap-1.5">
+            {onPromptAi ? (
+              <button
+                type="button"
+                onClick={() => onPromptAi(mail)}
+                className="relative inline-flex h-9 items-center gap-1.5 rounded-full border border-accent-ring/60 bg-accent-soft px-3 text-[11.5px] font-bold text-accent-ink transition-colors before:absolute before:-inset-y-1 before:inset-x-0 before:rounded-full before:content-[''] hover:border-accent-ring"
+              >
+                <WandSparkles className="size-3.5" strokeWidth={2.3} />
+                Prompt IA
+              </button>
+            ) : null}
             {onPlan ? (
               <button
                 type="button"

@@ -85,7 +85,7 @@ export function NewEventSheet({
       (initialMinutes ? { label: `${initialMinutes} min`, minutes: initialMinutes } : DURATIONS[1]),
   );
   const [location, setLocation] = useState(event?.location ?? draft?.location ?? "");
-  const [people, setPeople] = useState((event?.attendees ?? []).join(", "));
+  const [people, setPeople] = useState((event?.attendees ?? draft?.attendees ?? []).join(", "));
   const [calendar, setCalendar] = useState<string | undefined>(event?.calendar ?? calendars[0]?.name);
   const [confirmed, setConfirmed] = useState(false);
   const [saving, setSaving] = useState(false);

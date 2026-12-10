@@ -393,12 +393,19 @@ export function liftDarkText(contentDocument: Document) {
  * message chiffré d'un compte dont l'interrupteur PGP est fermé est refusé, un
  * message en clair passe.
  */
+export type MailSelectionContext = {
+  text: string;
+  x: number;
+  y: number;
+};
+
 export function MailBody({
   html,
   paragraphs,
   source,
   encrypted = false,
   senderEmail,
+  onSelectionContextMenu,
   className,
 }: {
   html?: string;
@@ -407,6 +414,8 @@ export function MailBody({
   encrypted?: boolean;
   /** Adresse de l'expéditeur : base de l'autorisation d'images par expéditeur. */
   senderEmail?: string;
+  /** Clic droit sur une sélection de texte dans le corps du mail (HTML ou brut). */
+  onSelectionContextMenu?: (selection: MailSelectionContext) => void;
   className?: string;
 }) {
   const { imagesAllowedSenders, setImagesAllowedSenders } = usePrefs();
@@ -418,6 +427,8 @@ export function MailBody({
   const widthRef = useRef(0);
   const fittedRef = useRef(false);
   const frameDocumentRef = useRef("");
+  const selectionMenuRef = useRef(onSelectionContextMenu);
+  selectionMenuRef.current = onSelectionContextMenu;
 
   const key = source ? `${source.accountId}:${source.folderPath}:${source.uid}` : undefined;
   const current = key && reveal?.key === key ? reveal : null;
@@ -500,7 +511,7 @@ export function MailBody({
     observerRef.current.observe(contentBody);
   }, [fitZoom, measure]);
 
-  const interceptLinks = useCallback(() => {
+  const interceptInteractions = useCallback(() => {
     const contentDocument = frameRef.current?.contentDocument;
     if (!contentDocument) return;
     contentDocument.addEventListener(
@@ -522,6 +533,22 @@ export function MailBody({
       },
       { capture: true },
     );
+    contentDocument.addEventListener("pointerdown", () => {
+      window.dispatchEvent(new Event("lavande:iframe-pointerdown"));
+    });
+    contentDocument.addEventListener("contextmenu", (event) => {
+      const handler = selectionMenuRef.current;
+      if (!handler) return;
+      const text = contentDocument.defaultView?.getSelection()?.toString().trim() ?? "";
+      if (!text) return;
+      event.preventDefault();
+      const rect = frameRef.current?.getBoundingClientRect();
+      handler({
+        text,
+        x: (rect?.left ?? 0) + event.clientX,
+        y: (rect?.top ?? 0) + event.clientY,
+      });
+    });
   }, []);
 
   const adaptColors = useCallback(() => {
@@ -533,9 +560,9 @@ export function MailBody({
 
   const handleFrameLoad = useCallback(() => {
     syncHeight();
-    interceptLinks();
+    interceptInteractions();
     adaptColors();
-  }, [adaptColors, interceptLinks, syncHeight]);
+  }, [adaptColors, interceptInteractions, syncHeight]);
 
   useEffect(() => {
     if (!body) return;
@@ -567,7 +594,17 @@ export function MailBody({
 
   if (!body) {
     return (
-      <div className={cn("space-y-3.5", className)}>
+      <div
+        className={cn("space-y-3.5", className)}
+        onContextMenu={(event) => {
+          const handler = selectionMenuRef.current;
+          if (!handler) return;
+          const text = window.getSelection()?.toString().trim() ?? "";
+          if (!text) return;
+          event.preventDefault();
+          handler({ text, x: event.clientX, y: event.clientY });
+        }}
+      >
         {paragraphs.map((paragraph, index) => (
           <p key={index} className="whitespace-pre-line">
             {paragraph}

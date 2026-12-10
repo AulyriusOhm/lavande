@@ -136,6 +136,10 @@ pub struct LlmChatRequest {
     pub temperature: Option<f64>,
     #[serde(default)]
     pub max_tokens: Option<u32>,
+    #[serde(default)]
+    pub tools: Option<Vec<Value>>,
+    #[serde(default)]
+    pub tool_choice: Option<Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -270,6 +274,8 @@ fn chat_body(
     messages: Vec<Value>,
     temperature: Option<f64>,
     max_tokens: Option<u32>,
+    tools: Option<Vec<Value>>,
+    tool_choice: Option<Value>,
 ) -> Value {
     let mut body = json!({ "model": model, "messages": messages });
     if let Some(temperature) = temperature {
@@ -277,6 +283,12 @@ fn chat_body(
     }
     if let Some(max_tokens) = max_tokens {
         body["max_tokens"] = json!(max_tokens);
+    }
+    if let Some(tools) = tools.filter(|list| !list.is_empty()) {
+        body["tools"] = json!(tools);
+        if let Some(tool_choice) = tool_choice {
+            body["tool_choice"] = tool_choice;
+        }
     }
     body
 }
@@ -413,6 +425,8 @@ async fn reach(
                 model,
                 messages,
                 temperature: request.temperature,
+                tools: request.tools,
+                tool_choice: request.tool_choice,
             },
         )
         .await;
@@ -433,7 +447,14 @@ async fn reach(
     let key = api_key(state)
         .await?
         .ok_or_else(|| ApiError::bad_request("llm", "clé LLM serveur absente (Réglages → IA)"))?;
-    let body = chat_body(&model, messages, request.temperature, request.max_tokens);
+    let body = chat_body(
+        &model,
+        messages,
+        request.temperature,
+        request.max_tokens,
+        request.tools,
+        request.tool_choice,
+    );
     let mut call = http_client(state, timeout)?
         .post(format!("{endpoint}/chat/completions"))
         .header("content-type", "application/json")
@@ -724,15 +745,24 @@ mod tests {
             vec![json!({ "role": "user", "content": "Bonjour" })],
             Some(0.6),
             Some(256),
+            Some(vec![json!({
+                "type": "function",
+                "function": { "name": "prepare_task", "parameters": { "type": "object" } }
+            })]),
+            Some(json!("auto")),
         );
         assert_eq!(body["model"], "modele-1");
         assert_eq!(body["temperature"], 0.6);
         assert_eq!(body["max_tokens"], 256);
         assert_eq!(body["messages"][0]["role"], "user");
+        assert_eq!(body["tools"][0]["function"]["name"], "prepare_task");
+        assert_eq!(body["tool_choice"], "auto");
 
-        let minimal = chat_body("modele-1", Vec::new(), None, None);
+        let minimal = chat_body("modele-1", Vec::new(), None, None, None, None);
         assert!(minimal.get("temperature").is_none());
         assert!(minimal.get("max_tokens").is_none());
+        assert!(minimal.get("tools").is_none());
+        assert!(minimal.get("tool_choice").is_none());
     }
 
     /// Seul l'hôte opencode.ai reçoit `x-opencode-session`.

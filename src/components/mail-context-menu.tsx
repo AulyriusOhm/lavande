@@ -9,6 +9,8 @@ import {
   Mail as MailIcon,
   MailOpen,
   PenLine,
+  PictureInPicture2,
+  Plus,
   RotateCcw,
   ShieldCheck,
   Star,
@@ -24,11 +26,17 @@ export function MailContextMenu({
   mail,
   ancre,
   onClose,
+  onOpenNewTab,
+  onDetach,
 }: {
   mail: Mail;
   /** Position du clic droit : sans ancre, le panneau s'affiche en feuille mobile. */
   ancre?: { x: number; y: number };
   onClose: () => void;
+  /** Ouvre le mail dans un nouvel onglet du lecteur PC. */
+  onOpenNewTab?: (mail: Mail) => void;
+  /** Ouvre le mail dans une fenêtre séparée sur PC. */
+  onDetach?: (mail: Mail) => void;
 }) {
   const {
     openMessage,
@@ -49,6 +57,22 @@ export function MailContextMenu({
   const actions: MenuAction[] = [
     { label: "Ouvrir", icon: MailIcon, run: () => openMessage(mail) },
   ];
+  if (!readOnly && ancre && mail.folder !== "drafts") {
+    if (onOpenNewTab) {
+      actions.push({
+        label: "Ouvrir dans un nouvel onglet",
+        icon: Plus,
+        run: () => onOpenNewTab(mail),
+      });
+    }
+    if (onDetach) {
+      actions.push({
+        label: "Ouvrir dans une fenêtre",
+        icon: PictureInPicture2,
+        run: () => onDetach(mail),
+      });
+    }
+  }
   if (!readOnly) {
     if (mail.folder === "drafts") {
       actions.push({ label: "Reprendre le brouillon", icon: PenLine, run: () => resumeDraft(mail) });

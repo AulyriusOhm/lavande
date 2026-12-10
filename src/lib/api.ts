@@ -498,6 +498,24 @@ export type ApiCopilotModel = { id: string; name: string };
 
 export type AiChatMessage = { role: "system" | "user" | "assistant"; content: string };
 
+export type AiToolDefinition = {
+  type: "function";
+  function: {
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+  };
+};
+
+export type AiToolCall = {
+  id?: string;
+  type?: string;
+  function?: {
+    name?: string;
+    arguments?: string | Record<string, unknown>;
+  };
+};
+
 /**
  * Corps de `/ai/chat` : la forme OpenAI brute (`messages`), ou le dialogue que
  * le serveur compose lui-même (`system` puis `user`). Modèle et fournisseur
@@ -511,10 +529,17 @@ export type AiChatInput = {
   provider?: ApiLlmProvider;
   temperature?: number;
   max_tokens?: number;
+  tools?: AiToolDefinition[];
+  tool_choice?: "auto" | "none" | "required" | { type: "function"; function: { name: string } };
 };
 
 export type AiChatReply = {
-  choices?: { message?: { content?: string } }[];
+  choices?: {
+    message?: {
+      content?: string | null;
+      tool_calls?: AiToolCall[];
+    };
+  }[];
   usage?: unknown;
 };
 
@@ -1110,13 +1135,17 @@ export const isWebmail = !inShell && import.meta.env.VITE_WEBMAIL === "1";
 const LOGIN_REDIRECT_WINDOW = 10_000;
 let lastLoginRedirect = 0;
 
-/** Un 401 en webmail = session absente ou expirée : le serveur lance le flux OIDC. */
+/**
+ * Un 401 en webmail = session absente ou expirée : on notifie `WebmailAuthGate`
+ * qui affiche l'écran de connexion locale ou redirige vers `/auth/login` si
+ * seul OIDC est configuré.
+ */
 function loginRedirect(error: ApiError): ApiError {
   if (!isWebmail || error.status !== 401 || error.kind !== "auth") return error;
   const now = Date.now();
   if (now - lastLoginRedirect < LOGIN_REDIRECT_WINDOW) return error;
   lastLoginRedirect = now;
-  window.location.assign(`${import.meta.env.BASE_URL}auth/login`);
+  window.dispatchEvent(new Event("lavande:auth-required"));
   return error;
 }
 const SHORT_TIMEOUT = 15_000;

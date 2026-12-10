@@ -1716,8 +1716,8 @@ function NewEventForm({
   const [calendar, setCalendar] = useState(event?.calendar ?? calendars[0]?.name ?? "Pro");
   const [tone, setTone] = useState(event?.tone === undefined ? "" : String(event.tone));
   const [location, setLocation] = useState(event?.location ?? draft?.location ?? "");
-  const [people, setPeople] = useState((event?.attendees ?? []).join(", "));
-  const [description, setDescription] = useState(descriptionOf(event) ?? "");
+  const [people, setPeople] = useState((event?.attendees ?? draft?.attendees ?? []).join(", "));
+  const [description, setDescription] = useState(descriptionOf(event) ?? draft?.description ?? "");
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
