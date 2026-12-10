@@ -3,9 +3,11 @@ import { Check, Mail } from "lucide-react";
 import type { NewTaskDraft, Task, TaskState } from "@/lib/tasks";
 import { TASK_STATES, dueToneFor, formatDueDate, isoEndOfWeek, isoToday, sortTasks } from "@/lib/tasks";
 import { ALL_ENVIRONMENTS, environmentToneStyle } from "@/lib/environments";
+import { columnLabelFor } from "@/lib/kanban";
+import { primaryMyName } from "@/lib/team";
 import { usePrefs } from "@/lib/prefs";
 import { cn } from "@/lib/utils";
-import { TeamDatalist } from "@/components/team-datalist";
+import { AssigneePicker } from "@/components/assignee-picker";
 import { ShimmerButton } from "@/components/ui/shimmer-button";
 
 export type { NewTaskDraft };
@@ -27,18 +29,21 @@ export function NewTaskSheet({
   onCreate: (task: Task) => void;
   draft?: NewTaskDraft;
 }) {
-  const { environments, resolvedEnvironment } = usePrefs();
+  const prefs = usePrefs();
+  const { environments, resolvedEnvironment, kanban } = prefs;
   const initialDue = draft?.dueDate && ISO_DAY.test(draft.dueDate) ? draft.dueDate : isoToday(0);
   const initialEnv =
     draft?.environment ??
     (environments.enabled && resolvedEnvironment.id !== ALL_ENVIRONMENTS
       ? resolvedEnvironment.id
       : "");
+  const initialAssignee =
+    draft?.assignee ?? (kanban.defaultAssignee === "me" ? (primaryMyName(prefs) ?? "") : "");
   const [title, setTitle] = useState(draft?.title ?? "");
   const [description, setDescription] = useState(draft?.description ?? "");
-  const [state, setState] = useState<TaskState>("todo");
+  const [state, setState] = useState<TaskState>(kanban.defaultState);
   const [dueDate, setDueDate] = useState(initialDue);
-  const [assignee, setAssignee] = useState(draft?.assignee ?? "");
+  const [assignee, setAssignee] = useState(initialAssignee);
   const [environment, setEnvironment] = useState(initialEnv);
 
   const dueLabel = dueDate ? formatDueDate(dueDate) : "sans échéance";
@@ -173,15 +178,14 @@ export function NewTaskSheet({
         >
           Assignée à
         </label>
-        <input
+        <AssigneePicker
           id="task-assignee"
-          list="task-team-members"
+          listId="task-team-members"
+          variant="mobile"
           value={assignee}
-          onChange={(event) => setAssignee(event.target.value)}
-          placeholder="Personne"
-          className="mt-1.5 w-full rounded-2xl border border-line bg-surface px-3.5 py-3 text-[13px] font-bold tracking-tight text-ink outline-none placeholder:font-semibold placeholder:text-ink-soft focus:border-accent-ring"
+          onChange={setAssignee}
+          inputClassName="mt-1.5 w-full rounded-2xl border border-line bg-surface px-3.5 py-3 text-[13px] font-bold tracking-tight text-ink outline-none placeholder:font-semibold placeholder:text-ink-soft focus:border-accent-ring"
         />
-        <TeamDatalist id="task-team-members" />
 
         <p className="mt-4 mb-2 text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">État</p>
         <div className="flex flex-wrap gap-1.5 pb-4">
@@ -201,7 +205,7 @@ export function NewTaskSheet({
                 )}
               >
                 <span className={cn("size-1.5 rounded-full", active ? "bg-accent-contrast/80" : entry.dot)} />
-                {entry.label}
+                {columnLabelFor(kanban, entry.id)}
               </button>
             );
           })}

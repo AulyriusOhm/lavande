@@ -32,13 +32,21 @@ import { capitalizeFirst } from "@/lib/calendar";
 import { insertAt } from "@/lib/draft";
 import { useMailStore } from "@/lib/store";
 import { ALL_ENVIRONMENTS, environmentToneStyle } from "@/lib/environments";
+import {
+  columnLabelFor,
+  columnWipLimit,
+  visibleKanbanStates,
+  type KanbanDensity,
+  type KanbanSortMode,
+} from "@/lib/kanban";
+import { primaryMyName } from "@/lib/team";
 import { usePrefs } from "@/lib/prefs";
 import { sourceAccountLabel } from "@/lib/accounts";
 import { useEscapeLayer } from "@/desktop/escape";
 import { cn } from "@/lib/utils";
 import { Badge, DButton, DChip, DIconButton, PaneTitle, SectionLabel, TextArea, TextInput } from "@/desktop/ui";
 import { SyncBadge } from "@/components/sync-badge";
-import { TeamDatalist } from "@/components/team-datalist";
+import { AssigneePicker } from "@/components/assignee-picker";
 import { BorderBeam } from "@/components/ui/border-beam";
 import { BlurFade } from "@/components/ui/blur-fade";
 import { Avatar } from "@/components/ui/primitives";
@@ -60,15 +68,18 @@ const FILTER_CHIP =
 
 type Selection = { kind: "task"; id: string } | { kind: "suggestion"; suggestion: MailSuggestion } | null;
 type QuickFilter = "all" | "late" | "mail";
-type SortMode = "auto" | "due" | "title" | "progress";
+type SortMode = KanbanSortMode;
 
-const NEXT_STATE: Record<TaskState, TaskState | null> = {
-  todo: "doing",
-  doing: "waiting",
-  waiting: "review",
-  review: "done",
-  done: null,
+const COLUMN_GRID: Record<number, string> = {
+  1: "grid-cols-[repeat(1,minmax(220px,1fr))]",
+  2: "grid-cols-[repeat(2,minmax(220px,1fr))]",
+  3: "grid-cols-[repeat(3,minmax(220px,1fr))]",
+  4: "grid-cols-[repeat(4,minmax(220px,1fr))]",
+  5: "grid-cols-[repeat(5,minmax(220px,1fr))]",
 };
+
+const DESKTOP_INPUT_CLASS =
+  "focus-ring h-10 w-full rounded-xl border border-line bg-surface px-3 text-[13px] font-medium text-ink placeholder:font-medium placeholder:text-ink-muted";
 
 function matchesQuery(task: Task, query: string): boolean {
   const needle = query.trim().toLowerCase();
@@ -107,18 +118,35 @@ export function DesktopPlanning({
 }) {
   const { tasks, setTasks, suggestions, addSuggestion, dismissSuggestion, notify, openMessage, mails, accounts } =
     useMailStore();
-  const { environments, resolvedEnvironment } = usePrefs();
+  const prefs = usePrefs();
+  const { environments, resolvedEnvironment, kanban } = prefs;
+  const visibleStates = useMemo(() => visibleKanbanStates(kanban), [kanban]);
+  const nextVisibleState = useMemo(() => {
+    const map = new Map<TaskState, TaskState | null>();
+    visibleStates.forEach((entry, idx) => {
+      map.set(entry.id, visibleStates[idx + 1]?.id ?? null);
+    });
+    return map;
+  }, [visibleStates]);
   const [selection, setSelection] = useState<Selection>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const [over, setOver] = useState<TaskState | null>(null);
   const [assigneeFilter, setAssigneeFilter] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [quickFilter, setQuickFilter] = useState<QuickFilter>("all");
-  const [sortMode, setSortMode] = useState<SortMode>("auto");
-  const [suggestionsOpen, setSuggestionsOpen] = useState(true);
+  const [sortMode, setSortMode] = useState<SortMode>(kanban.defaultSort);
+  const [suggestionsOpen, setSuggestionsOpen] = useState(kanban.showSuggestions);
   const [quickAddState, setQuickAddState] = useState<TaskState | null>(null);
   const [quickAddTitle, setQuickAddTitle] = useState("");
   const quickAddInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setSortMode(kanban.defaultSort);
+  }, [kanban.defaultSort]);
+
+  useEffect(() => {
+    setSuggestionsOpen(kanban.showSuggestions);
+  }, [kanban.showSuggestions]);
 
   useEffect(() => {
     if (quickAddState) {
@@ -170,7 +198,7 @@ export function DesktopPlanning({
     if (task.state === target) return;
     const previous = task.state;
     changeState(task.id, target);
-    notify(`Tâche déplacée · ${stateMeta(target).label}`, {
+    notify(`Tâche déplacée · ${columnLabelFor(kanban, target)}`, {
       label: "Annuler",
       run: () => changeState(task.id, previous),
     });
@@ -202,6 +230,9 @@ export function DesktopPlanning({
       environments.enabled && resolvedEnvironment.id !== ALL_ENVIRONMENTS
         ? resolvedEnvironment.id
         : undefined;
+    const defaultAssignee =
+      activeAssignee ??
+      (kanban.defaultAssignee === "me" ? primaryMyName(prefs) : undefined);
     const created: Task = {
       id: `task-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       title,
@@ -209,13 +240,13 @@ export function DesktopPlanning({
       state,
       due: "sans échéance",
       dueTone: "none",
-      ...(activeAssignee ? { assignee: activeAssignee } : {}),
+      ...(defaultAssignee ? { assignee: defaultAssignee } : {}),
       ...(envId ? { environment: envId } : {}),
     };
     setTasks((current) => createTask(current, created));
     setQuickAddTitle("");
     setQuickAddState(null);
-    notify(`Tâche ajoutée · ${stateMeta(state).label}`);
+    notify(`Tâche ajoutée · ${columnLabelFor(kanban, state)}`);
   };
 
   const clearDoneTasks = () => {
@@ -492,21 +523,30 @@ export function DesktopPlanning({
         </div>
       ) : null}
 
-      <div className="mt-4 grid min-h-0 flex-1 grid-cols-[repeat(5,minmax(220px,1fr))] gap-3.5 overflow-x-auto px-5 pb-2">
-        {TASK_STATES.map((state) => {
+      <div
+        className={cn(
+          "mt-4 grid min-h-0 flex-1 gap-3.5 overflow-x-auto px-5 pb-2",
+          COLUMN_GRID[visibleStates.length] ?? COLUMN_GRID[5],
+        )}
+      >
+        {visibleStates.map((state) => {
+          const colLabel = columnLabelFor(kanban, state.id);
+          const wipLimit = columnWipLimit(kanban, state.id);
           const columnTasks = orderColumnTasks(
             filteredTasks.filter((task) => task.state === state.id),
             sortMode,
           );
+          const wipExceeded = wipLimit !== undefined && columnTasks.length > wipLimit;
           const columnLate = state.id !== "done"
             ? columnTasks.filter((task) => task.dueTone === "late").length
             : 0;
           const active = over === state.id;
           const addingHere = quickAddState === state.id;
+          const nextState = nextVisibleState.get(state.id) ?? null;
           return (
             <section
               key={state.id}
-              aria-label={state.label}
+              aria-label={colLabel}
               data-testid={`column-${state.id}`}
               onDragOver={(event) => {
                 event.preventDefault();
@@ -518,12 +558,14 @@ export function DesktopPlanning({
                 "flex min-h-0 flex-col rounded-[24px] border p-2 transition-[background-color,border-color,box-shadow] duration-200",
                 active
                   ? "border-accent-ring bg-accent-soft/60 shadow-[0_18px_40px_-34px_var(--accent)]"
-                  : "border-line/80 bg-surface-2/40",
+                  : wipExceeded
+                    ? "border-amber-500/50 bg-amber-500/6"
+                    : "border-line/80 bg-surface-2/40",
               )}
             >
               <div className="flex items-center gap-1.5 px-1.5 pt-0.5 pb-2">
                 <span className={cn("size-2 shrink-0 rounded-full", state.dot)} />
-                <SectionLabel className="truncate tracking-[0.1em]">{state.label}</SectionLabel>
+                <SectionLabel className="truncate tracking-[0.1em]">{colLabel}</SectionLabel>
                 {columnLate > 0 ? (
                   <span
                     title={`${columnLate} en retard`}
@@ -533,12 +575,22 @@ export function DesktopPlanning({
                   </span>
                 ) : null}
                 <span
+                  data-testid={`column-count-${state.id}`}
+                  title={
+                    wipLimit !== undefined
+                      ? `${columnTasks.length} / ${wipLimit} (limite WIP)`
+                      : undefined
+                  }
                   className={cn(
-                    "ml-auto grid h-[18px] min-w-[18px] shrink-0 place-items-center rounded-full px-1 text-[10px] font-extrabold tabular-nums transition-colors duration-200",
-                    columnTasks.length > 0 ? state.chip : "bg-surface text-ink-muted",
+                    "ml-auto grid h-[18px] min-w-[18px] shrink-0 place-items-center rounded-full px-1.5 text-[10px] font-extrabold tabular-nums transition-colors duration-200",
+                    wipExceeded
+                      ? "bg-amber-500/20 text-amber-800 dark:text-amber-300"
+                      : columnTasks.length > 0
+                        ? state.chip
+                        : "bg-surface text-ink-muted",
                   )}
                 >
-                  {columnTasks.length}
+                  {wipLimit !== undefined ? `${columnTasks.length}/${wipLimit}` : columnTasks.length}
                 </span>
                 {state.id === "done" && columnTasks.length > 0 ? (
                   <button
@@ -557,8 +609,8 @@ export function DesktopPlanning({
                     setQuickAddState((current) => (current === state.id ? null : state.id));
                     setQuickAddTitle("");
                   }}
-                  title={`Ajouter dans ${state.label}`}
-                  aria-label={`Ajouter une tâche dans ${state.label}`}
+                  title={`Ajouter dans ${colLabel}`}
+                  aria-label={`Ajouter une tâche dans ${colLabel}`}
                   className="focus-ring grid size-6 shrink-0 cursor-pointer place-items-center rounded-lg text-ink-muted transition-colors hover:bg-surface hover:text-accent-ink"
                 >
                   <Plus className="size-3.5" strokeWidth={2.6} />
@@ -576,8 +628,8 @@ export function DesktopPlanning({
                     ref={quickAddInputRef}
                     value={quickAddTitle}
                     onChange={(event) => setQuickAddTitle(event.target.value)}
-                    placeholder={`Nouvelle tâche (${state.label})…`}
-                    aria-label={`Titre de la tâche dans ${state.label}`}
+                    placeholder={`Nouvelle tâche (${colLabel})…`}
+                    aria-label={`Titre de la tâche dans ${colLabel}`}
                     className="focus-ring w-full rounded-lg bg-transparent px-1 py-1 text-[12px] font-bold text-ink placeholder:text-ink-muted"
                   />
                   <div className="mt-1.5 flex items-center justify-end gap-1">
@@ -608,6 +660,9 @@ export function DesktopPlanning({
                     task={task}
                     index={index}
                     dragging={dragging === task.id}
+                    density={kanban.density}
+                    showProgress={kanban.showProgress}
+                    nextLabel={nextState ? columnLabelFor(kanban, nextState) : null}
                     environmentName={
                       environments.enabled && task.environment
                         ? environments.items.find((env) => env.id === task.environment)?.name
@@ -621,13 +676,11 @@ export function DesktopPlanning({
                         : undefined
                     }
                     onOpen={() => setSelection({ kind: "task", id: task.id })}
-                    onAdvance={
-                      NEXT_STATE[task.state]
-                        ? () => moveWithUndo(task, NEXT_STATE[task.state]!)
-                        : undefined
-                    }
+                    onAdvance={nextState ? () => moveWithUndo(task, nextState) : undefined}
                     onMarkDone={
-                      task.state !== "done" ? () => moveWithUndo(task, "done") : undefined
+                      task.state !== "done" && kanban.columns.done.visible
+                        ? () => moveWithUndo(task, "done")
+                        : undefined
                     }
                     onDragStart={(event) => {
                       event.dataTransfer.setData("text/plain", task.id);
@@ -701,6 +754,9 @@ function TaskCard({
   task,
   index,
   dragging,
+  density = "comfortable",
+  showProgress = true,
+  nextLabel,
   environmentName,
   environmentDot,
   onOpen,
@@ -712,6 +768,9 @@ function TaskCard({
   task: Task;
   index: number;
   dragging: boolean;
+  density?: KanbanDensity;
+  showProgress?: boolean;
+  nextLabel?: string | null;
   environmentName?: string;
   environmentDot?: string;
   onOpen: () => void;
@@ -721,9 +780,9 @@ function TaskCard({
   onDragEnd: () => void;
 }) {
   const done = task.state === "done";
+  const compact = density === "compact";
   const subtasks = task.subtasks ?? [];
   const doneCount = subtasks.filter((subtask) => subtask.done).length;
-  const nextLabel = NEXT_STATE[task.state] ? stateMeta(NEXT_STATE[task.state]!).label : null;
 
   return (
     <BlurFade delay={Math.min(index, 8) * 0.04} yOffset={8}>
@@ -733,6 +792,7 @@ function TaskCard({
         draggable
         data-testid="task-card"
         data-task-id={task.id}
+        data-density={density}
         onDragStart={onDragStart}
         onDragEnd={onDragEnd}
         onClick={onOpen}
@@ -743,7 +803,8 @@ function TaskCard({
           }
         }}
         className={cn(
-          "group focus-ring relative w-full cursor-grab rounded-[18px] border border-line bg-surface px-3 py-2.5 text-left transition-[border-color,box-shadow,background-color,transform] duration-200 active:cursor-grabbing",
+          "group focus-ring relative w-full cursor-grab rounded-[18px] border border-line bg-surface text-left transition-[border-color,box-shadow,background-color,transform] duration-200 active:cursor-grabbing",
+          compact ? "px-2.5 py-2" : "px-3 py-2.5",
           dragging
             ? "rotate-[-0.75deg] border-accent-ring opacity-70 shadow-[0_22px_44px_-26px_var(--accent)]"
             : "hover:-translate-y-px hover:border-accent-ring hover:shadow-[0_16px_34px_-28px_var(--accent)]",
@@ -769,8 +830,10 @@ function TaskCard({
             </span>
           ) : null}
         </span>
-        <span className="mt-1 block truncate text-[11px] font-semibold text-ink-muted">{task.meta}</span>
-        {typeof task.progress === "number" ? (
+        {!compact ? (
+          <span className="mt-1 block truncate text-[11px] font-semibold text-ink-muted">{task.meta}</span>
+        ) : null}
+        {showProgress && typeof task.progress === "number" ? (
           <span className="mt-2 flex items-center gap-2">
             <span
               role="progressbar"
@@ -902,7 +965,7 @@ function TaskDetail({
   onDelete: () => void;
   onOpenMail: (mail: MailType) => void;
 }) {
-  const { environments } = usePrefs();
+  const { environments, kanban } = usePrefs();
   const [title, setTitle] = useState(task.title);
   const [newSubtask, setNewSubtask] = useState("");
   const subtasks = task.subtasks ?? [];
@@ -957,7 +1020,7 @@ function TaskDetail({
               <span
                 className={cn("size-1.5 rounded-full", active ? "bg-accent-contrast/80" : state.dot)}
               />
-              {state.label}
+              {columnLabelFor(kanban, state.id)}
             </DChip>
           );
         })}
@@ -1036,16 +1099,15 @@ function TaskDetail({
       <label className={cn(LABEL, "mt-4")} htmlFor="desk-task-assignee">
         Assignée à
       </label>
-      <TextInput
+      <AssigneePicker
         id="desk-task-assignee"
-        className={FIELD}
-        list="desk-team-members"
+        listId="desk-team-members"
+        variant="desktop"
         value={task.assignee ?? ""}
-        placeholder="Personne"
-        onChange={(event) => onPatch({ assignee: event.target.value || undefined })}
+        onChange={(next) => onPatch({ assignee: next || undefined })}
         onBlur={() => onPatch({ assignee: task.assignee?.trim() || undefined })}
+        inputClassName={cn(DESKTOP_INPUT_CLASS, FIELD)}
       />
-      <TeamDatalist id="desk-team-members" />
 
       <label className={cn(LABEL, "mt-4")} htmlFor="desk-task-description">
         Description
@@ -1299,7 +1361,8 @@ function NewTaskForm({
   onCreate: (task: Task) => void;
   onClose: () => void;
 }) {
-  const { environments, resolvedEnvironment } = usePrefs();
+  const prefs = usePrefs();
+  const { environments, resolvedEnvironment, kanban } = prefs;
   const initialDue = draft
     ? draft.dueDate && ISO_DAY.test(draft.dueDate)
       ? draft.dueDate
@@ -1310,11 +1373,13 @@ function NewTaskForm({
     (environments.enabled && resolvedEnvironment.id !== ALL_ENVIRONMENTS
       ? resolvedEnvironment.id
       : "");
+  const initialAssignee =
+    draft?.assignee ?? (kanban.defaultAssignee === "me" ? (primaryMyName(prefs) ?? "") : "");
   const [title, setTitle] = useState(draft?.title ?? "");
   const [description, setDescription] = useState(draft?.description ?? "");
-  const [state, setState] = useState<TaskState>("todo");
+  const [state, setState] = useState<TaskState>(kanban.defaultState);
   const [dueDate, setDueDate] = useState(initialDue);
-  const [assignee, setAssignee] = useState(draft?.assignee ?? "");
+  const [assignee, setAssignee] = useState(initialAssignee);
   const [environment, setEnvironment] = useState(initialEnv);
 
   useEffect(() => {
@@ -1421,15 +1486,14 @@ function NewTaskForm({
         <label className={cn(LABEL, "mt-4")} htmlFor="new-task-assignee">
           Assignée à
         </label>
-        <TextInput
+        <AssigneePicker
           id="new-task-assignee"
-          className={FIELD}
-          list="new-task-team-members"
+          listId="new-task-team-members"
+          variant="desktop"
           value={assignee}
-          placeholder="Personne"
-          onChange={(event) => setAssignee(event.target.value)}
+          onChange={setAssignee}
+          inputClassName={cn(DESKTOP_INPUT_CLASS, FIELD)}
         />
-        <TeamDatalist id="new-task-team-members" />
 
         <p className={cn(LABEL, "mt-4")}>État</p>
         <div className="mt-1.5 flex flex-wrap gap-1.5">
@@ -1440,7 +1504,7 @@ function NewTaskForm({
                 <span
                   className={cn("size-1.5 rounded-full", active ? "bg-accent-contrast/80" : entry.dot)}
                 />
-                {entry.label}
+                {columnLabelFor(kanban, entry.id)}
               </DChip>
             );
           })}

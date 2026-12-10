@@ -36,7 +36,7 @@ const GROUPS = [
 const GROUP_SECTIONS: Record<string, string[]> = {
   Comptes: ["Comptes", "Environnements", "Signatures", "Filtres & absence"],
   "Moi et mon équipe": ["Moi et mon équipe"],
-  Apparence: ["Apparence", "Modules"],
+  Apparence: ["Apparence", "Modules", "Kanban"],
   Synchronisation: ["Synchronisation", "Calendriers", "Notifications"],
   Sécurité: ["Sécurité & PGP"],
   "Anti-spam": ["Anti-spam & phishing"],
@@ -53,6 +53,7 @@ const SECTIONS = [
   { label: "Moi et mon équipe", anchor: "reglages-moi-equipe" },
   { label: "Apparence", anchor: "reglages-apparence" },
   { label: "Modules", anchor: "reglages-modules" },
+  { label: "Kanban", anchor: "reglages-kanban" },
   { label: "Synchronisation", anchor: "reglages-synchronisation" },
   { label: "Calendriers", anchor: "reglages-calendriers" },
   { label: "Notifications", anchor: "reglages-notifications" },

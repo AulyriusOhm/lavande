@@ -85,6 +85,19 @@ import {
   type TeamMember,
 } from "@/lib/team";
 import {
+  DEFAULT_KANBAN,
+  parseKanbanPrefs,
+  type KanbanPrefs,
+} from "@/lib/kanban";
+export type {
+  KanbanColumnPref,
+  KanbanDefaultAssignee,
+  KanbanDensity,
+  KanbanPrefs,
+  KanbanSortMode,
+} from "@/lib/kanban";
+export { DEFAULT_KANBAN } from "@/lib/kanban";
+import {
   DEFAULT_ACTIVE_ENVIRONMENT,
   DEFAULT_ENVIRONMENTS,
   ENVIRONMENTS_EVENT,
@@ -212,6 +225,8 @@ export type Prefs = {
   environments: EnvironmentsConfig;
   /** Environnement actif sur cet appareil (reste local à l'appareil). */
   activeEnvironment: ActiveEnvironmentState;
+  /** Réglages du Kanban de planification (colonnes, WIP, tri, densité, défauts). */
+  kanban: KanbanPrefs;
 };
 
 const DEFAULTS: Prefs = {
@@ -249,6 +264,7 @@ const DEFAULTS: Prefs = {
   inboxPanes: DEFAULT_INBOX_PANES,
   environments: DEFAULT_ENVIRONMENTS,
   activeEnvironment: DEFAULT_ACTIVE_ENVIRONMENT,
+  kanban: DEFAULT_KANBAN,
 };
 
 /**
@@ -273,6 +289,7 @@ const SERVER_FIELDS = [
   "perimeters",
   "notifications",
   "environments",
+  "kanban",
 ] as const satisfies readonly (keyof Prefs)[];
 
 /** Le PUT attend la fin d'une rafale de réglages : une requête par frappe serait du bruit. */
@@ -308,6 +325,10 @@ type PrefsContextValue = Prefs & {
   setMailPreviewStyle: (value: MailPreviewStyle) => void;
   setImagesAllowedSenders: (value: string[]) => void;
   setInboxPanes: (patch: Partial<InboxPanes>) => void;
+  setKanban: (
+    next: Partial<KanbanPrefs> | ((current: KanbanPrefs) => KanbanPrefs),
+  ) => void;
+  resetKanban: () => void;
   setEnvironments: (
     next: EnvironmentsConfig | ((current: EnvironmentsConfig) => EnvironmentsConfig),
   ) => void;
@@ -782,6 +803,7 @@ function parsePrefs(stored: Record<string, unknown>): Prefs {
     inboxPanes: asPanes(stored.inboxPanes),
     environments: parseEnvironmentsConfig(stored.environments),
     activeEnvironment: parseActiveEnvironment(stored.activeEnvironment),
+    kanban: parseKanbanPrefs(stored.kanban),
   };
 }
 
@@ -1202,6 +1224,26 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
     });
   }, [write]);
 
+  const setKanban = useCallback(
+    (next: Partial<KanbanPrefs> | ((current: KanbanPrefs) => KanbanPrefs)) =>
+      write((current) => ({
+        ...current,
+        kanban: parseKanbanPrefs(
+          typeof next === "function" ? next(current.kanban) : { ...current.kanban, ...next },
+        ),
+      })),
+    [write],
+  );
+
+  const resetKanban = useCallback(
+    () =>
+      write((current) => ({
+        ...current,
+        kanban: parseKanbanPrefs(undefined),
+      })),
+    [write],
+  );
+
   const value = useMemo<PrefsContextValue>(
     () => ({
       ...prefs,
@@ -1234,6 +1276,8 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
       setMailPreviewStyle,
       setImagesAllowedSenders,
       setInboxPanes,
+      setKanban,
+      resetKanban,
       setEnvironments,
       selectEnvironment,
       resumeEnvironmentSchedule,
@@ -1270,6 +1314,8 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
       setMailPreviewStyle,
       setImagesAllowedSenders,
       setInboxPanes,
+      setKanban,
+      resetKanban,
       setEnvironments,
       selectEnvironment,
       resumeEnvironmentSchedule,

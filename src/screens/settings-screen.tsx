@@ -73,6 +73,7 @@ import { ContactsSyncRow } from "@/components/contacts-sync-row";
 import { TrustedWhitelistSection } from "@/components/trusted-whitelist";
 import { ImagesAllowedSection } from "@/components/images-allowed";
 import { EnvironmentsSettings } from "@/components/environments-settings";
+import { KanbanSettings } from "@/components/kanban-settings";
 import { isWebmail, mailApi } from "@/lib/api";
 import { DEFAULT_COPILOT_CLIENT_ID, copilotModels, useCopilotSession } from "@/lib/copilot";
 import { openExternal } from "@/lib/open-external";
@@ -1008,6 +1009,14 @@ export function SettingsScreen({
             <p className="mt-2 px-5 text-[12px] leading-relaxed font-medium text-ink-muted">
               Un module désactivé disparaît du dock et du balayage horizontal. Tes données restent en place.
             </p>
+            {planningEnabled ? (
+              <div className="mt-4">
+                <p className="mb-2 px-5 text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
+                  Réglages du Kanban
+                </p>
+                <KanbanSettings variant="mobile" />
+              </div>
+            ) : null}
           </BlurFade>
 
           <SectionTitle>Apparence</SectionTitle>

@@ -7,7 +7,7 @@ import { usePrefs } from "@/lib/prefs";
 import type { Task, TaskState } from "@/lib/tasks";
 import { TASK_STATES, dueToneFor, formatDueDate, stateMeta } from "@/lib/tasks";
 import { cn } from "@/lib/utils";
-import { TeamDatalist } from "@/components/team-datalist";
+import { AssigneePicker } from "@/components/assignee-picker";
 import { Avatar, SectionTitle } from "@/components/ui/primitives";
 import { BlurFade } from "@/components/ui/blur-fade";
 import { MeshGlow } from "@/components/ui/backdrops";
@@ -195,15 +195,14 @@ export function TaskScreen({
             <label className={LABEL} htmlFor="task-edit-assignee">
               Assignée à
             </label>
-            <input
+            <AssigneePicker
               id="task-edit-assignee"
-              list="task-edit-team-members"
+              listId="task-edit-team-members"
+              variant="mobile"
               value={draft.assignee}
-              placeholder="Personne"
-              onChange={(event) => setDraft((current) => ({ ...current, assignee: event.target.value }))}
-              className={FIELD}
+              onChange={(next) => setDraft((current) => ({ ...current, assignee: next }))}
+              inputClassName={FIELD}
             />
-            <TeamDatalist id="task-edit-team-members" />
 
             {environments.enabled ? (
               <>

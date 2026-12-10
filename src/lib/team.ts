@@ -53,6 +53,8 @@ export function teamPromptBlock(ctx: AccountTeamContext): string {
   return ["CONTEXTE UTILISATEUR (fiable, fourni par l'utilisateur)", ...lines].join("\n");
 }
 
+export type AssignablePerson = TeamMember & { isMe: boolean };
+
 /** Tous les membres connus, une fois par nom, pour les listes de suggestions. */
 export function allTeamMembers(prefs: Pick<Prefs, "teamContext">): TeamMember[] {
   const seen = new Set<string>();
@@ -67,4 +69,35 @@ export function allTeamMembers(prefs: Pick<Prefs, "teamContext">): TeamMember[] 
     }
   }
   return out;
+}
+
+/**
+ * Toutes les personnes assignables sur une tâche : « Moi » (toutes les identités
+ * renseignées dans « Moi et mon équipe ») d'abord, puis tous les collègues,
+ * dédoublonnés sans tenir compte de la casse.
+ */
+export function allAssignablePeople(prefs: Pick<Prefs, "teamContext">): AssignablePerson[] {
+  const seen = new Set<string>();
+  const out: AssignablePerson[] = [];
+  for (const ctx of Object.values(prefs.teamContext ?? {})) {
+    const identity = ctx.identity.trim();
+    if (!identity || seen.has(identity.toLowerCase())) continue;
+    seen.add(identity.toLowerCase());
+    out.push({ name: identity, scope: ctx.role.trim(), isMe: true });
+  }
+  for (const member of allTeamMembers(prefs)) {
+    if (seen.has(member.name.toLowerCase())) continue;
+    seen.add(member.name.toLowerCase());
+    out.push({ ...member, isMe: false });
+  }
+  return out;
+}
+
+/** Première identité « Moi » configurée dans « Moi et mon équipe », si présente. */
+export function primaryMyName(prefs: Pick<Prefs, "teamContext">): string | undefined {
+  for (const ctx of Object.values(prefs.teamContext ?? {})) {
+    const identity = ctx.identity.trim();
+    if (identity) return identity;
+  }
+  return undefined;
 }

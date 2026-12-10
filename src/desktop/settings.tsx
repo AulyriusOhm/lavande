@@ -8,6 +8,7 @@ import {
   CalendarDays,
   Check,
   ChevronDown,
+  Columns3,
   Download,
   FileText,
   FolderTree,
@@ -168,6 +169,7 @@ import { LocalAuthSettings } from "@/components/local-auth-settings";
 import { AntispamSettings } from "@/components/antispam-settings";
 import { BackupSettings } from "@/components/backup-settings";
 import { EnvironmentsSettings } from "@/components/environments-settings";
+import { KanbanSettings } from "@/components/kanban-settings";
 import { ServerConnection } from "@/components/server-connection";
 import { connectionMode, inTauriShell } from "@/lib/connection";
 import { ShortcutList } from "@/components/shortcut-list";
@@ -225,6 +227,7 @@ const SECTION_GROUPS = [
     sections: [
       { id: "apparence", label: "Apparence" },
       { id: "modules", label: "Modules" },
+      { id: "kanban", label: "Kanban" },
     ],
   },
   {
@@ -284,6 +287,7 @@ const SECTION_ICONS: Record<SectionId, LucideIcon> = {
   "moi-equipe": Users,
   apparence: Palette,
   modules: Blocks,
+  kanban: Columns3,
   synchronisation: RefreshCw,
   calendriers: CalendarDays,
   notifications: Bell,
@@ -309,6 +313,7 @@ const SECTION_KEYWORDS: Record<SectionId, string> = {
   "moi-equipe": "profil identite role equipe collaborateurs",
   apparence: "theme sombre clair accent couleur densite apercu affichage conversations",
   modules: "agenda planif mails widgets activer",
+  kanban: "kanban planification colonnes wip tri densite taches assignation",
   synchronisation: "sync e2ee chiffrement intervalle arriere-plan contacts",
   calendriers: "caldav google ics agenda calendrier externe",
   notifications: "notification rappel son alerte",
@@ -2187,6 +2192,10 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                     onChange={setPlanningEnabled}
                   />
                 </Surface>
+              </Block>
+
+              <Block id="kanban" label="Kanban" hint="Colonnes · WIP · tri · défauts">
+                <KanbanSettings variant="desktop" />
               </Block>
 
               <Block
