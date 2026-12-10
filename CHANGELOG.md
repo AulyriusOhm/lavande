@@ -20,6 +20,14 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [0.9.10] — 2026-12-10 — Affichage des nouveaux logos sur PC et cache d'icônes Linux
+
+Correctif garantissant l'affichage des nouveaux logos Lavande et Orchidée dans les paquets installés et le rafraîchissement automatique de l'icône système après mise à jour sous Linux.
+
+### Correctifs
+- **Logos Lavande et Orchidée visibles dans les paquets installés** — Les nouveaux logos clair et sombre sont désormais embarqués directement dans le paquet de l'application afin de s'afficher correctement partout (PC, mobile et webmail) sans icône manquante.
+- **Rafraîchissement automatique de l'icône système sous Linux** — L'installation ou la mise à jour d'un paquet RPM ou DEB actualise désormais automatiquement le cache d'icônes du bureau afin que le nouveau logo apparaisse dans la barre des tâches et le lanceur d'applications.
+
 ## [0.9.9] — 2026-12-10 — Refonte de l'interface, nouveaux logos, mode vertical, AMOLED et Kanban avancé
 
 Nouvelle identité visuelle Lavande et Orchidée, lecteur de mail segmenté, mode écran vertical redimensionnable, thème nuit AMOLED, dossiers de catégories repliables, Kanban entièrement configurable et autodétection serveur renforcée.
