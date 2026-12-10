@@ -159,7 +159,9 @@ describe("feuille de repli", () => {
     expect(doc.indexOf("img{height:auto!important}")).toBeGreaterThan(mobile);
     expect(doc.indexOf("box-sizing:border-box!important")).toBeGreaterThan(mobile);
     expect(
-      doc.indexOf("html,body{width:100%!important;max-width:100%!important;min-width:0!important}"),
+      doc.indexOf(
+        "html,body{width:100%!important;max-width:100%!important;min-width:0!important;height:auto!important;overflow-y:hidden!important}",
+      ),
     ).toBeGreaterThan(mobile);
     expect(doc).not.toContain("overflow-x");
   });
@@ -639,12 +641,35 @@ describe("hauteur", () => {
     expect(element.style.height).toBe("420px");
   });
 
-  it("plafonne la hauteur pour laisser un scroll interne", () => {
+  it("laisse un mail long grandir sans double défilement interne", () => {
     const { container } = renderBody();
     const element = frame(container);
 
     measureWith(container, 5_000);
-    expect(element.style.height).toBe("900px");
+    expect(element.style.height).toBe("5000px");
+    expect(element.contentDocument?.documentElement.style.getPropertyValue("overflow-y")).toBe("hidden");
+  });
+
+  it("plafonne uniquement un HTML pathologique au-delà de 32 000 px", () => {
+    const { container } = renderBody();
+    const element = frame(container);
+
+    measureWith(container, 50_000);
+    expect(element.style.height).toBe("32000px");
+    expect(element.contentDocument?.documentElement.style.getPropertyValue("overflow-y")).toBe("auto");
+  });
+
+  it("rétrécit à la hauteur naturelle du corps quand le cadre initial était plus grand", () => {
+    const { container } = renderBody();
+    const element = frame(container);
+    const contentDocument = loadedDocument(container);
+    Object.defineProperty(element, "clientHeight", { configurable: true, value: 520 });
+    Object.defineProperty(contentDocument.documentElement, "scrollHeight", { configurable: true, value: 520 });
+    Object.defineProperty(contentDocument.body, "scrollHeight", { configurable: true, value: 180 });
+
+    fireEvent.load(element);
+
+    expect(element.style.height).toBe("180px");
   });
 
   it("ignore une mesure nulle", () => {

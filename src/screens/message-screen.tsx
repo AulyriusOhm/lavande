@@ -513,7 +513,7 @@ export function MessageScreen({
         </div>
       </header>
 
-      <div className="relative flex-1 overflow-y-auto no-scrollbar px-5 pb-6">
+      <div className="relative min-h-0 flex-1 overflow-y-auto no-scrollbar px-5 pb-6">
         <BlurFade yOffset={6}>
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="rounded-full bg-accent-soft px-2.5 py-1 text-[10.5px] font-bold text-accent-ink">

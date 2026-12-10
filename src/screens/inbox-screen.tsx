@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { Archive, Check, ChevronDown, ChevronUp, Copy, CornerUpLeft, ExternalLink, Folder, FolderInput, Inbox, KeyRound, Layers, Loader2, PenLine, Plus, RotateCcw, Rows3, Search, RefreshCw, Send, ShieldAlert, ShieldCheck, Sparkles, Trash2, type LucideIcon } from "lucide-react";
+import { Archive, Check, ChevronDown, ChevronUp, Copy, CornerUpLeft, ExternalLink, Folder, FolderInput, Inbox, KeyRound, Layers, Loader2, PenLine, Plus, RotateCcw, Search, RefreshCw, Send, ShieldAlert, ShieldCheck, Sparkles, Trash2, type LucideIcon } from "lucide-react";
 import type { FolderId, Mail } from "@/lib/mail";
 import { folderLabel } from "@/lib/mail";
 import { currentPeriod, summarySourceLabel, type SummaryRef } from "@/lib/summary";
@@ -186,7 +186,6 @@ export function InboxScreen({
     summary: summaryConfig,
     decision: decisionPrefs,
     mailDensity,
-    setMailDensity,
     mailPreview,
     mailPreviewStyle,
     teamContext,
@@ -739,15 +738,6 @@ export function InboxScreen({
               <div className="flex shrink-0 items-center gap-0 min-[380px]:gap-1">
                 <IconButton aria-label="Rechercher" onClick={onSearch} className="max-[379px]:size-10 max-[379px]:min-w-10">
                   <Search className="size-4" />
-                </IconButton>
-                <IconButton
-                  aria-label="Affichage compact"
-                  title="Affichage compact"
-                  aria-pressed={mailDensity === "compact"}
-                  onClick={() => setMailDensity(mailDensity === "compact" ? "cozy" : "compact")}
-                  className={cn("max-[379px]:size-10 max-[379px]:min-w-10", mailDensity === "compact" && "bg-accent-soft text-accent-ink")}
-                >
-                  <Rows3 className="size-4" />
                 </IconButton>
                 <IconButton
                   aria-label={syncing ? "Synchronisation en cours" : "Synchroniser le dossier"}
@@ -1812,15 +1802,6 @@ export function InboxScreen({
               className="size-10 min-w-10"
             >
               <RefreshCw className={cn("size-4", syncing && "animate-spin")} />
-            </IconButton>
-            <IconButton
-              aria-label="Affichage compact"
-              title="Affichage compact"
-              aria-pressed={mailDensity === "compact"}
-              onClick={() => setMailDensity(mailDensity === "compact" ? "cozy" : "compact")}
-              className={cn("size-10 min-w-10", mailDensity === "compact" && "bg-accent-soft text-accent-ink")}
-            >
-              <Rows3 className="size-4" />
             </IconButton>
             <IconButton aria-label="Changer de compte" onClick={onOpenAccounts} className="size-10 min-w-10">
               <span

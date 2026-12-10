@@ -35,7 +35,6 @@ import {
   RefreshCw,
   ReplyAll,
   RotateCcw,
-  Rows3,
   Search,
   ShieldAlert,
   ShieldCheck,
@@ -3024,16 +3023,6 @@ export function DesktopInbox({
                 className="ml-auto"
               >
                 <RefreshCw className={cn("size-4", syncing && "animate-spin")} />
-              </DIconButton>
-              <DIconButton
-                label="Affichage compact"
-                active={prefs.mailDensity === "compact"}
-                aria-pressed={prefs.mailDensity === "compact"}
-                onClick={() =>
-                  prefs.setMailDensity(prefs.mailDensity === "compact" ? "cozy" : "compact")
-                }
-              >
-                <Rows3 className="size-4" />
               </DIconButton>
               {!portrait && tier !== "wide" ? (
                 <DIconButton

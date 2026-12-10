@@ -45,7 +45,8 @@ const DARK: Palette = {
 
 const DEFAULT_ACCENT = "#8b7cf6";
 const HEX = /^#[0-9a-f]{3,8}$/i;
-const MAX_HEIGHT = 900;
+/** Plafond de sécurité contre un HTML pathologique ; assez haut pour éviter tout scroll interne sur un mail normal ou long. */
+const MAX_HEIGHT = 32_000;
 const MOBILE_WIDTH = 720;
 /** Agrandissement maximal du document mail sur un panneau large (ultrawide). */
 const MAX_ZOOM = 1.8;
@@ -100,8 +101,8 @@ export function mailStyles({ dark, accent }: Theme) {
   --surface-2:${palette.surface2};
   --accent-ink:color-mix(in oklab,var(--accent) ${palette.accentWeight}%,${palette.accentMix});
 }
-html{background:transparent;color:var(--ink)}
-body{margin:0;background:transparent;color:var(--ink-soft);font-family:"Plus Jakarta Sans",ui-sans-serif,system-ui,-apple-system,sans-serif;font-size:13.5px;line-height:1.7;font-weight:500;overflow-wrap:anywhere}
+html{background:transparent;color:var(--ink);height:auto;overflow-y:hidden}
+body{margin:0;background:transparent;color:var(--ink-soft);font-family:"Plus Jakarta Sans",ui-sans-serif,system-ui,-apple-system,sans-serif;font-size:13.5px;line-height:1.7;font-weight:500;overflow-wrap:anywhere;height:auto}
 img{max-width:100%;height:auto}
 a{color:var(--accent-ink);text-decoration:underline;text-underline-offset:2px}
 blockquote{margin:0 0 .85em;padding-left:.9em;border-left:3px solid var(--line);color:var(--ink-muted)}
@@ -109,7 +110,7 @@ code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.92em
 pre{white-space:pre-wrap;background:var(--surface-2);padding:.6em;border-radius:.5em}
 @media (max-width:720px){
 *,:before,:after{box-sizing:border-box!important}
-html,body{width:100%!important;max-width:100%!important;min-width:0!important}
+html,body{width:100%!important;max-width:100%!important;min-width:0!important;height:auto!important;overflow-y:hidden!important}
 td,th{white-space:normal!important}
 img{height:auto!important}
 }`;
@@ -184,6 +185,8 @@ export function fitMailWidth(contentDocument: Document, available: number) {
   for (const element of [contentDocument.documentElement, contentDocument.body]) {
     element?.style.setProperty("width", "100%", "important");
     element?.style.setProperty("min-width", "0", "important");
+    element?.style.setProperty("height", "auto", "important");
+    element?.style.setProperty("overflow-y", "hidden", "important");
   }
 }
 
@@ -478,10 +481,24 @@ export function MailBody({
   frameDocumentRef.current = frameDocument;
 
   const measure = useCallback(() => {
-    const root = frameRef.current?.contentDocument?.documentElement;
-    if (!root) return;
-    const measured = Math.ceil(root.scrollHeight);
-    if (measured > 0) setHeight(Math.min(measured, MAX_HEIGHT));
+    const element = frameRef.current;
+    const contentDocument = element?.contentDocument;
+    const root = contentDocument?.documentElement;
+    if (!element || !root) return;
+    const contentBody = contentDocument.body;
+    const natural = Math.max(
+      root.offsetHeight,
+      contentBody ? Math.max(contentBody.scrollHeight, contentBody.getBoundingClientRect().height) : 0,
+    );
+    const scroll = root.scrollHeight;
+    const measured = Math.ceil(
+      natural > 0 ? Math.max(natural, scroll > element.clientHeight ? scroll : 0) : scroll,
+    );
+    if (measured > 0) {
+      const clamped = Math.min(measured, MAX_HEIGHT);
+      root.style.setProperty("overflow-y", measured > MAX_HEIGHT ? "auto" : "hidden", "important");
+      setHeight(clamped);
+    }
   }, []);
 
   const fitWidth = useCallback(() => {
@@ -509,11 +526,12 @@ export function MailBody({
     if (!contentBody || typeof ResizeObserver === "undefined") return;
     observerRef.current = new ResizeObserver(() => measure());
     observerRef.current.observe(contentBody);
-  }, [fitZoom, measure]);
+  }, [fitWidth, fitZoom, measure]);
 
   const interceptInteractions = useCallback(() => {
     const contentDocument = frameRef.current?.contentDocument;
     if (!contentDocument) return;
+    contentDocument.addEventListener("load", () => measure(), { capture: true });
     contentDocument.addEventListener(
       "click",
       (event) => {
@@ -549,7 +567,7 @@ export function MailBody({
         y: (rect?.top ?? 0) + event.clientY,
       });
     });
-  }, []);
+  }, [measure]);
 
   const adaptColors = useCallback(() => {
     if (!theme.dark) return;
