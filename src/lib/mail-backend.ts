@@ -273,7 +273,14 @@ export function messageToMail(message: ApiMessage, records: FolderRecord[]): Mai
 }
 
 export function threadToMails(thread: ApiThread, records: FolderRecord[]): Mail[] {
-  return thread.messages.map((message) => messageToMail(message, records));
+  const list = thread.messages.map((message) => messageToMail(message, records));
+  if (thread.sent_reply) {
+    const reply = messageToMail(thread.sent_reply, records);
+    if (!list.some((entry) => entry.id === reply.id)) {
+      list.push(reply);
+    }
+  }
+  return list;
 }
 
 /** Le fil complet d'un message, tous dossiers du compte confondus. */

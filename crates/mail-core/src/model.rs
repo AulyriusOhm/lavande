@@ -159,6 +159,10 @@ pub struct Thread {
     pub participants: Vec<String>,
     pub subject: String,
     pub preview: String,
+    /// Dernière réponse envoyée dans le même fil (dossier Envoyés), jointe aux
+    /// fils d'un autre dossier pour afficher immédiatement « Répondu » et la réponse.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_reply: Option<Message>,
 }
 
 /// Composite thread key used by the UI: `account_id:thread_id`.

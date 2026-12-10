@@ -33,6 +33,12 @@ import type { Mail, MailAttachment } from "@/lib/mail";
 import { canReplyAll, folderLabel } from "@/lib/mail";
 import { messagePgpStatus } from "@/lib/pgp";
 import { resolvePgp, usePrefs } from "@/lib/prefs";
+import {
+  replyBadgeLabel,
+  threadLeadReply,
+  threadReplyStatus,
+} from "@/lib/reply-status";
+import { teamContextOf } from "@/lib/team";
 import type { Thread } from "@/lib/threads";
 import { cn } from "@/lib/utils";
 import { Avatar, IconButton } from "@/components/ui/primitives";
@@ -224,7 +230,24 @@ export function MessageScreen({
     openIndex >= 0
       ? thread.messages.slice(0, openIndex)
       : thread.messages.filter((message) => message.id !== mail.id);
-  const later = openIndex >= 0 ? thread.messages.slice(openIndex + 1) : [];
+  const rawLater = openIndex >= 0 ? thread.messages.slice(openIndex + 1) : [];
+  const replyStatus =
+    mail.folder === "sent" || mail.folder === "drafts"
+      ? null
+      : threadReplyStatus(thread, {
+          selfEmail,
+          team: teamContextOf(prefs, mail.account),
+        });
+  const leadReply = threadLeadReply(thread, mail, replyStatus);
+  const later = leadReply ? rawLater.filter((message) => message.id !== leadReply.id) : rawLater;
+  const fetchedLeadRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (!leadReply || leadReply.bodyFetched || !onFetchBody) return;
+    if (fetchedLeadRef.current.has(leadReply.id)) return;
+    fetchedLeadRef.current.add(leadReply.id);
+    onFetchBody(leadReply);
+  }, [leadReply, onFetchBody]);
   const oldest = thread.messages[0];
   const folderMail = thread.messages.find((message) => message.folder !== "sent") ?? mail;
   const inSpam = folderMail.folder === "spam";
@@ -494,7 +517,19 @@ export function MessageScreen({
             <span className="rounded-full bg-accent-soft px-2.5 py-1 text-[10.5px] font-bold text-accent-ink">
               {folderLabel(folderMail.folder)}
             </span>
-            {mail.answered ? (
+            {replyStatus ? (
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10.5px] font-bold",
+                  replyStatus.kind === "colleague"
+                    ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
+                    : "bg-accent-soft text-accent-ink",
+                )}
+              >
+                <CornerUpLeft className="size-3" />
+                {replyBadgeLabel(replyStatus)}
+              </span>
+            ) : mail.answered ? (
               <span className="inline-flex items-center gap-1 rounded-full bg-surface-2 px-2.5 py-1 text-[10.5px] font-semibold text-ink-muted">
                 <CornerUpLeft className="size-3" />
                 Répondu
@@ -523,6 +558,64 @@ export function MessageScreen({
             {thread.subject}
           </h1>
         </BlurFade>
+
+        {leadReply && replyStatus ? (
+          <BlurFade delay={0.03}>
+            <section
+              data-testid="lead-reply-card"
+              aria-label={replyStatus.kind === "colleague" ? `Réponse de ${replyStatus.colleagueName}` : "Ta réponse"}
+              className={cn(
+                "mt-3.5 rounded-[22px] border p-4",
+                replyStatus.kind === "colleague"
+                  ? "border-emerald-500/35 bg-emerald-500/[0.06]"
+                  : "border-accent-ring/50 bg-accent-soft/35",
+              )}
+            >
+              <div className="flex items-center gap-2.5">
+                <Avatar
+                  name={replyStatus.kind === "colleague" ? replyStatus.colleagueName : "Moi"}
+                  tone={leadReply.tone}
+                  size={34}
+                  rounded="rounded-full"
+                />
+                <div className="min-w-0 flex-1 leading-tight">
+                  <p className="flex items-center gap-1.5 text-[13px] font-extrabold text-ink">
+                    <CornerUpLeft className="size-3.5 shrink-0 text-accent-ink" />
+                    <span className="truncate">
+                      {replyStatus.kind === "colleague"
+                        ? `Réponse de ${replyStatus.colleagueName}`
+                        : "Ta réponse"}
+                    </span>
+                  </p>
+                  <p className="mt-0.5 truncate text-[11.5px] font-medium text-ink-muted">
+                    {leadReply.date ?? leadReply.time}
+                  </p>
+                </div>
+              </div>
+              {bodyFetching === leadReply.id ? (
+                <MailBodyLoading className="mt-3" />
+              ) : leadReply.body.length > 0 || leadReply.html ? (
+                <MailBody
+                  className="mt-3 text-[13.5px] leading-[1.68]"
+                  html={leadReply.html}
+                  paragraphs={leadReply.body}
+                  source={leadReply.source}
+                  senderEmail={leadReply.email}
+                  encrypted={leadReply.pgp === "encrypted"}
+                  onSelectionContextMenu={onSelectionContextMenu}
+                />
+              ) : leadReply.preview ? (
+                <p className="mt-3 whitespace-pre-line text-[13.5px] leading-[1.68] text-ink-soft">
+                  {leadReply.preview}
+                </p>
+              ) : null}
+              {leadReply.attachments?.length ? attachmentList(leadReply) : null}
+            </section>
+            <p className="mt-4 text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
+              Message d'origine
+            </p>
+          </BlurFade>
+        ) : null}
 
         {earlier.length > 0 && (
           <BlurFade delay={0.04}>

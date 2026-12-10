@@ -269,6 +269,7 @@ export type ApiThread = {
   participants: string[];
   subject: string;
   preview: string;
+  sent_reply?: ApiMessage | null;
 };
 
 export type ApiFolder = {

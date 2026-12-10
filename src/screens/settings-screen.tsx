@@ -849,33 +849,44 @@ export function SettingsScreen({
                     </button>
                   </div>
                   {team.members.map((member, index) => (
-                    <div key={index} className="flex items-center gap-1.5">
+                    <div key={index} className="space-y-1.5 rounded-xl border border-line bg-surface-2/40 p-2">
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          aria-label={`Nom du membre ${index + 1}`}
+                          type="text"
+                          autoComplete="off"
+                          placeholder="Stéphane"
+                          value={member.name}
+                          onChange={(event) => patchMember(index, { name: event.target.value })}
+                          className="focus-ring h-11 min-w-0 flex-1 rounded-xl border border-line bg-surface px-3 text-[13px] font-medium text-ink placeholder:font-medium placeholder:text-ink-muted"
+                        />
+                        <input
+                          aria-label={`Périmètre du membre ${index + 1}`}
+                          type="text"
+                          autoComplete="off"
+                          placeholder="Ateliers, planning"
+                          value={member.scope}
+                          onChange={(event) => patchMember(index, { scope: event.target.value })}
+                          className="focus-ring h-11 min-w-0 flex-1 rounded-xl border border-line bg-surface px-3 text-[13px] font-medium text-ink placeholder:font-medium placeholder:text-ink-muted"
+                        />
+                        <button
+                          type="button"
+                          aria-label={`Retirer le membre ${index + 1}`}
+                          onClick={() => removeMember(index)}
+                          className="focus-ring grid size-11 shrink-0 place-items-center rounded-full text-ink-muted transition-colors hover:bg-surface-2 hover:text-ink"
+                        >
+                          <Trash2 className="size-3.5" />
+                        </button>
+                      </div>
                       <input
-                        aria-label={`Nom du membre ${index + 1}`}
-                        type="text"
+                        aria-label={`E-mail du membre ${index + 1}`}
+                        type="email"
                         autoComplete="off"
-                        placeholder="Camille"
-                        value={member.name}
-                        onChange={(event) => patchMember(index, { name: event.target.value })}
-                        className="focus-ring h-11 min-w-0 flex-1 rounded-xl border border-line bg-surface px-3 text-[13px] font-medium text-ink placeholder:font-medium placeholder:text-ink-muted"
+                        placeholder="stephane@entreprise.fr (pour « Répondu par Prénom »)"
+                        value={member.email ?? ""}
+                        onChange={(event) => patchMember(index, { email: event.target.value })}
+                        className="focus-ring h-10 w-full rounded-xl border border-line bg-surface px-3 text-[12.5px] font-medium text-ink placeholder:font-medium placeholder:text-ink-muted"
                       />
-                      <input
-                        aria-label={`Périmètre du membre ${index + 1}`}
-                        type="text"
-                        autoComplete="off"
-                        placeholder="Ateliers, planning"
-                        value={member.scope}
-                        onChange={(event) => patchMember(index, { scope: event.target.value })}
-                        className="focus-ring h-11 min-w-0 flex-1 rounded-xl border border-line bg-surface px-3 text-[13px] font-medium text-ink placeholder:font-medium placeholder:text-ink-muted"
-                      />
-                      <button
-                        type="button"
-                        aria-label={`Retirer le membre ${index + 1}`}
-                        onClick={() => removeMember(index)}
-                        className="focus-ring grid size-11 shrink-0 place-items-center rounded-full text-ink-muted transition-colors hover:bg-surface-2 hover:text-ink"
-                      >
-                        <Trash2 className="size-3.5" />
-                      </button>
                     </div>
                   ))}
                 </div>

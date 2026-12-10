@@ -386,10 +386,15 @@ const asTeamText = (value: unknown, max: number): string =>
 
 const asTeamMember = (value: unknown): TeamMember | null => {
   if (!value || typeof value !== "object") return null;
-  const { name, scope } = value as Record<string, unknown>;
+  const { name, scope, email } = value as Record<string, unknown>;
   const trimmed = asTeamText(name, 80);
   if (!trimmed) return null;
-  return { name: trimmed, scope: asTeamText(scope, 160) };
+  const normalizedEmail = asTeamText(email, 160).toLowerCase();
+  return {
+    name: trimmed,
+    scope: asTeamText(scope, 160),
+    ...(normalizedEmail ? { email: normalizedEmail } : {}),
+  };
 };
 
 export const asTeamContext = (value: unknown): Record<string, AccountTeamContext> => {

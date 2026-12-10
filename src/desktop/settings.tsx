@@ -1849,12 +1849,19 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                           </DButton>
                         </div>
                         {team.members.map((member, index) => (
-                          <div key={index} className="flex items-center gap-1.5">
+                          <div key={index} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1.1fr)_auto] items-center gap-1.5">
                             <TextInput
                               aria-label={`Nom du membre ${index + 1}`}
-                              placeholder="Camille"
+                              placeholder="Stéphane"
                               value={member.name}
                               onChange={(event) => patchMember(index, { name: event.target.value })}
+                            />
+                            <TextInput
+                              type="email"
+                              aria-label={`E-mail du membre ${index + 1}`}
+                              placeholder="stephane@entreprise.fr"
+                              value={member.email ?? ""}
+                              onChange={(event) => patchMember(index, { email: event.target.value })}
                             />
                             <TextInput
                               aria-label={`Périmètre du membre ${index + 1}`}
@@ -1872,6 +1879,9 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                             </DButton>
                           </div>
                         ))}
+                        <p className="text-[11px] font-medium text-ink-muted">
+                          L'adresse e-mail permet de repérer automatiquement les réponses de tes collègues (« Répondu par Prénom ») et de les afficher devant.
+                        </p>
                       </div>
                       <p className="text-[11.5px] leading-relaxed font-medium text-ink-muted">
                         L'assistant reçoit cette fiche comme contexte fiable, en dehors des mails.

@@ -137,6 +137,14 @@ import {
 } from "@/lib/mail-tabs";
 import { openDetachedMailWindow } from "@/lib/mail-window-bus";
 import {
+  replyBadgeLabel,
+  replyPreviewLine,
+  threadLeadReply,
+  threadReplyStatus,
+  type ThreadReplyStatus,
+} from "@/lib/reply-status";
+import { teamContextOf } from "@/lib/team";
+import {
   CategoryManagerSheet,
   categoryColorStyle,
   isCategoriesOnboarded,
@@ -1132,6 +1140,7 @@ function ThreadRow({
   density = "cozy",
   preview = "ai",
   previewStyle = "signaux",
+  replyStatus = null,
   onOpen,
   onOpenNewTab,
   onStar,
@@ -1153,6 +1162,7 @@ function ThreadRow({
   density?: MailDensity;
   preview?: MailPreview;
   previewStyle?: MailPreviewStyle;
+  replyStatus?: ThreadReplyStatus | null;
   onOpen: (event: React.MouseEvent | null) => void;
   onOpenNewTab?: () => void;
   onStar: () => void;
@@ -1187,7 +1197,7 @@ function ThreadRow({
         className: "bg-amber-500/14 text-amber-700 dark:text-amber-300",
       });
     }
-    if (decision.needsReply >= decisionThresholds.category && !mail.answered) {
+    if (decision.needsReply >= decisionThresholds.category && !mail.answered && !replyStatus) {
       decisionBadges.push({
         label: "À répondre",
         className: "bg-accent-soft text-accent-ink",
@@ -1329,6 +1339,19 @@ function ThreadRow({
                 {name}
               </p>
               {account ? <Badge tone={accountTone(mail.account)}>{account.label}</Badge> : null}
+              {replyStatus ? (
+                <span
+                  className={cn(
+                    "inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-bold",
+                    replyStatus.kind === "colleague"
+                      ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
+                      : "bg-accent-soft text-accent-ink",
+                  )}
+                >
+                  <CornerUpLeft className="size-2.5" strokeWidth={2.6} />
+                  {replyBadgeLabel(replyStatus)}
+                </span>
+              ) : null}
               {aiMode && suspect ? (
                 <span className="inline-flex shrink-0 items-center rounded-full bg-rose-500/12 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300">
                   Suspect
@@ -1355,7 +1378,7 @@ function ThreadRow({
             <PreviewLine
               preview={preview}
               previewStyle={previewStyle}
-              excerpt={thread.preview}
+              excerpt={(replyStatus ? replyPreviewLine(replyStatus) : null) ?? thread.preview}
               decision={decision}
               decisionThresholds={decisionThresholds}
               customCategories={customCategories}
@@ -1650,12 +1673,23 @@ export function DesktopInbox({
     [decisionIndex, decisionPrefs],
   );
 
+  const replyStatusFor = useCallback(
+    (thread: Thread): ThreadReplyStatus | null => {
+      if (folder === "sent" || folder === "drafts") return null;
+      return threadReplyStatus(thread, {
+        selfEmail: accountById(thread.primary.account)?.email,
+        team: teamContextOf(prefs, thread.primary.account),
+      });
+    },
+    [accountById, folder, prefs],
+  );
+
   const smartCounts = useMemo(
     () =>
       inboxSmartCounts(smartActive ? threads : [], decisionForThread, {
         customCategories: decisionPrefs.customCategories,
         thresholds: decisionPrefs.thresholds,
-        answered: (thread) => Boolean(thread.primary.answered),
+        answered: (thread) => Boolean(thread.primary.answered || replyStatusFor(thread)),
       }),
     [
       smartActive,
@@ -1663,6 +1697,7 @@ export function DesktopInbox({
       decisionForThread,
       decisionPrefs.customCategories,
       decisionPrefs.thresholds,
+      replyStatusFor,
     ],
   );
   const chipEntries = inboxChipEntries(smartCounts);
@@ -1711,7 +1746,11 @@ export function DesktopInbox({
     }
     if (!dec) return false;
     if (filter === "needs_reply") {
-      return dec.needsReply >= decisionPrefs.thresholds.category && !thread.primary.answered;
+      return (
+        dec.needsReply >= decisionPrefs.thresholds.category &&
+        !thread.primary.answered &&
+        !replyStatusFor(thread)
+      );
     }
     if (filter.startsWith("group:")) {
       const group = inboxGroup(filter.slice("group:".length));
@@ -2242,6 +2281,15 @@ export function DesktopInbox({
       : threadMessages.filter((message) => message.id !== mail?.id);
   const later = openIndex >= 0 ? threadMessages.slice(openIndex + 1) : [];
   const history = [...earlier, ...later];
+  const openReplyStatus =
+    mail && openThread && mail.folder !== "sent" && mail.folder !== "drafts"
+      ? threadReplyStatus(openThread, {
+          selfEmail: accountById(mail.account)?.email,
+          team: teamContextOf(prefs, mail.account),
+        })
+      : null;
+  const leadReply = threadLeadReply(openThread, mail, openReplyStatus);
+  const laterDisplay = leadReply ? later.filter((message) => message.id !== leadReply.id) : later;
 
   const togglePrevious = (id: string) =>
     setCollapsedPrevious((current) =>
@@ -3031,6 +3079,7 @@ export function DesktopInbox({
                         density={prefs.mailDensity}
                         preview={listPreview}
                         previewStyle={prefs.mailPreviewStyle}
+                        replyStatus={replyStatusFor(thread)}
                         onOpen={(event) => selectThread(thread, index, event)}
                         onOpenNewTab={() => openInNewTab(thread.primary)}
                         onStar={() => toggleStar(thread.primary.id)}
@@ -3226,7 +3275,19 @@ export function DesktopInbox({
                         {folderLabel(mail.folder)}
                         {openThread && openThread.count > 1 ? ` · ${openThread.count} messages` : ""}
                       </p>
-                      {mail.answered ? (
+                      {openReplyStatus ? (
+                        <span
+                          className={cn(
+                            "inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold",
+                            openReplyStatus.kind === "colleague"
+                              ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
+                              : "bg-accent-soft text-accent-ink",
+                          )}
+                        >
+                          <CornerUpLeft className="size-3" />
+                          {replyBadgeLabel(openReplyStatus)}
+                        </span>
+                      ) : mail.answered ? (
                         <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-surface-2 px-2 py-0.5 text-[11px] font-semibold text-ink-muted">
                           <CornerUpLeft className="size-3" />
                           Répondu
@@ -3402,6 +3463,78 @@ export function DesktopInbox({
                 )}
               >
                 <BlurFade yOffset={6}>
+                  {leadReply && openReplyStatus ? (
+                    <div className="mb-6">
+                      <section
+                        data-testid="lead-reply-card"
+                        aria-label={
+                          openReplyStatus.kind === "colleague"
+                            ? `Réponse de ${openReplyStatus.colleagueName}`
+                            : "Ta réponse"
+                        }
+                        className={cn(
+                          "rounded-[20px] border p-5",
+                          openReplyStatus.kind === "colleague"
+                            ? "border-emerald-500/35 bg-emerald-500/[0.06]"
+                            : "border-accent-ring/50 bg-accent-soft/30",
+                        )}
+                      >
+                        <div className="flex items-center gap-3">
+                          <Avatar
+                            name={
+                              openReplyStatus.kind === "colleague"
+                                ? openReplyStatus.colleagueName
+                                : "Moi"
+                            }
+                            tone={leadReply.tone}
+                            size={38}
+                            rounded="rounded-full"
+                          />
+                          <div className="min-w-0 flex-1 leading-tight">
+                            <p className="flex items-center gap-1.5 text-[13.5px] font-extrabold text-ink">
+                              <CornerUpLeft className="size-3.5 shrink-0 text-accent-ink" />
+                              <span className="truncate">
+                                {openReplyStatus.kind === "colleague"
+                                  ? `Réponse de ${openReplyStatus.colleagueName}`
+                                  : "Ta réponse"}
+                              </span>
+                            </p>
+                            <p className="mt-0.5 truncate text-[12px] font-medium text-ink-muted">
+                              {leadReply.date ?? leadReply.time}
+                            </p>
+                          </div>
+                        </div>
+
+                        {bodyFetching === leadReply.id ? (
+                          <MailBodyLoading className="mt-4 max-w-[80ch] text-[14px] leading-[1.72]" />
+                        ) : leadReply.body.length > 0 || leadReply.html ? (
+                          <MailBody
+                            className={cn(
+                              "mt-4 text-[14px] leading-[1.72]",
+                              leadReply.html ? "w-full" : "max-w-[80ch]",
+                            )}
+                            html={leadReply.html}
+                            paragraphs={leadReply.body}
+                            source={leadReply.source}
+                            senderEmail={leadReply.email}
+                            encrypted={leadReply.pgp === "encrypted"}
+                            onSelectionContextMenu={selectionAi.setSelectionMenu}
+                          />
+                        ) : leadReply.preview ? (
+                          <p className="mt-4 max-w-[80ch] whitespace-pre-line text-[14px] leading-[1.72] text-ink-soft">
+                            {leadReply.preview}
+                          </p>
+                        ) : null}
+                      </section>
+
+                      <div className="mt-5 flex items-center gap-3">
+                        <span className="text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
+                          Message d'origine
+                        </span>
+                        <span aria-hidden className="h-px flex-1 bg-line" />
+                      </div>
+                    </div>
+                  ) : null}
                   <div className="flex items-center gap-3">
                     <Avatar
                       name={mail.folder === "sent" ? "Moi" : mail.name}
@@ -3635,10 +3768,10 @@ export function DesktopInbox({
                     "antérieurs",
                   )}
                   {historySection(
-                    `${later.length} message${later.length > 1 ? "s" : ""} suivant${
-                      later.length > 1 ? "s" : ""
+                    `${laterDisplay.length} message${laterDisplay.length > 1 ? "s" : ""} suivant${
+                      laterDisplay.length > 1 ? "s" : ""
                     }`,
-                    later,
+                    laterDisplay,
                     "suivants",
                   )}
                 </BlurFade>

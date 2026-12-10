@@ -43,7 +43,13 @@ import { isNativeShell } from "@/lib/native";
 import { useEscapeLayer } from "@/desktop/escape";
 import { useBackLayer } from "@/lib/back";
 import { ShimmerButton } from "@/components/ui/shimmer-button";
-import { RichEditor } from "@/components/ui/rich-editor";
+import { RichEditor, type RichEditorHandle } from "@/components/ui/rich-editor";
+import {
+  extractDroppedFiles,
+  hasDraggedFiles,
+  partitionDroppedFiles,
+  type ComposeDropZone,
+} from "@/lib/compose-drop";
 import { ensureHtml, extractImageTokens, htmlToText, restoreImageTokens, textToHtml, isHtmlEmpty, sanitizeHtml } from "@/lib/rich-text";
 import { activeSignature, resolvePgp, usePrefs } from "@/lib/prefs";
 import { ConversationPanel } from "@/components/conversation-panel";
@@ -132,6 +138,11 @@ export function ComposeScreen({
   draftRef.current = draft;
   const fileInput = useRef<HTMLInputElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
+  const richEditorRef = useRef<RichEditorHandle | null>(null);
+  const bodyDropRef = useRef<HTMLDivElement>(null);
+  const dragDepthRef = useRef(0);
+  const [dragZone, setDragZone] = useState<ComposeDropZone | null>(null);
+  const [dragShift, setDragShift] = useState(false);
   const [editorReady, setEditorReady] = useState(() => !isNativeShell());
 
   const forwardList = draft.forwardAttachments ?? [];
@@ -187,12 +198,13 @@ export function ComposeScreen({
       />
     ) : null;
 
-  const addFiles = async (files: FileList | null) => {
-    if (!files?.length) return;
-    const current = draft.attachments ?? [];
+  const addFiles = async (files: FileList | readonly File[] | null) => {
+    const list = files ? Array.from(files) : [];
+    if (list.length === 0) return;
+    const current = draftRef.current.attachments ?? [];
     const added: DraftAttachment[] = [];
     let failure: string | null = null;
-    for (const file of Array.from(files)) {
+    for (const file of list) {
       try {
         added.push(await readAttachment(file));
       } catch (error) {
@@ -210,6 +222,57 @@ export function ComposeScreen({
     }
     setAttachmentError(failure);
     if (added.length) update({ attachments: joined });
+  };
+
+  const resetDrag = () => {
+    dragDepthRef.current = 0;
+    setDragZone(null);
+    setDragShift(false);
+  };
+
+  const resolveDropZone = (target: EventTarget | null, shiftKey: boolean): ComposeDropZone => {
+    if (shiftKey) return "attachment";
+    if (target instanceof Node && bodyDropRef.current?.contains(target)) return "body";
+    return "attachment";
+  };
+
+  const handleComposeDragEnter = (event: React.DragEvent<HTMLDivElement>) => {
+    if (sent || !hasDraggedFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    dragDepthRef.current += 1;
+    setDragShift(event.shiftKey);
+    setDragZone(resolveDropZone(event.target, event.shiftKey));
+  };
+
+  const handleComposeDragOver = (event: React.DragEvent<HTMLDivElement>) => {
+    if (sent || !hasDraggedFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    const nextZone = resolveDropZone(event.target, event.shiftKey);
+    if (nextZone !== dragZone) setDragZone(nextZone);
+    if (event.shiftKey !== dragShift) setDragShift(event.shiftKey);
+  };
+
+  const handleComposeDragLeave = (event: React.DragEvent<HTMLDivElement>) => {
+    if (!dragZone) return;
+    event.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) resetDrag();
+  };
+
+  const handleComposeDrop = (event: React.DragEvent<HTMLDivElement>) => {
+    if (sent || !hasDraggedFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    const zone = resolveDropZone(event.target, event.shiftKey);
+    const files = extractDroppedFiles(event.dataTransfer);
+    resetDrag();
+    if (files.length === 0) return;
+    const { inlineImages, attachments } = partitionDroppedFiles(files, zone, event.shiftKey);
+    if (inlineImages.length > 0) {
+      if (richEditorRef.current) void richEditorRef.current.insertImages(inlineImages);
+      else void addFiles(inlineImages);
+    }
+    if (attachments.length > 0) void addFiles(attachments);
   };
 
   const removeAttachment = (index: number) => {
@@ -446,7 +509,33 @@ export function ComposeScreen({
   };
 
   return (
-    <div className="relative flex h-full flex-col bg-canvas">
+    <div
+      className="relative flex h-full flex-col bg-canvas"
+      onDragEnter={handleComposeDragEnter}
+      onDragOver={handleComposeDragOver}
+      onDragLeave={handleComposeDragLeave}
+      onDrop={handleComposeDrop}
+    >
+      {dragZone ? (
+        <div
+          data-testid="compose-drop-banner"
+          className={cn(
+            "pointer-events-none mx-4 mt-2 flex items-center justify-between gap-2 rounded-2xl border-2 border-dashed px-3.5 py-2 text-[12px] font-bold transition-colors",
+            dragZone === "attachment"
+              ? "border-accent bg-accent-soft/85 text-accent-ink"
+              : "border-line bg-surface-2/85 text-ink-soft",
+          )}
+        >
+          <span className="flex items-center gap-2">
+            <Paperclip className="size-3.5 shrink-0" />
+            {dragZone === "attachment"
+              ? dragShift
+                ? "Shift maintenu · déposer ici en pièce jointe"
+                : "Relâche ici pour joindre en pièce jointe"
+              : "Zone pièces jointes · dépose en haut (ou maintiens Shift) pour joindre une image en fichier"}
+          </span>
+        </div>
+      ) : null}
       {variant === "mobile" ? <div className="mx-auto mt-2.5 h-1 w-10 rounded-full bg-line" /> : null}
       <div
         className={cn(
@@ -845,25 +934,43 @@ export function ComposeScreen({
         <label htmlFor="compose-body" className="sr-only">
           Message
         </label>
-        {editorReady ? (
-          <RichEditor
-            value={ensureHtml(draft.body)}
-            onChange={(html) => update({ body: html })}
-            placeholder="Écris ton message… (Markdown supporté : **gras**, # titre, - liste)"
-            minHeight="11rem"
-            className="mt-3 flex-1"
-          />
-        ) : (
-          <div
-            aria-hidden
-            className="mt-3 flex-1 text-[13.5px] leading-[1.7] font-medium text-ink-soft"
-            style={{ minHeight: "11rem" }}
-          >
-            {isHtmlEmpty(draft.body)
-              ? "Écris ton message… (Markdown supporté : **gras**, # titre, - liste)"
-              : htmlToText(draft.body)}
-          </div>
-        )}
+        <div
+          ref={bodyDropRef}
+          data-testid="compose-body-dropzone"
+          className={cn(
+            "relative mt-3 flex flex-1 flex-col rounded-2xl transition-all",
+            dragZone === "body" && "bg-accent-soft/25 p-2 ring-2 ring-dashed ring-accent",
+          )}
+        >
+          {dragZone === "body" ? (
+            <div className="pointer-events-none mb-2 flex items-center gap-2 rounded-xl bg-accent-soft px-3 py-1.5 text-[11.5px] font-bold text-accent-ink">
+              <Image className="size-3.5 shrink-0" />
+              Relâche dans le message : images intégrées au texte · autres fichiers en pièce jointe
+            </div>
+          ) : null}
+          {editorReady ? (
+            <RichEditor
+              ref={richEditorRef}
+              value={ensureHtml(draft.body)}
+              onChange={(html) => update({ body: html })}
+              onDropAttachments={(files) => void addFiles(files)}
+              onDropHandled={resetDrag}
+              placeholder="Écris ton message… (Markdown supporté : **gras**, # titre, - liste)"
+              minHeight="11rem"
+              className="flex-1"
+            />
+          ) : (
+            <div
+              aria-hidden
+              className="flex-1 text-[13.5px] leading-[1.7] font-medium text-ink-soft"
+              style={{ minHeight: "11rem" }}
+            >
+              {isHtmlEmpty(draft.body)
+                ? "Écris ton message… (Markdown supporté : **gras**, # titre, - liste)"
+                : htmlToText(draft.body)}
+            </div>
+          )}
+        </div>
 
         {accountSignature && draft.includeSignature !== false ? (
           <div className="mt-2 border-t border-line/60 pt-2.5" data-testid="signature-preview">

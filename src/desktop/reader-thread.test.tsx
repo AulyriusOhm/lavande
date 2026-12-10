@@ -118,7 +118,11 @@ const apiThread = (messages: ApiMessage[]): ApiThread => {
 const reply = (body: unknown) =>
   ({ ok: true, status: 200, statusText: "", json: async () => body }) as unknown as Response;
 
-function mockBackend(inboxMessage: ApiMessage = apiMessage()) {
+function mockBackend(
+  inboxMessage: ApiMessage = apiMessage(),
+  options: { includeSentReply?: boolean } = {},
+) {
+  const { includeSentReply = true } = options;
   const calls: string[] = [];
   vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
     const url = new URL(String(input), "http://localhost");
@@ -135,7 +139,7 @@ function mockBackend(inboxMessage: ApiMessage = apiMessage()) {
     }
     if (path.startsWith(`/api/accounts/${ACCOUNT}/folders/${SENT}/threads`)) return reply([]);
     if (path === `/api/accounts/${ACCOUNT}/threads/${THREAD}`) {
-      return reply(apiThread([sentMessage, inboxMessage]));
+      return reply(apiThread(includeSentReply ? [sentMessage, inboxMessage] : [inboxMessage]));
     }
     if (path.startsWith(`/api/accounts/${ACCOUNT}/folders/${SENT}/messages/2`)) {
       return reply({ ...sentMessage, body_text: "Corps envoyé" });
@@ -182,7 +186,8 @@ describe("Lecteur PC · fil complet", () => {
     });
     fireEvent.click(row);
 
-    await screen.findByText("1 message suivant");
+    const leadCard = await screen.findByTestId("lead-reply-card");
+    expect(within(leadCard).getByText("Ta réponse")).toBeTruthy();
     expect(await screen.findByText("Corps envoyé")).toBeTruthy();
     expect(calls).toContain(`/api/accounts/${ACCOUNT}/threads/${THREAD}`);
     expect(calls).toContain(`/api/accounts/${ACCOUNT}/folders/${SENT}/messages/2?fetch_body=true`);
@@ -270,7 +275,7 @@ describe("Lecteur PC · marque répondu", () => {
       return found;
     });
     fireEvent.click(row);
-    await screen.findByText("1 message suivant");
+    await screen.findByText("Corps reçu");
   };
 
   it("signale le mail auquel on a déjà répondu", async () => {
@@ -279,11 +284,12 @@ describe("Lecteur PC · marque répondu", () => {
 
     await openRow();
 
-    expect(screen.getByText("Répondu")).toBeTruthy();
+    expect(screen.getAllByText("Répondu").length).toBeGreaterThan(0);
+    expect(await screen.findByTestId("lead-reply-card")).toBeTruthy();
   });
 
   it("ne dit rien d'un mail sans réponse", async () => {
-    mockBackend();
+    mockBackend(apiMessage(), { includeSentReply: false });
     mount();
 
     await openRow();

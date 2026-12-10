@@ -27,6 +27,12 @@ import {
   type MailDecision,
 } from "@/lib/decision";
 import { inboxGroupForCategory, listDescription } from "@/lib/triage";
+import {
+  replyBadgeLabel,
+  replyPreviewLine,
+  threadReplyStatus,
+} from "@/lib/reply-status";
+import { teamContextOf } from "@/lib/team";
 import { categoryColorStyle } from "@/components/category-manager-sheet";
 import { accountLabelInk, accountTint, useTheme } from "@/lib/theme";
 
@@ -110,12 +116,20 @@ export function ThreadRow({
   const senderName = mail.folder === "sent" && mail.to ? `À ${mail.to}` : mail.name;
   const avatarName = mail.folder === "sent" && mail.to ? mail.to : mail.name;
   const unread = thread.unread > 0;
-  const { swipeLeft, swipeRight } = usePrefs();
+  const { swipeLeft, swipeRight, teamContext } = usePrefs();
   const { dark } = useTheme();
   const reduceMotion = useReducedMotion();
   const tight = density === "compact";
   const avatarSize = tight ? 32 : 42;
   const aiActive = preview === "ai" && isDecisionReady;
+  const replyStatus =
+    mail.folder === "sent" || mail.folder === "drafts"
+      ? null
+      : threadReplyStatus(thread, {
+          selfEmail: account?.email,
+          team: teamContextOf({ teamContext }, mail.account),
+        });
+  const replyPreview = replyStatus ? replyPreviewLine(replyStatus) : null;
   const description = decision
     ? listDescription(decision, decisionThresholds, previewStyle, customCategories)
     : null;
@@ -140,7 +154,7 @@ export function ThreadRow({
         className: "bg-amber-500/14 text-amber-700 dark:text-amber-300",
       });
     }
-    if (decision.needsReply >= decisionThresholds.category && !mail.answered) {
+    if (decision.needsReply >= decisionThresholds.category && !mail.answered && !replyStatus) {
       decisionBadges.push({
         label: "À répondre",
         className: "bg-accent-soft text-accent-ink",
@@ -158,7 +172,15 @@ export function ThreadRow({
   }
 
   const tag = decision ? tagBadge(decision.category) : null;
+  const replyBadge =
+    replyStatus?.kind === "colleague"
+      ? {
+          label: replyBadgeLabel(replyStatus),
+          className: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300",
+        }
+      : null;
   const badges = [
+    ...(replyBadge ? [replyBadge] : []),
     ...(tag ? [tag] : []),
     ...(aiActive && decision
       ? decisionBadges.filter((badge) => badge.label === "Suspect")
@@ -168,7 +190,9 @@ export function ThreadRow({
   let thirdLine: React.ReactNode = null;
   if (showPreview && excerpt) {
     thirdLine = (
-      <p className={cn("mt-0.5 text-[12.5px] leading-[1.45] text-ink-muted", lineClamp)}>{thread.preview}</p>
+      <p className={cn("mt-0.5 text-[12.5px] leading-[1.45] text-ink-muted", lineClamp)}>
+        {replyPreview ?? thread.preview}
+      </p>
     );
   } else if (showPreview && preview === "ai" && description) {
     const text = (
@@ -409,12 +433,12 @@ export function ThreadRow({
               {mail.pgp !== "none" ? (
                 <PgpBadge state={mail.pgp} detail={mail.pgp_detail} compact className="size-4" />
               ) : null}
-              {mail.answered ? (
+              {mail.answered || replyStatus?.kind === "self" ? (
                 <span
                   role="img"
                   aria-label="Répondu"
                   title="Répondu"
-                  className="grid shrink-0 place-items-center text-ink-muted"
+                  className="grid shrink-0 place-items-center text-accent-ink"
                 >
                   <CornerUpLeft className="size-3.5" strokeWidth={2.4} />
                 </span>

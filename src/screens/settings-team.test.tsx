@@ -88,6 +88,15 @@ describe("Réglages mobile · moi et mon équipe", () => {
 
     await waitFor(() => expect(teamContext().perso?.members).toEqual([{ name: "Camille", scope: "Ateliers" }]));
 
+    fireEvent.change(screen.getByLabelText("E-mail du membre 1"), {
+      target: { value: "camille@entreprise.fr" },
+    });
+    await waitFor(() =>
+      expect(teamContext().perso?.members).toEqual([
+        { name: "Camille", scope: "Ateliers", email: "camille@entreprise.fr" },
+      ]),
+    );
+
     fireEvent.click(screen.getByRole("button", { name: "Retirer le membre 1" }));
 
     await waitFor(() => expect(teamContext().perso?.members).toEqual([]));

@@ -1078,9 +1078,12 @@ impl Store {
         offset: i64,
     ) -> Result<Vec<Thread>, MailError> {
         let conn = self.conn()?;
-        let sent = get_folder_on(&conn, account_id, folder_path)?
-            .map(|folder| folder.role == FolderRole::Sent)
-            .unwrap_or(false);
+        let folder_role = get_folder_on(&conn, account_id, folder_path)?.map(|folder| folder.role);
+        let sent = folder_role == Some(FolderRole::Sent);
+        let include_sent_replies = !matches!(
+            folder_role,
+            Some(FolderRole::Sent | FolderRole::Trash | FolderRole::Spam | FolderRole::Drafts)
+        );
 
         let mut statement = conn.prepare(
             "SELECT thread_id FROM messages WHERE account_id = ?1 AND folder_path = ?2 \
@@ -1121,12 +1124,62 @@ impl Store {
             }
         }
 
+        let mut sent_replies: HashMap<String, Message> = HashMap::new();
+        if include_sent_replies {
+            let mut sent_stmt =
+                conn.prepare("SELECT path FROM folders WHERE account_id = ?1 AND role = 'sent'")?;
+            let sent_folders: Vec<String> = sent_stmt
+                .query_map(params![account_id], |row| row.get(0))?
+                .collect::<Result<_, _>>()?;
+            if !sent_folders.is_empty() {
+                let folder_placeholders = vec!["?"; sent_folders.len()].join(", ");
+                let reply_sql = format!(
+                    "SELECT {MESSAGE_COLUMNS} FROM messages \
+                     WHERE account_id = ?1 AND folder_path IN ({folder_placeholders}) \
+                     AND thread_id IN ({placeholders}) \
+                     ORDER BY date DESC, uid DESC"
+                );
+                let mut reply_values: Vec<&dyn ToSql> = vec![&account_id];
+                for path in &sent_folders {
+                    reply_values.push(path);
+                }
+                for id in &ids {
+                    reply_values.push(id);
+                }
+                let mut reply_stmt = conn.prepare(&reply_sql)?;
+                let reply_rows = reply_stmt.query_map(reply_values.as_slice(), MessageRow::read)?;
+                for row in reply_rows {
+                    let message = row?.into_message()?;
+                    sent_replies
+                        .entry(message.thread_id.clone())
+                        .or_insert(message);
+                }
+                if !sent_replies.is_empty() {
+                    for sent_folder in &sent_folders {
+                        let mut sent_attachments =
+                            attachments_of_on(&conn, account_id, sent_folder, None)?;
+                        for reply in sent_replies.values_mut() {
+                            if reply.folder_path == *sent_folder {
+                                reply.attachments =
+                                    sent_attachments.remove(&reply.uid).unwrap_or_default();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         let mut threads = Vec::new();
         for id in ids {
             let Some(messages) = groups.remove(&id) else {
                 continue;
             };
-            if let Some(thread) = build_thread(account_id, id, messages, sent) {
+            if let Some(mut thread) = build_thread(account_id, id, messages, sent) {
+                if let Some(reply) = sent_replies.remove(&thread.id) {
+                    if reply.date >= thread.primary.date {
+                        thread.sent_reply = Some(reply);
+                    }
+                }
                 threads.push(thread);
             }
         }
@@ -1356,6 +1409,7 @@ fn build_thread(
         participants,
         messages,
         primary,
+        sent_reply: None,
     })
 }
 

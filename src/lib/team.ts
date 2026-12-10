@@ -1,6 +1,6 @@
 import type { Prefs } from "@/lib/prefs";
 
-export type TeamMember = { name: string; scope: string };
+export type TeamMember = { name: string; scope: string; email?: string };
 
 /** Identité, rôle et équipe d'une boîte : le contexte que l'assistant reçoit tel quel. */
 export type AccountTeamContext = {
@@ -28,8 +28,10 @@ export function teamContextOf(prefs: Pick<Prefs, "teamContext">, accountId: stri
 
 const memberLine = (member: TeamMember): string => {
   const name = member.name.trim();
+  const email = member.email?.trim() ?? "";
   const scope = member.scope.trim();
-  return scope ? `${name} — ${scope}` : name;
+  const identity = email ? `${name} <${email}>` : name;
+  return scope ? `${identity} — ${scope}` : identity;
 };
 
 /**
@@ -60,7 +62,8 @@ export function allTeamMembers(prefs: Pick<Prefs, "teamContext">): TeamMember[] 
       const name = member.name.trim();
       if (!name || seen.has(name.toLowerCase())) continue;
       seen.add(name.toLowerCase());
-      out.push({ name, scope: member.scope.trim() });
+      const email = member.email?.trim().toLowerCase();
+      out.push({ name, scope: member.scope.trim(), ...(email ? { email } : {}) });
     }
   }
   return out;

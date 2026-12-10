@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Image from "@tiptap/extension-image";
@@ -22,6 +22,7 @@ import {
   RemoveFormatting,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { extractDroppedFiles, partitionDroppedFiles } from "@/lib/compose-drop";
 import { looksLikeMarkdown, markdownToHtml } from "@/lib/rich-text";
 
 function ToolButton({
@@ -119,23 +120,41 @@ async function insertImages(
   }
 }
 
-export function RichEditor({
-  value,
-  onChange,
-  placeholder = "Écris ton message…",
-  minHeight = "10rem",
-  autoFocus = false,
-  className,
-}: {
-  value: string;
-  onChange: (html: string) => void;
-  placeholder?: string;
-  minHeight?: string;
-  autoFocus?: boolean;
-  className?: string;
-}) {
+export type RichEditorHandle = {
+  insertImages: (files: File[]) => Promise<void>;
+};
+
+export const RichEditor = forwardRef<
+  RichEditorHandle,
+  {
+    value: string;
+    onChange: (html: string) => void;
+    onDropAttachments?: (files: File[]) => void;
+    onDropHandled?: () => void;
+    placeholder?: string;
+    minHeight?: string;
+    autoFocus?: boolean;
+    className?: string;
+  }
+>(function RichEditor(
+  {
+    value,
+    onChange,
+    onDropAttachments,
+    onDropHandled,
+    placeholder = "Écris ton message…",
+    minHeight = "10rem",
+    autoFocus = false,
+    className,
+  },
+  ref,
+) {
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const onDropAttachmentsRef = useRef(onDropAttachments);
+  onDropAttachmentsRef.current = onDropAttachments;
+  const onDropHandledRef = useRef(onDropHandled);
+  onDropHandledRef.current = onDropHandled;
   const editorRef = useRef<Editor | null>(null);
   const refuseRef = useRef<(message: string) => void>(() => {});
   const [linkOpen, setLinkOpen] = useState(false);
@@ -144,6 +163,19 @@ export function RichEditor({
   const toolbarRef = useRef<HTMLDivElement>(null);
   const [toolbarEdges, setToolbarEdges] = useState({ left: false, right: false });
   refuseRef.current = (message) => setNotice(message);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      insertImages: async (files: File[]) => {
+        const instance = editorRef.current;
+        if (!instance || files.length === 0) return;
+        setNotice(null);
+        await insertImages(instance, files, undefined, refuseRef.current);
+      },
+    }),
+    [],
+  );
 
   useEffect(() => {
     const el = toolbarRef.current;
@@ -196,12 +228,20 @@ export function RichEditor({
       handleDrop: (view, event, _slice, moved) => {
         const instance = editorRef.current;
         if (!instance || moved) return false;
-        const images = imageFiles(event.dataTransfer);
-        if (images.length === 0) return false;
+        const files = extractDroppedFiles(event.dataTransfer);
+        if (files.length === 0) return false;
         event.preventDefault();
-        setNotice(null);
-        const at = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos;
-        void insertImages(instance, images, at, refuseRef.current);
+        event.stopPropagation();
+        onDropHandledRef.current?.();
+        const { inlineImages, attachments } = partitionDroppedFiles(files, "body", event.shiftKey);
+        if (inlineImages.length > 0) {
+          setNotice(null);
+          const at = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos;
+          void insertImages(instance, inlineImages, at, refuseRef.current);
+        }
+        if (attachments.length > 0) {
+          onDropAttachmentsRef.current?.(attachments);
+        }
         return true;
       },
     },
@@ -383,4 +423,4 @@ export function RichEditor({
       />
     </div>
   );
-}
+});

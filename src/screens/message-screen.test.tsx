@@ -272,17 +272,15 @@ describe("ancre le mail ouvert dans le fil", () => {
       </PrefsProvider>,
     );
 
-  it("garde le mail ouvert en tête et range la réponse plus récente dans les suivants", () => {
+  it("met la réponse plus récente directement devant le message ouvert", () => {
     renderThread();
 
+    const replyCard = screen.getByTestId("lead-reply-card");
+    expect(within(replyCard).getByText("Ta réponse")).toBeTruthy();
     expect(screen.getByText("Les factures du mois.")).toBeTruthy();
     expect(screen.queryByLabelText("Afficher le message de Camille Rousseau")).toBeNull();
     expect(screen.queryByLabelText("Déplier les 1 message antérieur")).toBeNull();
-
-    fireEvent.click(screen.getByLabelText("Déplier les 1 message suivant"));
-
-    expect(screen.getByLabelText("Afficher le message de Roman Lavande")).toBeTruthy();
-    expect(screen.queryByLabelText("Afficher le message de Camille Rousseau")).toBeNull();
+    expect(screen.queryByLabelText("Déplier les 1 message suivant")).toBeNull();
   });
 });
 
@@ -474,11 +472,12 @@ describe("actions par message du fil", () => {
     );
   };
 
-  it("sépare antérieurs et suivants autour du message ouvert", () => {
+  it("sépare antérieurs et promeut la réponse envoyée devant le message ouvert", () => {
     renderFil();
 
     expect(screen.getByLabelText("Déplier les 1 message antérieur")).toBeTruthy();
-    expect(screen.getByLabelText("Déplier les 1 message suivant")).toBeTruthy();
+    const replyCard = screen.getByTestId("lead-reply-card");
+    expect(within(replyCard).getByText("Ma réponse")).toBeTruthy();
   });
 
   it("répond au message déplié, pas au dernier du fil", () => {

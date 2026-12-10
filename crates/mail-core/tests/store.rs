@@ -453,6 +453,63 @@ fn sent_folder_threads_have_no_sender_prefix() {
 }
 
 #[test]
+fn threads_in_folder_attaches_newer_sent_reply_without_altering_counts() {
+    let store = open();
+    store
+        .upsert_folder(&Folder {
+            account_id: "perso".to_string(),
+            path: "Sent".to_string(),
+            name: "Envoyés".to_string(),
+            role: FolderRole::Sent,
+            delimiter: None,
+            uidvalidity: 1,
+            uidnext: 10,
+            modseq: None,
+            last_sync_at: None,
+        })
+        .expect("dossier Sent");
+
+    let question = message(1, "t-replied", "Client", "Demande devis", 10);
+    let mut my_reply = message(2, "t-replied", "Roman", "Re: Demande devis", 20);
+    my_reply.folder_path = "Sent".to_string();
+    my_reply.preview = "Voici le devis mis à jour".to_string();
+
+    let old_q = message(3, "t-followup", "Client", "Bug VPN", 10);
+    let mut old_reply = message(4, "t-followup", "Roman", "Re: Bug VPN", 15);
+    old_reply.folder_path = "Sent".to_string();
+    let newer_incoming = message(5, "t-followup", "Client", "Re: Bug VPN", 25);
+
+    for mail in [&question, &my_reply, &old_q, &old_reply, &newer_incoming] {
+        store.upsert_message(mail).expect("insert");
+    }
+
+    let threads = store
+        .threads_in_folder("perso", "INBOX", -1, 0)
+        .expect("threads");
+    assert_eq!(threads.len(), 2);
+
+    let followup = threads
+        .iter()
+        .find(|t| t.id == "t-followup")
+        .expect("t-followup");
+    assert!(
+        followup.sent_reply.is_none(),
+        "un nouveau mail entrant après notre réponse efface sent_reply"
+    );
+
+    let replied = threads
+        .iter()
+        .find(|t| t.id == "t-replied")
+        .expect("t-replied");
+    assert_eq!(replied.count, 1);
+    assert_eq!(replied.primary.uid, 1);
+    let sent = replied.sent_reply.as_ref().expect("sent_reply présent");
+    assert_eq!(sent.uid, 2);
+    assert_eq!(sent.folder_path, "Sent");
+    assert_eq!(sent.preview, "Voici le devis mis à jour");
+}
+
+#[test]
 fn full_thread_spans_every_folder() {
     let store = open();
     let mut question = message(1, "t1", "Marc Delaunay", "Planning", 10);

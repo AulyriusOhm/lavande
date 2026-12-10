@@ -55,6 +55,8 @@ import {
   markCategoriesOnboarded,
 } from "@/components/category-manager-sheet";
 import { moveFolderPath } from "@/lib/folder-tree";
+import { threadReplyStatus } from "@/lib/reply-status";
+import { teamContextOf } from "@/lib/team";
 import { MobileEnvironmentPill } from "@/components/environment-bar";
 
 type Filter =
@@ -186,6 +188,7 @@ export function InboxScreen({
     setMailDensity,
     mailPreview,
     mailPreviewStyle,
+    teamContext,
   } = usePrefs();
   const summaryLabel = currentPeriod(summaryConfig).label;
   const {
@@ -387,12 +390,25 @@ export function InboxScreen({
     [decisionIndex, isDecisionReady, triagePendingKeys],
   );
 
+  const isThreadAnswered = useCallback(
+    (thread: Thread) => {
+      if (thread.primary.answered) return true;
+      if (folder === "sent" || folder === "drafts") return false;
+      const status = threadReplyStatus(thread, {
+        selfEmail: accountById(thread.primary.account)?.email,
+        team: teamContextOf({ teamContext }, thread.primary.account),
+      });
+      return status !== null;
+    },
+    [accountById, folder, teamContext],
+  );
+
   const smartCounts = useMemo(
     () =>
       inboxSmartCounts(smartActive ? threads : [], decisionForThread, {
         customCategories: decisionPrefs.customCategories,
         thresholds: decisionPrefs.thresholds,
-        answered: (thread) => Boolean(thread.primary.answered),
+        answered: isThreadAnswered,
       }),
     [
       smartActive,
@@ -400,6 +416,7 @@ export function InboxScreen({
       decisionForThread,
       decisionPrefs.customCategories,
       decisionPrefs.thresholds,
+      isThreadAnswered,
     ],
   );
   const chipEntries = inboxChipEntries(smartCounts);
@@ -547,7 +564,7 @@ export function InboxScreen({
     }
     if (!dec) return false;
     if (filter === "needs_reply") {
-      return dec.needsReply >= decisionPrefs.thresholds.category && !thread.primary.answered;
+      return dec.needsReply >= decisionPrefs.thresholds.category && !isThreadAnswered(thread);
     }
     if (filter.startsWith("group:")) {
       const group = inboxGroup(filter.slice("group:".length));

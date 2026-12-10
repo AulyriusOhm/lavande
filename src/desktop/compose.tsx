@@ -135,6 +135,7 @@ export function DesktopCompose() {
         minWidth: 480,
         minHeight: 420,
         center: true,
+        dragDropEnabled: false,
       });
       if (!detachedRef.current) {
         void created.close().catch(() => {});
