@@ -907,6 +907,7 @@ async fn finish_with_exchange(
         }
         let _ = session.logout().await;
         state.complete_reauth(&config).await?;
+        crate::events::unwatch(state, &config.id);
         state
             .events()
             .publish(crate::events::Event::accounts_updated(&config.id));

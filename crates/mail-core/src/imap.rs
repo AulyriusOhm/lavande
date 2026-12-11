@@ -149,6 +149,33 @@ fn auth_failure(message: String) -> ConnectFailure {
     }
 }
 
+/// Repli `AUTHENTICATE PLAIN` → `LOGIN` uniquement lorsque le serveur rejette
+/// le mécanisme SASL lui-même (`BAD` ou mécanisme non pris en charge), jamais
+/// sur un `NO` d'identifiants refusés — sinon chaque mauvais mot de passe
+/// compterait double auprès des protections anti-bruteforce (Zimbra/fail2ban).
+fn should_fallback_to_login(error: &Error) -> bool {
+    match error {
+        Error::Bad(_) => true,
+        Error::No(message) => {
+            let lower = message.to_ascii_lowercase();
+            if lower.contains("authenticationfailed")
+                || lower.contains("invalid credentials")
+                || lower.contains("authentication failed")
+                || lower.contains("login failed")
+            {
+                return false;
+            }
+            lower.contains("mechanism")
+                || lower.contains("unsupported")
+                || lower.contains("not supported")
+                || lower.contains("not implemented")
+                || lower.contains("not available")
+                || lower.contains("disabled")
+        }
+        _ => false,
+    }
+}
+
 /// Opens a TLS connection and authenticates. Implicit TLS and STARTTLS both
 /// end up as a `TlsStream<TcpStream>` session. Un incident de transport est
 /// retenté une fois, après un court délai.
@@ -229,7 +256,7 @@ async fn connect_once(
                 .await;
             let client = match plain {
                 Ok(session) => return Ok(session),
-                Err((Error::Bad(_) | Error::No(_), client)) => client,
+                Err((error, client)) if should_fallback_to_login(&error) => client,
                 Err((error, _)) => return Err(auth_failure(error.to_string())),
             };
             client
@@ -990,15 +1017,17 @@ fn scoring_uids(uids: &[u32]) -> Vec<u32> {
 /// by design — a server that refuses the partial fetch, or answers it in a
 /// shape this client cannot read, leaves the aperçus empty and the sync that
 /// already wrote the headers untouched.
+/// Retourne `true` si la session IMAP reste saine et réutilisable, `false` si
+/// le fetch partiel a échoué (la réponse pouvant avoir désaligné le flux).
 async fn import_previews(
     session: &mut ImapSession,
     store: &Store,
     account_id: &str,
     folder_path: &str,
     uids: &[u32],
-) {
+) -> bool {
     if uids.is_empty() {
-        return;
+        return true;
     }
     let fetches: Vec<Fetch> = match session
         .uid_fetch(
@@ -1011,12 +1040,12 @@ async fn import_previews(
             Ok(fetches) => fetches,
             Err(error) => {
                 tracing::warn!(%error, "aperçus illisibles, synchronisation sans aperçu");
-                return;
+                return false;
             }
         },
         Err(error) => {
             tracing::warn!(%error, "aperçu refusé par le serveur, synchronisation sans aperçu");
-            return;
+            return false;
         }
     };
     for fetch in fetches {
@@ -1034,11 +1063,25 @@ async fn import_previews(
             tracing::warn!(uid, %error, "aperçu non enregistré");
         }
     }
+    true
 }
 
-/// Aperçus sur une connexion dédiée : une réponse partielle que le client ne
-/// sait pas lire empoisonne la session qui l'a reçue, et la synchro principale
-/// n'en voit alors rien. Best-effort : tout échec laisse les aperçus vides.
+/// Lit les aperçus sur une session déjà authentifiée dont le dossier `folder_path`
+/// est sélectionné : évite d'ouvrir une nouvelle connexion TLS + LOGIN à chaque
+/// dossier synchronisé. Retourne `false` si la session a rencontré une erreur de
+/// lecture et ne doit plus être réutilisée.
+pub async fn fetch_previews_selected(
+    session: &mut ImapSession,
+    store: &Store,
+    account_id: &str,
+    folder_path: &str,
+    uids: &[u32],
+) -> bool {
+    import_previews(session, store, account_id, folder_path, uids).await
+}
+
+/// Aperçus sur une connexion dédiée lorsque l'appelant ne tient pas déjà une
+/// session ouverte. Best-effort : tout échec laisse les aperçus vides.
 pub async fn fetch_previews(
     cfg: &AccountConfig,
     tls_options: &TlsOptions,
@@ -1061,9 +1104,11 @@ pub async fn fetch_previews(
         tracing::warn!(%error, "aperçus : dossier inaccessible");
         return;
     }
-    import_previews(&mut session, store, account_id, folder_path, uids).await;
-    if let Err(error) = session.logout().await {
-        tracing::warn!(%error, "fermeture de la session imap (aperçus)");
+    let healthy = import_previews(&mut session, store, account_id, folder_path, uids).await;
+    if healthy {
+        if let Err(error) = session.logout().await {
+            tracing::warn!(%error, "fermeture de la session imap (aperçus)");
+        }
     }
 }
 
@@ -1774,6 +1819,25 @@ mod tests {
             !refus.transport,
             "un vrai refus d'identifiants est permanent"
         );
+    }
+
+    #[test]
+    fn repli_login_uniquement_si_mecanisme_plain_non_supporte() {
+        assert!(should_fallback_to_login(&Error::Bad(
+            "Unrecognized command".to_string()
+        )));
+        assert!(should_fallback_to_login(&Error::No(
+            "Unsupported authentication mechanism".to_string()
+        )));
+        assert!(!should_fallback_to_login(&Error::No(
+            "[AUTHENTICATIONFAILED] Authentication failed.".to_string()
+        )));
+        assert!(!should_fallback_to_login(&Error::No(
+            "LOGIN failed".to_string()
+        )));
+        assert!(!should_fallback_to_login(&Error::No(
+            "Invalid credentials".to_string()
+        )));
     }
 
     fn unread() -> Flags {

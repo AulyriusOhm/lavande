@@ -397,13 +397,21 @@ impl Events {
 }
 
 /// Démarre une veille par compte (une seule par compte) : IDLE sur INBOX, puis
-/// synchro du dossier dès que le serveur signale du nouveau.
+/// synchro du dossier dès que le serveur signale du nouveau. Les comptes en
+/// attente de reconnexion / nouveau mot de passe ne sont pas démarrés tant que
+/// leurs identifiants n'ont pas été mis à jour.
 pub async fn watch_all(state: &Arc<AppState>) {
-    let Ok(accounts) = state.accounts().await else {
+    let Ok(stored) = state.stored_accounts() else {
         return;
     };
-    for config in accounts {
-        watch_account(state, config);
+    for account in stored {
+        if account.needs_reauth {
+            tracing::debug!(account = %account.id, "veille IDLE en pause (authentification requise)");
+            continue;
+        }
+        if let Ok(config) = state.account(&account.id).await {
+            watch_account(state, config);
+        }
     }
 }
 
@@ -417,6 +425,17 @@ pub fn watch_account(state: &Arc<AppState>, config: AccountConfig) {
             loop {
                 match watch_once(&running, &config, &mut reconnect_delay).await {
                     Ok(()) => reconnect_delay = RECONNECT_DELAY,
+                    Err(error) if error.is_credential_rejected() => {
+                        tracing::warn!(
+                            account = %config.id,
+                            error = %error,
+                            "veille IDLE mise en pause : identifiants refusés"
+                        );
+                        // Libère l'emplacement du veilleur : la mise à jour du
+                        // mot de passe ou la reconnexion OAuth le relancera.
+                        let _ = running.events().leave(&config.id);
+                        return;
+                    }
                     Err(error) => {
                         tracing::debug!(
                             account = %config.id,
@@ -442,7 +461,7 @@ pub fn watch_account(state: &Arc<AppState>, config: AccountConfig) {
 /// `abort` ne coupe qu'aux points d'await : les accès rusqlite sont synchrones
 /// et un `spawn_blocking` déjà lancé va à son terme, donc aucune écriture n'est
 /// interrompue au milieu.
-pub fn unwatch(state: &Arc<AppState>, account_id: &str) {
+pub fn unwatch(state: &AppState, account_id: &str) {
     let Some(handle) = state.events().leave(account_id) else {
         return;
     };
@@ -492,7 +511,11 @@ async fn watch_once(
 
         match response {
             IdleResponse::NewData(_) => {
-                sync_and_publish(state, config, &mut session, "INBOX").await;
+                if !sync_and_publish(state, config, &mut session, "INBOX").await {
+                    return Err(MailError::Imap(
+                        "session IDLE réinitialisée après lecture des aperçus".to_string(),
+                    ));
+                }
             }
             IdleResponse::Timeout => continue,
             IdleResponse::ManualInterrupt => return Ok(()),
@@ -500,12 +523,14 @@ async fn watch_once(
     }
 }
 
+/// Retourne `false` si la session a rencontré un défaut de lecture des aperçus
+/// et doit être réouverte proprement avant le prochain `IDLE`.
 async fn sync_and_publish(
     state: &Arc<AppState>,
     config: &AccountConfig,
     session: &mut ImapSession,
     folder_path: &str,
-) {
+) -> bool {
     let mapping = FolderMapping::default();
     match imap::sync_folder(session, state.store(), &config.id, folder_path, &mapping).await {
         Ok(report) => {
@@ -515,18 +540,30 @@ async fn sync_and_publish(
                     folder = folder_path,
                     "veille réveillée sans changement"
                 );
-                return;
+                return true;
             }
-            imap::fetch_previews(
-                config,
-                state.tls(),
-                state.store(),
-                &config.id,
-                folder_path,
-                &report.preview_uids,
-            )
-            .await;
-            crate::rspamd::score_new_uids(state, config, folder_path, &report.new_uids).await;
+            let healthy = if report.preview_uids.is_empty() {
+                true
+            } else {
+                imap::fetch_previews_selected(
+                    session,
+                    state.store(),
+                    &config.id,
+                    folder_path,
+                    &report.preview_uids,
+                )
+                .await
+            };
+            if healthy && !report.new_uids.is_empty() {
+                crate::rspamd::score_new_uids_selected(
+                    state,
+                    config,
+                    session,
+                    folder_path,
+                    &report.new_uids,
+                )
+                .await;
+            }
             tracing::info!(
                 account = %config.id,
                 inserted = report.inserted,
@@ -552,25 +589,27 @@ async fn sync_and_publish(
                 report: Some(FolderReport::new(folder_path.to_string(), report)),
                 new_mails,
             });
+            healthy
         }
         Err(error) => {
-            tracing::warn!(account = %config.id, error = %error, "synchro IDLE impossible")
+            tracing::warn!(account = %config.id, error = %error, "synchro IDLE impossible");
+            true
         }
     }
 }
 
-/// Signale au front l'autorisation révoquée, et rien d'autre : le veilleur
-/// réessaie avec un délai croissant, c'est ce qui le remet en marche une fois le
-/// compte reconnecté. Un échec d'écriture reste un avertissement — la boîte ne
-/// doit jamais s'arrêter là-dessus.
+/// Signale au front que le serveur a refusé les identifiants (jeton OAuth
+/// révoqué ou mot de passe rejeté) : le compte est marqué `needs_reauth` et la
+/// veille se met en pause jusqu'à action de l'utilisateur pour ne jamais
+/// marteler le serveur d'échecs de connexion.
 async fn fail_connect(state: &Arc<AppState>, account_id: &str, error: &MailError) {
-    if matches!(error, MailError::OAuthRevoked(_)) {
+    if error.is_credential_rejected() {
         let marked = state.mark_reauth_required(account_id).await;
         if let Err(failure) = marked {
             tracing::warn!(
                 account = %account_id,
                 error = %failure,
-                "reconnexion OAuth2 non enregistrée"
+                "état d'authentification non enregistré"
             );
         }
     }
@@ -647,35 +686,97 @@ pub fn spawn_periodic_sync(state: &Arc<AppState>) -> JoinHandle<()> {
     })
 }
 
-/// Une passe de synchro douce : chaque dossier hors réception est réconcilié
-/// par sa propre session IMAP. Un compte ou un dossier injoignable n'arrête que
-/// lui-même, et la passe suivante repart de la configuration du moment.
+/// Une passe de synchro douce : **une seule** session IMAP par compte pour tous
+/// ses dossiers hors réception (zéro rafale de logins). Les comptes marqués
+/// `needs_reauth` sont ignorés, et tout refus d'identifiants stoppe aussitôt le
+/// compte et sa veille IDLE pour éviter tout ban serveur.
 async fn soft_sync(state: &Arc<AppState>) -> CycleReport {
     let mut cycle = CycleReport::default();
-    let accounts = match state.accounts().await {
+    let stored = match state.stored_accounts() {
         Ok(accounts) => accounts,
         Err(error) => {
             tracing::warn!(%error, "comptes illisibles pour la synchro douce");
             return cycle;
         }
     };
-    for config in &accounts {
-        let folders = match soft_folders(state, &config.id) {
+    let mapping = FolderMapping::default();
+    for account in &stored {
+        if account.needs_reauth {
+            tracing::debug!(
+                account = %account.id,
+                "synchro douce ignorée (authentification requise)"
+            );
+            continue;
+        }
+        let folders = match soft_folders(state, &account.id) {
             Ok(folders) => folders,
             Err(error) => {
                 cycle.failed += 1;
                 tracing::warn!(
-                    account = %config.id,
+                    account = %account.id,
                     %error,
                     "dossiers de la synchro douce illisibles"
                 );
                 continue;
             }
         };
+        if folders.is_empty() {
+            continue;
+        }
+        let config = match state.account(&account.id).await {
+            Ok(config) => config,
+            Err(error) => {
+                cycle.failed += 1;
+                tracing::warn!(
+                    account = %account.id,
+                    %error,
+                    "configuration illisible pour la synchro douce"
+                );
+                continue;
+            }
+        };
+        let mut session = match imap::connect_with(&config, state.tls()).await {
+            Ok(session) => session,
+            Err(error) => {
+                cycle.failed += 1;
+                fail_connect(state, &config.id, &error).await;
+                if error.is_credential_rejected() {
+                    unwatch(state, &config.id);
+                }
+                tracing::warn!(
+                    account = %config.id,
+                    error = %error,
+                    "synchro douce : connexion impossible"
+                );
+                continue;
+            }
+        };
+        imap::enable_condstore(&mut session).await;
+
+        let mut pending_previews: Vec<(String, Vec<u32>)> = Vec::new();
+        let mut pending_scoring: Vec<(String, Vec<u32>)> = Vec::new();
+        let mut preload_folders: Vec<String> = Vec::new();
+        let mut session_healthy = true;
+
         for folder_path in folders {
-            match crate::routes::mail::sync_folder(state, config, &folder_path).await {
+            match imap::sync_folder(
+                &mut session,
+                state.store(),
+                &config.id,
+                &folder_path,
+                &mapping,
+            )
+            .await
+            {
                 Ok(report) => {
                     cycle.synced += 1;
+                    if !report.preview_uids.is_empty() {
+                        pending_previews.push((folder_path.clone(), report.preview_uids.clone()));
+                    }
+                    if !report.new_uids.is_empty() {
+                        pending_scoring.push((folder_path.clone(), report.new_uids.clone()));
+                    }
+                    preload_folders.push(folder_path.clone());
                     publish_soft_sync(state, &config.id, &folder_path, report);
                 }
                 Err(error) => {
@@ -684,10 +785,72 @@ async fn soft_sync(state: &Arc<AppState>) -> CycleReport {
                         account = %config.id,
                         folder = %folder_path,
                         error = %error,
-                        "synchro douce impossible"
+                        "synchro douce interrompue pour ce compte"
                     );
+                    session_healthy = false;
+                    break;
                 }
             }
+        }
+
+        if session_healthy {
+            for (folder_path, uids) in pending_previews {
+                if let Err(error) = session.select(&folder_path).await {
+                    tracing::debug!(
+                        account = %config.id,
+                        folder = %folder_path,
+                        %error,
+                        "synchro douce : dossier inaccessible pour aperçus"
+                    );
+                    session_healthy = false;
+                    break;
+                }
+                if !imap::fetch_previews_selected(
+                    &mut session,
+                    state.store(),
+                    &config.id,
+                    &folder_path,
+                    &uids,
+                )
+                .await
+                {
+                    session_healthy = false;
+                    break;
+                }
+            }
+        }
+
+        if session_healthy {
+            for (folder_path, uids) in pending_scoring {
+                if let Err(error) = session.select(&folder_path).await {
+                    tracing::debug!(
+                        account = %config.id,
+                        folder = %folder_path,
+                        %error,
+                        "synchro douce : dossier inaccessible pour scoring"
+                    );
+                    session_healthy = false;
+                    break;
+                }
+                crate::rspamd::score_new_uids_selected(
+                    state,
+                    &config,
+                    &mut session,
+                    &folder_path,
+                    &uids,
+                )
+                .await;
+            }
+        }
+
+        if session_healthy {
+            if let Err(error) = session.logout().await {
+                tracing::debug!(account = %config.id, error = %error, "fermeture de la session de synchro douce");
+            }
+        }
+
+        if !preload_folders.is_empty() {
+            crate::routes::mail::spawn_preload_account_bodies(state, &config, preload_folders);
         }
     }
     cycle
@@ -750,19 +913,29 @@ fn publish_soft_sync(
 /// qu'un carnet réellement injoignable laisse un avertissement.
 async fn carddav_sync(state: &Arc<AppState>) -> CycleReport {
     let mut cycle = CycleReport::default();
-    let accounts = match state.accounts().await {
+    let stored = match state.stored_accounts() {
         Ok(accounts) => accounts,
         Err(error) => {
             tracing::warn!(%error, "comptes illisibles pour la synchro des carnets");
             return cycle;
         }
     };
-    for config in &accounts {
-        if !crate::routes::contacts::has_directory(config) {
+    for account in &stored {
+        if account.needs_reauth {
+            tracing::debug!(
+                account = %account.id,
+                "carnet CardDAV ignoré (authentification requise)"
+            );
+            continue;
+        }
+        let Ok(config) = state.account(&account.id).await else {
+            continue;
+        };
+        if !crate::routes::contacts::has_directory(&config) {
             tracing::debug!(account = %config.id, "compte sans carnet joignable par mot de passe");
             continue;
         }
-        match crate::routes::contacts::sync_carddav(state, config, None).await {
+        match crate::routes::contacts::sync_carddav(state, &config, None).await {
             Ok(synced) => {
                 cycle.synced += 1;
                 tracing::debug!(

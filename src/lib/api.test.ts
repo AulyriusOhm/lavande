@@ -40,6 +40,23 @@ describe("mailApi · renommage de compte", () => {
   });
 });
 
+describe("mailApi · mise à jour du mot de passe", () => {
+  it("envoie un PATCH sur /password avec le nouveau mot de passe", async () => {
+    const fetchMock = vi.fn(async () =>
+      response({ id: "a1", label: "Travail", needs_reauth: false }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const summary = await mailApi.updateAccountPassword("a 1", "nouveau-secret");
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/accounts/a%201/password");
+    expect(init.method).toBe("PATCH");
+    expect(init.body).toBe(JSON.stringify({ password: "nouveau-secret" }));
+    expect(summary.needs_reauth).toBe(false);
+  });
+});
+
 describe("mailApi · choix des dossiers synchronisés", () => {
   it("envoie la sélection en PATCH sur /sync-folders", async () => {
     const fetchMock = vi.fn(async () =>

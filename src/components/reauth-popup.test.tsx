@@ -47,4 +47,25 @@ describe("ReauthPopup", () => {
 
     expect(onDismiss).toHaveBeenCalledTimes(1);
   });
+
+  it("propose la saisie du nouveau mot de passe pour un compte IMAP à mot de passe", async () => {
+    const onUpdatePassword = vi.fn(async () => {});
+    render(
+      <ReauthPopup
+        alert={{ accountId: "pro", label: "Travail", email: "roman@grenoble.archi.fr" }}
+        isPassword
+        onDismiss={vi.fn()}
+        onReconnect={vi.fn()}
+        onUpdatePassword={onUpdatePassword}
+      />,
+    );
+
+    expect(screen.getByText("Mot de passe requis")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Nouveau mot de passe pour Travail"), {
+      target: { value: "nouveau-mdp" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Mettre à jour le mot de passe/i }));
+
+    expect(onUpdatePassword).toHaveBeenCalledWith("pro", "nouveau-mdp");
+  });
 });

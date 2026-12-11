@@ -195,6 +195,71 @@ describe("Réglages · comptes", () => {
     expect(actions?.className).toContain("flex-wrap");
     expect(actions?.parentElement?.className).toContain("min-w-0");
   });
+
+  it("met à jour le mot de passe d'un compte existant et lève le bandeau d'alerte", async () => {
+    let needsReauth = true;
+    let savedPassword = "";
+    const fetchMock = vi.fn(async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url.endsWith("/pgp/keys")) return response({ keys: [] });
+      if (url === "/api/accounts") {
+        return response([
+          { ...ACCOUNT, auth_kind: "password", needs_reauth: needsReauth },
+          OAUTH_ACCOUNT,
+        ]);
+      }
+      if (method === "PATCH" && url === "/api/accounts/a1/password") {
+        savedPassword = (JSON.parse(String(init?.body)) as { password: string }).password;
+        needsReauth = false;
+        return response({ ...ACCOUNT, auth_kind: "password", needs_reauth: false });
+      }
+      if (url.endsWith("/folders")) return response(FOLDERS);
+      return response([]);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    mount();
+
+    expect(await screen.findByText("Mot de passe requis")).toBeTruthy();
+    expect(screen.queryByLabelText("Modifier le mot de passe de Gmail")).toBeNull();
+
+    fireEvent.click(screen.getByLabelText("Modifier le mot de passe de Perso"));
+    fireEvent.change(screen.getByLabelText("Nouveau mot de passe pour roman@lavande.mail"), {
+      target: { value: "mon-nouveau-mdp" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+
+    await waitFor(() => expect(savedPassword).toBe("mon-nouveau-mdp"));
+    await waitFor(() => expect(screen.queryByText("Mot de passe requis")).toBeNull());
+    expect(screen.queryByLabelText("Nouveau mot de passe pour roman@lavande.mail")).toBeNull();
+  });
+
+  it("affiche l'erreur IMAP en ligne si le nouveau mot de passe est refusé", async () => {
+    const fetchMock = vi.fn(async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url.endsWith("/pgp/keys")) return response({ keys: [] });
+      if (url === "/api/accounts") return response([{ ...ACCOUNT, auth_kind: "password" }]);
+      if (method === "PATCH" && url === "/api/accounts/a1/password") {
+        return response({ error: "identifiants refusés par le serveur", kind: "auth" }, 401);
+      }
+      if (url.endsWith("/folders")) return response(FOLDERS);
+      return response([]);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    mount();
+
+    fireEvent.click(await screen.findByLabelText("Modifier le mot de passe de Perso"));
+    fireEvent.change(screen.getByLabelText("Nouveau mot de passe pour roman@lavande.mail"), {
+      target: { value: "mauvais-mdp" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "identifiants refusés par le serveur",
+    );
+    expect(screen.getByLabelText("Nouveau mot de passe pour roman@lavande.mail")).toBeTruthy();
+  });
 });
 
 describe("Réglages · dossiers synchronisés", () => {

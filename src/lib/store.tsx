@@ -546,6 +546,7 @@ export type MailStoreValue = {
   closeConnect: () => void;
   createAccount: (input: NewAccount) => Promise<string>;
   renameAccount: (id: string, label: string) => Promise<void>;
+  updateAccountPassword: (id: string, password: string) => Promise<void>;
   /** Applique la sélection IA renvoyée par le service : la portée du résumé suit. */
   applyAiFolders: (accountId: string, folders: string[] | null) => void;
   askRemoveAccount: (account: Account) => void;
@@ -3498,6 +3499,29 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     [notify, readOnlyBlocked],
   );
 
+  const updateAccountPassword = useCallback(
+    async (id: string, password: string) => {
+      if (readOnlyBlocked()) {
+        throw new Error("Mode lecture seule actif");
+      }
+      if (!password) {
+        throw new Error("Mot de passe requis");
+      }
+      const summary = await mailApi.updateAccountPassword(id, password);
+      setAccounts((current) =>
+        current.map((entry) =>
+          entry.id === id
+            ? { ...entry, label: summary.label, needsReauth: false }
+            : entry,
+        ),
+      );
+      setReauthAlert((current) => (current?.accountId === id ? null : current));
+      notify(`Mot de passe mis à jour · ${summary.label}`);
+      setRevision((value) => value + 1);
+    },
+    [notify, readOnlyBlocked],
+  );
+
   /** Sélection IA d'un compte, tenue localement : la portée du résumé suit le réglage. */
   const applyAiFolders = useCallback((accountId: string, folders: string[] | null) => {
     setAccounts((current) =>
@@ -4600,6 +4624,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       closeConnect,
       createAccount,
       renameAccount,
+      updateAccountPassword,
       applyAiFolders,
       askRemoveAccount,
       cancelRemoveAccount,
@@ -4719,6 +4744,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       closeConnect,
       createAccount,
       renameAccount,
+      updateAccountPassword,
       applyAiFolders,
       askRemoveAccount,
       cancelRemoveAccount,

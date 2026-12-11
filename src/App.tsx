@@ -23,15 +23,19 @@ const PhoneApp = lazy(() =>
 );
 
 function ReauthHost() {
-  const { reauthAlert, dismissReauthAlert, reconnectAccount } = useMailStore();
+  const { accounts, reauthAlert, dismissReauthAlert, reconnectAccount, updateAccountPassword } =
+    useMailStore();
+  const target = reauthAlert ? accounts.find((entry) => entry.id === reauthAlert.accountId) : null;
   return (
     <ReauthPopup
       alert={reauthAlert}
+      isPassword={Boolean(target && !target.oauth)}
       onDismiss={dismissReauthAlert}
       onReconnect={(accountId) => {
         if (!reauthAlert) return;
         void reconnectAccount({ id: accountId, label: reauthAlert.label });
       }}
+      onUpdatePassword={updateAccountPassword}
     />
   );
 }

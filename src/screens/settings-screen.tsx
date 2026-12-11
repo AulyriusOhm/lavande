@@ -10,11 +10,14 @@ import {
   ChevronRight,
   Clock,
   Download,
+  Eye,
+  EyeOff,
   FolderTree,
   KeyRound,
   Keyboard,
   Link2,
   ListChecks,
+  Loader2,
   Lock,
   Mail as MailIcon,
   Moon,
@@ -74,7 +77,7 @@ import { ImagesAllowedSection } from "@/components/images-allowed";
 import { EnvironmentsSettings } from "@/components/environments-settings";
 import { KanbanSettings } from "@/components/kanban-settings";
 import { SignatureEditor } from "@/components/signature-editor";
-import { isWebmail, mailApi } from "@/lib/api";
+import { errorText, isWebmail, mailApi } from "@/lib/api";
 import { DEFAULT_COPILOT_CLIENT_ID, copilotModels, useCopilotSession } from "@/lib/copilot";
 import { openExternal } from "@/lib/open-external";
 import { formatTokens, lastDays, resetAiStats, topModels } from "@/lib/ai-stats";
@@ -208,6 +211,7 @@ export function SettingsScreen({
     readOnly,
     openConnect,
     askRemoveAccount,
+    updateAccountPassword,
     reconnectAccount,
     folderOptions,
     hiddenFolderOptions,
@@ -265,6 +269,11 @@ export function SettingsScreen({
   const { llm, decision } = ai;
   const decisionLayerReady = decisionReady(decision);
   const [openGroup, setOpenGroup] = useState<GroupId | null>(null);
+  const [passwordAccount, setPasswordAccount] = useState<string | null>(null);
+  const [passwordValue, setPasswordValue] = useState("");
+  const [passwordVisible, setPasswordVisible] = useState(false);
+  const [savingPassword, setSavingPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
   const [teamAccount, setTeamAccount] = useState<string | null>(null);
   const [signatureAccount, setSignatureAccount] = useState<string | null>(null);
   const signaturesRef = useRef<HTMLDivElement | null>(null);
@@ -557,60 +566,177 @@ export function SettingsScreen({
           <BlurFade delay={0.08}>
             <Card className="mx-5 divide-y divide-line/80 overflow-hidden">
               {accounts.map((item) => (
-                <div
-                  key={item.id}
-                  className={cn(
-                    "flex items-center gap-1 pr-1.5 transition-colors",
-                    item.id === account && "bg-accent-soft/40",
-                  )}
-                >
-                  <button
-                    type="button"
-                    onClick={onOpenAccounts}
-                    className="focus-row flex min-w-0 flex-1 items-center gap-3 py-3 pr-1 pl-3.5 text-left transition-colors hover:bg-surface-2/70"
-                  >
-                    <span
-                      className="grid size-8 shrink-0 place-items-center rounded-xl text-[11px] font-black"
-                      style={{ backgroundColor: item.color, color: accentContrast(item.color) }}
-                    >
-                      {item.label[0]}
-                    </span>
-                    <span className="min-w-0 flex-1 leading-tight">
-                      <span className="block truncate text-[12.5px] font-bold text-ink">{item.label}</span>
-                      <span className="block truncate text-[12px] font-medium text-ink-muted">{item.email}</span>
-                    </span>
-                    {item.needsReauth ? (
-                      <span className="shrink-0 rounded-full bg-amber-500/14 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
-                        Connexion expirée
-                      </span>
-                    ) : null}
-                    {unreadFor(item.id) > 0 && (
-                      <span className="rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-bold text-accent-ink">
-                        {unreadFor(item.id)}
-                      </span>
+                <div key={item.id}>
+                  <div
+                    className={cn(
+                      "flex items-center gap-1 pr-1.5 transition-colors",
+                      item.id === account && "bg-accent-soft/40",
                     )}
-                    <ChevronRight className="size-4 shrink-0 text-ink-muted" />
-                  </button>
-                  {mode === "api" && !readOnly && item.oauth && (
+                  >
                     <button
                       type="button"
-                      aria-label={`Reconnecter ${item.label}`}
-                      onClick={() => void reconnectAccount(item)}
-                      className="focus-ring grid size-11 shrink-0 place-items-center rounded-full text-ink-muted transition-colors hover:bg-accent-soft hover:text-accent-ink"
+                      onClick={onOpenAccounts}
+                      className="focus-row flex min-w-0 flex-1 items-center gap-3 py-3 pr-1 pl-3.5 text-left transition-colors hover:bg-surface-2/70"
                     >
-                      <RefreshCw className="size-3.5" />
+                      <span
+                        className="grid size-8 shrink-0 place-items-center rounded-xl text-[11px] font-black"
+                        style={{ backgroundColor: item.color, color: accentContrast(item.color) }}
+                      >
+                        {item.label[0]}
+                      </span>
+                      <span className="min-w-0 flex-1 leading-tight">
+                        <span className="block truncate text-[12.5px] font-bold text-ink">{item.label}</span>
+                        <span className="block truncate text-[12px] font-medium text-ink-muted">{item.email}</span>
+                      </span>
+                      {item.needsReauth ? (
+                        <span className="shrink-0 rounded-full bg-amber-500/14 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                          {item.oauth ? "Connexion expirée" : "Mot de passe requis"}
+                        </span>
+                      ) : null}
+                      {unreadFor(item.id) > 0 && (
+                        <span className="rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-bold text-accent-ink">
+                          {unreadFor(item.id)}
+                        </span>
+                      )}
+                      <ChevronRight className="size-4 shrink-0 text-ink-muted" />
                     </button>
-                  )}
-                  {mode === "api" && !readOnly && (
-                    <button
-                      type="button"
-                      aria-label={`Retirer le compte ${item.label}`}
-                      onClick={() => askRemoveAccount(item)}
-                      className="focus-ring grid size-11 shrink-0 place-items-center rounded-full text-ink-muted transition-colors hover:bg-rose-500/10 hover:text-rose-700 dark:hover:text-rose-300"
+                    {mode === "api" && !readOnly && item.oauth && (
+                      <button
+                        type="button"
+                        aria-label={`Reconnecter ${item.label}`}
+                        onClick={() => void reconnectAccount(item)}
+                        className="focus-ring grid size-11 shrink-0 place-items-center rounded-full text-ink-muted transition-colors hover:bg-accent-soft hover:text-accent-ink"
+                      >
+                        <RefreshCw className="size-3.5" />
+                      </button>
+                    )}
+                    {mode === "api" && !readOnly && !item.oauth && (
+                      <button
+                        type="button"
+                        aria-label={`Modifier le mot de passe de ${item.label}`}
+                        aria-pressed={passwordAccount === item.id}
+                        onClick={() => {
+                          if (passwordAccount === item.id) {
+                            setPasswordAccount(null);
+                            setPasswordValue("");
+                            setPasswordVisible(false);
+                            setPasswordError(null);
+                          } else {
+                            setPasswordAccount(item.id);
+                            setPasswordValue("");
+                            setPasswordVisible(false);
+                            setPasswordError(null);
+                          }
+                        }}
+                        className={cn(
+                          "focus-ring grid size-11 shrink-0 place-items-center rounded-full transition-colors",
+                          item.needsReauth || passwordAccount === item.id
+                            ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                            : "text-ink-muted hover:bg-accent-soft hover:text-accent-ink",
+                        )}
+                      >
+                        <KeyRound className="size-3.5" />
+                      </button>
+                    )}
+                    {mode === "api" && !readOnly && (
+                      <button
+                        type="button"
+                        aria-label={`Retirer le compte ${item.label}`}
+                        onClick={() => askRemoveAccount(item)}
+                        className="focus-ring grid size-11 shrink-0 place-items-center rounded-full text-ink-muted transition-colors hover:bg-rose-500/10 hover:text-rose-700 dark:hover:text-rose-300"
+                      >
+                        <Trash2 className="size-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  {mode === "api" && !readOnly && !item.oauth && passwordAccount === item.id ? (
+                    <form
+                      className="space-y-2.5 border-t border-line/60 bg-surface-2/50 px-3.5 py-3"
+                      onSubmit={async (event) => {
+                        event.preventDefault();
+                        if (!passwordValue) {
+                          setPasswordError("Saisis le nouveau mot de passe.");
+                          return;
+                        }
+                        setSavingPassword(true);
+                        setPasswordError(null);
+                        try {
+                          await updateAccountPassword(item.id, passwordValue);
+                          setPasswordAccount(null);
+                          setPasswordValue("");
+                          setPasswordVisible(false);
+                        } catch (failure) {
+                          setPasswordError(errorText(failure));
+                        } finally {
+                          setSavingPassword(false);
+                        }
+                      }}
                     >
-                      <Trash2 className="size-3.5" />
-                    </button>
-                  )}
+                      <p className="text-[11.5px] font-medium text-ink-muted">
+                        Lavande vérifie la connexion IMAP avant d’enregistrer le nouveau mot de passe.
+                      </p>
+                      <div className="relative">
+                        <input
+                          type={passwordVisible ? "text" : "password"}
+                          aria-label={`Nouveau mot de passe pour ${item.email}`}
+                          autoComplete="current-password"
+                          placeholder="Nouveau mot de passe"
+                          value={passwordValue}
+                          disabled={savingPassword}
+                          onChange={(event) => {
+                            setPasswordValue(event.target.value);
+                            if (passwordError) setPasswordError(null);
+                          }}
+                          className="focus-ring h-11 w-full rounded-2xl border border-line bg-surface pr-11 pl-3.5 text-[13px] font-medium text-ink placeholder:text-ink-muted"
+                        />
+                        <button
+                          type="button"
+                          aria-label={
+                            passwordVisible ? "Masquer le mot de passe" : "Afficher le mot de passe"
+                          }
+                          onClick={() => setPasswordVisible((value) => !value)}
+                          className="focus-ring absolute top-1/2 right-1 grid size-9 -translate-y-1/2 place-items-center rounded-full text-ink-muted hover:text-ink"
+                        >
+                          {passwordVisible ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                        </button>
+                      </div>
+                      {passwordError ? (
+                        <p
+                          role="alert"
+                          className="text-[11.5px] font-semibold text-rose-600 dark:text-rose-300"
+                        >
+                          {passwordError}
+                        </p>
+                      ) : null}
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          disabled={savingPassword}
+                          onClick={() => {
+                            setPasswordAccount(null);
+                            setPasswordValue("");
+                            setPasswordVisible(false);
+                            setPasswordError(null);
+                          }}
+                          className="focus-ring inline-flex min-h-10 items-center rounded-full px-3 text-[12px] font-bold text-ink-soft hover:bg-surface"
+                        >
+                          Annuler
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={savingPassword || !passwordValue}
+                          className="focus-ring inline-flex min-h-10 items-center gap-1.5 rounded-full bg-accent px-4 text-[12px] font-bold text-accent-contrast disabled:opacity-60"
+                        >
+                          {savingPassword ? (
+                            <Loader2 className="size-3.5 animate-spin" />
+                          ) : (
+                            <Check className="size-3.5" />
+                          )}
+                          {savingPassword ? "Vérification…" : "Enregistrer"}
+                        </button>
+                      </div>
+                    </form>
+                  ) : null}
                 </div>
               ))}
               {readOnly ? null : (

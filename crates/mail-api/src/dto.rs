@@ -274,6 +274,13 @@ pub struct RenameRequest {
     pub label: String,
 }
 
+#[derive(Deserialize)]
+pub struct UpdatePasswordRequest {
+    pub password: String,
+    #[serde(default)]
+    pub username: Option<String>,
+}
+
 /// `folders` omitted or `null` restores the default selection.
 #[derive(Deserialize)]
 pub struct SyncFoldersRequest {

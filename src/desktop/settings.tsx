@@ -10,6 +10,8 @@ import {
   ChevronDown,
   Columns3,
   Download,
+  Eye,
+  EyeOff,
   FileText,
   FolderTree,
   Globe,
@@ -1139,6 +1141,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
     openConnect,
     askRemoveAccount,
     renameAccount,
+    updateAccountPassword,
     reconnectAccount,
     triageMails,
     decisions,
@@ -1169,6 +1172,11 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
   const [exporting, setExporting] = useState<string | null>(null);
   const { keys, error: keysError, loading: keysLoading, load: loadKeys } = usePgpKeys();
   const [renaming, setRenaming] = useState<string | null>(null);
+  const [passwordAccount, setPasswordAccount] = useState<string | null>(null);
+  const [passwordValue, setPasswordValue] = useState("");
+  const [passwordVisible, setPasswordVisible] = useState(false);
+  const [savingPassword, setSavingPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
   const [folderPanel, setFolderPanel] = useState<string | null>(null);
   const [aiPanel, setAiPanel] = useState<string | null>(null);
   const [perimeterPanel, setPerimeterPanel] = useState<string | null>(null);
@@ -1275,6 +1283,8 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
   };
 
   const startRename = (id: string, label: string) => {
+    setPasswordAccount(null);
+    setPasswordError(null);
     setRenaming(id);
     setRenameValue(label);
   };
@@ -1291,6 +1301,38 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
       setRenaming(null);
     } finally {
       setSavingRename(false);
+    }
+  };
+
+  const startPasswordEdit = (id: string) => {
+    setRenaming(null);
+    setPasswordAccount(id);
+    setPasswordValue("");
+    setPasswordVisible(false);
+    setPasswordError(null);
+  };
+
+  const cancelPasswordEdit = () => {
+    setPasswordAccount(null);
+    setPasswordValue("");
+    setPasswordVisible(false);
+    setPasswordError(null);
+  };
+
+  const runUpdatePassword = async (id: string) => {
+    if (!passwordValue) {
+      setPasswordError("Saisis le nouveau mot de passe.");
+      return;
+    }
+    setSavingPassword(true);
+    setPasswordError(null);
+    try {
+      await updateAccountPassword(id, passwordValue);
+      cancelPasswordEdit();
+    } catch (failure) {
+      setPasswordError(errorText(failure));
+    } finally {
+      setSavingPassword(false);
     }
   };
 
@@ -1561,7 +1603,9 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                               <p className="truncate text-[12.5px] font-bold text-ink">{item.label}</p>
                               {index === 0 ? <Badge tone="accent">Principal</Badge> : null}
                               {item.needsReauth ? (
-                                <Badge tone="amber">Connexion expirée</Badge>
+                                <Badge tone="amber">
+                                  {item.oauth ? "Connexion expirée" : "Mot de passe requis"}
+                                </Badge>
                               ) : null}
                             </div>
                             <p className="truncate text-[11px] font-medium text-ink-muted">{item.email}</p>
@@ -1669,7 +1713,22 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                                   <RefreshCw className="size-3.5" />
                                   Reconnecter
                                 </DButton>
-                              ) : null}
+                              ) : readOnly ? null : (
+                                <DButton
+                                  variant={item.needsReauth ? "primary" : "ghost"}
+                                  size="sm"
+                                  aria-label={`Modifier le mot de passe de ${item.label}`}
+                                  aria-pressed={passwordAccount === item.id}
+                                  onClick={() =>
+                                    passwordAccount === item.id
+                                      ? cancelPasswordEdit()
+                                      : startPasswordEdit(item.id)
+                                  }
+                                >
+                                  <KeyRound className="size-3.5" />
+                                  Mot de passe
+                                </DButton>
+                              )}
                               {readOnly ? null : (
                                 <DButton variant="danger" size="sm" onClick={() => askRemoveAccount(item)}>
                                   <Trash2 className="size-3.5" />
@@ -1678,6 +1737,84 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                               )}
                             </div>
                           ))}
+                        {mode === "api" && !item.oauth && passwordAccount === item.id ? (
+                          <form
+                            className="mt-3 space-y-2 rounded-2xl border border-line bg-surface-2/60 p-3"
+                            onSubmit={(event) => {
+                              event.preventDefault();
+                              void runUpdatePassword(item.id);
+                            }}
+                          >
+                            <p className="text-[11.5px] font-medium text-ink-muted">
+                              Lavande teste la connexion IMAP avant d’enregistrer le nouveau mot de passe.
+                            </p>
+                            <div className="relative">
+                              <TextInput
+                                type={passwordVisible ? "text" : "password"}
+                                aria-label={`Nouveau mot de passe pour ${item.email}`}
+                                autoComplete="current-password"
+                                placeholder="Nouveau mot de passe"
+                                value={passwordValue}
+                                autoFocus
+                                disabled={savingPassword}
+                                onChange={(event) => {
+                                  setPasswordValue(event.target.value);
+                                  if (passwordError) setPasswordError(null);
+                                }}
+                                onKeyDown={(event) => {
+                                  if (event.key === "Escape") cancelPasswordEdit();
+                                }}
+                                className="h-8.5 pr-9 text-[12px] font-medium"
+                              />
+                              <button
+                                type="button"
+                                aria-label={
+                                  passwordVisible ? "Masquer le mot de passe" : "Afficher le mot de passe"
+                                }
+                                onClick={() => setPasswordVisible((value) => !value)}
+                                className="focus-ring absolute top-1/2 right-1 grid size-7 -translate-y-1/2 place-items-center rounded-full text-ink-muted hover:text-ink"
+                              >
+                                {passwordVisible ? (
+                                  <EyeOff className="size-3.5" />
+                                ) : (
+                                  <Eye className="size-3.5" />
+                                )}
+                              </button>
+                            </div>
+                            {passwordError ? (
+                              <p
+                                role="alert"
+                                className="text-[11.5px] font-semibold text-rose-600 dark:text-rose-300"
+                              >
+                                {passwordError}
+                              </p>
+                            ) : null}
+                            <div className="flex items-center justify-end gap-1.5">
+                              <DButton
+                                variant="plain"
+                                size="sm"
+                                type="button"
+                                disabled={savingPassword}
+                                onClick={cancelPasswordEdit}
+                              >
+                                Annuler
+                              </DButton>
+                              <DButton
+                                variant="primary"
+                                size="sm"
+                                type="submit"
+                                disabled={savingPassword || !passwordValue}
+                              >
+                                {savingPassword ? (
+                                  <Loader2 className="size-3.5 animate-spin" />
+                                ) : (
+                                  <Check className="size-3.5" />
+                                )}
+                                {savingPassword ? "Vérification…" : "Enregistrer"}
+                              </DButton>
+                            </div>
+                          </form>
+                        ) : null}
                         {mode === "api" && folderPanel === item.id ? (
                           <AccountFolderPicker
                             account={item}

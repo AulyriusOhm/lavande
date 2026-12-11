@@ -93,19 +93,19 @@ struct MessageQuery {
     fetch_body: bool,
 }
 
-/// Marque le compte quand le fournisseur a révoqué son autorisation, puis rend
+/// Marque le compte lorsque le serveur rejette définitivement ses identifiants
+/// (OAuth révoqué ou mot de passe refusé), met en pause sa veille IDLE et rend
 /// l'erreur telle quelle : la route répond son enveloppe 401 habituelle.
 async fn revoked(state: &AppState, account_id: &str, error: MailError) -> ApiError {
-    let marked = match &error {
-        MailError::OAuthRevoked(_) => state.mark_reauth_required(account_id).await,
-        _ => Ok(()),
-    };
-    if let Err(failure) = marked {
-        tracing::warn!(
-            account = %account_id,
-            error = %failure,
-            "reconnexion OAuth2 non enregistrée"
-        );
+    if error.is_credential_rejected() {
+        if let Err(failure) = state.mark_reauth_required(account_id).await {
+            tracing::warn!(
+                account = %account_id,
+                error = %failure,
+                "état d'authentification non enregistré"
+            );
+        }
+        crate::events::unwatch(state, account_id);
     }
     error.into()
 }
@@ -146,10 +146,15 @@ async fn sync(
                 Ok(synced) => synced,
                 Err(error) => return Err(revoked(&state, &id, error).await),
             };
-            for (folder_path, report) in &synced {
-                crate::rspamd::score_new_uids(&state, &config, folder_path, &report.new_uids).await;
-                spawn_preload_recent_bodies(&state, &config, folder_path);
-            }
+            let scoring_batch: Vec<(String, Vec<u32>)> = synced
+                .iter()
+                .filter(|(_, report)| !report.new_uids.is_empty())
+                .map(|(path, report)| (path.clone(), report.new_uids.clone()))
+                .collect();
+            crate::rspamd::score_folders_batch(&state, &config, &scoring_batch).await;
+            let preload_folders: Vec<String> =
+                synced.iter().map(|(path, _)| path.clone()).collect();
+            spawn_preload_account_bodies(&state, &config, preload_folders);
             synced
                 .into_iter()
                 .map(|(folder_path, report)| FolderReport::new(folder_path, report))
@@ -160,10 +165,8 @@ async fn sync(
     Ok(Json(SyncResponse { reports }))
 }
 
-/// Synchro d'un dossier avec sa propre session : réconciliation, aperçus des
-/// mails arrivés, fermeture. Partagée par `POST /api/accounts/{id}/sync` (un
-/// dossier nommé) et par la synchro douce de fond, qui n'a pas d'autre session
-/// à réutiliser que la sienne.
+/// Synchro d'un dossier avec sa propre session : réconciliation, aperçus,
+/// scoring Rspamd sur la **même** session déjà authentifiée, puis fermeture.
 pub(crate) async fn sync_folder(
     state: &Arc<AppState>,
     config: &AccountConfig,
@@ -178,31 +181,57 @@ pub(crate) async fn sync_folder(
         &FolderMapping::default(),
     )
     .await;
+    let mut session_healthy = true;
     if let Ok(report) = &report {
-        imap::fetch_previews(
-            config,
-            state.tls(),
-            state.store(),
-            &config.id,
-            folder_path,
-            &report.preview_uids,
-        )
-        .await;
-        crate::rspamd::score_new_uids(state, config, folder_path, &report.new_uids).await;
+        if !report.preview_uids.is_empty() {
+            session_healthy = imap::fetch_previews_selected(
+                &mut session,
+                state.store(),
+                &config.id,
+                folder_path,
+                &report.preview_uids,
+            )
+            .await;
+        }
+        if session_healthy && !report.new_uids.is_empty() {
+            crate::rspamd::score_new_uids_selected(
+                state,
+                config,
+                &mut session,
+                folder_path,
+                &report.new_uids,
+            )
+            .await;
+        }
         spawn_preload_recent_bodies(state, config, folder_path);
     }
-    logout(session).await;
+    if session_healthy {
+        logout(session).await;
+    }
     report
 }
 
-/// Précharge le corps des mails récents qui ne l'ont pas encore : le lecteur
-/// s'ouvre instantanément au lieu de relire l'IMAP. Détaché de la synchro pour
-/// ne retarder ni le SSE ni la réponse ; sans corps manquant, ne fait rien.
+/// Précharge le corps des mails récents d'un dossier : délègue au préchargeur
+/// par compte (au plus une connexion IMAP simultanée par compte).
 pub(crate) fn spawn_preload_recent_bodies(
     state: &Arc<AppState>,
     config: &AccountConfig,
     folder_path: &str,
 ) {
+    spawn_preload_account_bodies(state, config, vec![folder_path.to_string()]);
+}
+
+/// Précharge le corps des mails récents de plusieurs dossiers sur **une seule**
+/// session IMAP par compte : évite d'empiler N connexions en parallèle lors
+/// d'une synchro multi-dossiers.
+pub(crate) fn spawn_preload_account_bodies(
+    state: &Arc<AppState>,
+    config: &AccountConfig,
+    folder_paths: Vec<String>,
+) {
+    if folder_paths.is_empty() {
+        return;
+    }
     let count = state
         .decision_config()
         .map(|cfg| cfg.preload_body_count)
@@ -210,24 +239,23 @@ pub(crate) fn spawn_preload_recent_bodies(
     if count == 0 {
         return;
     }
-    // Un seul preload par compte+dossier à la fois : les synchros rapprochées ne
-    // doivent pas empiler des connexions IMAP (Microsoft throttle).
+    // Un seul préchargement par compte à la fois : plusieurs dossiers ou
+    // synchros rapprochées ne doivent jamais ouvrir N sessions IMAP en rafale.
     static IN_FLIGHT: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-    let key = format!("{}:{}", config.id, folder_path);
+    let key = config.id.clone();
     let flights = IN_FLIGHT.get_or_init(|| Mutex::new(HashSet::new()));
     if !flights.lock().expect("preloads en vol").insert(key.clone()) {
         return;
     }
     let state = Arc::clone(state);
     let config = config.clone();
-    let folder_path = folder_path.to_string();
     tokio::spawn(async move {
-        preload_recent_bodies(&state, &config, &folder_path).await;
+        preload_account_bodies(&state, &config, &folder_paths).await;
         flights.lock().expect("preloads en vol").remove(&key);
     });
 }
 
-async fn preload_recent_bodies(state: &AppState, config: &AccountConfig, folder_path: &str) {
+async fn preload_account_bodies(state: &AppState, config: &AccountConfig, folder_paths: &[String]) {
     let count = match state.decision_config() {
         Ok(cfg) => cfg.preload_body_count,
         Err(_) => return,
@@ -235,17 +263,20 @@ async fn preload_recent_bodies(state: &AppState, config: &AccountConfig, folder_
     if count == 0 {
         return;
     }
-    let uids = match state
-        .store()
-        .recent_uids_without_body(&config.id, folder_path, count)
-    {
-        Ok(uids) => uids,
-        Err(error) => {
-            tracing::debug!(%error, "préchargement : uids illisibles");
-            return;
+    let mut work: Vec<(&str, Vec<u32>)> = Vec::new();
+    for folder_path in folder_paths {
+        match state
+            .store()
+            .recent_uids_without_body(&config.id, folder_path, count)
+        {
+            Ok(uids) if !uids.is_empty() => work.push((folder_path.as_str(), uids)),
+            Ok(_) => {}
+            Err(error) => {
+                tracing::debug!(%error, folder = %folder_path, "préchargement : uids illisibles");
+            }
         }
-    };
-    if uids.is_empty() {
+    }
+    if work.is_empty() {
         return;
     }
     let keys = match state.keyring_for(&config.id).await {
@@ -262,31 +293,32 @@ async fn preload_recent_bodies(state: &AppState, config: &AccountConfig, folder_
             return;
         }
     };
-    if let Err(error) = session.select(folder_path).await {
-        tracing::debug!(%error, "préchargement : dossier inaccessible");
-        logout(session).await;
-        return;
-    }
     let mut fetched = 0usize;
-    for uid in uids {
-        if let Err(error) = imap::fetch_body(
-            &mut session,
-            state.store(),
-            &config.id,
-            folder_path,
-            uid,
-            &keys,
-        )
-        .await
-        {
-            tracing::debug!(account = %config.id, uid, %error, "préchargement : corps illisible");
-            break;
+    'folders: for (folder_path, uids) in work {
+        if let Err(error) = session.select(folder_path).await {
+            tracing::debug!(%error, folder = folder_path, "préchargement : dossier inaccessible");
+            continue;
         }
-        fetched += 1;
+        for uid in uids {
+            if let Err(error) = imap::fetch_body(
+                &mut session,
+                state.store(),
+                &config.id,
+                folder_path,
+                uid,
+                &keys,
+            )
+            .await
+            {
+                tracing::debug!(account = %config.id, folder = folder_path, uid, %error, "préchargement : corps illisible");
+                break 'folders;
+            }
+            fetched += 1;
+        }
     }
     logout(session).await;
     if fetched > 0 {
-        tracing::debug!(account = %config.id, folder = folder_path, fetched, "corps récents préchargés");
+        tracing::debug!(account = %config.id, fetched, "corps récents préchargés");
     }
 }
 

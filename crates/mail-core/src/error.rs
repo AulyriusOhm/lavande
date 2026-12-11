@@ -45,3 +45,55 @@ pub enum MailError {
     #[error("tls error: {0}")]
     Tls(String),
 }
+
+impl MailError {
+    /// `true` lorsque le serveur a explicitement refusé les identifiants (mot
+    /// de passe invalide ou jeton OAuth révoqué) et qu'une nouvelle tentative
+    /// automatique avec le même secret n'a aucune chance d'aboutir — et risque
+    /// au contraire de déclencher un blocage anti-bruteforce (fail2ban/Zimbra).
+    ///
+    /// Les refus passagers liés à la charge ou au throttling (ex. Microsoft
+    /// « User is authenticated but not connected. ») restent exclus.
+    pub fn is_credential_rejected(&self) -> bool {
+        match self {
+            MailError::OAuthRevoked(_) => true,
+            MailError::Auth(message) => {
+                let lower = message.to_ascii_lowercase();
+                let transient = lower.contains("but not connected")
+                    || lower.contains("temporarily")
+                    || lower.contains("try again")
+                    || lower.contains("rate limit")
+                    || lower.contains("too many")
+                    || lower.contains("unavailable")
+                    || lower.contains("overloaded")
+                    || lower.contains("busy");
+                !transient
+            }
+            _ => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MailError;
+
+    #[test]
+    fn credential_rejection_distinguishes_wrong_password_from_throttle() {
+        assert!(MailError::OAuthRevoked("invalid_grant".into()).is_credential_rejected());
+        assert!(
+            MailError::Auth("NO [AUTHENTICATIONFAILED] Authentication failed".into())
+                .is_credential_rejected()
+        );
+        assert!(MailError::Auth("LOGIN failed".into()).is_credential_rejected());
+        assert!(
+            !MailError::Auth("User is authenticated but not connected.".into())
+                .is_credential_rejected()
+        );
+        assert!(
+            !MailError::Auth("NO [UNAVAILABLE] Server temporarily unavailable".into())
+                .is_credential_rejected()
+        );
+        assert!(!MailError::Tls("connection reset".into()).is_credential_rejected());
+    }
+}

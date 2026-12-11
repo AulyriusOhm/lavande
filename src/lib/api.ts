@@ -1322,6 +1322,14 @@ export const mailApi = {
   renameAccount: (id: string, label: string) =>
     request<ApiAccount | void>(accountPath(id), { method: "PATCH", body: { label } }),
 
+  /** Met à jour le mot de passe d'un compte existant après test IMAP côté service. */
+  updateAccountPassword: (id: string, password: string, username?: string) =>
+    request<ApiAccount>(`${accountPath(id)}/password`, {
+      method: "PATCH",
+      body: username?.trim() ? { password, username: username.trim() } : { password },
+      timeout: LONG_TIMEOUT,
+    }),
+
   /** `null` : tous les dossiers à rôle connu ; `[]` : aucun. */
   setSyncFolders: (id: string, folders: string[] | null) =>
     request<ApiAccount>(`${accountPath(id)}/sync-folders`, {

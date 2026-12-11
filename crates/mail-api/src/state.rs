@@ -324,7 +324,10 @@ impl AppState {
         }
         account.needs_reauth = true;
         self.save_accounts(&mut accounts).await?;
-        tracing::info!(account = %id, "autorisation OAuth2 expirée : reconnexion demandée");
+        tracing::info!(
+            account = %id,
+            "authentification refusée : reconnexion ou nouveau mot de passe requis"
+        );
         self.events.publish(Event {
             kind: "account-reauth",
             account_id: id.to_string(),
@@ -374,6 +377,42 @@ impl AppState {
         account.auth = stored.auth;
         account.needs_reauth = false;
         self.save_accounts(&mut accounts).await
+    }
+
+    /// Remplace le mot de passe d'un compte existant dans le coffre sans
+    /// toucher à l'historique SQLite ni aux réglages de dossiers, et lève le
+    /// drapeau `needs_reauth`.
+    pub async fn update_account_password(
+        &self,
+        id: &str,
+        password: &str,
+        username: Option<&str>,
+    ) -> Result<StoredAccount, ApiError> {
+        let mut accounts = self.stored_accounts()?;
+        let account = accounts
+            .iter_mut()
+            .find(|account| account.id == id)
+            .ok_or_else(|| ApiError::not_found(format!("compte « {id} » inconnu")))?;
+        if !matches!(
+            account.auth,
+            crate::config_file::StoredAuth::Password { .. }
+        ) {
+            return Err(ApiError::bad_request(
+                "config",
+                "ce compte utilise OAuth2 : utilise la reconnexion plutôt qu'un mot de passe",
+            ));
+        }
+        let secrets = AccountSecrets::Password {
+            password: password.to_string(),
+        };
+        self.secrets.put(id, &secrets).await?;
+        if let Some(next_user) = username.map(str::trim).filter(|value| !value.is_empty()) {
+            account.username = next_user.to_string();
+        }
+        account.needs_reauth = false;
+        let updated = account.clone();
+        self.save_accounts(&mut accounts).await?;
+        Ok(updated)
     }
 
     /// Records the folder selection of one account only: the label, the

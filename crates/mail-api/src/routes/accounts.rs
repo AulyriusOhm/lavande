@@ -7,13 +7,14 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
-use lavande_mail::config::AccountConfig;
+use lavande_mail::config::{AccountConfig, AuthConfig};
 use lavande_mail::imap;
 use lavande_mail::model::{Folder, FolderRole};
 
-use crate::config_file::StoredAccount;
+use crate::config_file::{StoredAccount, StoredAuth};
 use crate::dto::{
-    AccountSummary, AiFoldersRequest, ApiJson, PgpEnabledRequest, RenameRequest, SyncFoldersRequest,
+    AccountSummary, AiFoldersRequest, ApiJson, PgpEnabledRequest, RenameRequest,
+    SyncFoldersRequest, UpdatePasswordRequest,
 };
 use crate::error::ApiError;
 use crate::events::Event;
@@ -24,6 +25,7 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/api/accounts", get(list).post(add))
         .route("/api/accounts/preview", post(preview))
         .route("/api/accounts/{id}", delete(remove).patch(rename))
+        .route("/api/accounts/{id}/password", patch(update_password))
         .route("/api/accounts/{id}/sync-folders", patch(set_sync_folders))
         .route("/api/accounts/{id}/ai-folders", patch(set_ai_folders))
         .route("/api/accounts/{id}/pgp", patch(set_pgp))
@@ -179,6 +181,70 @@ async fn rename(
     tracing::info!(account = %id, label, "compte renommé");
     Ok(Json(AccountSummary::new(
         &renamed,
+        folders,
+        state.store().pgp_enabled(&id)?,
+    )))
+}
+
+/// Met à jour le mot de passe (et éventuellement l'identifiant) d'un compte
+/// existant sans perdre ni l'historique local ni les réglages. La connexion
+/// IMAP est vérifiée avant d'écrire dans le coffre pour qu'une faute de frappe
+/// ne remplace jamais un secret valide.
+async fn update_password(
+    Path(id): Path<String>,
+    State(state): State<Arc<AppState>>,
+    ApiJson(request): ApiJson<UpdatePasswordRequest>,
+) -> Result<Json<AccountSummary>, ApiError> {
+    if request.password.is_empty() {
+        return Err(ApiError::bad_request(
+            "config",
+            "le mot de passe ne peut pas être vide",
+        ));
+    }
+    let stored = state.stored_account(&id)?;
+    if !matches!(stored.auth, StoredAuth::Password { .. }) {
+        return Err(ApiError::bad_request(
+            "config",
+            "ce compte utilise OAuth2 : utilise la reconnexion plutôt qu'un mot de passe",
+        ));
+    }
+    let username = request
+        .username
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| stored.username.clone());
+    let candidate = AccountConfig {
+        id: stored.id.clone(),
+        label: stored.label.clone(),
+        email: stored.email.clone(),
+        username: username.clone(),
+        imap: stored.imap.clone(),
+        smtp: stored.smtp.clone(),
+        auth: AuthConfig::Password {
+            password: request.password.clone(),
+        },
+        synced_folders: stored.synced_folders.clone(),
+        ai_folders: stored.ai_folders.clone(),
+    };
+    candidate.validate()?;
+
+    let mut session = imap::connect_with(&candidate, state.tls()).await?;
+    if let Err(error) = session.logout().await {
+        tracing::debug!(error = %error, "fermeture de la session imap (test mot de passe)");
+    }
+
+    let updated = state
+        .update_account_password(&id, &request.password, Some(username.as_str()))
+        .await?;
+    crate::events::unwatch(&state, &id);
+    crate::events::watch_account(&state, candidate);
+    state.events().publish(Event::accounts_updated(&id));
+    let folders = state.store().list_folders(&id)?.len();
+    tracing::info!(account = %id, "mot de passe du compte mis à jour");
+    Ok(Json(AccountSummary::new(
+        &updated,
         folders,
         state.store().pgp_enabled(&id)?,
     )))
@@ -415,7 +481,136 @@ mod tests {
         let (_, event) = receiver.recv().await.expect("événement");
         assert_eq!(event.kind, "accounts-updated");
         assert_eq!(event.account_id, "perso");
-        assert!(event.folder_path.is_empty());
+        assert_eq!(event.folder_path, "");
         assert!(event.report.is_none());
+    }
+
+    #[tokio::test]
+    async fn update_password_rejects_empty_and_oauth_and_updates_vault() {
+        use super::{update_password, UpdatePasswordRequest};
+        use crate::discovery::DiscoveryEndpoints;
+        use crate::dto::ApiJson;
+        use crate::secrets::SecretBackend;
+        use crate::state::AppState;
+        use axum::extract::{Path, State};
+        use lavande_mail::config::{AccountConfig, AuthConfig, Encryption, Endpoint};
+        use lavande_mail::tls::TlsOptions;
+        use std::sync::Arc;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let state = Arc::new(
+            AppState::open_with(
+                dir.path(),
+                TlsOptions::default(),
+                DiscoveryEndpoints::default(),
+                SecretBackend::File,
+            )
+            .await
+            .expect("état"),
+        );
+        let endpoint = Endpoint {
+            host: "imap.lavande.fr".to_string(),
+            port: 993,
+            encryption: Encryption::Tls,
+        };
+        let pwd_account = AccountConfig {
+            id: "pro".to_string(),
+            label: "Travail".to_string(),
+            email: "roman@grenoble.archi.fr".to_string(),
+            username: "roman".to_string(),
+            imap: endpoint.clone(),
+            smtp: Endpoint {
+                port: 465,
+                ..endpoint.clone()
+            },
+            auth: AuthConfig::Password {
+                password: "ancien-mdp".to_string(),
+            },
+            synced_folders: Some(vec!["INBOX".to_string()]),
+            ai_folders: None,
+        };
+        let oauth_account = AccountConfig {
+            id: "gmail".to_string(),
+            label: "Gmail".to_string(),
+            email: "roman@gmail.com".to_string(),
+            username: "roman@gmail.com".to_string(),
+            imap: endpoint.clone(),
+            smtp: Endpoint {
+                port: 465,
+                ..endpoint
+            },
+            auth: AuthConfig::OAuth2 {
+                client_id: "cid".to_string(),
+                client_secret: String::new(),
+                refresh_token: "rt".to_string(),
+                token_endpoint: "https://oauth2.googleapis.com/token".to_string(),
+            },
+            synced_folders: None,
+            ai_folders: None,
+        };
+        state.add_account(&pwd_account, &[]).await.expect("pwd");
+        state.add_account(&oauth_account, &[]).await.expect("oauth");
+
+        // Mot de passe vide refusé en 400
+        let empty = update_password(
+            Path("pro".to_string()),
+            State(Arc::clone(&state)),
+            ApiJson(UpdatePasswordRequest {
+                password: String::new(),
+                username: None,
+            }),
+        )
+        .await
+        .err()
+        .expect("refus attendu");
+        assert_eq!(empty.status(), StatusCode::BAD_REQUEST);
+
+        // Compte OAuth2 refusé en 400
+        let oauth_err = update_password(
+            Path("gmail".to_string()),
+            State(Arc::clone(&state)),
+            ApiJson(UpdatePasswordRequest {
+                password: "nouveau".to_string(),
+                username: None,
+            }),
+        )
+        .await
+        .err()
+        .expect("refus attendu");
+        assert_eq!(oauth_err.status(), StatusCode::BAD_REQUEST);
+
+        // Compte inconnu refusé en 404
+        let missing = update_password(
+            Path("inconnu".to_string()),
+            State(Arc::clone(&state)),
+            ApiJson(UpdatePasswordRequest {
+                password: "nouveau".to_string(),
+                username: None,
+            }),
+        )
+        .await
+        .err()
+        .expect("404 attendu");
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+
+        // Mise à jour directe dans le coffre : remplace le secret, lève
+        // `needs_reauth` et conserve les réglages de dossiers.
+        state.mark_reauth_required("pro").await.expect("mark");
+        assert!(state.stored_account("pro").expect("stored").needs_reauth);
+
+        let updated = state
+            .update_account_password("pro", "nouveau-mdp-42", Some("roman.pro"))
+            .await
+            .expect("maj");
+        assert!(!updated.needs_reauth);
+        assert_eq!(updated.username, "roman.pro");
+        assert_eq!(updated.synced_folders, Some(vec!["INBOX".to_string()]));
+
+        let reloaded = state.account("pro").await.expect("relecture");
+        assert_eq!(reloaded.username, "roman.pro");
+        assert!(matches!(
+            reloaded.auth,
+            AuthConfig::Password { ref password } if password == "nouveau-mdp-42"
+        ));
     }
 }

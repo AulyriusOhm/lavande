@@ -443,32 +443,16 @@ pub(crate) fn is_scorable_folder(role: Option<FolderRole>, folder_path: &str) ->
     }
 }
 
-/// Note les messages que la synchronisation vient d'insérer. Les candidats sont
-/// filtrés en base avant d'ouvrir la session IMAP (déjà scorés, expéditeurs de
-/// confiance, messages trop volumineux exclus), puis lus dans un unique
-/// `SELECT` (`BODY.PEEK[]`, aucun `\Seen` posé) et persistés au fil de l'eau.
-///
-/// Lorsqu'un message présente des symboles de phishing Rspamd, une décision
-/// sécurité `"phishing"` est immédiatement enregistrée en base pour alimenter
-/// le bandeau d'alerte UI et bloquer l'auto-LLM même sans modèle de décision.
-pub async fn score_new_uids(
+/// Prépare les candidats à noter pour un dossier sans ouvrir de session IMAP.
+fn candidates_for_folder(
     state: &AppState,
     config: &AccountConfig,
+    settings: &DecisionConfig,
     folder_path: &str,
     uids: &[u32],
-) {
+) -> Vec<Message> {
     if uids.is_empty() {
-        return;
-    }
-    let Ok(settings) = state.decision_config() else {
-        return;
-    };
-    if !settings.rspamd_enabled {
-        return;
-    }
-    let url = settings.rspamd_url.trim();
-    if url.is_empty() {
-        return;
+        return Vec::new();
     }
     let role = state
         .store()
@@ -477,11 +461,9 @@ pub async fn score_new_uids(
         .flatten()
         .map(|folder| folder.role);
     if !is_scorable_folder(role, folder_path) {
-        return;
+        return Vec::new();
     }
-
-    let to_score: Vec<Message> = uids
-        .iter()
+    uids.iter()
         .filter_map(|uid| {
             let message = state
                 .store()
@@ -500,24 +482,238 @@ pub async fn score_new_uids(
             }
             Some(message)
         })
-        .collect();
-    if to_score.is_empty() {
-        return;
-    }
+        .collect()
+}
 
-    let spam_folder = state
+fn find_spam_folder(state: &AppState, account_id: &str) -> Option<String> {
+    state
         .store()
-        .list_folders(&config.id)
+        .list_folders(account_id)
         .ok()
         .and_then(|folders| {
             folders
                 .into_iter()
                 .find(|folder| folder.role == FolderRole::Spam)
                 .map(|folder| folder.path)
-        });
+        })
+}
 
+struct ScoringContext<'a> {
+    state: &'a AppState,
+    config: &'a AccountConfig,
+    settings: &'a DecisionConfig,
+    client: &'a reqwest::Client,
+    url: &'a str,
+    spam_folder: Option<&'a str>,
+}
+
+/// Note les candidats d'un dossier sur une session IMAP **déjà sélectionnée**
+/// sur `folder_path`. Retourne `false` si Rspamd est injoignable (le lot doit
+/// s'arrêter immédiatement).
+async fn score_candidates_selected(
+    ctx: &ScoringContext<'_>,
+    session: &mut imap::ImapSession,
+    folder_path: &str,
+    to_score: Vec<Message>,
+) -> bool {
+    let ScoringContext {
+        state,
+        config,
+        settings,
+        client,
+        url,
+        spam_folder,
+    } = *ctx;
+    for message in to_score {
+        let uid = message.uid;
+        let raw = match imap::fetch_raw_selected(session, uid).await {
+            Ok(raw) => raw,
+            Err(error) => {
+                tracing::debug!(
+                    account = %config.id,
+                    folder = folder_path,
+                    uid,
+                    error = %error,
+                    "brut introuvable pour le scoring"
+                );
+                continue;
+            }
+        };
+        let verdict = match check(client, url, &raw).await {
+            Ok(verdict) => verdict,
+            Err(error) => {
+                if error.is_transient() {
+                    tracing::warn!(
+                        account = %config.id,
+                        folder = folder_path,
+                        url = %url,
+                        error = %error.message(),
+                        "Rspamd injoignable, lot de scoring interrompu"
+                    );
+                    return false;
+                }
+                tracing::warn!(
+                    account = %config.id,
+                    folder = folder_path,
+                    uid,
+                    error = %error.message(),
+                    "verdict Rspamd ignoré"
+                );
+                continue;
+            }
+        };
+        if let Err(error) = state.store().set_spam_verdict(
+            &config.id,
+            folder_path,
+            uid,
+            verdict.score,
+            &verdict.action,
+            &verdict.symbols,
+        ) {
+            tracing::debug!(
+                account = %config.id,
+                folder = folder_path,
+                uid,
+                error = %error,
+                "score Rspamd non rangé"
+            );
+            continue;
+        }
+        let spam = is_spam(Some(verdict.score), settings.rspamd_threshold);
+        let phishing = settings.rspamd_phishing_alerts && is_phishing(&verdict.symbols);
+        if spam || phishing {
+            record_rspamd_decision(state, settings, &message, spam, phishing);
+        }
+        if spam && settings.rspamd_move_to_spam {
+            if let Some(target_spam) = spam_folder {
+                if target_spam != folder_path {
+                    match imap::move_message(
+                        session,
+                        state.store(),
+                        &config.id,
+                        folder_path,
+                        uid,
+                        target_spam,
+                    )
+                    .await
+                    {
+                        Ok(()) => {
+                            tracing::info!(
+                                account = %config.id,
+                                folder = folder_path,
+                                uid,
+                                target = %target_spam,
+                                score = verdict.score,
+                                "message déplacé vers Spam par Rspamd"
+                            );
+                            let _ = session.select(folder_path).await;
+                        }
+                        Err(error) => {
+                            tracing::warn!(
+                                account = %config.id,
+                                folder = folder_path,
+                                uid,
+                                target = %target_spam,
+                                error = %error,
+                                "déplacement Rspamd vers Spam impossible"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
+/// Note les messages insérés dans un dossier en **réutilisant** la session IMAP
+/// déjà ouverte et positionnée sur `folder_path` : zéro login supplémentaire.
+pub async fn score_new_uids_selected(
+    state: &AppState,
+    config: &AccountConfig,
+    session: &mut imap::ImapSession,
+    folder_path: &str,
+    uids: &[u32],
+) {
+    if uids.is_empty() {
+        return;
+    }
+    let Ok(settings) = state.decision_config() else {
+        return;
+    };
+    if !settings.rspamd_enabled {
+        return;
+    }
+    let url = settings.rspamd_url.trim();
+    if url.is_empty() {
+        return;
+    }
+    let to_score = candidates_for_folder(state, config, &settings, folder_path, uids);
+    if to_score.is_empty() {
+        return;
+    }
+    let spam_folder = find_spam_folder(state, &config.id);
     let Ok(client) = http_client() else {
         return;
+    };
+    let ctx = ScoringContext {
+        state,
+        config,
+        settings: &settings,
+        client: &client,
+        url,
+        spam_folder: spam_folder.as_deref(),
+    };
+    let scoring = score_candidates_selected(&ctx, session, folder_path, to_score);
+    if tokio::time::timeout(SCORING_BATCH_TIMEOUT, scoring)
+        .await
+        .is_err()
+    {
+        tracing::debug!(account = %config.id, folder = folder_path, "scoring Rspamd expiré");
+    }
+}
+
+/// Note les messages insérés sur plusieurs dossiers d'un compte en n'ouvrant au
+/// plus **qu'une seule** session IMAP (et zéro si aucun candidat n'est à noter).
+pub async fn score_folders_batch(
+    state: &AppState,
+    config: &AccountConfig,
+    folders: &[(String, Vec<u32>)],
+) {
+    if folders.is_empty() {
+        return;
+    }
+    let Ok(settings) = state.decision_config() else {
+        return;
+    };
+    if !settings.rspamd_enabled {
+        return;
+    }
+    let url = settings.rspamd_url.trim();
+    if url.is_empty() {
+        return;
+    }
+    let mut batches: Vec<(&str, Vec<Message>)> = Vec::new();
+    for (folder_path, uids) in folders {
+        let to_score = candidates_for_folder(state, config, &settings, folder_path, uids);
+        if !to_score.is_empty() {
+            batches.push((folder_path.as_str(), to_score));
+        }
+    }
+    if batches.is_empty() {
+        return;
+    }
+    let spam_folder = find_spam_folder(state, &config.id);
+    let Ok(client) = http_client() else {
+        return;
+    };
+    let ctx = ScoringContext {
+        state,
+        config,
+        settings: &settings,
+        client: &client,
+        url,
+        spam_folder: spam_folder.as_deref(),
     };
     let scoring = async {
         let mut session = match imap::connect_with(config, state.tls()).await {
@@ -527,113 +723,18 @@ pub async fn score_new_uids(
                 return;
             }
         };
-        if let Err(error) = session.select(folder_path).await {
-            tracing::debug!(
-                account = %config.id,
-                folder = folder_path,
-                error = %error,
-                "dossier inaccessible pour le scoring"
-            );
-            let _ = session.logout().await;
-            return;
-        }
-        for message in to_score {
-            let uid = message.uid;
-            let raw = match imap::fetch_raw_selected(&mut session, uid).await {
-                Ok(raw) => raw,
-                Err(error) => {
-                    tracing::debug!(
-                        account = %config.id,
-                        folder = folder_path,
-                        uid,
-                        error = %error,
-                        "brut introuvable pour le scoring"
-                    );
-                    continue;
-                }
-            };
-            let verdict = match check(&client, url, &raw).await {
-                Ok(verdict) => verdict,
-                Err(error) => {
-                    if error.is_transient() {
-                        tracing::warn!(
-                            account = %config.id,
-                            folder = folder_path,
-                            url = %url,
-                            error = %error.message(),
-                            "Rspamd injoignable, lot de scoring interrompu"
-                        );
-                        break;
-                    }
-                    tracing::warn!(
-                        account = %config.id,
-                        folder = folder_path,
-                        uid,
-                        error = %error.message(),
-                        "verdict Rspamd ignoré"
-                    );
-                    continue;
-                }
-            };
-            if let Err(error) = state.store().set_spam_verdict(
-                &config.id,
-                folder_path,
-                uid,
-                verdict.score,
-                &verdict.action,
-                &verdict.symbols,
-            ) {
+        for (folder_path, to_score) in batches {
+            if let Err(error) = session.select(folder_path).await {
                 tracing::debug!(
                     account = %config.id,
                     folder = folder_path,
-                    uid,
                     error = %error,
-                    "score Rspamd non rangé"
+                    "dossier inaccessible pour le scoring"
                 );
                 continue;
             }
-            let spam = is_spam(Some(verdict.score), settings.rspamd_threshold);
-            let phishing = settings.rspamd_phishing_alerts && is_phishing(&verdict.symbols);
-            if spam || phishing {
-                record_rspamd_decision(state, &settings, &message, spam, phishing);
-            }
-            if spam && settings.rspamd_move_to_spam {
-                if let Some(ref target_spam) = spam_folder {
-                    if target_spam != folder_path {
-                        match imap::move_message(
-                            &mut session,
-                            state.store(),
-                            &config.id,
-                            folder_path,
-                            uid,
-                            target_spam,
-                        )
-                        .await
-                        {
-                            Ok(()) => {
-                                tracing::info!(
-                                    account = %config.id,
-                                    folder = folder_path,
-                                    uid,
-                                    target = %target_spam,
-                                    score = verdict.score,
-                                    "message déplacé vers Spam par Rspamd"
-                                );
-                                let _ = session.select(folder_path).await;
-                            }
-                            Err(error) => {
-                                tracing::warn!(
-                                    account = %config.id,
-                                    folder = folder_path,
-                                    uid,
-                                    target = %target_spam,
-                                    error = %error,
-                                    "déplacement Rspamd vers Spam impossible"
-                                );
-                            }
-                        }
-                    }
-                }
+            if !score_candidates_selected(&ctx, &mut session, folder_path, to_score).await {
+                break;
             }
         }
         if let Err(error) = session.logout().await {
@@ -644,8 +745,28 @@ pub async fn score_new_uids(
         .await
         .is_err()
     {
-        tracing::debug!(account = %config.id, folder = folder_path, "scoring Rspamd expiré");
+        tracing::debug!(account = %config.id, "scoring Rspamd expiré");
     }
+}
+
+/// Note les messages que la synchronisation vient d'insérer. Les candidats sont
+/// filtrés en base avant d'ouvrir la session IMAP (déjà scorés, expéditeurs de
+/// confiance, messages trop volumineux exclus), puis lus dans un unique
+/// `SELECT` (`BODY.PEEK[]`, aucun `\Seen` posé) et persistés au fil de l'eau.
+///
+/// Lorsqu'un message présente des symboles de phishing Rspamd, une décision
+/// sécurité `"phishing"` est immédiatement enregistrée en base pour alimenter
+/// le bandeau d'alerte UI et bloquer l'auto-LLM même sans modèle de décision.
+pub async fn score_new_uids(
+    state: &AppState,
+    config: &AccountConfig,
+    folder_path: &str,
+    uids: &[u32],
+) {
+    if uids.is_empty() {
+        return;
+    }
+    score_folders_batch(state, config, &[(folder_path.to_string(), uids.to_vec())]).await;
 }
 
 /// Enregistre (ou élève) une décision Rspamd (`category = "spam"` et/ou

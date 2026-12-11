@@ -64,6 +64,9 @@ async fn callback(
     Query(query): Query<CallbackQuery>,
 ) -> (axum::http::StatusCode, axum::response::Html<String>) {
     let (status, body) = oauth_flow::callback(&state, query).await;
+    if status.is_success() {
+        crate::events::watch_all(&state).await;
+    }
     (status, axum::response::Html(body))
 }
 
@@ -78,9 +81,11 @@ async fn complete(
     State(state): State<Arc<AppState>>,
     ApiJson(request): ApiJson<SessionRequest>,
 ) -> Result<Json<StatusResponse>, ApiError> {
-    oauth_flow::complete(&state, &request.session)
-        .await
-        .map(Json)
+    let response = oauth_flow::complete(&state, &request.session).await?;
+    if response.account_id.is_some() {
+        crate::events::watch_all(&state).await;
+    }
+    Ok(Json(response))
 }
 
 /// Flux appareil : le code à saisir dans le navigateur, puis des interrogations
@@ -110,7 +115,9 @@ async fn device_poll(
     State(state): State<Arc<AppState>>,
     ApiJson(request): ApiJson<SessionRequest>,
 ) -> Result<Json<StatusResponse>, ApiError> {
-    oauth_flow::device_poll(&state, &request.session)
-        .await
-        .map(Json)
+    let response = oauth_flow::device_poll(&state, &request.session).await?;
+    if response.account_id.is_some() {
+        crate::events::watch_all(&state).await;
+    }
+    Ok(Json(response))
 }

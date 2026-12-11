@@ -68,21 +68,16 @@ pub async fn sync_account_selected(
     }
 
     let mut reports = Vec::new();
+    let mut pending_previews: Vec<(String, Vec<u32>)> = Vec::new();
     for folder in &folders {
         if !auto_syncs(folder, synced_folders) {
             continue;
         }
         match imap::sync_folder(&mut session, store, &cfg.id, &folder.path, mapping).await {
             Ok(report) => {
-                imap::fetch_previews(
-                    cfg,
-                    tls_options,
-                    store,
-                    &cfg.id,
-                    &folder.path,
-                    &report.preview_uids,
-                )
-                .await;
+                if !report.preview_uids.is_empty() {
+                    pending_previews.push((folder.path.clone(), report.preview_uids.clone()));
+                }
                 reports.push((folder.path.clone(), report));
             }
             Err(error) => {
@@ -96,10 +91,28 @@ pub async fn sync_account_selected(
         }
     }
 
+    // Les aperçus réutilisent la session déjà ouverte après la réconciliation
+    // de tous les dossiers : une réponse partielle illisible ne perturbe donc
+    // aucune synchro, tout en évitant d'ouvrir N connexions TLS+LOGIN.
+    let mut session_healthy = true;
+    for (folder_path, uids) in pending_previews {
+        if let Err(error) = session.select(&folder_path).await {
+            tracing::warn!(account = %cfg.id, folder = %folder_path, %error, "aperçus : dossier inaccessible");
+            session_healthy = false;
+            break;
+        }
+        if !imap::fetch_previews_selected(&mut session, store, &cfg.id, &folder_path, &uids).await {
+            session_healthy = false;
+            break;
+        }
+    }
+
     evict_bodies(store, &cfg.id);
 
-    if let Err(error) = session.logout().await {
-        tracing::warn!(%error, "fermeture de la session imap");
+    if session_healthy {
+        if let Err(error) = session.logout().await {
+            tracing::warn!(%error, "fermeture de la session imap");
+        }
     }
     Ok(reports)
 }
