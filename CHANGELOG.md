@@ -20,6 +20,20 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [0.9.12] — 2026-12-11 — Modification du mot de passe d'un compte et connexions IMAP apaisées
+
+Mets à jour le mot de passe d'une boîte mail existante sans la supprimer ni perdre son historique, et profite de connexions IMAP plus sobres qui évitent les blocages anti-bruteforce des serveurs stricts.
+
+### Nouveautés
+- **Modification du mot de passe d'un compte existant** — Change directement le mot de passe d'une boîte IMAP depuis *Réglages → Comptes* (sur PC, mobile et webmail) ou depuis l'alerte dédiée, avec test de connexion préalable et conservation complète des dossiers et messages en cache.
+
+### Améliorations
+- **Synchronisation IMAP plus sobre en connexions** — La synchronisation de fond et la récupération des aperçus réutilisent la session déjà authentifiée au lieu d'ouvrir une nouvelle connexion par dossier, réduisant fortement la charge sur les serveurs mail stricts.
+
+### Correctifs
+- **Arrêt automatique sur mot de passe refusé** — Lorsqu'un serveur refuse tes identifiants, Lavande met immédiatement en pause la veille et les synchronisations de fond pour ne plus envoyer de tentatives répétées, affiche un bandeau « Mot de passe requis » et reprend dès le nouveau mot de passe validé.
+- **Fin des doubles échecs d'authentification** — Sur un mot de passe invalide, Lavande ne retente plus immédiatement une seconde méthode de connexion avec le même secret, évitant de déclencher les protections anti-bruteforce.
+
 ## [0.9.11] — 2026-12-10 — Corrections UI/UX, sécurité PGP, mode AMOLED et accessibilité
 
 Grande passe de fiabilisation de l'interface sur PC, mobile et webmail : bandeau PGP fidèle sur bureau, événements journée entière, signatures sur mobile, mode sombre/AMOLED corrigé, accessibilité clavier/tactile et protection contre la perte de données.
