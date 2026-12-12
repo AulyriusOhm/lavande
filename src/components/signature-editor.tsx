@@ -1,5 +1,5 @@
 import { PenLine, Sparkles, Trash2 } from "lucide-react";
-import { RichEditor } from "@/components/ui/rich-editor";
+import { RichEditor } from "@/components/ui/lazy-rich-editor";
 import { Avatar, Switch } from "@/components/ui/primitives";
 import { Badge, DButton, SectionLabel, Surface } from "@/desktop/ui";
 import { activeSignature, usePrefs } from "@/lib/prefs";

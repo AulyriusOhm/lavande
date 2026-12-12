@@ -77,7 +77,7 @@ const THREADS = Array.from({ length: FIRST_PAGE + SECOND_PAGE }, (_, index) => a
 const reply = (body: unknown, status = 200) =>
   ({ ok: status < 300, status, statusText: "", json: async () => body }) as unknown as Response;
 
-function mockBackend() {
+function mockBackend(threads = THREADS) {
   const offsets: number[] = [];
   vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
     const { pathname, searchParams } = new URL(String(input), "http://localhost");
@@ -90,7 +90,7 @@ function mockBackend() {
     const limit = Number(searchParams.get("limit"));
     const offset = Number(searchParams.get("offset"));
     offsets.push(offset);
-    return reply(THREADS.slice(offset, offset + limit));
+    return reply(threads.slice(offset, offset + limit));
   });
   return offsets;
 }
@@ -129,8 +129,27 @@ describe("pagination des fils en mode api", () => {
 
     await waitFor(() => expect(result.current.mails).toHaveLength(FIRST_PAGE + SECOND_PAGE));
     expect(result.current.hasMore).toBe(false);
-    // Trois lectures de la première page : deux pour la liste affichée, une pour
-    // la portée IA qui ne pagine pas ; seule la liste demande la suivante.
-    expect(offsets).toEqual([0, 0, 0, FIRST_PAGE]);
+    expect(offsets).toEqual([0, 0, FIRST_PAGE]);
+  });
+
+  it("ne duplique pas un fil à la frontière de deux pages", async () => {
+    mockBackend([...THREADS.slice(0, FIRST_PAGE), ...THREADS.slice(FIRST_PAGE - 1)]);
+    const { result } = mount();
+    await waitFor(() => expect(result.current.mails).toHaveLength(FIRST_PAGE));
+    act(() => result.current.loadMore());
+    await waitFor(() => expect(result.current.hasMore).toBe(false));
+    const ids = result.current.mails.map((mail) => mail.id);
+    expect(ids).toHaveLength(THREADS.length);
+    expect(new Set(ids).size).toBe(THREADS.length);
+  });
+
+  it("ne recharge pas les pages déjà affichées sur 500 fils", async () => {
+    const offsets = mockBackend(Array.from({ length: 500 }, (_, i) => apiThread(i + 1)));
+    const { result } = mount();
+    for (let page = 1; page <= 10; page++) {
+      await waitFor(() => expect(result.current.mails).toHaveLength(page * FIRST_PAGE));
+      if (page < 10) act(() => result.current.loadMore());
+    }
+    expect(offsets).toEqual([0, 0, 50, 100, 150, 200, 250, 300, 350, 400, 450]);
   });
 });

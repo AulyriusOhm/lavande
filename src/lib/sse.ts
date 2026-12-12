@@ -9,7 +9,7 @@
  * client les trames perdues pendant la coupure.
  */
 import { apiBase, apiToken, errorText, mailApi } from "@/lib/api";
-import { connectionReady, isRemote } from "@/lib/connection";
+import { connectionReady, isRemote, subscribeConnection } from "@/lib/connection";
 import { remoteFetch } from "@/lib/fetch";
 
 export type EventHandlers = Record<string, (data: string) => void>;
@@ -126,18 +126,21 @@ function streamRemote(handlers: EventHandlers, initialId?: string): Subscription
 }
 
 /** Local et webmail : `EventSource` s'occupe de la reprise lui-même. */
-function streamSource(handlers: EventHandlers): Subscription {
-  if (typeof EventSource === "undefined") return { close: () => undefined };
+function streamSource(handlers: EventHandlers) {
   let source: EventSource | null = null;
   let closed = false;
-  void mailApi.eventsUrl().then((url) => {
-    if (closed) return;
-    source = new EventSource(url);
-    for (const [name, handler] of Object.entries(handlers)) {
-      source.addEventListener(name, (event?: MessageEvent<string>) => handler(event?.data ?? ""));
-    }
-  });
+  const listen = (name: string) => {
+    source?.addEventListener(name, (event?: MessageEvent<string>) => handlers[name](event?.data ?? ""));
+  };
+  if (typeof EventSource !== "undefined") {
+    void mailApi.eventsUrl().then((url) => {
+      if (closed) return;
+      source = new EventSource(url);
+      Object.keys(handlers).forEach(listen);
+    });
+  }
   return {
+    listen,
     close: () => {
       closed = true;
       source?.close();
@@ -145,6 +148,54 @@ function streamSource(handlers: EventHandlers): Subscription {
     },
   };
 }
+
+function createSharedStream() {
+  const listeners = new Set<EventHandlers>();
+  const handlers: EventHandlers = Object.create(null);
+  let opened = false;
+  const source = isRemote() ? null : streamSource(handlers);
+  const transport = source ?? streamRemote(handlers);
+  const listen = (name: string) => {
+    if (handlers[name]) return;
+    handlers[name] = (data) => {
+      if (name === "open") opened = true;
+      if (name === "error") opened = false;
+      for (const subscriber of listeners) {
+        try {
+          subscriber[name]?.(data);
+        } catch (error) {
+          console.error(`événement ${name} :`, error);
+        }
+      }
+    };
+    source?.listen(name);
+  };
+  listen("open");
+  listen("error");
+  return {
+    close: transport.close,
+    add(subscriber: EventHandlers): Subscription {
+      Object.keys(subscriber).forEach(listen);
+      listeners.add(subscriber);
+      if (opened) subscriber.open?.("");
+      return {
+        close: () => {
+          listeners.delete(subscriber);
+          if (listeners.size > 0) return;
+          transport.close();
+          if (shared === this) shared = null;
+        },
+      };
+    },
+  };
+}
+
+let shared: ReturnType<typeof createSharedStream> | null = null;
+subscribeConnection((reason) => {
+  if (reason !== "change") return;
+  shared?.close();
+  shared = null;
+});
 
 /**
  * Abonne `handlers` aux événements du serveur. Les noms `open` et `error`
@@ -163,7 +214,12 @@ export function subscribeEvents({
   let closed = false;
   void connectionReady.then(() => {
     if (closed) return;
-    stream = isRemote() ? streamRemote(handlers, lastEventId) : streamSource(handlers);
+    if (lastEventId !== undefined && isRemote()) {
+      stream = streamRemote(handlers, lastEventId);
+      return;
+    }
+    shared ??= createSharedStream();
+    stream = shared.add({ ...handlers });
   });
   return {
     close: () => {

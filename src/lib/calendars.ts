@@ -165,7 +165,7 @@ function parseCalendars(raw: unknown): CalendarDef[] | null {
     const parsed = parseSource(source);
     list.push(parsed ? { id, name, tone, source: parsed } : { id, name, tone });
   }
-  return list.length > 0 ? list : null;
+  return raw.length === 0 || list.length > 0 ? list : null;
 }
 
 export function loadCalendars(): CalendarDef[] {
@@ -294,13 +294,17 @@ export function useCalendarServerSync(): void {
       setDefinitions(incoming);
     };
 
+    let read = 0;
     const reload = async () => {
+      const current = ++read;
       try {
-        const { definitions: incoming } = await mailApi.serverCalendarDefinitionsGet();
-        if (closed || !Array.isArray(incoming)) return;
-        const list = parseCalendars(incoming) ?? [];
+        const { definitions: incoming, initialized } = await mailApi.serverCalendarDefinitionsGet();
+        if (closed || current !== read) return;
+        const list = parseCalendars(incoming);
+        if (!list) return;
         const local = defsRef.current;
-        if (list.length === 0 && local.length > 0) {
+        if (list.length === 0 && local.length > 0 && initialized === undefined) return;
+        if (list.length === 0 && local.length > 0 && !initialized) {
           // Serveur neuf : il apprend les définitions de cet appareil, qui les garde.
           if (seeded.current) return;
           seeded.current = true;

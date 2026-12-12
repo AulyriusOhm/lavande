@@ -125,19 +125,21 @@ export function ServerPlanningProvider({ children }: { children: ReactNode }) {
   const rowsRef = useRef<ServerSuggestion[]>(rows);
   /** Écritures en vol : une relecture appliquée maintenant rendrait l'état d'avant. */
   const writes = useRef(0);
+  const generation = useRef(0);
 
   /** Relit les trois listes. Le serveur fait foi : c'est lui qui tient l'état. */
   const reload = useCallback(async () => {
     // Une écriture en vol rendrait l'état d'avant l'écriture : sa propre
     // relecture, à la fin, fera le travail.
     if (writes.current > 0) return;
+    const read = ++generation.current;
     try {
       const [loadedTasks, loadedSuggestions, loadedEvents] = await Promise.all([
         mailApi.planningTasks(),
         mailApi.planningSuggestions(),
         mailApi.planningEvents(),
       ]);
-      if (writes.current > 0) return;
+      if (read !== generation.current) return;
       const nextTasks = sortTasks(loadedTasks.tasks);
       const nextEvents = sortEvents(loadedEvents.events);
       tasksRef.current = nextTasks;
@@ -152,6 +154,7 @@ export function ServerPlanningProvider({ children }: { children: ReactNode }) {
         lastSyncAt: new Date().toISOString(),
       }));
     } catch (error) {
+      if (read !== generation.current) return;
       setStatus((current) => ({ ...current, error: errorText(error) }));
     }
   }, []);
@@ -163,6 +166,7 @@ export function ServerPlanningProvider({ children }: { children: ReactNode }) {
    */
   const write = useCallback(
     (action: () => Promise<unknown>) => {
+      generation.current += 1;
       writes.current += 1;
       void action()
         .catch((error: unknown) => {

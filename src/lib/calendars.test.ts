@@ -4,7 +4,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 /** Mode servi par l'hôte et document de définitions : chaque test choisit le sien. */
 const server = vi.hoisted(() => ({
   webmail: false,
-  get: vi.fn(async (): Promise<{ definitions: unknown[] }> => ({ definitions: [] })),
+  get: vi.fn(async (): Promise<{ definitions: unknown[]; initialized?: boolean }> => ({ definitions: [] })),
   put: vi.fn(async (definitions: unknown[]) => ({ definitions })),
 }));
 
@@ -349,8 +349,21 @@ describe("calendars · définitions serveur", () => {
     expect(server.put).not.toHaveBeenCalled();
   });
 
+  it("ne republie pas le dernier calendrier supprimé sur un autre appareil", async () => {
+    server.webmail = true;
+    server.get.mockResolvedValue({ definitions: [FAMILLE], initialized: true });
+    const { result } = mountSync();
+    await waitFor(() => expect(result.current.definitions[0]).toEqual([FAMILLE]));
+    server.get.mockResolvedValue({ definitions: [], initialized: true });
+    act(() => FakeEventSource.current!.emit("calendars-updated"));
+    await waitFor(() => expect(loadCalendars()).toEqual([]));
+    await settle();
+    expect(server.put).not.toHaveBeenCalled();
+  });
+
   it("apprend au serveur neuf les définitions de l'appareil au lieu de les effacer", async () => {
     server.webmail = true;
+    server.get.mockResolvedValue({ definitions: [], initialized: false });
     saveCalendars([{ id: "pro", name: "Pro", tone: 0 }]);
 
     const { result } = mountSync();

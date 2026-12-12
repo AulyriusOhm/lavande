@@ -28,6 +28,29 @@ afterEach(() => {
 });
 
 describe("outbox · file persistée", () => {
+  it("arrête le lot vidé pendant le premier envoi", async () => {
+    const box = await fresh();
+    const move = vi.spyOn(box.mailApi, "move").mockResolvedValue(undefined);
+    box.enqueue(MOVE);
+    box.enqueue({ ...MOVE, payload: { ...MOVE.payload, uid: 8 } });
+    const pending = box.flush();
+    box.discardOutbox();
+    await pending;
+    expect(move).toHaveBeenCalledTimes(1);
+    expect(box.pendingCount()).toBe(0);
+  });
+
+  it("rejoue la dernière étoile après trois bascules", async () => {
+    const box = await fresh();
+    const flags = vi.spyOn(box.mailApi, "setFlags").mockResolvedValue(undefined);
+    for (const starred of [true, false, true]) {
+      box.enqueue({ kind: "flags", accountId: "alpha", payload: { folder_path: "INBOX", uid: 7, unread: false, starred } });
+    }
+    await box.flush();
+    expect(flags).toHaveBeenCalledTimes(1);
+    expect(flags.mock.calls[0][1].starred).toBe(true);
+  });
+
   it("enfile une opération, la persiste et l'envoie au flush", async () => {
     const outbox = await fresh();
     const move = vi.spyOn(outbox.mailApi, "move").mockResolvedValue(undefined);

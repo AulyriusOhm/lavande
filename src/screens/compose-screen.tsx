@@ -43,7 +43,8 @@ import { isNativeShell } from "@/lib/native";
 import { useEscapeLayer } from "@/desktop/escape";
 import { useBackLayer } from "@/lib/back";
 import { ShimmerButton } from "@/components/ui/shimmer-button";
-import { RichEditor, type RichEditorHandle } from "@/components/ui/rich-editor";
+import type { RichEditorHandle } from "@/components/ui/rich-editor";
+import { RichEditor } from "@/components/ui/lazy-rich-editor";
 import {
   extractDroppedFiles,
   hasDraggedFiles,

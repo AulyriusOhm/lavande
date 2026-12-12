@@ -570,6 +570,7 @@ async function main() {
       await page.goto(targetUrl, { waitUntil: "networkidle" });
     }
 
+    page.on("pageerror", (error) => console.error(`Erreur de page : ${error.stack}`));
     await page.locator('[aria-label="Boîte"]').waitFor({ state: "visible", timeout: 20_000 });
     await page.evaluate(() => document.fonts.ready);
     // Laisse passer le repli auto de la carte résumé (2s) pour stabiliser le repos
@@ -710,6 +711,7 @@ async function main() {
         ),
       );
       await page.waitForTimeout(150);
+      await page.locator('[data-testid="compose-body-dropzone"] [contenteditable="true"]').waitFor({ timeout: 5000 });
       const closeCompose = page.getByLabel("Fermer", { exact: true });
       if ((await closeCompose.count()) > 0) {
         overlays.push(

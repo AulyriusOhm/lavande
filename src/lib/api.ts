@@ -1600,7 +1600,7 @@ export const mailApi = {
 
   /** Les définitions que le serveur tient : `[]` sur un serveur neuf. */
   serverCalendarDefinitionsGet: () =>
-    request<{ definitions: CalendarDef[] }>("/calendar/definitions"),
+    request<{ definitions: CalendarDef[]; initialized?: boolean }>("/calendar/definitions"),
 
   /** Remplace la liste entière : le serveur publie `calendars-updated` s'il l'a changée. */
   serverCalendarDefinitionsPut: (definitions: CalendarDef[]) =>

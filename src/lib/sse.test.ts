@@ -154,6 +154,29 @@ describe("subscribeEvents · mode remote", () => {
     subscription.close();
   });
 
+  it("partage le transport distant sans mélanger un curseur explicite", async () => {
+    const sse = await boot("remote");
+    const live = bodyStream();
+    const replay = bodyStream();
+    httpFetchMock.mockResolvedValueOnce({ ok: true, body: live.body })
+      .mockResolvedValueOnce({ ok: true, body: replay.body });
+    const onMail = vi.fn();
+    const onTask = vi.fn();
+    const onReplay = vi.fn();
+    const first = sse.subscribeEvents({ handlers: { mail: onMail } });
+    const second = sse.subscribeEvents({ handlers: { task: onTask } });
+    const third = sse.subscribeEvents({ handlers: { mail: onReplay }, lastEventId: "4" });
+    await waitFor(() => expect(httpFetchMock).toHaveBeenCalledTimes(2));
+    live.push("event: mail\ndata: recent\n\nevent: task\ndata: todo\n\n");
+    replay.push("event: mail\ndata: old\n\n");
+    await waitFor(() => expect(onReplay).toHaveBeenCalledWith("old"));
+    expect(onMail.mock.calls).toEqual([["recent"]]);
+    expect(onTask.mock.calls).toEqual([["todo"]]);
+    first.close();
+    second.close();
+    third.close();
+  });
+
   it("signale open puis error, comme le fait EventSource", async () => {
     const sse = await boot("remote");
     const flux = bodyStream();
@@ -206,6 +229,25 @@ describe("subscribeEvents · mode remote", () => {
 });
 
 describe("subscribeEvents · local et webmail", () => {
+  it("partage le flux jusqu'au dernier désabonnement", async () => {
+    const sse = await boot("local");
+    vi.stubGlobal("EventSource", FakeEventSource);
+    const first = sse.subscribeEvents({ handlers: { mail: vi.fn() } });
+    await waitFor(() => expect(FakeEventSource.opened).toHaveLength(1));
+    FakeEventSource.emit("open", "");
+    const open = vi.fn();
+    const update = vi.fn();
+    const second = sse.subscribeEvents({ handlers: { open, "planning-updated": update } });
+    await waitFor(() => expect(open).toHaveBeenCalledOnce());
+    first.close();
+    expect(FakeEventSource.opened).toHaveLength(1);
+    expect(FakeEventSource.opened[0].source.closed).toBe(false);
+    FakeEventSource.emit("planning-updated", "ok");
+    expect(update).toHaveBeenCalledWith("ok");
+    second.close();
+    expect(FakeEventSource.opened[0].source.closed).toBe(true);
+  });
+
   it("local : EventSource sur l'URL du démon, handlers branchés", async () => {
     const sse = await boot("local");
     vi.stubGlobal("EventSource", FakeEventSource);

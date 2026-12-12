@@ -176,6 +176,17 @@ afterEach(() => {
 });
 
 describe("planification · webmail", () => {
+  it("ignore la réponse ancienne arrivée après une relecture", async () => {
+    let resolve!: (value: { tasks: Task[] }) => void;
+    server.tasks.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+    const { result } = mount();
+    await loaded();
+    serve({ tasks: [TASK_B] });
+    await act(async () => { await result.current.syncNow(); });
+    await act(async () => resolve({ tasks: [TASK_A] }));
+    expect(result.current.tasks).toEqual([TASK_B]);
+  });
+
   it("charge les tâches, les suggestions en attente et les rendez-vous du serveur", async () => {
     serve({
       tasks: [TASK_B, TASK_A],

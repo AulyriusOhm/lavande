@@ -3497,7 +3497,7 @@ export function DesktopInbox({
                   return (
                     <motion.div
                       key={thread.id}
-                      layout={reduceMotion ? false : "position"}
+                      layout={reduceMotion || visible.length > 50 ? false : "position"}
                       exit={
                         reduceMotion
                           ? { opacity: 0, transition: { duration: 0.08 } }

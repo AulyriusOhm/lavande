@@ -87,7 +87,7 @@ import re
 import sys
 
 version = sys.argv[1]
-for path in ("package.json", "package-lock.json", "site-vitrine/package.json"):
+for path in ("package.json", "package-lock.json", "site-vitrine/package.json", "site-vitrine/package-lock.json"):
     with open(path) as handle:
         data = json.load(handle)
     data["version"] = version
@@ -125,7 +125,8 @@ PY
   grep -q "$VERSION" site-vitrine/src/components/download.tsx ||
     die "site-vitrine/src/components/download.tsx : $VERSION absent après remplacement de $OLD_VERSION"
 fi
-echo "   version publiée : $VERSION"
+cargo update --manifest-path server/Cargo.toml --offline -p lavande-sync
+echo "   version préparée : $VERSION"
 if [ -z "$NOTES" ]; then
   echo "   validation de CHANGELOG.md pour la $VERSION"
   node scripts/changelog.mjs --check --version "$VERSION" ||
@@ -214,6 +215,10 @@ cp "$apk_source" "$STAGING_DIR/"
 # en production (assets 404 → écran noir/blanc). La démo est rebuildée avec --base
 # /demo/, puis la vitrine (base /) la copie dans dist/demo et inclut la version bumpée.
 bash scripts/build-vitrine-demo.sh
+export VITE_WINDOWS_AVAILABLE=0
+if [ -f "$STAGING_DIR/Lavande_${VERSION}_x64-setup.exe" ]; then
+  export VITE_WINDOWS_AVAILABLE=1
+fi
 npm --prefix site-vitrine run build
 tar -czf "$STAGING_DIR/vitrine.tar.gz" -C site-vitrine/dist .
 # Webmail (lavande.int.lanro.eu, servi par lavande-server sur le CT 150) : rebuild

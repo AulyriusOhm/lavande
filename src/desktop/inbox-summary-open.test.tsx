@@ -168,7 +168,7 @@ describe("Résumé du matin · ouverture d'un mail absent du dossier consulté",
     mount();
 
     const card = await screen.findByTestId("morning-summary");
-    await waitFor(() => expect(subjectButton(card)).toBeTruthy());
+    fireEvent.click(await within(card).findByRole("button", { name: /Pour info/ }));
     // Le mail du résumé n'est pas dans la liste : seul celui de la réception y est.
     await waitFor(() => expect(row(INBOX_THREAD)).not.toBeNull());
     expect(row(AI_THREAD)).toBeNull();

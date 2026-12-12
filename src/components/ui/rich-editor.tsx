@@ -181,24 +181,8 @@ export const RichEditor = forwardRef<
     [],
   );
 
-  useEffect(() => {
-    const el = toolbarRef.current;
-    if (!el) return;
-    const sync = () =>
-      setToolbarEdges({
-        left: el.scrollLeft > 4,
-        right: el.scrollLeft + el.clientWidth < el.scrollWidth - 4,
-      });
-    sync();
-    el.addEventListener("scroll", sync, { passive: true });
-    window.addEventListener("resize", sync);
-    return () => {
-      el.removeEventListener("scroll", sync);
-      window.removeEventListener("resize", sync);
-    };
-  }, []);
-
   const editor = useEditor({
+    immediatelyRender: false,
     extensions: [
       StarterKit.configure({
         heading: { levels: [1, 2, 3] },
@@ -257,6 +241,23 @@ export const RichEditor = forwardRef<
     onUpdate: ({ editor: instance }) => onChangeRef.current(instance.getHTML()),
   });
   editorRef.current = editor;
+
+  useEffect(() => {
+    const el = toolbarRef.current;
+    if (!el) return;
+    const sync = () =>
+      setToolbarEdges({
+        left: el.scrollLeft > 4,
+        right: el.scrollLeft + el.clientWidth < el.scrollWidth - 4,
+      });
+    sync();
+    el.addEventListener("scroll", sync, { passive: true });
+    window.addEventListener("resize", sync);
+    return () => {
+      el.removeEventListener("scroll", sync);
+      window.removeEventListener("resize", sync);
+    };
+  }, [editor]);
 
   useEffect(() => {
     if (!editor) return;

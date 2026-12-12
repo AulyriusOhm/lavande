@@ -113,7 +113,7 @@ import {
 import { mailApi, errorText, waitForOAuthSession } from "@/lib/api";
 import type { LiveEvent } from "@/lib/api";
 import type { NewAccount } from "@/lib/api";
-import { dispatch, enqueue, isPendingRemoval, startOutbox, type OutboxJob } from "@/lib/outbox";
+import { dispatch, enqueue, hasQueuedFlags, isPendingRemoval, outboxGeneration, startOutbox, type OutboxJob } from "@/lib/outbox";
 import { listCacheKey, readListCache, writeListCache } from "@/lib/offline-cache";
 import { subscribeEvents } from "@/lib/sse";
 import { haptic } from "@/lib/haptics";
@@ -661,6 +661,9 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   /** UIDs d'aperçu déjà demandés au démon : jamais deux fois le même. */
   const previewAttempts = useRef(new Set<string>());
   const [pages, setPages] = useState(1);
+  const latestMails = useRef(mails);
+  latestMails.current = mails;
+  const loadedPage = useRef<{ key: string; pages: number } | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [folderCounts, setFolderCounts] = useState<Record<string, { total: number; unread: number }>>({});
@@ -1458,9 +1461,14 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       folder,
       folderPath,
     );
+    const key = JSON.stringify([cacheKey, targets, revision]);
+    const previous = loadedPage.current;
+    const append = previous?.key === key && previous.pages + 1 === pages;
+    const start = append ? pages - 1 : 0;
+    const count = pages - start;
     const requests = targets.flatMap((target) =>
-      Array.from({ length: pages }, (_, page) =>
-        mailApi.threads(target.accountId, target.path, PAGE_SIZE, page * PAGE_SIZE),
+      Array.from({ length: count }, (_, page) =>
+        mailApi.threads(target.accountId, target.path, PAGE_SIZE, (start + page) * PAGE_SIZE),
       ),
     );
     Promise.allSettled(requests)
@@ -1472,6 +1480,11 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         const failed = results.find(
           (result): result is PromiseRejectedResult => result.status === "rejected",
         );
+        if (append && failed) {
+          notify(errorText(failed.reason));
+          setPages(start);
+          return;
+        }
         if (loaded.length === 0 && failed) {
           /* Réseau muet : la dernière liste vue s'affiche, marquée hors-ligne. */
           const cached = readListCache(cacheKey);
@@ -1486,12 +1499,15 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
           setOfflineAt(null);
           return;
         }
-        const loadedMails = filterPendingRemovals(
-          loaded.flatMap((threads) =>
-            threads.flatMap((thread) => threadToMails(thread, folderRecords)),
-          ),
-          fetchEpoch,
+        loadedPage.current = failed ? null : { key, pages };
+        const incoming = loaded.flatMap((threads) =>
+          threads.flatMap((thread) => threadToMails(thread, folderRecords)),
         );
+        const merged = new Map((append ? latestMails.current : []).map((mail) => [mail.id, mail]));
+        for (const mail of incoming) {
+          if (!merged.has(mail.id)) merged.set(mail.id, mail);
+        }
+        const loadedMails = filterPendingRemovals([...merged.values()], fetchEpoch);
         // Nettoie les entrées expirées de removedAtEpochRef une fois un chargement
         // postérieur terminé.
         for (const [id, epoch] of removedAtEpochRef.current) {
@@ -1538,7 +1554,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         }
         setHasMore(
           targets.some((_, index) => {
-            const last = results[index * pages + pages - 1];
+            const last = results[index * count + count - 1];
             return last !== undefined && last.status === "fulfilled" && last.value.length === PAGE_SIZE;
           }),
         );
@@ -1815,9 +1831,9 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   );
 
   const loadMore = useCallback(() => {
-    if (!hasMore) return;
-    setPages((current) => current + 1);
-  }, [hasMore]);
+    if (!hasMore || threadsLoading) return;
+    setPages(pages + 1);
+  }, [hasMore, threadsLoading, pages]);
 
   /**
    * Rejeu des mutations que le réseau a refusées : leur issue rafraîchit liste et
@@ -1832,19 +1848,37 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
    * Mutation optimiste : l'interface a déjà appliqué le changement, un refus du
    * réseau ne le défait jamais — l'opération part dans l'outbox et sera rejouée.
    */
+  const flagWrites = useRef(new Map<string, Promise<void>>());
   const commit = useCallback(
     (job: OutboxJob, onSent?: () => void, onSettled?: () => void) => {
-      void dispatch(job).then(
-        () => {
-          onSettled?.();
-          onSent?.();
-        },
-        () => {
+      const generation = outboxGeneration();
+      const send = async () => {
+        if (generation !== outboxGeneration()) return;
+        if (hasQueuedFlags(job)) {
+          enqueue(job);
+          return;
+        }
+        try {
+          await dispatch(job);
+        } catch {
+          if (generation !== outboxGeneration()) return onSettled?.();
           enqueue(job);
           onSettled?.();
           notify(OUTBOX_NOTICE);
-        },
-      );
+          return;
+        }
+        onSettled?.();
+        if (generation === outboxGeneration()) onSent?.();
+      };
+      if (job.kind !== "flags") return void send();
+      const key = JSON.stringify([generation, job.accountId, job.payload.folder_path, job.payload.uid]);
+      const writes = flagWrites.current;
+      const previous = writes.get(key);
+      const pending = previous ? previous.then(send) : send();
+      writes.set(key, pending);
+      void pending.finally(() => {
+        if (writes.get(key) === pending) writes.delete(key);
+      });
     },
     [notify],
   );
@@ -1852,7 +1886,9 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   /** Version groupée : seules les requêtes refusées entrent dans l'outbox. */
   const commitAll = useCallback(
     (jobs: OutboxJob[], onSent?: () => void, onSettled?: () => void) => {
+      const generation = outboxGeneration();
       void Promise.allSettled(jobs.map((job) => dispatch(job))).then((results) => {
+        if (generation !== outboxGeneration()) return onSettled?.();
         const failed = jobs.filter((_, index) => results[index].status === "rejected");
         if (failed.length === 0) {
           onSettled?.();
@@ -2488,9 +2524,11 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         for (const purge of purges) next[`${purge.accountId}:${purge.path}`] = { total: 0, unread: 0 };
         return next;
       });
+      const generation = outboxGeneration();
       void Promise.allSettled(
         purges.map((purge) => mailApi.purgeFolder(purge.accountId, { folder_path: purge.path })),
       ).then((results) => {
+        if (generation !== outboxGeneration()) return endRemoval(purgedIds);
         const rejected = purges.filter((_, index) => results[index].status === "rejected");
         if (rejected.length > 0) {
           for (const purge of rejected) {

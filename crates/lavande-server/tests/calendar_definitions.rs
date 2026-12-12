@@ -77,7 +77,12 @@ async fn un_serveur_neuf_rend_une_liste_vide() {
     let (_dir, server) = server_state().await;
     let (status, body) = get_calendar(&server, "/api/calendar/definitions").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, json!({ "definitions": [] }));
+    assert_eq!(body, json!({ "definitions": [], "initialized": false }));
+    let path = "/api/calendar/definitions";
+    let (status, _) = put_calendar(&server, path, json!({ "definitions": [] })).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, empty) = get_calendar(&server, path).await;
+    assert_eq!(empty, json!({ "definitions": [], "initialized": true }));
 }
 
 /// La liste écrite se relit telle quelle, publiée sous son propre type SSE.
@@ -110,7 +115,10 @@ async fn les_definitions_ecrites_se_relisent_et_publient_un_evenement() {
 
     let (status, listed) = get_calendar(&server, "/api/calendar/definitions").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(listed, json!({ "definitions": definitions }));
+    assert_eq!(
+        listed,
+        json!({ "definitions": definitions, "initialized": true })
+    );
     assert!(published(&mut events).contains(&"calendars-updated".to_string()));
 }
 
@@ -135,7 +143,7 @@ async fn une_liste_invalide_est_refusee_en_400() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         listed,
-        json!({ "definitions": [] }),
+        json!({ "definitions": [], "initialized": false }),
         "un refus n'écrit rien"
     );
 }

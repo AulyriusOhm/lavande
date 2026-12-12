@@ -4,7 +4,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 
 import type { ApiAccount, ApiFolder, ApiFolderRole, ApiMessage, ApiThread } from "@/lib/api";
 import { mailApi } from "@/lib/api";
-import { discardOutbox, pendingCount } from "@/lib/outbox";
+import { discardOutbox, flush, pendingCount } from "@/lib/outbox";
 import { PlanningProvider } from "@/lib/planning-store";
 import { PrefsProvider } from "@/lib/prefs";
 import { MailStoreProvider, useMailStore } from "@/lib/store";
@@ -178,6 +178,34 @@ describe("mutation optimiste · outbox", () => {
     expect(result.current.mails.some((entry) => entry.id === mail.id)).toBe(false);
     await waitFor(() => expect(pendingCount()).toBe(1));
     expect(move).toHaveBeenCalledWith(ALPHA, { from_path: INBOX, uid: 1, to_path: "Perso" });
+  });
+
+  it("ne réinsère pas une ancienne opération après changement de connexion", async () => {
+    mockBackend();
+    let reject!: () => void;
+    vi.spyOn(mailApi, "move").mockImplementation(() => new Promise((_, fail) => { reject = fail; }));
+    const { result } = mount();
+    await waitFor(() => expect(result.current.mails).toHaveLength(2));
+    act(() => result.current.mailAction("archive", result.current.mails[0]));
+    discardOutbox();
+    await act(async () => reject());
+    expect(pendingCount()).toBe(0);
+  });
+
+  it("une réponse tardive ne rejoue pas une étoile déjà retirée", async () => {
+    mockBackend();
+    let reject!: () => void;
+    const flags = vi.spyOn(mailApi, "setFlags").mockResolvedValue(undefined)
+      .mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+    const { result } = mount();
+    await waitFor(() => expect(result.current.mails).toHaveLength(2));
+    const id = result.current.mails[0].id;
+    act(() => result.current.toggleStar(id));
+    act(() => result.current.toggleStar(id));
+    await act(async () => reject());
+    await act(async () => flush());
+    expect(flags.mock.calls.at(-1)?.[1].starred).toBe(false);
+    expect(pendingCount()).toBe(0);
   });
 
   it("garde l'étoile cochée quand le réseau refuse le drapeau", async () => {

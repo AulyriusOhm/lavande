@@ -110,7 +110,10 @@ async fn refresh(State(state): State<Arc<ServerState>>) -> Json<Value> {
 /// vide, pas une erreur.
 async fn definitions(State(state): State<Arc<ServerState>>) -> Result<Json<Value>, ApiError> {
     let stored = state.db.calendar_definitions().map_err(store_error)?;
-    Ok(Json(json!({ "definitions": stored_definitions(stored)? })))
+    Ok(Json(json!({
+        "initialized": stored.is_some(),
+        "definitions": stored_definitions(stored)?
+    })))
 }
 
 /// Les définitions relues : un document écrit par d'autres mains qu'un `PUT`

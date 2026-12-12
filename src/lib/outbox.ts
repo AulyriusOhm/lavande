@@ -123,6 +123,11 @@ function initialCounter(entries: OutboxEntry[]): number {
 let queue: OutboxEntry[] = readEntries();
 let timer: number | null = null;
 let running = false;
+let generation = 0;
+
+export function outboxGeneration(): number {
+  return generation;
+}
 let listener: OutboxListener | null = null;
 let counter = initialCounter(queue);
 const countListeners = new Set<() => void>();
@@ -207,6 +212,7 @@ async function attempt(entry: OutboxEntry): Promise<void> {
   try {
     await dispatch(entry);
   } catch (error) {
+    if (!queue.includes(entry)) return;
     if (isPermanent(error)) {
       drop(entry, error);
       return;
@@ -220,7 +226,8 @@ async function attempt(entry: OutboxEntry): Promise<void> {
     persist();
     return;
   }
-  queue = queue.filter((item) => item.id !== entry.id);
+  if (!queue.includes(entry)) return;
+  queue = queue.filter((item) => item !== entry);
   persist();
   notifyCount();
   listener?.(entry, "sent");
@@ -232,7 +239,7 @@ async function drain(): Promise<void> {
   try {
     const now = Date.now();
     for (const entry of queue.filter((item) => item.nextRetryAt <= now)) {
-      await attempt(entry);
+      if (queue.includes(entry)) await attempt(entry);
     }
   } finally {
     running = false;
@@ -253,8 +260,16 @@ function program(): void {
   }, Math.max(0, next - Date.now()));
 }
 
-/** Ajoute une opération (dédoublonnée) et programme son rejeu. */
+export function hasQueuedFlags(job: OutboxJob): boolean {
+  return job.kind === "flags" && queue.some((item) => sameFlags(item, job));
+}
+
+function sameFlags(item: OutboxEntry, job: OutboxJob): boolean {
+  return item.kind === "flags" && job.kind === "flags" && item.accountId === job.accountId &&
+    item.payload.folder_path === job.payload.folder_path && item.payload.uid === job.payload.uid;
+}
 export function enqueue(job: OutboxJob): void {
+  if (job.kind === "flags") queue = queue.filter((item) => !sameFlags(item, job));
   const signature = signatureOf(job);
   if (queue.some((entry) => signatureOf(entry) === signature)) return;
   queue = [
@@ -269,7 +284,7 @@ export function enqueue(job: OutboxJob): void {
 /** Force le rejeu immédiat de toute la file, sans attendre le backoff. */
 export async function flush(): Promise<void> {
   if (queue.length === 0) return;
-  queue = queue.map((entry) => ({ ...entry, nextRetryAt: 0 }));
+  for (const entry of queue) entry.nextRetryAt = 0;
   persist();
   await drain();
 }
@@ -328,6 +343,7 @@ export function isPendingRemoval(accountId: string, folderPath: string, uid: num
 
 /** Vide la file sans rien envoyer. */
 export function discardOutbox(): void {
+  generation += 1;
   queue = [];
   persist();
   stopOutbox();

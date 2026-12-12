@@ -20,6 +20,21 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [0.9.13] — 2026-12-12 — Boîte plus légère et synchronisation plus fiable
+
+Parcours les longues listes de mails sans recharger les conversations déjà affichées. Les actions hors ligne et les mises à jour de l’agenda suivent mieux tes dernières modifications.
+
+### Améliorations
+- **Chargement des conversations** — Quand tu demandes la suite d’un dossier, Lavande récupère uniquement la page suivante et limite les animations des longues listes sur PC et mobile.
+- **Éditeur à la demande** — Le navigateur charge les outils de mise en forme au moment de rédiger un message ou de modifier une signature.
+- **Mises à jour en direct** — La boîte, les réglages et l’agenda partagent la même connexion pour recevoir les changements du serveur.
+
+### Correctifs
+- **Étoiles hors ligne** — Si tu changes plusieurs fois l’étoile d’un même message hors connexion, la dernière valeur est conservée à la reprise.
+- **Changement de serveur** — Les actions encore en attente cessent de partir lorsque tu changes de connexion.
+- **Dernier calendrier supprimé** — Un autre appareil à jour ne recrée plus le calendrier que tu viens de supprimer sur un serveur à jour.
+- **Planification à jour** — Une réponse tardive ne remplace plus les tâches et rendez-vous reçus plus récemment.
+
 ## [0.9.12] — 2026-12-11 — Modification du mot de passe d'un compte et connexions IMAP apaisées
 
 Mets à jour le mot de passe d'une boîte mail existante sans la supprimer ni perdre son historique, et profite de connexions IMAP plus sobres qui évitent les blocages anti-bruteforce des serveurs stricts.
