@@ -44,8 +44,9 @@ describe("boîte de réception mobile · densité", () => {
   it("n'affiche plus le bouton « Affichage compact » dans la BAL", async () => {
     await openMobile();
     expect(screen.queryByRole("button", { name: "Affichage compact" })).toBeNull();
-    expect(clampTwo()).toBeGreaterThan(0);
-    expect(clampOne()).toBe(0);
+    expect(clampTwo()).toBe(0);
+    expect(clampOne()).toBeGreaterThan(0);
+    expect(document.querySelector('[data-mail-row] [role="button"]')?.className).toContain("py-4");
   });
 
   it("relit la densité enregistrée à l'ouverture", async () => {
@@ -55,7 +56,8 @@ describe("boîte de réception mobile · densité", () => {
 
     expect(clampTwo()).toBe(0);
     expect(clampOne()).toBeGreaterThan(0);
-    expect(screen.getByRole("heading", { name: /réception/ }).className).toContain("text-[18px]");
+    expect(document.querySelector('[data-mail-row] [role="button"]')?.className).toContain("py-[11px]");
+    expect(screen.getByRole("heading", { name: /réception/ }).className).toContain("text-[25px]");
   });
 
   it("n'affiche aucune troisième ligne quand l'aperçu est coupé", async () => {

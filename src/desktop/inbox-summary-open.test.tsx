@@ -167,6 +167,7 @@ describe("Résumé du matin · ouverture d'un mail absent du dossier consulté",
   it("ouvre le mail du dossier analysé par l'IA depuis l'objet du résumé", async () => {
     mount();
 
+    fireEvent.click(await screen.findByRole("button", { name: /^Déplier le /i }));
     const card = await screen.findByTestId("morning-summary");
     fireEvent.click(await within(card).findByRole("button", { name: /Pour info/ }));
     // Le mail du résumé n'est pas dans la liste : seul celui de la réception y est.

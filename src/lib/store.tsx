@@ -505,7 +505,7 @@ export type MailStoreValue = {
   dismissNotice: () => void;
   toggleStar: (id: string) => void;
   mailAction: (kind: "delete" | "archive" | "read", mail: Mail) => void;
-  bulkMailAction: (kind: BulkKind, mails: Mail[]) => void;
+  bulkMailAction: (kind: BulkKind, mails: Mail[], context?: "cleanup") => void | Promise<void>;
   moveToInbox: (mail: Mail) => void;
   moveToFolder: (mail: Mail, folderPath: string) => void;
   restoreMail: (mail: Mail) => void;
@@ -1887,17 +1887,21 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   const commitAll = useCallback(
     (jobs: OutboxJob[], onSent?: () => void, onSettled?: () => void) => {
       const generation = outboxGeneration();
-      void Promise.allSettled(jobs.map((job) => dispatch(job))).then((results) => {
-        if (generation !== outboxGeneration()) return onSettled?.();
+      return Promise.allSettled(jobs.map((job) => dispatch(job))).then((results) => {
+        if (generation !== outboxGeneration()) {
+          onSettled?.();
+          return false;
+        }
         const failed = jobs.filter((_, index) => results[index].status === "rejected");
         if (failed.length === 0) {
           onSettled?.();
           onSent?.();
-          return;
+          return true;
         }
         for (const job of failed) enqueue(job);
         onSettled?.();
         notify(OUTBOX_NOTICE);
+        return false;
       });
     },
     [notify],
@@ -2287,8 +2291,14 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   );
 
   const bulkMailAction = useCallback(
-    (kind: BulkKind, selection: Mail[]) => {
-      if (readOnlyBlocked()) return;
+    (kind: BulkKind, selection: Mail[], context?: "cleanup") => {
+      if (readOnlyBlocked()) {
+        if (context === "cleanup") throw new Error("Boîte en lecture seule.");
+        return;
+      }
+      if (context === "cleanup" && selection.some((mail) => mail.folder === "trash" || mail.starred)) {
+        throw new Error("Le nettoyage ne peut pas déplacer ces messages.");
+      }
       if (selection.length === 0) return;
 
       if (kind === "read" || kind === "unread" || kind === "star" || kind === "unstar") {
@@ -2372,7 +2382,9 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       const removedIds = new Set(removed.map((mail) => mail.id));
 
       if (mode !== "api") {
-        const roles = new Map(selection.map((mail) => [mail.id, bulkTargetRole(kind, mail)]));
+        const roles = new Map(selection.map((mail) => [mail.id,
+          context === "cleanup" && kind === "restore" ? mail.folder : bulkTargetRole(kind, mail),
+        ]));
         const originals = new Map(selection.map((mail) => [mail.id, mail]));
         setMails((current) =>
           current
@@ -2414,6 +2426,9 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         if (target === source.folderPath) return [];
         return [{ mail, source, target }];
       });
+      if (context === "cleanup" && plan.length !== selection.length) {
+        throw new Error("Destination indisponible pour certains messages. Aucun déplacement effectué.");
+      }
       if (plan.length === 0) return;
 
       const planIds = new Set(plan.map(({ mail }) => mail.id));
@@ -2488,7 +2503,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
           ),
         ),
       ];
-      commitAll(
+      const completion = commitAll(
         jobs,
         () => {
           setRevision((value) => value + 1);
@@ -2496,6 +2511,11 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         },
         () => endRemoval(planIds),
       );
+      if (context === "cleanup") {
+        return completion.then((sent) => {
+          if (!sent) throw new Error("Déplacement non confirmé pour tout ou partie du lot. Vérifie la synchronisation.");
+        });
+      }
     },
     [adjustCounts, beginRemoval, commitAll, endRemoval, folderRecords, mode, notify, readOnlyBlocked],
   );
@@ -4544,10 +4564,15 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     return mails.filter((entry) => allowed.has(entry.account));
   }, [mailAccounts, mails, mode]);
 
-  const resolvedOpenMail = useMemo(
-    () => (openMail ? (visibleMails.find((entry) => entry.id === openMail.id) ?? openMail) : null),
-    [visibleMails, openMail],
-  );
+  const resolvedOpenMail = useMemo(() => {
+    if (!openMail) return null;
+    const listed = visibleMails.find((entry) => entry.id === openMail.id);
+    if (!listed) return openMail;
+    if (listed.bodyFetched || !openMail.bodyFetched || listed.pgp === "encrypted" || openMail.pgp === "encrypted") {
+      return listed;
+    }
+    return { ...listed, body: openMail.body, html: openMail.html, bodyFetched: true };
+  }, [visibleMails, openMail]);
   const openThread = useMemo(() => {
     if (!resolvedOpenMail) return undefined;
     const enriched = fullThread ? threadOf(fullThread, resolvedOpenMail) : undefined;
@@ -4556,7 +4581,10 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     /* Le fil rafraîchi arrive dans l'ordre chronologique : le message ouvert
        reste celui qu'on affiche, la réponse envoyée passe dans les antérieurs. */
     const opened = thread.messages.find((message) => message.id === resolvedOpenMail.id);
-    return opened && opened.id !== thread.primary.id ? { ...thread, primary: opened } : thread;
+    if (!opened) return thread;
+    const primary = resolvedOpenMail.bodyFetched ? resolvedOpenMail : opened;
+    if (primary === thread.primary) return thread;
+    return { ...thread, primary, messages: thread.messages.map((entry) => entry === opened ? primary : entry) };
   }, [fullThread, visibleMails, resolvedOpenMail]);
 
   const value = useMemo<MailStoreValue>(

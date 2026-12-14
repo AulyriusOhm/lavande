@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useMotionValue, useSpring, useTransform } from "motion/react";
-import { Check, ChevronRight, EyeOff, ListChecks, Mail, Plus, Sparkles, UserRound } from "lucide-react";
+import { Check, ChevronRight, Columns3, EyeOff, ListChecks, Mail, Plus, Sparkles, UserRound } from "lucide-react";
 import type { MailSuggestion, Task, TaskState } from "@/lib/tasks";
 import { TASK_STATES, sortTasks, stateMeta } from "@/lib/tasks";
 import { sourceAccountLabel } from "@/lib/accounts";
@@ -10,9 +10,7 @@ import { columnLabelFor, visibleKanbanStates } from "@/lib/kanban";
 import { cn } from "@/lib/utils";
 import { BlurFade } from "@/components/ui/blur-fade";
 import { SwipeAction } from "@/components/ui/swipe-action";
-import { MeshGlow } from "@/components/ui/backdrops";
 import { NumberTicker } from "@/components/ui/number-ticker";
-import { AnimatedGradientText } from "@/components/ui/animated-text";
 import { SyncBadge } from "@/components/sync-badge";
 import { MobileEnvironmentPill } from "@/components/environment-bar";
 import { useEscapeLayer } from "@/desktop/escape";
@@ -60,6 +58,8 @@ export function PlanningScreen({
     [rawSuggestions],
   );
   const [filter, setFilter] = useState<Filter>("all");
+  const [board, setBoard] = useState(false);
+  const [query, setQuery] = useState("");
   const [assigneeFilter, setAssigneeFilter] = useState<string | null>(null);
   const { accounts, mails, openMessage } = useMailStore();
   const { kanban } = usePrefs();
@@ -143,10 +143,27 @@ export function PlanningScreen({
     assigneeFilter !== null && assignees.includes(assigneeFilter) ? assigneeFilter : null;
   const stateTasks =
     filter === "all" ? tasks : filter === "suggestion" ? [] : tasks.filter((task) => task.state === filter);
-  const visibleTasks = stateTasks.filter(
-    (task) => activeAssignee === null || task.assignee === activeAssignee,
-  );
-  const showSuggestions = kanban.showSuggestions && (filter === "all" || filter === "suggestion");
+  const search = query.trim().toLocaleLowerCase();
+  const visibleTasks = stateTasks.filter((task) => {
+    if (activeAssignee !== null && task.assignee !== activeAssignee) return false;
+    if (!search) return true;
+    const haystack = [
+      task.title,
+      task.meta,
+      task.description,
+      task.assignee,
+      ...(task.subtasks?.map((sub) => sub.title) ?? []),
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .toLocaleLowerCase();
+    return haystack.includes(search);
+  });
+  const columns = board && filter === "all";
+  const groups = columns
+    ? visibleStates.map(({ id }) => ({ id, items: visibleTasks.filter((task) => task.state === id) }))
+    : [{ id: null, items: visibleTasks }];
+  const showSuggestions = kanban.showSuggestions && (filter === "suggestion" || (filter === "all" && !columns && !search));
 
   const setState = (id: string, state: TaskState) => {
     setTasks((current) => sortTasks(current.map((task) => (task.id === id ? { ...task, state } : task))));
@@ -158,26 +175,43 @@ export function PlanningScreen({
 
   return (
     <div className="relative h-full">
-      <div ref={scrollRef} className="h-full overflow-y-auto no-scrollbar pb-32">
-        <MeshGlow className="h-40" />
-
+      <div
+        ref={scrollRef}
+        className="no-scrollbar h-full overflow-y-auto bg-linear-to-b from-accent-soft via-canvas via-40 to-canvas pb-24"
+      >
         <motion.div style={{ height: headerHeight, opacity: headerOpacity }} className="overflow-hidden">
-          <motion.header
-            ref={headerRef}
-            style={{ scale: headerScale }}
-            className="relative origin-top px-5 pt-4"
-          >
-            <div className="flex items-baseline justify-between gap-2">
-              <h1 className="text-[26px] leading-none font-extrabold tracking-[-0.035em] text-ink">
-                <AnimatedGradientText>Planification</AnimatedGradientText>
-              </h1>
-              <div className="flex shrink-0 items-center gap-2">
+          <motion.header ref={headerRef} style={{ scale: headerScale }} className="relative origin-top px-5 pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h1 className="text-[25px] leading-tight font-extrabold tracking-[-0.04em] text-ink">Planification</h1>
+              <div className="flex flex-wrap items-center gap-2">
                 <MobileEnvironmentPill />
                 <SyncBadge onOpen={onOpenSync} />
                 <span className="text-[11px] font-semibold text-ink-muted">
-                  <NumberTicker value={tasks.filter((task) => task.state !== "done").length} /> ouverte{tasks.filter((task) => task.state !== "done").length > 1 ? "s" : ""}
+                  <NumberTicker value={tasks.filter((task) => task.state !== "done").length} /> ouverte
+                  {tasks.filter((task) => task.state !== "done").length > 1 ? "s" : ""}
                 </span>
               </div>
+            </div>
+            <div className="mt-3 flex items-center gap-2">
+              <input
+                type="search"
+                aria-label="Rechercher une tâche"
+                placeholder="Rechercher une tâche"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                className="focus-ring h-10 min-w-0 flex-1 rounded-xl border border-line bg-surface px-3 text-[13px]"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setBoard(!columns);
+                  setFilter("all");
+                }}
+                className="focus-ring flex h-10 items-center gap-1.5 rounded-xl border border-line bg-surface px-2.5 text-xs font-bold"
+              >
+                {columns ? <ListChecks className="size-4" /> : <Columns3 className="size-4" />}
+                {columns ? "Liste" : "Tableau"}
+              </button>
             </div>
           </motion.header>
         </motion.div>
@@ -275,9 +309,7 @@ export function PlanningScreen({
               );
             })}
 
-            {assignees.length > 0 ? (
-              <span aria-hidden className="my-2 w-px shrink-0 bg-line" />
-            ) : null}
+            {assignees.length > 0 ? <span aria-hidden className="my-2 w-px shrink-0 bg-line" /> : null}
 
             {assignees.map((name) => {
               const active = activeAssignee === name;
@@ -295,7 +327,10 @@ export function PlanningScreen({
                       : "border border-line bg-surface text-ink-soft hover:border-accent-ring",
                   )}
                 >
-                  <UserRound className={cn("size-3", active ? "text-accent-contrast" : "text-accent-ink")} strokeWidth={2.6} />
+                  <UserRound
+                    className={cn("size-3", active ? "text-accent-contrast" : "text-accent-ink")}
+                    strokeWidth={2.6}
+                  />
                   {name}
                 </button>
               );
@@ -401,120 +436,147 @@ export function PlanningScreen({
               ))}
           </AnimatePresence>
 
-          {filter === "all" && visibleTasks.length > 0 ? (
+          {showSuggestions && filter === "all" && visibleTasks.length > 0 ? (
             <p className="px-1 pt-1.5 text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">Tâches</p>
           ) : null}
 
-          {visibleTasks.map((task, index) => {
-            const meta = stateMeta(task.state);
-            const done = task.state === "done";
-            return (
-              <BlurFade key={task.id} delay={Math.min(0.3, index * 0.04)} yOffset={10}>
+          {visibleTasks.length > 0 && (
+            <div className={columns ? "flex snap-x gap-3 overflow-x-auto" : undefined}>
+              {groups.map(({ id, items }) => (
                 <div
+                  key={id ?? "list"}
                   className={cn(
-                    "flex items-start gap-3 rounded-2xl border px-3 py-2.5 transition-colors",
-                    done ? "border-line/70 bg-surface/60" : "border-line bg-surface hover:border-accent-ring/70",
+                    "space-y-2",
+                    columns && "w-[86%] shrink-0 snap-start rounded-2xl border border-transparent bg-reader-canvas p-2.5 [.amoled_&]:border-line",
                   )}
                 >
-                  <button
-                    type="button"
-                    aria-label={done ? "Rouvrir la tâche" : "Marquer comme faite"}
-                    aria-pressed={done}
-                    onClick={() => setState(task.id, done ? "todo" : "done")}
-                    className={cn(
-                      "relative mt-0.5 grid size-5 shrink-0 place-items-center rounded-md border-2 transition-colors before:absolute before:-inset-3 before:rounded-full before:content-['']",
-                      done ? "border-accent bg-accent text-accent-contrast" : "border-accent-ring/70 hover:border-accent",
-                    )}
-                  >
-                    {done ? <Check className="size-3" strokeWidth={3.5} /> : null}
-                  </button>
-
-                  <div className="min-w-0 flex-1">
-                    <button
-                      type="button"
-                      onClick={() => onOpenTask(task)}
-                      className="focus-ring block w-full rounded-lg text-left"
-                    >
-                      <p
+                {id && (
+                  <h2 className="px-1 text-[13px] font-bold">
+                    {columnLabelFor(kanban, id)} · {items.length}
+                  </h2>
+                )}
+                {items.map((task, index) => {
+                  const meta = stateMeta(task.state);
+                  const done = task.state === "done";
+                  return (
+                    <BlurFade key={task.id} delay={Math.min(0.3, index * 0.04)} yOffset={10}>
+                      <div
                         className={cn(
-                          "line-clamp-2 text-[13px] leading-snug font-bold",
-                          done ? "text-ink-muted line-through" : "text-ink",
+                          "flex items-start gap-3 rounded-2xl border px-3 py-2.5 transition-colors",
+                          done ? "border-line/70 bg-surface/60" : "border-line bg-surface hover:border-accent-ring/70",
                         )}
                       >
-                        {task.title}
-                      </p>
-                      <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug font-medium text-ink-muted">{task.meta}</p>
-                      {kanban.showProgress && typeof task.progress === "number" && !done ? (
-                        <div className="mt-1.5 flex items-center gap-1.5">
-                          <div
-                            role="progressbar"
-                            aria-label={"Progression de " + task.title}
-                            aria-valuenow={task.progress}
-                            aria-valuemin={0}
-                            aria-valuemax={100}
-                            className="h-1 flex-1 overflow-hidden rounded-full bg-surface-2"
-                          >
-                            <div className="h-full rounded-full bg-accent" style={{ width: `${task.progress}%` }} />
-                          </div>
-                          <span className="shrink-0 text-[11px] font-bold tabular-nums text-ink-muted">
-                            {task.progress} %
-                          </span>
-                        </div>
-                      ) : null}
-                    </button>
-                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                      {task.dueTone !== "none" ? (
-                        <span
+                        <button
+                          type="button"
+                          aria-label={done ? "Rouvrir la tâche" : "Marquer comme faite"}
+                          aria-pressed={done}
+                          onClick={() => setState(task.id, done ? "todo" : "done")}
                           className={cn(
-                            "shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-extrabold whitespace-nowrap",
-                            DUE_STYLE[task.dueTone],
+                            "relative mt-0.5 grid size-5 shrink-0 place-items-center rounded-md border-2 transition-colors before:absolute before:-inset-3 before:rounded-full before:content-['']",
+                            done
+                              ? "border-accent bg-accent text-accent-contrast"
+                              : "border-accent-ring/70 hover:border-accent",
                           )}
                         >
-                          {task.due}
-                        </span>
-                      ) : null}
-                      {task.assignee ? (
-                        <span
-                          data-testid="assignee-chip"
-                          title={`Assigné à ${task.assignee}`}
-                          className="inline-flex max-w-full items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 text-[10.5px] font-bold text-accent-ink"
-                        >
-                          <UserRound className="size-2.5 shrink-0" strokeWidth={2.8} />
-                          <span className="truncate">{task.assignee}</span>
-                        </span>
-                      ) : null}
-                      <button
-                        type="button"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          setMoving(task);
-                        }}
-                        aria-label={`Changer l'état de ${task.title}`}
-                        className={cn(
-                          "relative ml-auto inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-[11px] font-extrabold before:absolute before:-inset-y-1.5 before:-inset-x-1 before:rounded-full before:content-['']",
-                          meta.chip,
-                        )}
-                      >
-                        {columnLabelFor(kanban, task.state)}
-                        <ChevronRight className="size-2.5 opacity-70" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </BlurFade>
-            );
-          })}
+                          {done ? <Check className="size-3" strokeWidth={3.5} /> : null}
+                        </button>
+
+                        <div className="min-w-0 flex-1">
+                          <button
+                            type="button"
+                            onClick={() => onOpenTask(task)}
+                            className="focus-ring block w-full rounded-lg text-left"
+                          >
+                            <p
+                              className={cn(
+                                "line-clamp-2 text-[13px] leading-snug font-bold",
+                                done ? "text-ink-muted line-through" : "text-ink",
+                              )}
+                            >
+                              {task.title}
+                            </p>
+                            <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug font-medium text-ink-muted">
+                              {task.meta}
+                            </p>
+                            {kanban.showProgress && typeof task.progress === "number" && !done ? (
+                              <div className="mt-1.5 flex items-center gap-1.5">
+                                <div
+                                  role="progressbar"
+                                  aria-label={"Progression de " + task.title}
+                                  aria-valuenow={task.progress}
+                                  aria-valuemin={0}
+                                  aria-valuemax={100}
+                                  className="h-1 flex-1 overflow-hidden rounded-full bg-surface-2"
+                                >
+                                  <div
+                                    className="h-full rounded-full bg-accent"
+                                    style={{ width: `${task.progress}%` }}
+                                  />
+                                </div>
+                                <span className="shrink-0 text-[11px] font-bold tabular-nums text-ink-muted">
+                                  {task.progress} %
+                                </span>
+                              </div>
+                            ) : null}
+                          </button>
+                          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                            {task.dueTone !== "none" ? (
+                              <span
+                                className={cn(
+                                  "shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-extrabold whitespace-nowrap",
+                                  DUE_STYLE[task.dueTone],
+                                )}
+                              >
+                                {task.due}
+                              </span>
+                            ) : null}
+                            {task.assignee ? (
+                              <span
+                                data-testid="assignee-chip"
+                                title={`Assigné à ${task.assignee}`}
+                                className="inline-flex max-w-full items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 text-[10.5px] font-bold text-accent-ink"
+                              >
+                                <UserRound className="size-2.5 shrink-0" strokeWidth={2.8} />
+                                <span className="truncate">{task.assignee}</span>
+                              </span>
+                            ) : null}
+                            <button
+                              type="button"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                setMoving(task);
+                              }}
+                              aria-label={`Changer l'état de ${task.title}`}
+                              className={cn(
+                                "relative ml-auto inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-[11px] font-extrabold before:absolute before:-inset-y-1.5 before:-inset-x-1 before:rounded-full before:content-['']",
+                                meta.chip,
+                              )}
+                            >
+                              {columnLabelFor(kanban, task.state)}
+                              <ChevronRight className="size-2.5 opacity-70" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </BlurFade>
+                  );
+                })}
+              </div>
+            ))}
+            </div>
+          )}
 
           {visibleTasks.length === 0 && !(showSuggestions && suggestions.length > 0) && (
             <div className="px-4 py-10 text-center">
               <p className="text-[13px] font-medium text-ink-muted">
                 {filter === "suggestion" ? "Aucune suggestion pour l'instant." : "Aucune tâche dans ce filtre."}
               </p>
-              {(filter !== "all" || activeAssignee !== null) && (
+              {(filter !== "all" || activeAssignee !== null || search) && (
                 <button
                   type="button"
                   onClick={() => {
                     setFilter("all");
+                    setQuery("");
                     setAssigneeFilter(null);
                   }}
                   className="focus-ring mt-3 min-h-11 rounded-full border border-line bg-surface px-4 py-1.5 text-[12px] font-bold text-accent-ink transition-colors hover:border-accent-ring"
@@ -548,13 +610,20 @@ export function PlanningScreen({
           </span>
           <p className="min-w-0 flex-1 truncate text-[12.5px] font-bold text-ink">Planification</p>
           <span className="shrink-0 rounded-full bg-accent-soft px-2 py-0.5 text-[10px] font-bold text-accent-ink">
-            {tasks.filter((task) => task.state !== "done").length} ouverte{tasks.filter((task) => task.state !== "done").length > 1 ? "s" : ""}
+            {tasks.filter((task) => task.state !== "done").length} ouverte
+            {tasks.filter((task) => task.state !== "done").length > 1 ? "s" : ""}
           </span>
         </div>
       </motion.div>
 
       {moving && (
-        <div className="absolute inset-0 z-50 flex items-end" role="dialog" aria-modal="true" aria-label="Changer l'état" data-swipe>
+        <div
+          className="absolute inset-0 z-50 flex items-end"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Changer l'état"
+          data-swipe
+        >
           <button
             type="button"
             aria-label="Fermer"
@@ -566,24 +635,24 @@ export function PlanningScreen({
             <p className="px-1 pb-1 text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">Changer l'état</p>
             <p className="line-clamp-2 px-1 pb-3 text-[12.5px] font-bold text-ink">{moving.title}</p>
             <div className="space-y-1">
-              {TASK_STATES.filter(
-                (state) => kanban.columns[state.id].visible || state.id === moving.state,
-              ).map((state) => (
-                <button
-                  key={state.id}
-                  type="button"
-                  aria-pressed={moving.state === state.id}
-                  onClick={() => setState(moving.id, state.id)}
-                  className={cn(
-                    "focus-ring flex min-h-11 w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-[12.5px] font-semibold transition-colors",
-                    moving.state === state.id ? "bg-accent-soft text-accent-ink" : "hover:bg-surface-2",
-                  )}
-                >
-                  <span className={cn("size-2 rounded-full", state.dot)} />
-                  {columnLabelFor(kanban, state.id)}
-                  {moving.state === state.id ? <Check className="ml-auto size-3.5" /> : null}
-                </button>
-              ))}
+              {TASK_STATES.filter((state) => kanban.columns[state.id].visible || state.id === moving.state).map(
+                (state) => (
+                  <button
+                    key={state.id}
+                    type="button"
+                    aria-pressed={moving.state === state.id}
+                    onClick={() => setState(moving.id, state.id)}
+                    className={cn(
+                      "focus-ring flex min-h-11 w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-[12.5px] font-semibold transition-colors",
+                      moving.state === state.id ? "bg-accent-soft text-accent-ink" : "hover:bg-surface-2",
+                    )}
+                  >
+                    <span className={cn("size-2 rounded-full", state.dot)} />
+                    {columnLabelFor(kanban, state.id)}
+                    {moving.state === state.id ? <Check className="ml-auto size-3.5" /> : null}
+                  </button>
+                ),
+              )}
             </div>
             <button
               type="button"

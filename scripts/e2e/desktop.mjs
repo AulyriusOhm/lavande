@@ -29,8 +29,11 @@ const SECOND_ACCOUNT = {
 
 const row = (page, subject) =>
   page.locator(`button[data-mail-row][aria-label*="${subject}"]`).first();
+const conversation = (page, subject) =>
+  page.locator(`button[data-mail-row][aria-label*="${subject}"][data-thread-count]:not([data-thread-count="1"])`).first();
 const reader = (page) => page.getByLabel("Panneau de lecture");
 const syncButton = (page) => page.getByLabel("Synchroniser le dossier");
+const globalSearch = (page) => page.getByRole("banner").getByRole("button", { name: "Rechercher", exact: true });
 const railButton = (page, label) => page.getByRole("button", { name: new RegExp(`^${label}`) });
 // Onglet du dock : son nom accessible porte le compteur de non-lus (« Boîte 4 »).
 const dockTab = (page, label) =>
@@ -71,7 +74,7 @@ async function syncThen(page, api, email, ready) {
   } catch {
     await syncAccount(api, email);
     await page.reload({ waitUntil: "domcontentloaded" });
-    await page.getByLabel("Ouvrir la recherche globale").waitFor({ timeout: 90_000 });
+    await globalSearch(page).waitFor({ timeout: 90_000 });
     await ready(90_000);
   }
 }
@@ -86,6 +89,7 @@ export async function desktopSmoke({ page, baseUrl, seed, check }) {
   if (
     !(await check("smoke : formulaire de connexion affiché", async () => {
       await page.goto(`${baseUrl}/?desktop`, { waitUntil: "domcontentloaded" });
+      await page.getByRole("button", { name: "Ajouter ma première boîte mail" }).click();
       await page.locator("#connect-email").waitFor({ state: "visible", timeout: 60_000 });
       return "phase empty → ConnectScreen";
     }))
@@ -105,7 +109,7 @@ export async function desktopSmoke({ page, baseUrl, seed, check }) {
   if (
     !(await check("smoke : dossiers listés par le serveur", async () => {
       await page.getByRole("button", { name: "Prévisualiser les dossiers" }).click();
-      await page.getByRole("heading", { name: "Dossiers à synchroniser" }).waitFor({ timeout: 90_000 });
+      await page.getByRole("heading", { name: "Configurer le compte" }).waitFor({ timeout: 90_000 });
       const folders = await page.getByRole("checkbox").count();
       if (folders === 0) throw new Error("aucun dossier proposé");
       return `${folders} dossiers`;
@@ -117,7 +121,7 @@ export async function desktopSmoke({ page, baseUrl, seed, check }) {
   if (
     !(await check("smoke : compte créé, boîte de réception ouverte", async () => {
       await page.getByRole("button", { name: "Connecter le compte" }).click();
-      await page.getByLabel("Ouvrir la recherche globale").waitFor({ timeout: 90_000 });
+      await globalSearch(page).waitFor({ timeout: 90_000 });
       return "coquille PC affichée";
     }))
   ) {
@@ -223,21 +227,22 @@ export async function desktopReplySend({ page, api, seed, check }) {
 
   if (
     !(await check("réponse : la réponse rejoint le fil dans la boîte", async () => {
-      const thread = page
-        .locator(`button[data-mail-row][aria-label*="${subject}"][aria-label*="2 messages"]`)
-        .first();
+      const thread = conversation(page, subject);
       await syncThen(page, api, ACCOUNT.email, (timeout) => thread.waitFor({ timeout }));
       const id = await accountId(api, ACCOUNT.email);
+      await syncAccount(api, ACCOUNT.email);
       const threads = await folderThreads(api, id, "INBOX");
-      const found = threads.find((entry) => entry.messages.length === 2);
-      if (!found) throw new Error("aucun fil à deux messages dans INBOX");
-      const reply = found.messages.find((message) => /^Re:/.test(message.subject));
-      if (!reply) throw new Error(`fil sans réponse : ${found.messages.map((m) => m.subject).join(" · ")}`);
-      const root = found.messages.find((message) => message.message_id === reply.in_reply_to);
+      const row = threads.find((entry) => entry.primary.subject.includes(subject));
+      if (!row) throw new Error(`fil absent de la réception : ${subject}`);
+      const inbox = row.messages.filter((message) => message.folder_path === "INBOX");
+      if (inbox.length !== 2) throw new Error(`${inbox.length} messages dans INBOX au lieu de 2`);
+      const reply = inbox.find((message) => /^Re:/.test(message.subject));
+      if (!reply) throw new Error(`fil sans réponse : ${inbox.map((m) => m.subject).join(" · ")}`);
+      const root = inbox.find((message) => message.message_id === reply.in_reply_to);
       if (!root) throw new Error(`la réponse ne cite aucun message du fil (${reply.in_reply_to})`);
       const body = await messageBody(api, id, reply.folder_path, reply.uid);
       if (!body.includes("e2e-reply tapee")) throw new Error(`corps reçu « ${body.slice(0, 120)} »`);
-      return `${found.count} messages · ${reply.subject} · réponse à « ${root.subject} »`;
+      return `${inbox.length} messages · ${reply.subject} · réponse à « ${root.subject} »`;
     }))
   ) {
     return;
@@ -275,7 +280,7 @@ export async function desktopComposeSend({ page, api, check }) {
 
   if (
     !(await check("rédaction : le bouton « Nouveau message » ouvre un brouillon vide", async () => {
-      await page.getByLabel("Nouveau message").click();
+      await page.getByRole("button", { name: "Nouveau message", exact: true }).click();
       const compose = composePanel(page);
       await compose.waitFor({ timeout: 30_000 });
       const to = await compose.locator("#compose-to").inputValue();
@@ -334,8 +339,10 @@ export async function desktopFolderActions({ page, api, seed, check }) {
     !(await check("dossiers : deux mails seedés et synchronisés", async () => {
       await seed(trashSubject, "Corps e2e-folder a corbeiller.");
       await seed(archiveSubject, "Corps e2e-folder a archiver.");
-      await syncThen(page, api, ACCOUNT.email, waitRow(page, trashSubject));
-      await row(page, archiveSubject).waitFor({ timeout: 60_000 });
+      await syncThen(page, api, ACCOUNT.email, (timeout) => Promise.all([
+        waitRow(page, trashSubject)(timeout),
+        waitRow(page, archiveSubject)(timeout),
+      ]));
       return `${trashSubject} · ${archiveSubject}`;
     }))
   ) {
@@ -436,7 +443,7 @@ export async function desktopSearch({ page, api, seed, check }) {
 
   if (
     !(await check("recherche : le panneau s'ouvre sur le champ de recherche", async () => {
-      await page.getByLabel("Ouvrir la recherche globale").click();
+      await globalSearch(page).click();
       await page
         .getByRole("dialog", { name: "Recherche globale" })
         .getByLabel("Rechercher dans tous les comptes")
@@ -473,7 +480,7 @@ export async function desktopSearch({ page, api, seed, check }) {
   }
 
   await check("recherche : « Fermer la recherche » referme le panneau", async () => {
-    await page.getByLabel("Ouvrir la recherche globale").click();
+    await globalSearch(page).click();
     const dialog = page.getByRole("dialog", { name: "Recherche globale" });
     await dialog.waitFor({ timeout: 30_000 });
     await dialog.getByLabel("Fermer la recherche").click();
@@ -482,9 +489,6 @@ export async function desktopSearch({ page, api, seed, check }) {
   });
 }
 
-// 5. Fil dans le lecteur (#42) : la réponse du scénario 1 ouvre le fil, les
-// messages antérieurs sont dépliés par défaut, se replient et se redéplient
-// avec le corps seedé de l'original.
 export async function desktopThread({ page, check }) {
   const subject = "[e2e-reply] Question du fil";
   const original = "Corps original du fil e2e-reply.";
@@ -496,9 +500,7 @@ export async function desktopThread({ page, check }) {
 
   if (
     !(await check("fil : la réponse ouvre le fil dans le lecteur", async () => {
-      const thread = page
-        .locator(`button[data-mail-row][aria-label*="${subject}"][aria-label*="2 messages"]`)
-        .first();
+      const thread = conversation(page, subject);
       await thread.waitFor({ timeout: 60_000 });
       await thread.click();
       await reader(page).getByRole("heading", { name: `Re: ${subject}` }).waitFor({ timeout: 30_000 });
@@ -511,7 +513,11 @@ export async function desktopThread({ page, check }) {
   }
 
   if (
-    !(await check("fil : les antérieurs sont dépliés et portent leur corps", async () => {
+    !(await check("fil : déplier les antérieurs charge leur corps", async () => {
+      const history = reader(page).getByRole("button", { name: /^\d+ messages? antérieur/ });
+      if ((await history.getAttribute("aria-expanded")) !== "false") throw new Error("historique déjà ouvert");
+      await history.click();
+      await reader(page).getByText(original).first().waitFor();
       const total = await cards().count();
       const expanded = await toggle("Replier").count();
       if (total === 0) throw new Error("aucun message antérieur");
@@ -580,12 +586,12 @@ export async function desktopUnified({ page, api, seed, check }) {
   if (
     !(await check("unifiée : les dossiers de bob sont publiés puis le compte créé", async () => {
       await page.getByRole("button", { name: "Prévisualiser les dossiers" }).click();
-      await page.getByRole("heading", { name: "Dossiers à synchroniser" }).waitFor({ timeout: 90_000 });
+      await page.getByRole("heading", { name: "Configurer le compte" }).waitFor({ timeout: 90_000 });
       const folders = await page.getByRole("checkbox").count();
       if (folders === 0) throw new Error("aucun dossier proposé");
       await page.getByRole("button", { name: "Connecter le compte" }).click();
       await page
-        .getByRole("heading", { name: "Dossiers à synchroniser" })
+        .getByRole("heading", { name: "Configurer le compte" })
         .waitFor({ state: "detached", timeout: 90_000 });
       const accounts = await api("/api/accounts");
       const emails = (accounts.json ?? []).map((entry) => entry.email);
@@ -608,6 +614,7 @@ export async function desktopUnified({ page, api, seed, check }) {
   if (
     !(await check("unifiée : la vue « Tous les comptes » ouvre la Boîte unifiée", async () => {
       await dockTab(page, "Boîte").click();
+      await page.getByLabel("Choisir un compte mail").click();
       await railButton(page, "Tous les comptes").click();
       await syncThen(page, api, SECOND_ACCOUNT.email, waitRow(page, bobSubject));
       await row(page, romanSubject).waitFor({ timeout: 60_000 });
@@ -684,7 +691,7 @@ export async function desktopSettingsPersistence({ page, check }) {
     // les réglages pour relire l'option.
     await dockTab(page, "Boîte").waitFor({ timeout: 90_000 });
     await dockTab(page, "Boîte").click();
-    await page.getByLabel("Ouvrir la recherche globale").waitFor({ timeout: 90_000 });
+    await globalSearch(page).waitFor({ timeout: 90_000 });
     await dockTab(page, "Réglages").click();
     await nav().getByRole("button", { name: "Apparence", exact: true }).click();
     await option().waitFor({ timeout: 30_000 });

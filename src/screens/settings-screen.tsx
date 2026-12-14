@@ -140,7 +140,7 @@ import { detectModKey } from "@/lib/shortcuts";
 import { requestNotifications } from "@/lib/notify";
 import { shortcutCatalog } from "@/lib/app-shortcuts";
 import { BlurFade } from "@/components/ui/blur-fade";
-import { MeshGlow } from "@/components/ui/backdrops";
+import { CleanupSettings } from "@/components/cleanup-settings";
 import { AnimatedGradientText } from "@/components/ui/animated-text";
 import { APP_VERSION, phaseLabel, useUpdater, type UpdateTone } from "@/lib/updater";
 import { parseStructuredReleaseNotes } from "@/lib/changelog";
@@ -176,6 +176,7 @@ type GroupId =
   | "securite"
   | "antispam"
   | "ia"
+  | "nettoyage"
   | "mcp"
   | "application";
 
@@ -187,6 +188,7 @@ const GROUPS: { id: GroupId; label: string; hint: string; icon: typeof Sun }[] =
   { id: "securite", label: "Sécurité & PGP", hint: "Clés et chiffrement de bout en bout", icon: KeyRound },
   { id: "antispam", label: "Anti-spam & phishing", hint: "Rspamd, dossier Spam et apprentissage", icon: ShieldOff },
   { id: "ia", label: "IA", hint: "Modèle, résumés, suggestions de tâches", icon: Sparkles },
+  { id: "nettoyage", label: "Nettoyage intelligent", hint: "Catégories et expéditeurs protégés", icon: Sparkles },
   { id: "mcp", label: "MCP", hint: "Serveurs et outils de l'assistant", icon: Blocks },
   { id: "application", label: "Application", hint: "Gestes, raccourcis clavier, version", icon: Keyboard },
 ];
@@ -483,8 +485,7 @@ export function SettingsScreen({
     ).length;
 
   return (
-    <div ref={scrollRef} className="relative h-full overflow-y-auto no-scrollbar pb-32">
-      <MeshGlow className="h-48" />
+    <div ref={scrollRef} className="relative h-full overflow-y-auto no-scrollbar bg-linear-to-b from-accent-soft via-canvas via-40 to-canvas pb-24">
 
       <header className="relative px-5 pt-4">
         {group ? (
@@ -2547,6 +2548,12 @@ export function SettingsScreen({
           ) : null}
         </>
       ) : null}
+
+      {openGroup === "nettoyage" && (
+        <div className="mx-5 mt-5">
+          <CleanupSettings categories={decision.customCategories} onChange={(customCategories) => ai.patchDecision({ customCategories })} />
+        </div>
+      )}
 
       {openGroup === "mcp" ? (
         <>

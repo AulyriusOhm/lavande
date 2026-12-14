@@ -331,6 +331,71 @@ describe("téléchargement des pièces jointes", () => {
   });
 });
 
+describe("en-tête du lecteur mobile", () => {
+  it("sépare les commandes du corps et applique les actions au message ouvert", () => {
+    const mail = { ...MAIL, to: "roman@test.fr, equipe@test.fr" };
+    const onReply = vi.fn();
+    const onToggleStar = vi.fn();
+    const actions = {
+      "Répondre à tous": vi.fn(),
+      Transférer: vi.fn(),
+      "Prompt IA": vi.fn(),
+      Archiver: vi.fn(),
+      Supprimer: vi.fn(),
+    };
+    render(
+      <PrefsProvider>
+        <MessageScreen
+          thread={{ ...THREAD, messages: [mail], primary: mail }}
+          selfEmail="roman@test.fr"
+          onClose={() => {}}
+          onToggleStar={onToggleStar}
+          onReply={onReply}
+          onReplyAll={actions["Répondre à tous"]}
+          onForward={actions.Transférer}
+          onPromptAi={actions["Prompt IA"]}
+          onArchive={actions.Archiver}
+          onDelete={actions.Supprimer}
+        />
+      </PrefsProvider>,
+    );
+
+    const bar = within(screen.getByRole("banner"));
+    fireEvent.click(bar.getByRole("button", { name: "Répondre" }));
+    expect(onReply).toHaveBeenCalledWith(mail);
+    fireEvent.click(screen.getByLabelText("Marquer d'une étoile"));
+    expect(onToggleStar).toHaveBeenCalledOnce();
+    const more = bar.getByRole("button", { name: "Plus d’actions" });
+    for (const [name, handler] of Object.entries(actions)) {
+      fireEvent.click(more);
+      fireEvent.click(bar.getByRole("button", { name }));
+      expect(handler).toHaveBeenCalledWith(mail);
+      expect(more.getAttribute("aria-expanded")).toBe("false");
+    }
+    expect(within(screen.getByRole("article")).getByText(MAIL.body[0])).toBeTruthy();
+  });
+
+  it("ferme les actions avec Échap et rend le focus au bouton", () => {
+    renderScreen();
+    const more = screen.getByRole("button", { name: "Plus d’actions" });
+    fireEvent.click(more);
+    expect((screen.getByRole("button", { name: "Transférer" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByText("Transférer")).toBeNull();
+    expect(document.activeElement).toBe(more);
+  });
+
+  it("permet de retrouver l’objet complet et l’adresse dans le détail de l’expéditeur", () => {
+    renderScreen();
+    expect(screen.getByRole("heading", { name: MAIL.subject })).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Afficher le détail de l'expéditeur"));
+    expect(screen.getByText(`${MAIL.name} <${MAIL.email}>`)).toBeTruthy();
+    expect(screen.getByText("Objet").nextElementSibling?.textContent).toBe(MAIL.subject);
+    fireEvent.click(screen.getByLabelText("Masquer le détail de l'expéditeur"));
+    expect(screen.queryByText("Objet")).toBeNull();
+  });
+});
+
 describe("reprise d'un brouillon", () => {
   const renderDraft = (onResume: (mail: Mail) => void) => {
     const draft: Mail = { ...MAIL, folder: "drafts", to: "marc@test.fr" };
@@ -378,12 +443,13 @@ describe("analyse à la demande", () => {
     );
   };
 
-  it("propose le bouton Analyse à côté de Transférer", () => {
+  it("propose Analyse IA à côté de Répondre dans la barre du haut", () => {
     const onAnalyse = vi.fn();
     renderWithAnalyse(MAIL, { onAnalyse });
 
-    expect(screen.getByLabelText("Transférer")).toBeTruthy();
-    fireEvent.click(screen.getByLabelText("Analyse"));
+    const bar = within(screen.getByRole("banner"));
+    expect(bar.getByText("Répondre")).toBeTruthy();
+    fireEvent.click(bar.getByText("Analyse IA"));
 
     expect(onAnalyse).toHaveBeenCalledWith(MAIL);
   });
@@ -398,6 +464,9 @@ describe("analyse à la demande", () => {
     renderWithAnalyse(MAIL, { onAnalyse: vi.fn(), readOnly: true });
 
     expect(screen.queryByLabelText("Analyse")).toBeNull();
+    expect(screen.queryByLabelText("Plus d’actions")).toBeNull();
+    expect(screen.queryByLabelText("Marquer d'une étoile")).toBeNull();
+    expect(screen.queryByText("Répondre")).toBeNull();
   });
 
   it("masque le bouton Analyse sur un brouillon", () => {
@@ -774,6 +843,7 @@ describe("bouclier sécurité et rangement par dossier", () => {
       </PrefsProvider>,
     );
 
+    fireEvent.click(screen.getByRole("button", { name: "Plus d’actions" }));
     fireEvent.click(screen.getByRole("button", { name: "Planifier" }));
     fireEvent.click(screen.getByRole("button", { name: "+ Agenda" }));
     expect(onPlan).toHaveBeenCalledWith(MAIL);

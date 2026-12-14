@@ -185,7 +185,10 @@ describe("InboxScreen · catégories intelligentes et custom", () => {
     const onOpenCleanup = vi.fn();
     mount(mails, onOpenCleanup);
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /^Prioritaire/ })).toBeTruthy());
+    await screen.findByRole("button", { name: /^À répondre/ });
+    expect(screen.queryByRole("button", { name: /^Prioritaire/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Filtres" }));
+    expect(screen.getByRole("button", { name: /^Prioritaire/ })).toBeTruthy();
 
     // Pastilles sur les lignes
     const row1 = document.querySelector<HTMLElement>('[data-mail-row="perso:perso:INBOX:1"]')!;
@@ -292,7 +295,10 @@ describe("InboxScreen · catégories intelligentes et custom", () => {
 
     mount(mails);
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /^Codes & Auth/ })).toBeTruthy());
+    await screen.findByRole("button", { name: /^Activité/ });
+    expect(screen.getByRole("button", { name: /^Lecture/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^RDV/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Filtres" }));
 
     // Compteurs par groupe : Codes & Auth = auth_totp + login_alert
     expect(screen.getByRole("button", { name: /^Codes & Auth/ }).textContent).toContain("2");
@@ -374,7 +380,7 @@ describe("InboxScreen · catégories intelligentes et custom", () => {
     expect(visibleSubjects()[0]).toContain("Maintenance planifiée");
     const notifChip = screen
       .getAllByRole("button", { name: /^Notifications/ })
-      .find((element) => element.className.includes("bg-accent "));
+      .find((element) => element.getAttribute("aria-pressed") === "true");
     expect(notifChip?.textContent).toContain("1");
   });
 });

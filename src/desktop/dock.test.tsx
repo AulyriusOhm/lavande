@@ -93,13 +93,11 @@ describe("Dock PC · recherche et action contextuelle", () => {
   });
 });
 
-describe("Dock PC · détachement visuel", () => {
-  it("pose un halo et une aura décoratifs derrière la barre", () => {
+describe("Navigation PC · Brise", () => {
+  it("regroupe les onglets et la recherche dans la barre haute", () => {
     mount();
-
-    const layers = Array.from(document.querySelectorAll<HTMLElement>(".dock-halo, .dock-aura"));
-    expect(layers).toHaveLength(2);
-    for (const layer of layers) expect(layer.getAttribute("aria-hidden")).toBe("true");
-    expect(document.querySelector(".dock-glass")).toBeTruthy();
+    const header = screen.getByRole("banner");
+    expect(header.contains(screen.getByRole("navigation", { name: "Navigation principale" }))).toBe(true);
+    expect(header.contains(screen.getByRole("button", { name: "Rechercher" }))).toBe(true);
   });
 });

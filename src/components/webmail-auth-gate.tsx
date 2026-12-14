@@ -138,14 +138,14 @@ function AuthCard({
   children: ReactNode;
 }) {
   return (
-    <div className="flex min-h-full w-full items-center justify-center bg-canvas px-4 py-10 text-ink">
-      <div className="w-full max-w-md rounded-2xl border border-line bg-surface p-6 shadow-xl">
+    <div className="flex min-h-full w-full items-center justify-center bg-linear-to-b from-accent-soft to-canvas px-4 py-10 text-ink">
+      <div className="w-full max-w-md rounded-[20px] border border-line bg-surface p-6 shadow-sm">
         <div className="mb-5 flex items-center gap-3">
           <div className="grid size-10 place-items-center rounded-xl bg-accent/15 text-accent">
             <Lock className="size-5" />
           </div>
           <div>
-            <h1 className="text-[17px] font-extrabold tracking-tight text-ink">{title}</h1>
+            <h1 className="text-[20px] font-extrabold tracking-tight text-ink">{title}</h1>
             <p className="text-[12.5px] font-medium text-ink-soft">{subtitle}</p>
           </div>
         </div>

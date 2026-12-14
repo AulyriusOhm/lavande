@@ -99,7 +99,7 @@ export function ComposeScreen({
   sendError?: string | null;
   headerActions?: ReactNode;
   onHeaderPointerDown?: (event: React.PointerEvent<HTMLDivElement>) => void;
-  onHeaderDoubleClick?: () => void;
+  onHeaderDoubleClick?: (event: React.MouseEvent<HTMLDivElement>) => void;
   /** Réorienter le brouillon vers un autre message ; à défaut, le store s'en charge. */
   onRetarget?: (mail: Mail) => void;
   variant?: "mobile" | "desktop";
@@ -557,17 +557,17 @@ export function ComposeScreen({
       {variant === "mobile" ? <div className="mx-auto mt-2.5 h-1 w-10 rounded-full bg-line" /> : null}
       <div
         className={cn(
-          "flex items-center gap-2 px-3 pb-2",
-          variant === "desktop" ? "pt-3" : "pt-2",
+          "flex shrink-0 items-center gap-2 border-b border-line bg-sidebar px-3 pb-2",
+          variant === "desktop" ? "pt-3 pr-4 pl-6" : "pt-2",
           onHeaderPointerDown && "cursor-grab touch-none select-none active:cursor-grabbing",
         )}
         onPointerDown={onHeaderPointerDown}
         onDoubleClick={onHeaderDoubleClick}
       >
-        <IconButton aria-label="Fermer" onClick={requestClose}>
+        <IconButton aria-label="Fermer" onClick={requestClose} className={variant === "desktop" ? "order-last" : undefined}>
           <X className="size-5" />
         </IconButton>
-        <h2 className="text-[15px] font-bold tracking-tight text-ink">{title}</h2>
+        <h2 className="min-w-0 truncate text-[16px] font-bold tracking-tight text-ink">{title}</h2>
         <div className="ml-auto flex items-center gap-1">
           {headerActions}
           {onMinimize && (
@@ -655,7 +655,7 @@ export function ComposeScreen({
               id="compose-to"
               {...autocomplete.bind("to")}
               value={draft.to}
-              placeholder="destinataire@mail.com"
+              placeholder="Nom ou adresse e-mail"
               className="focus-ring w-full rounded bg-transparent text-[13.5px] font-medium text-ink placeholder:text-ink-soft"
             />
             {suggestionsFor("to")}
@@ -1000,7 +1000,7 @@ export function ComposeScreen({
               onChange={(html) => update({ body: html })}
               onDropAttachments={(files) => void addFiles(files)}
               onDropHandled={resetDrag}
-              placeholder="Écris ton message… (Markdown supporté : **gras**, # titre, - liste)"
+              placeholder="Écris ton message…"
               minHeight="11rem"
               className="flex-1"
             />
@@ -1011,7 +1011,7 @@ export function ComposeScreen({
               style={{ minHeight: "11rem" }}
             >
               {isHtmlEmpty(draft.body)
-                ? "Écris ton message… (Markdown supporté : **gras**, # titre, - liste)"
+                ? "Écris ton message…"
                 : htmlToText(draft.body)}
             </div>
           )}
@@ -1068,7 +1068,7 @@ export function ComposeScreen({
         </div>
       </div>
 
-      <div className="border-t border-line/80 px-5 py-3 glass safe-bottom sm:pb-5">
+      <div className="safe-bottom shrink-0 border-t border-line bg-surface px-5 py-3 sm:pb-4">
         {sendError && (
           <p role="alert" className="mb-2 rounded-2xl bg-red-500/10 px-3 py-2 text-[11.5px] font-semibold text-red-600 dark:text-red-300">
             {sendError}
@@ -1146,7 +1146,7 @@ export function ComposeScreen({
 
         <div className="flex items-center gap-2">
           <ShimmerButton
-            className="flex-1"
+            className={variant === "desktop" ? "mr-auto rounded-xl px-6" : "flex-1 rounded-xl"}
             disabled={!validRecipients || sent || sending || checkingGuard || forwardBusy}
             aria-label={validRecipients ? "Envoyer le message" : "Envoyer, destinataire valide requis"}
             onMouseDown={(event) => event.preventDefault()}

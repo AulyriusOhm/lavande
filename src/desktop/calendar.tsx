@@ -82,7 +82,6 @@ import {
   TextArea,
   TextInput,
 } from "@/desktop/ui";
-import { BlurFade } from "@/components/ui/blur-fade";
 import { Avatar } from "@/components/ui/primitives";
 import { addMinutes } from "@/screens/new-event-sheet";
 import { cn } from "@/lib/utils";
@@ -386,7 +385,7 @@ function Timeline({
   };
 
   return (
-    <div data-testid={single ? undefined : "week-grid"} className="flex items-start pt-3 pb-[104px]">
+    <div data-testid={single ? undefined : "week-grid"} className="flex items-start pt-3 pb-5">
       <div className="relative w-[58px] shrink-0" style={{ height: TIMELINE_HEIGHT }}>
         {HOURS.map((minutes) => (
           <span
@@ -665,7 +664,7 @@ function ListView({
         </span>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-[104px]">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-5">
         {groups.length === 0 ? (
           <EmptyState
             icon={<CalendarDays className="size-5" strokeWidth={2.2} />}
@@ -1099,67 +1098,66 @@ function DayPanel({
         />
       ) : (
         <div className="flex flex-col gap-2">
-          {dayEvents.map((event, index) => {
+          {dayEvents.map((event) => {
             const eventTone = toneOfEvent(event, calendars);
             const eventBadge = externalBadge(event);
             return (
-              <BlurFade key={event.id} delay={0.05 * index}>
-                <button
-                  type="button"
-                  data-testid="day-event"
-                  onClick={() => onSelect(event)}
-                  className="focus-ring block w-full rounded-[18px] border border-line bg-surface px-3 py-2.5 text-left transition-colors hover:border-accent-ring hover:bg-surface-2/40"
-                >
-                  <span className="flex items-center gap-1.5">
-                    <span className={cn("size-2 shrink-0 rounded-full", TONE_DOT[eventTone])} />
-                    <span className="text-[11.5px] font-bold text-ink tabular-nums">
-                      {timeRange(event)}
-                    </span>
-                    {event.fromMail || event.mailId ? (
-                      <Badge tone="accent">
-                        <Mail className="size-2.5" strokeWidth={2.6} />
-                        mail
-                      </Badge>
-                    ) : null}
-                    {event.external ? <Badge tone={eventBadge.tone}>{eventBadge.label}</Badge> : null}
-                    {event.recurring ? <Badge tone="neutral">récurrent</Badge> : null}
-                    {conflicts.has(event.id) ? <Badge tone="amber">Conflit</Badge> : null}
+              <button
+                key={event.id}
+                type="button"
+                data-testid="day-event"
+                onClick={() => onSelect(event)}
+                className="focus-ring block w-full rounded-[18px] border border-line bg-surface px-3 py-2.5 text-left transition-colors hover:border-accent-ring hover:bg-surface-2/40"
+              >
+                <span className="flex items-center gap-1.5">
+                  <span className={cn("size-2 shrink-0 rounded-full", TONE_DOT[eventTone])} />
+                  <span className="text-[11.5px] font-bold text-ink tabular-nums">
+                    {timeRange(event)}
                   </span>
-
-                  <span className="mt-1 block text-[13.5px] leading-snug font-extrabold tracking-[-0.03em] text-ink">
-                    {event.title}
-                  </span>
-
-                  {event.location ? (
-                    <span className="mt-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-ink-muted">
-                      <MapPin className="size-3.5 shrink-0" strokeWidth={2.2} />
-                      <span className="truncate">{event.location}</span>
-                    </span>
+                  {event.fromMail || event.mailId ? (
+                    <Badge tone="accent">
+                      <Mail className="size-2.5" strokeWidth={2.6} />
+                      mail
+                    </Badge>
                   ) : null}
+                  {event.external ? <Badge tone={eventBadge.tone}>{eventBadge.label}</Badge> : null}
+                  {event.recurring ? <Badge tone="neutral">récurrent</Badge> : null}
+                  {conflicts.has(event.id) ? <Badge tone="amber">Conflit</Badge> : null}
+                </span>
 
-                  {event.attendees?.length ? (
-                    <span className="mt-1.5 flex items-center gap-1.5">
-                      <span className="flex shrink-0 -space-x-1.5">
-                        {event.attendees.slice(0, 3).map((person, personIndex) => (
-                          <Avatar
-                            key={person}
-                            name={person}
-                            tone={personIndex}
-                            size={18}
-                            rounded="rounded-full"
-                            className="ring-2 ring-surface"
-                          />
-                        ))}
+                <span className="mt-1 block text-[13.5px] leading-snug font-extrabold tracking-[-0.03em] text-ink">
+                  {event.title}
+                </span>
+
+                {event.location ? (
+                  <span className="mt-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-ink-muted">
+                    <MapPin className="size-3.5 shrink-0" strokeWidth={2.2} />
+                    <span className="truncate">{event.location}</span>
+                  </span>
+                ) : null}
+
+                {event.attendees?.length ? (
+                  <span className="mt-1.5 flex items-center gap-1.5">
+                    <span className="flex shrink-0 -space-x-1.5">
+                      {event.attendees.slice(0, 3).map((person, personIndex) => (
+                        <Avatar
+                          key={person}
+                          name={person}
+                          tone={personIndex}
+                          size={18}
+                          rounded="rounded-full"
+                          className="ring-2 ring-surface"
+                        />
+                      ))}
+                    </span>
+                    {event.attendees.length > 3 ? (
+                      <span className="text-[10.5px] font-bold text-ink-muted">
+                        +{event.attendees.length - 3}
                       </span>
-                      {event.attendees.length > 3 ? (
-                        <span className="text-[10.5px] font-bold text-ink-muted">
-                          +{event.attendees.length - 3}
-                        </span>
-                      ) : null}
-                    </span>
-                  ) : null}
-                </button>
-              </BlurFade>
+                    ) : null}
+                  </span>
+                ) : null}
+              </button>
             );
           })}
         </div>
@@ -1428,7 +1426,7 @@ export function DesktopCalendar({
           data-testid="calendar-header"
           className={cn(
             "flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line",
-            narrow ? "px-4 py-3" : "px-5 py-3",
+            narrow ? "px-4 py-3" : "px-5 py-4",
           )}
         >
           <PaneTitle hint={`${visible.length} sur ${allEvents.length} événement${allEvents.length > 1 ? "s" : ""}`}>
@@ -1491,7 +1489,7 @@ export function DesktopCalendar({
             placeholder="Rechercher…"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            className="ml-auto h-9 min-w-[110px] max-w-[260px] flex-1 rounded-full"
+            className="ml-auto h-9 min-w-[110px] max-w-[260px] flex-1 rounded-xl bg-reader-canvas"
           />
         </header>
 
@@ -1553,11 +1551,11 @@ export function DesktopCalendar({
       <aside
         data-testid="day-panel"
         className={cn(
-          "flex min-h-0 shrink-0 flex-col border-line",
-          narrow ? "w-full border-t" : "min-w-[320px] w-[32%] max-w-[440px] border-l",
+          "flex min-h-0 shrink-0 flex-col border-line bg-sidebar",
+          narrow ? "w-full border-t" : "w-[clamp(275px,25vw,405px)] border-l",
         )}
       >
-        <div className={cn("flex min-h-0 flex-col gap-3.5 px-4 pt-4", narrow ? "pb-[104px]" : "flex-1 overflow-y-auto pb-[104px]")}>
+        <div className={cn("flex min-h-0 flex-col gap-3.5 px-4 py-4", !narrow && "flex-1 overflow-y-auto")}>
           {mode === "month" ? null : (
             <MiniMonth
               anchor={anchor}

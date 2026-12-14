@@ -278,6 +278,17 @@ describe("actions groupées · drapeaux", () => {
 });
 
 describe("actions groupées · déplacements", () => {
+  it("ne valide pas une revue de nettoyage quand le déplacement reste en file", async () => {
+    mockBackend();
+    vi.spyOn(mailApi, "bulkMove").mockRejectedValue(new Error("hors ligne"));
+    const { result } = mount();
+    await waitFor(() => expect(result.current.mails).toHaveLength(2));
+    await act(async () => {
+      await expect(result.current.bulkMailAction("delete", result.current.mails, "cleanup")).rejects.toThrow("non confirmé");
+    });
+    expect(pendingCount()).toBe(1);
+  });
+
   it("archive en un appel et retire les mails de la liste", async () => {
     mockBackend();
     const bulkMove = vi.spyOn(mailApi, "bulkMove").mockResolvedValue(undefined);

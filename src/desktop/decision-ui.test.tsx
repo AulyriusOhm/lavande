@@ -590,7 +590,7 @@ describe("Boîte & Lecteur PC · catégories, nettoyage, sécurité et rangement
     fireEvent.click(cleanupBtn);
 
     const cleanupDialog = await screen.findByRole("dialog", { name: "Nettoyage de boîte" });
-    expect(within(cleanupDialog).getByText("Promo -70%")).toBeTruthy();
+    expect(await within(cleanupDialog).findByText("Promo -70%")).toBeTruthy();
 
     fireEvent.click(within(cleanupDialog).getByRole("button", { name: /Corbeille/ }));
     await waitFor(() => expect(bulkCalls.length).toBeGreaterThan(0));

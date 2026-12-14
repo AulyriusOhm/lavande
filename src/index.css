@@ -25,14 +25,15 @@
 }
 
 :root {
-  --canvas: #fbfaff;
-  --reader-canvas: #f4f1fb;
+  --canvas: #ffffff;
+  --reader-canvas: #f7f6fb;
+  --sidebar: #f6f5fd;
   --surface: #ffffff;
-  --surface-2: #f6f3fd;
-  --ink: #1b1523;
-  --ink-soft: #544d63;
-  --ink-muted: #655f73;
-  --line: #ece8f5;
+  --surface-2: #f6f6fb;
+  --ink: #212134;
+  --ink-soft: #48495f;
+  --ink-muted: #686a80;
+  --line: #e9e9f1;
   --scrim: rgba(27, 21, 35, 0.28);
   --shadow-color: 265 40% 55%;
 
@@ -49,7 +50,7 @@
   --z-menu: 80;
   --z-toast: 90;
 
-  --accent: #705ce8;
+  --accent: #6b51da;
   --accent-contrast: #ffffff;
   --accent-soft: color-mix(in oklab, var(--accent) 12%, white);
   --accent-ring: color-mix(in oklab, var(--accent) 34%, white);
@@ -67,14 +68,15 @@
 }
 
 .dark {
-  --canvas: #0e0c13;
-  --reader-canvas: #0b0910;
-  --surface: #16131f;
-  --surface-2: #1d1929;
-  --ink: #f4f1fa;
-  --ink-soft: #b5aec7;
-  --ink-muted: #9e97ad;
-  --line: #2a2438;
+  --canvas: #1a1924;
+  --reader-canvas: #242332;
+  --sidebar: #201e30;
+  --surface: #1a1924;
+  --surface-2: #28263a;
+  --ink: #f5f4ff;
+  --ink-soft: #d5d4e4;
+  --ink-muted: #aaa8bd;
+  --line: #353345;
   --scrim: rgba(0, 0, 0, 0.58);
   --shadow-color: 265 60% 4%;
   --sheet-shadow: 0 -3px 12px rgba(0, 0, 0, 0.45);
@@ -97,6 +99,7 @@
 .dark.amoled {
   --canvas: #000000;
   --reader-canvas: #000000;
+  --sidebar: #0a0a0d;
   --surface: #0a0a0d;
   --surface-2: #131318;
   --line: #2c2938;
@@ -109,6 +112,7 @@
   --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
 
   --color-canvas: var(--canvas);
+  --color-sidebar: var(--sidebar);
   --color-reader-canvas: var(--reader-canvas);
   --color-surface: var(--surface);
   --color-surface-2: var(--surface-2);
@@ -192,30 +196,6 @@
 @utility glass {
   background: color-mix(in oklab, var(--surface) 72%, transparent);
   backdrop-filter: blur(20px) saturate(180%);
-}
-
-@utility dock-glass {
-  border: 1px solid color-mix(in oklab, var(--accent) 45%, var(--line));
-  background: color-mix(in oklab, var(--surface) 90%, transparent);
-  backdrop-filter: blur(26px) saturate(180%);
-}
-
-@utility dock-halo {
-  position: absolute;
-  inset: -1.1rem -1.6rem;
-  border-radius: 999px;
-  background: radial-gradient(closest-side, color-mix(in oklab, var(--surface) 22%, transparent), transparent);
-  backdrop-filter: blur(20px) saturate(150%);
-  -webkit-mask-image: radial-gradient(closest-side, #000 40%, transparent);
-  mask-image: radial-gradient(closest-side, #000 40%, transparent);
-}
-
-@utility dock-aura {
-  position: absolute;
-  inset: -1.5rem -2.5rem;
-  border-radius: 999px;
-  background: radial-gradient(closest-side, color-mix(in oklab, var(--accent) 15%, transparent), transparent);
-  filter: blur(30px);
 }
 
 @utility safe-bottom {

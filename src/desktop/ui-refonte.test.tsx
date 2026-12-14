@@ -81,7 +81,7 @@ afterEach(() => {
 });
 
 describe("Refonte UI Desktop Lavande", () => {
-  it("place le sélecteur d'environnement compact dans le rail au-dessus de Lavande sans badge PC", async () => {
+  it("place les environnements dans le rail et la marque dans la barre haute", async () => {
     window.localStorage.setItem(
       "lavande.prefs",
       JSON.stringify({
@@ -97,7 +97,8 @@ describe("Refonte UI Desktop Lavande", () => {
     const rail = screen.getByRole("complementary");
     const envBar = within(rail).getByTestId("desktop-environment-bar");
     expect(envBar.dataset.variant).toBe("rail");
-    expect(within(rail).getByText("Lavande")).toBeTruthy();
+    expect(within(screen.getByRole("banner")).getByText("Lavande")).toBeTruthy();
+    expect(within(rail).queryByText("Lavande")).toBeNull();
     expect(within(rail).queryByText("PC")).toBeNull();
   });
 

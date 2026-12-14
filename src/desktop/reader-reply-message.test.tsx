@@ -192,7 +192,10 @@ async function openThread() {
     return found;
   });
   fireEvent.click(row);
-  await screen.findByText("2 messages antérieurs");
+  const history = await screen.findByRole("button", { name: /^2 messages antérieurs/ });
+  expect(history.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByLabelText("Répondre au message de Camille")).toBeNull();
+  fireEvent.click(history);
 }
 
 beforeEach(() => {

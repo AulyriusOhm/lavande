@@ -66,6 +66,15 @@ beforeEach(() => {
 });
 
 describe("Kanban PC (#6) · recherche, filtres, ajout rapide et sous-tâches", () => {
+  it("conserve le filtre et les tâches en basculant entre tableau et liste", () => {
+    mount(seededStorage([taskDoc("a", "Relire", "todo"), taskDoc("b", "Publier", "doing")]));
+    fireEvent.change(screen.getByLabelText("Rechercher une tâche"), { target: { value: "Relire" } });
+    fireEvent.click(screen.getByRole("button", { name: "Liste" }));
+    expect(screen.getByTestId("task-card").dataset.density).toBe("compact");
+    fireEvent.click(screen.getByRole("button", { name: "Tableau" }));
+    expect(screen.getByTestId("task-card").textContent).toContain("Relire");
+  });
+
   it("filtre les tâches par recherche texte et par filtre En retard / Avec mail", () => {
     mount(
       seededStorage([

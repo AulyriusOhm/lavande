@@ -79,10 +79,10 @@ const FILTERS: { id: CleanupFilter; label: string }[] = [
 
 const SWIPE_THRESHOLD = 84;
 
-const ACTION_LABEL: Record<CleanupAction, string> = {
-  trashed: "mis à la corbeille",
-  kept: "conservé",
-  archived: "archivé",
+const ACTION_LABEL: Record<CleanupAction, [string, string]> = {
+  trashed: ["mis à la corbeille", "mis à la corbeille"],
+  kept: ["conservé", "conservés"],
+  archived: ["archivé", "archivés"],
 };
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -96,7 +96,7 @@ export function CleanupScreen({
   mails,
   decisions,
   thresholds,
-  customCategories = [],
+  customCategories,
   onTrash,
   onArchive,
   onRestore,
@@ -111,12 +111,15 @@ export function CleanupScreen({
 
   const [filter, setFilter] = useState<CleanupFilter>("all");
   const [viewMode, setViewMode] = useState<ViewMode>("individual");
+  const [sender, setSender] = useState<string | null>(null);
   const [reviews, setReviews] = useState<CleanupReview[]>([]);
   const [protectedSenders, setProtectedSenders] = useState<string[]>([]);
   const [stats, setStats] = useState(emptyCleanupStats);
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
   const [protectProposal, setProtectProposal] = useState<ProtectProposal | null>(null);
   const [busy, setBusy] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [confirmation, setConfirmation] = useState<{ action: CleanupAction; group: CleanupSenderGroup } | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const mountedRef = useRef(true);
@@ -129,14 +132,16 @@ export function CleanupScreen({
 
   useEffect(() => {
     let cancelled = false;
+    setReady(false);
     Promise.all([store.listCleanupReviews(), store.listProtectedSenders()])
       .then(([loadedReviews, loadedProtected]) => {
         if (cancelled) return;
         setReviews(loadedReviews);
         setProtectedSenders(loadedProtected);
+        setReady(true);
       })
       .catch(() => {
-        // Repli silencieux : l'état local reste opérationnel.
+        if (!cancelled) setErrorMessage("Impossible de vérifier les expéditeurs protégés. Nettoyage suspendu.");
       });
     return () => {
       cancelled = true;
@@ -177,7 +182,9 @@ export function CleanupScreen({
   const groups = useMemo(() => groupCleanupBySender(deck), [deck]);
 
   const currentCard: CleanupCard | null = viewMode === "individual" ? (deck[0] ?? null) : null;
-  const currentGroup: CleanupSenderGroup | null = viewMode === "grouped" ? (groups[0] ?? null) : null;
+  const currentGroup = viewMode === "grouped"
+    ? groups.find((group) => group.senderEmail === sender) ?? groups[0] ?? null
+    : null;
   const hasCurrentItem = viewMode === "individual" ? currentCard !== null : currentGroup !== null;
   const remainingCount = viewMode === "individual" ? deck.length : groups.length;
 
@@ -204,8 +211,14 @@ export function CleanupScreen({
   }, [currentCard?.mailKey, currentGroup?.senderEmail, viewMode, filter, x, y]);
 
   const applyAction = useCallback(
-    async (action: CleanupAction) => {
-      if (busy) return;
+    async (action: CleanupAction, confirmed = false) => {
+      if (busy || !ready) return;
+      if (currentGroup && currentGroup.cards.length > 1 && action !== "kept" && !confirmed) {
+        setConfirmation({ action, group: currentGroup });
+        resetCardPosition();
+        return;
+      }
+      setConfirmation(null);
       const cards =
         viewMode === "individual"
           ? currentCard
@@ -268,7 +281,7 @@ export function CleanupScreen({
         }
       }
     },
-    [busy, viewMode, currentCard, currentGroup, onTrash, onArchive, store, x, y],
+    [busy, ready, resetCardPosition, viewMode, currentCard, currentGroup, onTrash, onArchive, store, x, y],
   );
 
   const handleProtectSender = useCallback(
@@ -306,17 +319,18 @@ export function CleanupScreen({
   const handleUndo = useCallback(async () => {
     if (busy || undoStack.length === 0) return;
     const entry = undoStack[undoStack.length - 1];
+    if (entry.action !== "kept" && !onRestore) return;
     setBusy(true);
     setErrorMessage(null);
     setProtectProposal(null);
 
     try {
+      if (entry.action !== "kept" && onRestore) {
+        await onRestore(entry.cards.map(({ mail }) => mail));
+      }
       await Promise.all(entry.cards.map((card) => store.deleteCleanupReview(card.mailKey)));
       if (entry.protectedEmail) {
         await store.setSenderProtected(entry.protectedEmail, false);
-      }
-      if ((entry.action === "trashed" || entry.action === "archived") && onRestore) {
-        await onRestore(entry.cards.map((card) => card.mail));
       }
       if (!mountedRef.current) return;
 
@@ -341,7 +355,7 @@ export function CleanupScreen({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (isEditableTarget(event.target)) return;
+      if (!ready || confirmation?.group === currentGroup || isEditableTarget(event.target)) return;
       if (event.altKey) return;
 
       const key = event.key;
@@ -369,7 +383,7 @@ export function CleanupScreen({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [applyAction, handleUndo, hasCurrentItem, undoStack.length]);
+  }, [applyAction, confirmation, currentGroup, handleUndo, hasCurrentItem, ready, undoStack.length]);
 
   const handleDragEnd = useCallback(
     (_: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
@@ -397,10 +411,17 @@ export function CleanupScreen({
       ? (currentCard?.mailKey ?? "empty")
       : (currentGroup?.senderEmail ?? "empty");
 
+  if (!ready) return (
+    <div className="grid h-full place-content-center gap-4 p-6 text-center text-sm text-ink">
+      <p role={errorMessage ? "alert" : "status"}>{errorMessage ?? "Vérification des protections…"}</p>
+      <button type="button" className="focus-ring text-accent-ink" onClick={onClose}>Retour à la boîte</button>
+    </div>
+  );
+
   return (
     <section
       aria-label="Mode nettoyage de boîte"
-      className="flex h-full min-h-0 flex-col bg-canvas text-ink"
+      className="flex h-full min-h-0 flex-col bg-reader-canvas text-ink"
     >
       {/* En-tête */}
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-surface/85 px-4 py-3 backdrop-blur-md md:px-6">
@@ -411,7 +432,7 @@ export function CleanupScreen({
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <h1 className="truncate text-[20px] font-extrabold tracking-[-0.035em] text-ink">
-                Nettoyage
+                Nettoyage intelligent
               </h1>
               <span className="rounded-full bg-accent-soft px-2.5 py-0.5 text-[11px] font-bold text-accent-ink tabular-nums">
                 {stats.processed} {stats.processed > 1 ? "traités" : "traité"}
@@ -419,7 +440,7 @@ export function CleanupScreen({
             </div>
             <p className="text-[12px] font-medium text-ink-muted">
               {stats.trashed > 0
-                ? `${stats.trashed} à la corbeille · ${formatCleanupSize(stats.trashed)} libérés`
+                ? `${stats.trashed} vers la corbeille · volume estimé : ${formatCleanupSize(stats.trashed)}`
                 : "Aucune suppression automatique · tout passe par ton geste"}
             </p>
           </div>
@@ -541,6 +562,26 @@ export function CleanupScreen({
               <span className="hidden sm:inline">← Corbeille · ↑ Archiver · → Garder</span>
             </div>
 
+            {currentGroup && groups.length > 1 && (
+              <div className="mb-3 max-h-40 w-full shrink-0 divide-y divide-line overflow-y-auto rounded-xl border border-line bg-surface">
+                {groups.map((group) => (
+                  <button
+                    key={group.senderEmail}
+                    type="button"
+                    disabled={busy}
+                    aria-pressed={currentGroup === group}
+                    onClick={() => {
+                      setConfirmation(null);
+                      setSender(group.senderEmail);
+                    }}
+                    className="focus-ring flex min-h-11 w-full items-center justify-between gap-2 px-3 text-left text-xs hover:bg-surface-2 aria-pressed:bg-accent-soft aria-pressed:text-accent-ink"
+                  >
+                    <span className="truncate font-bold">{group.senderEmail || group.senderName}</span>
+                    <span className="shrink-0">{group.count} · {formatCleanupSize(group.count)} estimés</span>
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="relative w-full">
               {/* Carte suivante en arrière-plan pour la profondeur */}
               {remainingCount > 1 ? (
@@ -603,7 +644,7 @@ export function CleanupScreen({
               </h2>
               <p className="text-[13.5px] leading-relaxed text-ink-soft">
                 {stats.processed > 0
-                  ? `${stats.processed} mail${stats.processed > 1 ? "s" : ""} trié${stats.processed > 1 ? "s" : ""} durant cette session${stats.trashed > 0 ? ` (${formatCleanupSize(stats.trashed)} libérés)` : ""}.`
+                  ? `${stats.processed} mail${stats.processed > 1 ? "s" : ""} trié${stats.processed > 1 ? "s" : ""} durant cette session${stats.trashed > 0 ? ` (volume estimé en corbeille : ${formatCleanupSize(stats.trashed)})` : ""}.`
                   : "Aucun mail nettoyable ne correspond à ce filtre pour le moment."}
               </p>
             </div>
@@ -642,7 +683,15 @@ export function CleanupScreen({
 
         {/* Barre d'actions + Undo */}
         <footer className="flex w-full max-w-lg flex-col gap-3">
-          {hasCurrentItem ? (
+          {confirmation && confirmation.group === currentGroup ? (
+            <div role="alertdialog" aria-label="Confirmer le nettoyage" className="space-y-3 rounded-2xl border border-line bg-surface p-4 text-sm">
+              <p className="break-words">{confirmation.action === "trashed" ? "Déplacer vers la corbeille" : "Archiver"} les {currentGroup.cards.length} messages sélectionnés de {currentGroup.senderEmail} ?</p>
+              <div className="flex justify-end gap-3">
+                <button type="button" disabled={busy} className="focus-ring px-3 disabled:opacity-50" onClick={() => setConfirmation(null)}>Annuler</button>
+                <button type="button" disabled={busy} className="focus-ring rounded-xl bg-accent px-4 py-3 text-accent-contrast disabled:opacity-50" onClick={() => void applyAction(confirmation.action, true)}>Confirmer</button>
+              </div>
+            </div>
+          ) : hasCurrentItem ? (
             <div className="grid grid-cols-3 gap-2.5">
               <button
                 type="button"
@@ -682,12 +731,13 @@ export function CleanupScreen({
           <div className="flex items-center justify-between rounded-2xl border border-line bg-surface px-3.5 py-2">
             <span className="truncate text-[12px] font-medium text-ink-muted">
               {lastUndo
-                ? `Dernière action : ${lastUndo.cards.length} ${ACTION_LABEL[lastUndo.action]}${lastUndo.cards.length > 1 ? "s" : ""}`
+                ? `Dernière action : ${lastUndo.cards.length} ${ACTION_LABEL[lastUndo.action][lastUndo.cards.length > 1 ? 1 : 0]}`
                 : "Aucune action récente à annuler"}
             </span>
             <button
               type="button"
-              disabled={busy || undoStack.length === 0}
+              disabled={busy || !lastUndo || (lastUndo.action !== "kept" && !onRestore)}
+              title={lastUndo && lastUndo.action !== "kept" && !onRestore ? "Restaure le message depuis le dossier de destination." : undefined}
               onClick={() => void handleUndo()}
               aria-label="Annuler la dernière action"
               className="focus-ring inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full bg-surface-2 px-3 text-[12px] font-bold text-ink transition-colors hover:bg-accent-soft hover:text-accent-ink disabled:cursor-not-allowed disabled:opacity-45"

@@ -269,7 +269,7 @@ describe("réécriture sans perte d'image inline", () => {
 describe("confirmations de rédaction · cibles tactiles", () => {
   it("donne 44 px de haut aux boutons de la confirmation d'envoi", async () => {
     render(<Harness />);
-    fireEvent.change(screen.getByPlaceholderText("destinataire@mail.com"), {
+    fireEvent.change(screen.getByPlaceholderText("Nom ou adresse e-mail"), {
       target: { value: "camille@lavande.mail" },
     });
     fireEvent.click(screen.getByLabelText("Envoyer le message"));
@@ -327,7 +327,7 @@ describe("confirmations de rédaction · cibles tactiles", () => {
 
   it("libelle les champs de rédaction avec une couleur de placeholder conforme", () => {
     render(<Harness />);
-    for (const placeholder of ["destinataire@mail.com", "Objet du message"]) {
+    for (const placeholder of ["Nom ou adresse e-mail", "Objet du message"]) {
       const field = screen.getByPlaceholderText(placeholder);
       expect(field.className).toContain("placeholder:text-ink-soft");
       expect(field.className).not.toContain("placeholder:text-ink-muted/70");

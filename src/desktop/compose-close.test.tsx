@@ -68,6 +68,19 @@ beforeEach(() => {
 });
 
 describe("composition PC · la croix de l'en-tête ferme ou demande un choix visible", () => {
+  it("agrandit la rédaction sans remplacer la géométrie enregistrée", async () => {
+    openReply();
+    const panel = await screen.findByTestId("desktop-compose");
+    const saved = window.localStorage.getItem("lavande.compose.geom.v1");
+    const normal = panel.style.width;
+    expect(normal).toBe("900px");
+    fireEvent.click(screen.getByLabelText("Agrandir la fenêtre"));
+    expect(panel.style.width).toBe(`${Math.min(1120, Math.round(window.innerWidth * 0.94))}px`);
+    expect(window.localStorage.getItem("lavande.compose.geom.v1")).toBe(saved);
+    fireEvent.click(screen.getByLabelText("Restaurer la taille de la fenêtre"));
+    expect(panel.style.width).toBe(normal);
+  });
+
   it("affiche la confirmation en surimpression centrée de la fenêtre de composition", async () => {
     const confirm = await openReplyAndClickClose();
 

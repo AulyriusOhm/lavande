@@ -6,8 +6,8 @@ const EXTRA = ["#34d399", "#fbbf24", "#c084fc", "#64748b", "#000000", "#ffffff",
 const COLORS = [...ACCOUNTS.map((account) => account.color), ...EXTRA];
 
 const SURFACES = {
-  clair: ["#fbfaff", "#ffffff", "#f6f3fd"],
-  sombre: ["#0e0c13", "#16131f", "#1d1929"],
+  clair: ["#ffffff", "#f6f5fd", "#f6f6fb", "#f7f6fb"],
+  sombre: ["#1a1924", "#201e30", "#28263a", "#242332", "#000000"],
 };
 
 function tintOver(colour: string, surface: string) {

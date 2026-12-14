@@ -29,6 +29,7 @@ const GROUPS = [
   "Sécurité",
   "Anti-spam",
   "IA",
+  "Nettoyage",
   "MCP",
   "Application",
 ];
@@ -41,6 +42,7 @@ const GROUP_SECTIONS: Record<string, string[]> = {
   Sécurité: ["Sécurité & PGP"],
   "Anti-spam": ["Anti-spam & phishing"],
   IA: ["Intelligence artificielle", "Résumés", "Suggestions de tâches"],
+  Nettoyage: ["Nettoyage intelligent"],
   MCP: ["Serveurs MCP"],
   Application: ["Raccourcis clavier", "Mise à jour", "Sauvegarde", "À propos"],
 };
@@ -62,6 +64,7 @@ const SECTIONS = [
   { label: "Intelligence artificielle", anchor: "reglages-ia" },
   { label: "Résumés", anchor: "reglages-resumes" },
   { label: "Suggestions de tâches", anchor: "reglages-taches-ia" },
+  { label: "Nettoyage intelligent", anchor: "reglages-nettoyage" },
   { label: "Serveurs MCP", anchor: "reglages-assistant" },
   { label: "Raccourcis clavier", anchor: "reglages-clavier" },
   { label: "Mise à jour", anchor: "reglages-mise-a-jour" },

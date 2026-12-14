@@ -17,6 +17,7 @@ const GROUPS = [
   "Sécurité & PGP",
   "Anti-spam & phishing",
   "IA",
+  "Nettoyage intelligent",
   "MCP",
   "Application",
 ];
@@ -29,6 +30,7 @@ const GROUP_SECTIONS: Record<string, string[]> = {
   "Sécurité & PGP": ["Sécurité"],
   "Anti-spam & phishing": ["Anti-spam & phishing"],
   IA: ["Intelligence artificielle"],
+  "Nettoyage intelligent": ["Expéditeurs protégés"],
   MCP: ["Assistant"],
   Application: ["Gestes des mails", "Raccourcis clavier"],
 };
@@ -71,7 +73,7 @@ afterEach(() => {
 });
 
 describe("Réglages mobile · navigation par groupes", () => {
-  it("ouvre sur la liste des neuf groupes, dans l'ordre", () => {
+  it("ouvre sur la liste des dix groupes, dans l'ordre", () => {
     mount();
 
     expect(groupRows()).toEqual(GROUPS);
@@ -79,7 +81,7 @@ describe("Réglages mobile · navigation par groupes", () => {
     expect(screen.queryByRole("heading", { name: "Gestes des mails" })).toBeNull();
   });
 
-  it("sous VITE_PLATFORM=android : huit groupes, MCP retiré", () => {
+  it("sous VITE_PLATFORM=android : neuf groupes, MCP retiré", () => {
     vi.stubEnv("VITE_PLATFORM", "android");
     mount();
 

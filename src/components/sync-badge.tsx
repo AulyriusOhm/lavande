@@ -57,6 +57,7 @@ export function syncBadgeLabel(phase: SyncPhase, pending: number): string {
 
 export function SyncBadge({ onOpen, className }: { onOpen?: () => void; className?: string }) {
   const { sync } = usePlanning();
+  if (sync.phase === "synced" && sync.pending === 0) return null;
   const tone = TONE[sync.phase];
   const text = syncBadgeLabel(sync.phase, sync.pending);
   const interactive = onOpen !== undefined;

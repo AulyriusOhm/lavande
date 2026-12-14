@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { DEFAULT_DECISION_THRESHOLDS, type MailDecision } from "@/lib/decision";
 import { createMemoryDecisionDb } from "@/lib/decision-db";
 import type { Mail } from "@/lib/mail";
+import { cleanupScope } from "@/lib/cleanup";
 import { CleanupScreen } from "@/screens/cleanup-screen";
 
 const NOW = Date.now();
@@ -53,6 +54,42 @@ function makeDecision(overrides: Partial<MailDecision> = {}): MailDecision {
 }
 
 describe("CleanupScreen", () => {
+  it("limite le nettoyage au compte choisi et exclut corbeille et favoris", () => {
+    const first = makeMail();
+    const second = makeMail({ account: "pro" });
+    const mails = [first, second, makeMail({ folder: "trash" }), makeMail({ starred: true })];
+    expect(cleanupScope(mails, "perso")).toEqual([first]);
+    expect(cleanupScope(mails, "all")).toEqual([first, second]);
+  });
+
+  it("bloque le nettoyage si les protections sont indisponibles", async () => {
+    const db = createMemoryDecisionDb();
+    vi.spyOn(db, "listProtectedSenders").mockRejectedValue(new Error("indisponible"));
+    const trash = vi.fn();
+    render(<CleanupScreen mails={[makeMail()]} decisions={{ m1: makeDecision() }} thresholds={DEFAULT_DECISION_THRESHOLDS}
+      onTrash={trash} onArchive={vi.fn()} onClose={vi.fn()} db={db} />);
+    await screen.findByRole("alert");
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    expect(trash).not.toHaveBeenCalled();
+  });
+
+  it("confirme le groupe avant déplacement et distingue le volume estimé", async () => {
+    const mails = [makeMail(), makeMail({ id: "m2" })];
+    const trash = vi.fn();
+    render(<CleanupScreen mails={mails} decisions={{ m1: makeDecision(), m2: makeDecision() }} thresholds={DEFAULT_DECISION_THRESHOLDS}
+      onTrash={trash} onArchive={vi.fn()} onClose={vi.fn()} db={createMemoryDecisionDb()} />);
+    fireEvent.click(await screen.findByRole("button", { name: /Par expéditeur/i }));
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    expect(screen.getByRole("alertdialog").textContent).toContain("2 messages");
+    fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
+    expect(trash).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /Corbeille/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirmer" }));
+    await screen.findByText(/volume estimé :/);
+    expect(trash).toHaveBeenCalledWith(expect.arrayContaining(mails));
+    expect(screen.queryByText(/libérés/)).toBeNull();
+  });
+
   it("ne déclenche aucune suppression ni revue automatique au montage", async () => {
     const db = createMemoryDecisionDb();
     const putSpy = vi.spyOn(db, "putCleanupReview");
@@ -74,7 +111,7 @@ describe("CleanupScreen", () => {
       />,
     );
 
-    expect(screen.getByText("Offre m1")).toBeTruthy();
+    expect(await screen.findByText("Offre m1")).toBeTruthy();
     await waitFor(() => expect(screen.getByText(/Publicité · 94 %/)).toBeTruthy());
 
     expect(onTrash).not.toHaveBeenCalled();
@@ -110,7 +147,7 @@ describe("CleanupScreen", () => {
       />,
     );
 
-    // 1. Corbeille sur m1
+    await screen.findByRole("button", { name: /Corbeille/i });
     fireEvent.click(screen.getByRole("button", { name: /Corbeille/i }));
     await waitFor(() => expect(onTrash).toHaveBeenCalledWith([m1]));
     expect((await db.getCleanupReview("m1"))?.action).toBe("trashed");
@@ -173,7 +210,7 @@ describe("CleanupScreen", () => {
       />,
     );
 
-    // ArrowLeft -> Corbeille
+    await screen.findByText("Carte clavier 1");
     fireEvent.keyDown(window, { key: "ArrowLeft" });
     await waitFor(() => expect(onTrash).toHaveBeenCalledWith([m1]));
     await waitFor(() => expect(screen.getByText("Carte clavier 2")).toBeTruthy());
@@ -223,8 +260,11 @@ describe("CleanupScreen", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /Par expéditeur/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /Par expéditeur/i }));
     expect(screen.getByText("3 pubs de Boutique X")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /hello@service-y.fr/ }));
+    expect(screen.getByText("1 notification de Service Y")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /news@boutique-x.fr/ }));
 
     // Garder le groupe Boutique X -> propose de protéger l'expéditeur
     fireEvent.click(screen.getByRole("button", { name: /Garder/i }));

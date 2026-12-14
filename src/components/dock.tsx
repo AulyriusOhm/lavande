@@ -1,19 +1,24 @@
 import { memo } from "react";
-import { AnimatePresence, motion } from "motion/react";
-import { CalendarDays, CalendarPlus, Inbox, ListChecks, PenLine, Plus, Settings2 } from "lucide-react";
+import { CalendarDays, CalendarPlus, ListChecks, Mail, Plus, Settings, SquarePen } from "lucide-react";
 import { haptic } from "@/lib/haptics";
 import { isNativeShell } from "@/lib/native";
 import { usePrefs } from "@/lib/prefs";
 import { cn } from "@/lib/utils";
 
 export const TABS = [
-  { id: "inbox", label: "Boîte", icon: Inbox },
-  { id: "calendar", label: "Agenda", icon: CalendarDays },
-  { id: "planning", label: "Planif.", icon: ListChecks },
-  { id: "settings", label: "Réglages", icon: Settings2 },
+  { id: "inbox", label: "Boîte", title: "Courrier", icon: Mail },
+  { id: "calendar", label: "Agenda", title: "Agenda", icon: CalendarDays },
+  { id: "planning", label: "Planif.", title: "Planification", icon: ListChecks },
+  { id: "settings", label: "Réglages", title: "Réglages", icon: Settings },
 ] as const;
 
 export type TabId = (typeof TABS)[number]["id"];
+
+export function enabledTabs(calendarEnabled: boolean, planningEnabled: boolean) {
+  return TABS.filter(
+    ({ id }) => (id !== "calendar" || calendarEnabled) && (id !== "planning" || planningEnabled),
+  );
+}
 
 export const Dock = memo(function Dock({
   active,
@@ -30,94 +35,58 @@ export const Dock = memo(function Dock({
   onNewEvent: () => void;
   readOnly?: boolean;
 }) {
-  const native = isNativeShell();
   const { calendarEnabled, planningEnabled } = usePrefs();
-  const tabs = TABS.filter((tab) =>
-    tab.id === "calendar" ? calendarEnabled : tab.id === "planning" ? planningEnabled : true,
-  );
-  const fab =
-    readOnly || active === "settings"
-      ? null
-      : active === "planning"
-        ? { icon: Plus, label: "Nouvelle tâche", run: onNewTask }
-        : active === "calendar"
-          ? { icon: CalendarPlus, label: "Nouveau rendez-vous", run: onNewEvent }
-          : { icon: PenLine, label: "Nouveau message", run: onCompose };
-  const fabButton = fab ? (
-    <>
-      <div className="mx-1 h-6 w-px shrink-0 bg-line" />
-      <button
-        type="button"
-        onClick={() => {
-          haptic("medium");
-          fab.run();
-        }}
-        aria-label={fab.label}
-        className={cn(
-          "focus-ring group relative grid size-12 shrink-0 place-items-center overflow-hidden rounded-full",
-          "bg-accent text-accent-contrast",
-          native
-            ? undefined
-            : "shadow-[0_10px_24px_-10px_var(--accent)] transition-transform duration-200 active:scale-90",
-        )}
-      >
-        <span className="pointer-events-none absolute inset-0 rounded-full bg-gradient-to-br from-white/25 via-white/5 to-transparent" />
-        <fab.icon className="relative z-10 size-[18px]" strokeWidth={2.4} />
-      </button>
-    </>
-  ) : null;
-  return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center px-4 pt-2 pb-[calc(env(safe-area-inset-bottom,0px)+1.35rem)] sm:pb-7">
-      <div
-        className={cn(
-          "pointer-events-auto flex items-center gap-0.5 rounded-full border border-line p-1.5 will-change-transform",
-          "glass shadow-[0_20px_45px_-20px_var(--accent)]",
-        )}
-      >
-        {tabs.map((tab) => {
-          const isActive = active === tab.id;
-          const Icon = tab.icon;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => onChange(tab.id)}
-              aria-label={tab.label}
-              aria-current={isActive ? "page" : undefined}
-              className={cn(
-                "focus-ring relative flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-full px-3 transition-colors duration-200",
-                isActive ? "bg-accent-soft text-accent-ink" : "text-ink-muted hover:text-ink-soft",
-              )}
-            >
-              <Icon className="relative z-10 size-[19px]" strokeWidth={isActive ? 2.4 : 1.9} />
-              {isActive ? (
-                <span className="relative z-10 text-[12.5px] font-semibold whitespace-nowrap">
-                  {tab.label}
-                </span>
-              ) : null}
-            </button>
-          );
-        })}
+  const tabs = enabledTabs(calendarEnabled, planningEnabled);
+  const fab = {
+    inbox: { icon: SquarePen, label: "Nouveau message", run: onCompose },
+    planning: { icon: Plus, label: "Nouvelle tâche", run: onNewTask },
+    calendar: { icon: CalendarPlus, label: "Nouveau rendez-vous", run: onNewEvent },
+    settings: null,
+  }[active];
 
-        {native ? (
-          fabButton && <div className="flex items-center overflow-hidden">{fabButton}</div>
-        ) : (
-          <AnimatePresence initial={false}>
-            {fabButton && (
-              <motion.div
-                key="fab"
-                initial={{ width: 0, opacity: 0 }}
-                animate={{ width: "auto", opacity: 1 }}
-                exit={{ width: 0, opacity: 0 }}
-                transition={{ type: "spring", stiffness: 380, damping: 34 }}
-                className="flex items-center overflow-hidden"
+  return (
+    <div className="relative z-20 shrink-0 bg-canvas pb-[max(0px,env(safe-area-inset-bottom,0px)_-_var(--safe-bottom))]">
+      <nav aria-label="Navigation principale" className="flex h-[68px] justify-center border-t border-line">
+        <div className="flex w-full max-w-[520px]">
+          {tabs.map(({ id, label, title, icon: Icon }) => {
+            const isActive = active === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => onChange(id)}
+                aria-label={label}
+                aria-current={isActive ? "page" : undefined}
+                className={cn(
+                  "focus-row flex min-w-0 flex-1 flex-col items-center justify-center gap-[5px] text-[11px] leading-[15px]",
+                  isActive ? "font-[750] text-accent dark:text-accent-ink" : "font-semibold text-ink-muted hover:text-ink-soft",
+                )}
               >
-                {fabButton}
-              </motion.div>
-            )}
-          </AnimatePresence>
-        )}
-      </div>
+                <Icon aria-hidden="true" className="size-[22px]" strokeWidth={isActive ? 2.2 : 1.8} />
+                <span className="max-w-full truncate">{title}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+      {!readOnly && fab && (
+        <button
+          type="button"
+          aria-label={fab.label}
+          onClick={() => {
+            haptic("medium");
+            fab.run();
+          }}
+          className={cn(
+            "focus-ring absolute right-[19px] bottom-[calc(100%+18px)] grid size-[54px] place-items-center overflow-hidden rounded-[18px]",
+            "bg-accent bg-linear-to-br from-white/15 to-transparent text-accent-contrast",
+            !isNativeShell() &&
+              "shadow-[0_5px_18px_color-mix(in_oklab,var(--accent)_36%,transparent)] motion-safe:transition-transform motion-safe:active:scale-90",
+          )}
+        >
+          <fab.icon aria-hidden="true" className="size-[22px]" strokeWidth={1.9} />
+        </button>
+      )}
     </div>
   );
 });

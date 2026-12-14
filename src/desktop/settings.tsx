@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { CleanupSettings } from "@/components/cleanup-settings";
 import {
   AlertTriangle,
   Archive,
@@ -261,6 +262,7 @@ const SECTION_GROUPS = [
       { id: "taches-ia", label: "Suggestions de tâches" },
     ],
   },
+  { id: "nettoyage", label: "Nettoyage", sections: [{ id: "nettoyage", label: "Nettoyage intelligent" }] },
   { id: "mcp", label: "MCP", sections: MCP_SECTIONS },
   {
     id: "application",
@@ -300,6 +302,7 @@ const SECTION_ICONS: Record<SectionId, LucideIcon> = {
   ia: Sparkles,
   resumes: FileText,
   "taches-ia": ListChecks,
+  nettoyage: Sparkles,
   assistant: PlugZap,
   clavier: Keyboard,
   "mise-a-jour": Download,
@@ -326,6 +329,7 @@ const SECTION_KEYWORDS: Record<SectionId, string> = {
   ia: "llm copilot openai modele decision triage providers",
   resumes: "resume digest matin midi soir",
   "taches-ia": "taches suggestions planif",
+  nettoyage: "protection expediteurs categories corbeille",
   assistant: "mcp serveurs outils droits journal",
   clavier: "raccourcis touches keyboard",
   "mise-a-jour": "update version installer mise a jour patchnote notes historique changelog nouveautes",
@@ -1478,10 +1482,10 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
 
   return (
     <div className="relative h-full">
-      <div className="mx-auto flex h-full max-w-[1080px] items-stretch gap-8 px-4 sm:px-8">
+      <div className="flex h-full items-stretch bg-reader-canvas">
         <nav
           aria-label="Sections des réglages"
-          className="hidden w-[220px] shrink-0 flex-col pt-6 pb-6 min-[900px]:flex"
+          className="hidden w-[clamp(265px,23vw,340px)] shrink-0 flex-col border-r border-line bg-sidebar px-4 py-6 min-[900px]:flex"
         >
           <div className="relative mb-4">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-ink-muted" />
@@ -1494,7 +1498,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                 if (event.key === "Escape") setQuery("");
               }}
               placeholder="Rechercher…"
-              className="h-8 pl-8 text-[12px] font-semibold"
+              className="h-10 rounded-xl bg-reader-canvas pl-8 text-[13px] font-medium"
             />
           </div>
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto no-scrollbar pb-4">
@@ -1543,12 +1547,10 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
           </div>
         </nav>
 
-        <div ref={scrollRef} className="h-full min-w-0 flex-1 overflow-y-auto no-scrollbar">
+        <div ref={scrollRef} className="mx-auto h-full min-w-0 max-w-[980px] flex-1 overflow-y-auto px-4 sm:px-8">
           <header className="flex items-center justify-between gap-4 pt-6">
             <div className="flex flex-wrap items-center gap-2.5">
-              <PaneTitle hint={import.meta.env.VITE_DISTRIBUTION === "1" ? undefined : "maquette PC"}>
-                Réglages
-              </PaneTitle>
+              <PaneTitle hint={import.meta.env.VITE_DISTRIBUTION === "1" ? undefined : "maquette PC"}>Réglages</PaneTitle>
               <Badge tone="accent">{brand}</Badge>
               <DesktopEnvironmentBar variant="inline" />
             </div>
@@ -1585,7 +1587,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
           </div>
 
           <ActiveSectionContext.Provider value={active}>
-            <BlurFade key={active} duration={0.3} yOffset={8} className="mt-6 space-y-7 pb-32">
+            <BlurFade key={active} duration={0.18} yOffset={4} className="mt-6 space-y-7 pb-8">
               <Block id="comptes" label="Comptes" hint={`${accounts.length} compte${accounts.length > 1 ? "s" : ""}`}>
                 <BlurFade delay={0.04}>
                   <div className="grid gap-3 md:grid-cols-2">
@@ -3805,6 +3807,10 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                     ))
                   )}
                 </Surface>
+              </Block>
+
+              <Block id="nettoyage" label="Nettoyage intelligent">
+                <CleanupSettings categories={decision.customCategories} onChange={(customCategories) => ai.patchDecision({ customCategories })} />
               </Block>
 
               {import.meta.env.VITE_PLATFORM === "android" ? null : (

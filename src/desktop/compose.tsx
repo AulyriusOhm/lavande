@@ -46,9 +46,9 @@ function clampGeometry(next: Geometry): Geometry {
 
 function defaultGeometry(): Geometry {
   const { vw, vh } = viewport();
-  const w = Math.min(600, vw - 24);
-  const h = Math.min(660, vh - 120);
-  return clampGeometry({ x: vw - w - 24, y: vh - h - 96, w, h });
+  const w = Math.min(900, vw - (vw >= 1100 ? 284 : 48));
+  const h = Math.min(780, Math.max(540, Math.round(vh * 0.86)));
+  return clampGeometry({ x: vw - w - 24, y: vh - h, w, h });
 }
 
 function loadGeometry(): Geometry {
@@ -88,7 +88,10 @@ export function DesktopCompose() {
 
   const [geometry, setGeometry] = useState<Geometry>(loadGeometry);
   const [maximized, setMaximized] = useState(false);
-  const restoreGeometry = useRef<Geometry | null>(null);
+  const { vw, vh } = viewport();
+  const width = Math.min(1120, Math.round(vw * 0.94));
+  const height = Math.round(vh * 0.92);
+  const panel = maximized ? { x: (vw - width) / 2, y: (vh - height) / 2, w: width, h: height } : geometry;
   const windowRef = useRef<ComposeWindowHandle | null>(null);
   const detachedRef = useRef(composeDetached);
   detachedRef.current = composeDetached;
@@ -153,7 +156,7 @@ export function DesktopCompose() {
       const created = new WebviewWindow("compose", {
         url,
         title: "Nouveau message — Lavande",
-        width: 640,
+        width: 900,
         height: 720,
         minWidth: 480,
         minHeight: 420,
@@ -171,7 +174,7 @@ export function DesktopCompose() {
         detachClosed();
       });
     } else {
-      const popup = window.open(url, "lavande-compose", "width=640,height=720");
+      const popup = window.open(url, "lavande-compose", "width=900,height=720");
       if (!popup) {
         notify("Fenêtre bloquée par le navigateur : autorise les pop-ups pour détacher le brouillon.");
         detachClosed();
@@ -198,17 +201,18 @@ export function DesktopCompose() {
     return () => window.clearInterval(timer);
   }, [composeDetached, detachClosed]);
 
+  useEffect(() => {
+    if (!composeOpen && !composeDraft) setMaximized(false);
+  }, [composeOpen, composeDraft]);
+
   const toggleMaximize = useCallback(() => {
-    if (maximized) {
-      setMaximized(false);
-      if (restoreGeometry.current) setGeometry(clampGeometry(restoreGeometry.current));
-      return;
-    }
-    restoreGeometry.current = geometry;
-    setMaximized(true);
-    const { vw, vh } = viewport();
-    setGeometry({ x: 0, y: 0, w: vw, h: vh });
-  }, [maximized, geometry]);
+    setMaximized((value) => !value);
+  }, []);
+
+  const handleHeaderDoubleClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    if ((event.target as HTMLElement).closest("button, select, input, a")) return;
+    setMaximized((value) => !value);
+  }, []);
 
   const startDrag = (event: React.PointerEvent<HTMLDivElement>) => {
     if (maximized || event.button !== 0) return;
@@ -268,7 +272,7 @@ export function DesktopCompose() {
   };
 
   const pillClass =
-    "absolute right-6 bottom-24 z-40 flex max-w-[calc(100vw-3rem)] items-center gap-1 rounded-full border border-line py-1 pr-1 pl-3.5 glass shadow-[0_18px_44px_-26px_var(--accent)]";
+    "absolute right-6 bottom-4 z-40 flex max-w-[calc(100vw-3rem)] items-center gap-1 rounded-full border border-line py-1 pr-1 pl-3.5 glass shadow-[0_18px_44px_-26px_var(--accent)]";
 
   return (
     <AnimatePresence initial={false}>
@@ -313,10 +317,10 @@ export function DesktopCompose() {
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: 18 }}
           transition={SLIDE}
-          style={{ left: geometry.x, top: geometry.y, width: geometry.w, height: geometry.h }}
+          style={{ left: panel.x, top: panel.y, width: panel.w, height: panel.h }}
           className={cn(
             "absolute z-40 flex flex-col overflow-hidden border border-line bg-canvas shadow-[0_30px_80px_-40px_var(--accent)]",
-            maximized ? "rounded-none" : "rounded-[22px]",
+            !maximized && panel.y + panel.h === vh ? "rounded-t-[18px] border-b-0" : "rounded-[20px]",
           )}
         >
           {!maximized &&
@@ -340,7 +344,7 @@ export function DesktopCompose() {
               onMinimize={minimizeCompose}
               onClose={closeCompose}
               onHeaderPointerDown={startDrag}
-              onHeaderDoubleClick={toggleMaximize}
+              onHeaderDoubleClick={handleHeaderDoubleClick}
               headerActions={
                 <>
                   <DIconButton

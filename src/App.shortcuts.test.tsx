@@ -32,7 +32,12 @@ describe("raccourcis · intégration bureau", () => {
     await waitFor(() => expect(help()).toBeNull());
 
     fireEvent.keyDown(window, { key: "2", ctrlKey: true });
-    await waitFor(() => expect(window.location.hash).toBe("#calendar"));
+    expect(screen.getByTestId("grid-viewport")).toBeTruthy();
+    expect(window.location.hash).toBe("#calendar");
+    fireEvent.click(screen.getByRole("button", { name: /^Boîte\s*\d*$/ }));
+    expect(screen.queryByTestId("grid-viewport")).toBeNull();
+    expect(document.querySelector("[data-mail-row]")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "2", ctrlKey: true });
 
     fireEvent.keyDown(window, { key: "n", ctrlKey: true, shiftKey: true });
     await waitFor(() => expect(screen.getByRole("dialog", { name: "Nouveau rendez-vous" })).toBeTruthy());

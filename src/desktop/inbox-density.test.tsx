@@ -69,18 +69,16 @@ describe("boîte de réception PC · densité", () => {
     expect(bodyOf("perso:t-maquettes").className).toContain("py-2");
   });
 
-  it("affiche un avatar de 40 px avec empilement et ombre teintée en confort", async () => {
+  it("affiche un avatar de 40 px avec empilement et séparateur en confort", async () => {
     await openDesktop();
 
     const cozyStack = rowOf("perso:t-maquettes")!.querySelectorAll('span[class*="size-[34px]"]');
     expect(cozyStack.length).toBe(2);
-    expect(rowOf("perso:t-maquettes")!.className).toContain(
-      "shadow-[0_10px_30px_-24px_var(--accent)]",
-    );
+    expect(rowOf("perso:t-maquettes")!.className).toContain("after:bg-line");
     const bodyOf = (threadId: string) =>
       rowOf(threadId)!.querySelector<HTMLElement>('div[class*="pointer-events-none"]')!;
-    expect(bodyOf("perso:t-maquettes").className).toContain("px-3.5");
-    expect(bodyOf("perso:t-maquettes").className).toContain("py-3");
+    expect(bodyOf("perso:t-maquettes").className).toContain("px-4");
+    expect(bodyOf("perso:t-maquettes").className).toContain("py-[18px]");
   });
 
   it("n'affiche ni pastille de messages ni pastille de pièces jointes", async () => {

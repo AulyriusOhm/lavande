@@ -231,7 +231,7 @@ describe("boîte de réception · sélection multiple", () => {
     await waitFor(() => expect(screen.getByRole("status").textContent).toContain("archivés"));
   });
 
-  it("positionne la barre de sélection au-dessus du dock flottant principal (#98)", async () => {
+  it("ancre la sélection au bas de la liste sans réserver de place au menu supérieur", async () => {
     await openDesktop();
 
     fireEvent.click(rows()[0] as HTMLElement, { ctrlKey: true });
@@ -240,7 +240,7 @@ describe("boîte de réception · sélection multiple", () => {
     const bar = toolbar() as HTMLElement;
     const floatingHost = bar.closest(".absolute") as HTMLElement | null;
     expect(floatingHost).not.toBeNull();
-    expect(floatingHost?.className).toContain("bottom-24");
+    expect(floatingHost?.className).toContain("bottom-3");
     expect(floatingHost?.className).toContain("z-30");
   });
 });

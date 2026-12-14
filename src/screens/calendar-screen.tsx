@@ -32,9 +32,7 @@ import { MobileEnvironmentPill } from "@/components/environment-bar";
 import { cn } from "@/lib/utils";
 import { EventSuggestionRow } from "@/components/event-suggestion-row";
 import { SectionTitle } from "@/components/ui/primitives";
-import { AnimatedGradientText } from "@/components/ui/animated-text";
 import { BlurFade } from "@/components/ui/blur-fade";
-import { MeshGlow } from "@/components/ui/backdrops";
 
 const DATE_FMT = new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "numeric", month: "long" });
 const SHORT_FMT = new Intl.DateTimeFormat("fr-FR", { weekday: "short", day: "numeric", month: "long" });
@@ -121,16 +119,13 @@ export function CalendarScreen({
   };
 
   return (
-    <div className="relative h-full overflow-y-auto no-scrollbar pb-32">
-      <MeshGlow className="h-56" />
+    <div className="relative h-full overflow-y-auto no-scrollbar bg-linear-to-b from-accent-soft via-canvas via-40 to-canvas pb-24">
 
       <header className="relative px-5 pt-4">
-        <div className="flex items-end justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 items-baseline gap-2.5">
-            <h1 className="whitespace-nowrap text-[34px] leading-[0.95] font-extrabold tracking-[-0.045em] max-[379px]:text-[30px]">
-              <AnimatedGradientText className="-mb-[0.14em] pb-[0.14em]">
-                {monthLabel(view.month)}
-              </AnimatedGradientText>
+            <h1 className="whitespace-nowrap text-[26px] leading-tight font-extrabold tracking-[-0.04em] text-ink max-[379px]:text-[23px]">
+              {monthLabel(view.month)}
             </h1>
             <span className="shrink-0 rounded-full bg-accent-soft px-2.5 py-1 text-[12px] font-extrabold text-accent-ink">
               {view.year}
@@ -181,7 +176,7 @@ export function CalendarScreen({
           )}
         </AnimatePresence>
 
-        <div className="mt-4 -mx-4 grid grid-cols-7 gap-1 rounded-[26px] border border-line bg-surface p-2 max-[360px]:-mx-5 max-[360px]:gap-0 max-[360px]:p-0">
+        <div className="mt-4 -mx-4 grid grid-cols-7 gap-1 rounded-[18px] border border-line bg-surface p-2 max-[360px]:-mx-5 max-[360px]:gap-0 max-[360px]:p-0">
           {WEEKDAYS.map((day, index) => (
             <span
               key={index}

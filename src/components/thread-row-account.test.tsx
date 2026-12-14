@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
-import { ThreadRow, accountChipFont } from "@/components/thread-row";
+import { ThreadRow } from "@/components/thread-row";
 import { MailStoreProvider } from "@/lib/store";
 import { PlanningProvider } from "@/lib/planning-store";
 import { PrefsProvider } from "@/lib/prefs";
-import { ThemeProvider, accountLabelInk, contrastRatio } from "@/lib/theme";
+import { ThemeProvider } from "@/lib/theme";
 import { createMemoryStorage } from "@/lib/sync/storage";
 import { MAILS } from "@/lib/mail";
 import { threadsInFolder } from "@/lib/threads";
@@ -23,7 +23,7 @@ const rgbToHex = (value: string) => {
     .join("")}`;
 };
 
-function renderRow(thread = THREAD) {
+function renderRow(thread = THREAD, showAccount = true) {
   const wrapper = ({ children }: { children: React.ReactNode }) => (
     <PrefsProvider>
       <ThemeProvider>
@@ -33,12 +33,7 @@ function renderRow(thread = THREAD) {
       </ThemeProvider>
     </PrefsProvider>
   );
-  render(<ThreadRow thread={thread} showAccount onOpen={() => {}} onToggleStar={() => {}} />, { wrapper });
-}
-
-function mount() {
-  renderRow();
-  return screen.getByText(ACCOUNT.label);
+  render(<ThreadRow thread={thread} showAccount={showAccount} onOpen={() => {}} onToggleStar={() => {}} />, { wrapper });
 }
 
 describe("ligne de mail · marque répondu", () => {
@@ -58,40 +53,19 @@ describe("ligne de mail · marque répondu", () => {
 });
 
 describe("étiquette de compte de la ligne de mail", () => {
-  it("rend une encre calculée, plus jamais l'hexadécimal figé", () => {
-    const label = mount();
-    const style = label.getAttribute("style") ?? "";
-
-    expect(rgbToHex(label.style.color)).toBe(accountLabelInk(ACCOUNT.color, false));
-    expect(style).not.toContain("#241b3a");
-    expect(style).toContain("color-mix(");
-    expect(style).toContain("16%");
-  });
-
-  it("atteint 4,5:1 sur fond clair", () => {
-    const label = mount();
-
-    expect(contrastRatio(rgbToHex(label.style.color), "#ffffff")).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio(rgbToHex(label.style.color), "#f6f3fd")).toBeGreaterThanOrEqual(4.5);
-  });
-
-  it("garde la plus grande taille pour un libellé court, dans la largeur de la colonne", () => {
-    const label = mount();
-
-    expect(label.className).toContain("text-[10.5px]");
-    expect(label.className).toContain("tracking-[0.06em]");
-    expect(label.className).toContain("max-w-[60px]");
-    expect(label.className).toContain("text-clip");
-    expect(label.className).not.toContain("truncate");
-    expect(label.className).not.toContain("-ml-1");
+  it("réserve la couleur du compte au point et garde un libellé lisible", () => {
+    renderRow();
+    const label = screen.getByText(ACCOUNT.label);
+    const chip = label.closest("[data-account-chip]")!;
+    const dot = chip.querySelector<HTMLElement>('[aria-hidden="true"]')!;
+    expect(rgbToHex(dot.style.backgroundColor)).toBe(ACCOUNT.color);
+    expect(chip.className).toContain("text-ink-muted");
     expect(label.getAttribute("title")).toBe(ACCOUNT.label);
+    expect(label.className).toContain("truncate");
   });
 
-  it("rétrécit la police à mesure que le libellé s'allonge", () => {
-    expect(accountChipFont("Perso")).toBe("text-[10.5px] tracking-[0.06em]");
-    expect(accountChipFont("Studio")).toBe("text-[10.5px] tracking-[0.06em]");
-    expect(accountChipFont("POLARIS")).toBe("text-[10px] tracking-[0.04em]");
-    expect(accountChipFont("POLARIS07")).toBe("text-[9.5px] tracking-[0.02em]");
-    expect(accountChipFont("POLARIS07-XL")).toBe("text-[9.5px] tracking-[0.01em]");
+  it("masque le compte dans une boîte individuelle", () => {
+    renderRow(THREAD, false);
+    expect(screen.queryByText(ACCOUNT.label)).toBeNull();
   });
 });

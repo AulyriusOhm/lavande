@@ -9,6 +9,8 @@ import {
   Clock,
   Copy,
   EyeOff,
+  Columns3,
+  ListChecks,
   Mail,
   Plus,
   Search,
@@ -137,6 +139,7 @@ export function DesktopPlanning({
   const [assigneeFilter, setAssigneeFilter] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [quickFilter, setQuickFilter] = useState<QuickFilter>("all");
+  const [listView, setListView] = useState(false);
   const [sortMode, setSortMode] = useState<SortMode>(kanban.defaultSort);
   const [suggestionsOpen, setSuggestionsOpen] = useState(kanban.showSuggestions);
   const [quickAddState, setQuickAddState] = useState<TaskState | null>(null);
@@ -299,9 +302,13 @@ export function DesktopPlanning({
   const hasActiveSearchOrQuick = Boolean(searchQuery.trim()) || quickFilter !== "all";
 
   return (
-    <div className="relative flex h-full flex-col overflow-hidden pb-[104px]">
-      <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-5 py-3">
+    <div className="relative flex h-full flex-col overflow-hidden">
+      <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-5 py-4">
         <PaneTitle hint={`${openTasks} ouverte${openTasks > 1 ? "s" : ""}`}>Planification</PaneTitle>
+        <DButton variant="ghost" onClick={() => setListView(!listView)}>
+          {listView ? <Columns3 className="size-4" /> : <ListChecks className="size-4" />}
+          {listView ? "Tableau" : "Liste"}
+        </DButton>
         <DesktopEnvironmentBar variant="inline" />
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <div className="relative">
@@ -312,7 +319,7 @@ export function DesktopPlanning({
               onChange={(event) => setSearchQuery(event.target.value)}
               placeholder="Filtrer les tâches…"
               aria-label="Rechercher une tâche"
-              className="focus-ring h-8 w-[176px] rounded-full border border-line bg-surface pr-7 pl-8 text-[11.5px] font-semibold text-ink placeholder:text-ink-muted focus:w-[220px] transition-[width]"
+              className="focus-ring h-9 w-[clamp(170px,19vw,340px)] rounded-xl border border-line bg-reader-canvas pr-7 pl-8 text-xs font-medium text-ink placeholder:text-ink-muted"
             />
             {searchQuery ? (
               <button
@@ -329,7 +336,7 @@ export function DesktopPlanning({
             aria-label="Trier les tâches"
             value={sortMode}
             onChange={(event) => setSortMode(event.target.value as SortMode)}
-            className="focus-ring h-8 cursor-pointer rounded-full border border-line bg-surface px-2.5 text-[11px] font-bold text-ink-soft hover:border-accent-ring"
+            className="focus-ring h-9 cursor-pointer rounded-xl border border-line bg-surface px-2.5 text-xs font-semibold text-ink-soft hover:border-accent-ring"
           >
             <option value="auto">Tri : défaut</option>
             <option value="due">Tri : échéance</option>
@@ -529,8 +536,8 @@ export function DesktopPlanning({
 
       <div
         className={cn(
-          "mt-4 grid min-h-0 flex-1 gap-3.5 overflow-x-auto px-5 pb-2",
-          COLUMN_GRID[visibleStates.length] ?? COLUMN_GRID[5],
+          "min-h-0 flex-1 gap-3 px-5 py-[18px]",
+          listView ? "space-y-3 overflow-y-auto" : ["grid overflow-x-auto", COLUMN_GRID[visibleStates.length] ?? COLUMN_GRID[5]],
         )}
       >
         {visibleStates.map((state, colIndex) => {
@@ -560,17 +567,17 @@ export function DesktopPlanning({
               onDragLeave={() => setOver((current) => (current === state.id ? null : current))}
               onDrop={(event) => drop(event, state.id)}
               className={cn(
-                "flex min-h-0 flex-col rounded-[24px] border p-2 transition-[background-color,border-color,box-shadow] duration-200",
+                "flex min-h-0 flex-col rounded-[18px] border p-2.5 transition-colors duration-150",
                 active
                   ? "border-accent-ring bg-accent-soft/60 shadow-[0_18px_40px_-34px_var(--accent)]"
                   : wipExceeded
                     ? "border-amber-500/50 bg-amber-500/6"
-                    : "border-line/80 bg-surface-2/40",
+                    : "border-transparent bg-reader-canvas [.amoled_&]:border-line",
               )}
             >
               <div className="flex items-center gap-1.5 px-1.5 pt-0.5 pb-2">
                 <span className={cn("size-2 shrink-0 rounded-full", state.dot)} />
-                <SectionLabel className="truncate tracking-[0.1em]">{colLabel}</SectionLabel>
+                <h2 className="truncate text-[13px] font-bold text-ink">{colLabel}</h2>
                 {columnLate > 0 ? (
                   <span
                     title={`${columnLate} en retard`}
@@ -665,7 +672,7 @@ export function DesktopPlanning({
                     task={task}
                     index={index}
                     dragging={dragging === task.id}
-                    density={kanban.density}
+                    density={listView ? "compact" : kanban.density}
                     showProgress={kanban.showProgress}
                     prevLabel={prevState ? columnLabelFor(kanban, prevState) : null}
                     nextLabel={nextState ? columnLabelFor(kanban, nextState) : null}
@@ -804,7 +811,7 @@ function TaskCard({
         onDragStart={onDragStart}
         onDragEnd={onDragEnd}
         className={cn(
-          "group relative w-full cursor-grab rounded-[18px] border border-line bg-surface text-left transition-[border-color,box-shadow,background-color,transform] duration-200 active:cursor-grabbing",
+          "group relative w-full cursor-grab rounded-[13px] border border-line bg-surface text-left transition-[border-color,box-shadow,background-color,transform] duration-200 active:cursor-grabbing",
           compact ? "px-2.5 py-2" : "px-3 py-2.5",
           dragging
             ? "rotate-[-0.75deg] border-accent-ring opacity-70 shadow-[0_22px_44px_-26px_var(--accent)]"
@@ -972,7 +979,7 @@ function Panel({
           <X className="size-4" />
         </DIconButton>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-3.5 pb-[104px]">{children}</div>
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-3.5 pb-5">{children}</div>
     </motion.aside>
   );
 }

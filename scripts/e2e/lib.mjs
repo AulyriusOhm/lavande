@@ -11,8 +11,8 @@ import { createServer } from "vite";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const ARTIFACTS = path.join(ROOT, "artifacts");
-const DAEMON_BIN = path.join(os.homedir(), ".cache/lavande-build/target/debug/lavande-maild");
-const MAIL_TEST_CA = path.join(os.homedir(), ".cache/lavande/mail-test/cert.pem");
+const DAEMON_BIN = path.resolve(ROOT, process.env.CARGO_TARGET_DIR ?? path.join(os.homedir(), ".cache/lavande-build/target"), "debug/lavande-maild");
+const MAIL_TEST_CA = path.join(process.env.LAVANDE_MAIL_TEST_DIR ?? path.join(os.homedir(), ".cache/lavande/mail-test"), "cert.pem");
 
 const candidates = [
   process.env.CHROMIUM_BIN,
@@ -275,7 +275,8 @@ export async function startVite({ dataDir, apiBase, port = 1422 }) {
   const server = await createServer({
     configFile: path.join(ROOT, "vite.config.ts"),
     root: ROOT,
-    cacheDir: path.join(os.tmpdir(), "lavande-e2e-vite-cache"),
+    cacheDir: path.join(dataDir, "vite-cache"),
+    optimizeDeps: { entries: ["index.html"] },
     server: { host: "127.0.0.1", port, strictPort: true },
   });
   await server.listen();
@@ -380,10 +381,12 @@ export async function messageBody(api, id, path, uid) {
 /** Message d'un sujet donné dans l'INBOX d'un compte, avec son corps relu. */
 export async function inboxMessageBody(api, email, subject) {
   const id = await accountId(api, email);
+  await syncAccount(api, email);
   const threads = await folderThreads(api, id, "INBOX");
-  const thread = threads.find((entry) => entry.messages.some((message) => message.subject === subject));
-  if (!thread) throw new Error(`« ${subject} » absent de INBOX`);
-  const message = thread.messages.find((entry) => entry.subject === subject);
+  const message = threads.flatMap((entry) => entry.messages).find(
+    (entry) => entry.folder_path === "INBOX" && entry.subject === subject,
+  );
+  if (!message) throw new Error(`« ${subject} » absent de INBOX`);
   const content = await messageBody(api, id, message.folder_path, message.uid);
   return { uid: message.uid, content };
 }

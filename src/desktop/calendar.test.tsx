@@ -216,8 +216,7 @@ describe("Agenda PC · layout responsive", () => {
 
     expect(layout().className).toContain("flex-row");
     expect(layout().className).not.toContain("flex-col");
-    expect(dayPanel().className).toContain("min-w-[320px]");
-    expect(dayPanel().className).toContain("max-w-[440px]");
+    expect(dayPanel().className).toContain("w-[clamp(275px,25vw,405px)]");
     expect(within(screen.getByTestId("calendar-header")).getByText(/^\d+ sur \d+ événements?$/)).toBeTruthy();
     expect(periodLabel()).toBe(`${monthLabel(CURRENT_MONTH)} ${CURRENT_YEAR}`);
   });

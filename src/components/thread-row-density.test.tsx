@@ -109,17 +109,17 @@ describe("ligne de mail · densité", () => {
     renderRow({ density: "cozy", preview: "excerpt" });
 
     expect(screen.getByText(PREVIEW)).toBeTruthy();
-    expect(rowOf().className).toContain("py-3");
-    expect(rowOf().className).toContain("rounded-[22px]");
-    expect(rowOf().querySelector("p.line-clamp-2")).toBeTruthy();
+    expect(rowOf().className).toContain("py-4");
+    expect(rowOf().className).not.toContain("rounded-");
+    expect(rowOf().querySelector("p.line-clamp-1")).toBeTruthy();
   });
 
   it("garde la troisième ligne en compact, sur une seule ligne", () => {
     renderRow({ density: "compact", preview: "excerpt" });
 
     expect(screen.getByText(PREVIEW)).toBeTruthy();
-    expect(rowOf().className).toContain("py-2");
-    expect(rowOf().className).toContain("rounded-[22px]");
+    expect(rowOf().className).toContain("py-[11px]");
+    expect(rowOf().className).not.toContain("rounded-");
     expect(rowOf().querySelector("p.line-clamp-1")).toBeTruthy();
     expect(rowOf().querySelector("p.line-clamp-2")).toBeNull();
     expect(screen.getByText(THREAD.subject)).toBeTruthy();
@@ -146,13 +146,13 @@ describe("ligne de mail · densité", () => {
   it("garde l'empilement d'avatars des conversations visible en compact", () => {
     renderRow({ density: "compact", preview: "excerpt" });
 
-    expect(rowOf().querySelectorAll('span[class*="size-[32px]"]').length).toBe(2);
+    expect(rowOf().querySelector<HTMLElement>('[class*="shadow-"]')?.style.width).toBe("32px");
   });
 
   it("garde l'empilement d'avatars des conversations en confort", () => {
     renderRow({ density: "cozy", preview: "excerpt" });
 
-    expect(rowOf().querySelectorAll('span[class*="size-[42px]"]').length).toBe(2);
+    expect(rowOf().querySelector<HTMLElement>('[class*="shadow-"]')?.style.width).toBe("39px");
   });
 
   it("n'affiche aucune troisième ligne quand l'aperçu est coupé", () => {
@@ -162,14 +162,10 @@ describe("ligne de mail · densité", () => {
     expect(screen.getByText(THREAD.subject)).toBeTruthy();
   });
 
-  it("réduit l'étiquette de compte sous l'avatar en compact", () => {
-    renderRow({ density: "cozy", preview: "excerpt", showAccount: true });
-    expect(rowOf().querySelector("[data-account-chip]")!.className).toContain("text-[10.5px]");
-  });
-
-  it("étiquette de compte compacte en mode compact", () => {
-    renderRow({ density: "compact", preview: "excerpt", showAccount: true });
-    expect(rowOf().querySelector("[data-account-chip]")!.className).toContain("text-[9.5px]");
+  it.each(["cozy", "compact"] as const)("place le compte après l'aperçu en mode %s", (density) => {
+    renderRow({ density, preview: "excerpt", showAccount: true });
+    const account = rowOf().querySelector("[data-account-chip]")!;
+    expect(screen.getByText(PREVIEW).compareDocumentPosition(account) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("en compact, le badge PGP rejoint la ligne du nom sans ligne vide", () => {

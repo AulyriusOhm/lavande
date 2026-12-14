@@ -573,7 +573,6 @@ async function main() {
     page.on("pageerror", (error) => console.error(`Erreur de page : ${error.stack}`));
     await page.locator('[aria-label="Boîte"]').waitFor({ state: "visible", timeout: 20_000 });
     await page.evaluate(() => document.fonts.ready);
-    // Laisse passer le repli auto de la carte résumé (2s) pour stabiliser le repos
     await page.waitForTimeout(2400);
 
     const cdp = await context.newCDPSession(page);
@@ -666,7 +665,7 @@ async function main() {
     const overlays = [];
 
     // 5a. Déplier / réduire la carte résumé
-    const expandSummaryBtn = page.locator('[aria-label^="Réafficher le "]').first();
+    const expandSummaryBtn = page.getByRole("button").filter({ has: page.getByTestId("summary-source-mobile") });
     if ((await expandSummaryBtn.count()) > 0) {
       overlays.push(
         await measureWindow(
@@ -680,7 +679,7 @@ async function main() {
         ),
       );
       await page.waitForTimeout(200);
-      const collapseSummaryBtn = page.getByLabel("Réduire le résumé", { exact: true });
+      const collapseSummaryBtn = page.getByRole("button", { expanded: true }).filter({ has: page.getByTestId("summary-source-mobile") });
       if ((await collapseSummaryBtn.count()) > 0) {
         overlays.push(
           await measureWindow(

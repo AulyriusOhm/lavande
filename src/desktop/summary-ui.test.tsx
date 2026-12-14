@@ -130,12 +130,16 @@ beforeEach(async () => {
   vi.unstubAllGlobals();
 });
 
+async function openInboxSummary() {
+  mount(<DesktopInbox onOpenSearch={() => {}} />);
+  fireEvent.click(await screen.findByRole("button", { name: /^Déplier le /i }));
+  return screen.findByTestId("morning-summary");
+}
+
 describe("Résumé du matin · briefing structuré", () => {
   it("affiche l'accroche, les groupes comptés et le pied de génération", async () => {
     stubBackend();
-    mount(<DesktopInbox onOpenSearch={() => {}} />);
-
-    const card = await screen.findByTestId("morning-summary");
+    const card = await openInboxSummary();
     await waitFor(() => expect(within(card).getByTestId("summary-attachments")).toBeTruthy());
 
     expect(within(card).getByText(/^Résumé du (matin|midi|soir)$/)).toBeTruthy();
@@ -148,9 +152,7 @@ describe("Résumé du matin · briefing structuré", () => {
 
   it("n'affiche pas de chips pièces jointes dans le briefing", async () => {
     stubBackend();
-    mount(<DesktopInbox onOpenSearch={() => {}} />);
-
-    const card = await screen.findByTestId("morning-summary");
+    const card = await openInboxSummary();
     await waitFor(() => expect(within(card).getByTestId("summary-attachments")).toBeTruthy());
 
     const groups = within(card).getByTestId("summary-attachments");
@@ -269,9 +271,7 @@ describe("Résumé du matin · briefing structuré", () => {
   it("retombe sur les compteurs quand les résumés sont désactivés", async () => {
     window.localStorage.setItem("lavande.prefs", JSON.stringify({ summary: { enabled: false } }));
     stubBackend();
-    mount(<DesktopInbox onOpenSearch={() => {}} />);
-
-    const card = await screen.findByTestId("morning-summary");
+    const card = await openInboxSummary();
     expect(within(card).getByText(currentPeriod(DEFAULT_SUMMARY).label)).toBeTruthy();
     expect(within(card).queryByTestId("summary-source")).toBeNull();
     expect(within(card).getByText(/conversations non lues/)).toBeTruthy();

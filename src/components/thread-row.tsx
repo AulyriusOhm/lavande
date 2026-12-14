@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
 import { motion, useReducedMotion } from "motion/react";
-import { Archive, CornerUpLeft, MailOpen, RotateCcw, ShieldCheck, Sparkles, Star, Trash2 } from "lucide-react";
+import { Archive, CalendarDays, CornerUpLeft, MailOpen, RotateCcw, ShieldCheck, Sparkles, Star, Trash2 } from "lucide-react";
 import { useMailStore } from "@/lib/store";
 import { haptic } from "@/lib/haptics";
 import type { Thread } from "@/lib/threads";
@@ -34,15 +34,6 @@ import {
 } from "@/lib/reply-status";
 import { teamContextOf } from "@/lib/team";
 import { categoryColorStyle } from "@/components/category-manager-sheet";
-import { accountLabelInk, accountTint, useTheme } from "@/lib/theme";
-
-const ACCOUNT_CHIP_TIERS = [
-  { max: 6, classes: "text-[10.5px] tracking-[0.06em]" },
-  { max: 8, classes: "text-[10px] tracking-[0.04em]" },
-  { max: 10, classes: "text-[9.5px] tracking-[0.02em]" },
-] as const;
-
-const ACCOUNT_CHIP_TIGHT = "text-[9.5px] tracking-[0.01em]";
 
 const LONG_PRESS_MS = 500;
 const LONG_PRESS_SLOP = 10;
@@ -60,11 +51,6 @@ function tagBadge(category: string): { label: string; className: string } | null
     label,
     className: color ? categoryColorStyle(color).pill : "bg-surface-2 text-ink-muted",
   };
-}
-
-export function accountChipFont(label: string) {
-  const length = [...label.trim()].length;
-  return ACCOUNT_CHIP_TIERS.find((tier) => length <= tier.max)?.classes ?? ACCOUNT_CHIP_TIGHT;
 }
 
 export function ThreadRow({
@@ -117,10 +103,9 @@ export function ThreadRow({
   const avatarName = mail.folder === "sent" && mail.to ? mail.to : mail.name;
   const unread = thread.unread > 0;
   const { swipeLeft, swipeRight, teamContext } = usePrefs();
-  const { dark } = useTheme();
   const reduceMotion = useReducedMotion();
   const tight = density === "compact";
-  const avatarSize = tight ? 32 : 42;
+  const avatarSize = tight ? 32 : 39;
   const aiActive = preview === "ai" && isDecisionReady;
   const replyStatus =
     mail.folder === "sent" || mail.folder === "drafts"
@@ -138,7 +123,7 @@ export function ThreadRow({
     : false;
   const pending = aiActive && !decision && decisionPending;
   const excerpt = preview === "excerpt" || (preview === "ai" && (!aiActive || (!decision && !pending)));
-  const lineClamp = tight ? "line-clamp-1" : "line-clamp-2";
+  const previewClass = cn("leading-[1.5]", tight ? "text-[12px]" : "text-[13px]");
 
   const decisionBadges: { label: string; className: string }[] = [];
   if (decision) {
@@ -190,7 +175,7 @@ export function ThreadRow({
   let thirdLine: React.ReactNode = null;
   if (showPreview && excerpt) {
     thirdLine = (
-      <p className={cn("mt-0.5 text-[12.5px] leading-[1.45] text-ink-muted", lineClamp)}>
+      <p className={cn(previewClass, "line-clamp-1 font-[475] text-ink-muted")}>
         {replyPreview ?? thread.preview}
       </p>
     );
@@ -198,8 +183,7 @@ export function ThreadRow({
     const text = (
       <span
         className={cn(
-          "min-w-0",
-          lineClamp,
+          "min-w-0 line-clamp-1",
           securityAlert
             ? "font-semibold text-rose-700 dark:text-rose-300"
             : "font-medium text-accent-ink",
@@ -208,7 +192,7 @@ export function ThreadRow({
         {description}
       </span>
     );
-    const lineClass = "mt-0.5 flex items-baseline gap-1 text-[12.5px] leading-[1.45]";
+    const lineClass = cn(previewClass, "flex items-baseline gap-1");
     thirdLine = reduceMotion ? (
       <p className={lineClass}>
         <Sparkles className="size-3 shrink-0 text-accent-ink" strokeWidth={2.4} />
@@ -228,9 +212,9 @@ export function ThreadRow({
     );
   } else if (showPreview && pending) {
     thirdLine = (
-      <p className="mt-0.5 flex items-baseline gap-1 text-[12.5px] leading-[1.45]">
+      <p className={cn(previewClass, "flex items-baseline gap-1")}>
         <Sparkles className="size-3 shrink-0 text-accent-ink" strokeWidth={2.4} />
-        <ShinyText className={cn("min-w-0 font-medium", lineClamp)} duration={2.2}>
+        <ShinyText className="min-w-0 line-clamp-1 font-medium" duration={2.2}>
           Analyse en cours…
         </ShinyText>
       </p>
@@ -247,10 +231,11 @@ export function ThreadRow({
 
   useEffect(() => {
     if (!onLongPress) return;
-    const cancel = () => cancelPress();
-    window.addEventListener("scroll", cancel, true);
-    return () => window.removeEventListener("scroll", cancel, true);
+    window.addEventListener("scroll", cancelPress, true);
+    return () => window.removeEventListener("scroll", cancelPress, true);
   }, [onLongPress, cancelPress]);
+
+  useEffect(() => cancelPress, [cancelPress]);
 
   const build = (id: SwipeActionId): SwipeActionDef | null => {
     switch (id) {
@@ -313,7 +298,7 @@ export function ThreadRow({
 
   return (
     <BlurFade delay={delay} yOffset={14}>
-      <SwipeAction leading={leading()} trailing={trailing()}>
+      <SwipeAction leading={leading()} trailing={trailing()} className="rounded-none">
       <div
         role="button"
         tabIndex={0}
@@ -328,7 +313,7 @@ export function ThreadRow({
           onOpen();
         }}
         onKeyDown={(event) => {
-          if (event.key === "Enter" || event.key === " ") {
+          if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
             event.preventDefault();
             onOpen();
           }
@@ -356,80 +341,39 @@ export function ThreadRow({
         onPointerUp={cancelPress}
         onPointerCancel={cancelPress}
         className={cn(
-          "group relative flex cursor-pointer gap-3 rounded-[22px] px-3 transition-all duration-300",
-          tight ? "py-2" : "py-3",
-          unread
-            ? "border border-accent-ring/60 bg-surface shadow-[0_10px_30px_-24px_var(--accent)] hover:border-accent-ring"
-            : "border border-transparent hover:bg-surface-2/80",
+          "group relative flex cursor-pointer gap-3 px-[13px] tracking-[-0.009em] transition-colors active:bg-surface-2",
+          tight ? "py-[11px]" : "py-4",
         )}
       >
-        <div className={cn("flex w-[56px] shrink-0 flex-col items-start", tight ? "gap-0.5" : "gap-1")}>
-          {thread.count > 1 ? (
-            <div className={cn("relative", tight ? "h-[32px] w-[44px]" : "h-[44px] w-[56px]")}>
-              <span
-                className={cn(
-                  "absolute bottom-0 rounded-[14px] border border-line bg-surface-2/70",
-                  tight ? "left-[6px] size-[32px]" : "left-[8px] size-[42px]",
-                )}
-              />
-              <span
-                className={cn(
-                  "absolute bottom-0 rounded-[14px] border border-line bg-surface-2/70",
-                  tight ? "left-[3px] size-[32px]" : "left-[4px] size-[42px]",
-                )}
-              />
-              <Avatar
-                name={avatarName}
-                tone={mail.tone}
-                size={avatarSize}
-                className="absolute bottom-0 left-0"
-              />
-              {unread && (
-                <span className="absolute top-0 -left-0.5 size-2.5 rounded-full border-2 border-surface bg-accent" />
-              )}
-            </div>
-          ) : (
-            <div className={cn("relative flex w-[56px] items-end", tight ? "h-[32px]" : "h-[44px]")}>
-              <Avatar name={avatarName} tone={mail.tone} size={avatarSize} className="relative" />
-              {unread && (
-                <span className="absolute top-0 -left-0.5 size-2.5 rounded-full border-2 border-surface bg-accent" />
-              )}
-            </div>
-          )}
-          {showAccount && account ? (
-            <span
-              data-account-chip={account.id}
-              title={account.label}
-              className={cn(
-                "inline-block max-w-[60px] overflow-hidden text-clip whitespace-nowrap rounded-full leading-none font-extrabold uppercase",
-                tight
-                  ? "px-1 py-[2px] text-[9.5px] tracking-[0.02em]"
-                  : cn("px-1.5 py-[3px]", accountChipFont(account.label)),
-              )}
-              style={{
-                backgroundColor: accountTint(account.color),
-                color: accountLabelInk(account.color, dark),
-              }}
-            >
-              {account.label}
-            </span>
-          ) : null}
+        <div className="relative mt-0.5 shrink-0 self-start">
+          {unread && <span className="absolute top-[7px] -left-[11px] size-[7px] rounded-full bg-accent" />}
+          <Avatar
+            name={avatarName}
+            tone={mail.tone}
+            size={avatarSize}
+            rounded="rounded-full"
+            className={thread.count > 1 ? "shadow-[3px_0_var(--canvas),5px_0_var(--line)]" : undefined}
+          />
         </div>
-
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <p
-                className={cn(
-                  "truncate text-[13.5px] leading-tight",
-                  unread ? "font-bold text-ink" : "font-semibold text-ink-soft",
-                )}
-              >
-                {senderName}
-              </p>
-            </div>
-
-            <span className="flex shrink-0 items-center gap-1.5">
+        <div className={cn("min-w-0 flex-1 space-y-[3px] text-ink", unread ? "font-[760]" : "font-[650]")}>
+          <div className="flex items-center gap-1">
+            <p className={cn("min-w-0 truncate", tight ? "text-[13.5px]" : "text-[14.5px]")}>
+              {senderName}
+            </p>
+            {badges.length > 0 && (
+              <div className="flex max-w-[46%] shrink-0 flex-wrap gap-1">
+                {badges.map((badge) => (
+                  <span
+                    key={badge.label}
+                    className={cn("truncate rounded-[5px] px-1 text-[9.5px] font-[680] leading-[1.55]", badge.className)}
+                  >
+                    {badge.label}
+                  </span>
+                ))}
+              </div>
+            )}
+            <span className={cn("ml-auto flex min-h-[21px] shrink-0 items-center gap-1.5 text-[11.5px]", unread ? "font-bold text-accent dark:text-accent-ink" : "font-[550] text-ink-muted")}>
+              {decision?.category === "calendar_invite" && <CalendarDays className="size-[13px]" />}
               {mail.pgp !== "none" ? (
                 <PgpBadge state={mail.pgp} detail={mail.pgp_detail} compact className="size-4" />
               ) : null}
@@ -443,54 +387,35 @@ export function ThreadRow({
                   <CornerUpLeft className="size-3.5" strokeWidth={2.4} />
                 </span>
               ) : null}
-              <span className={cn("text-[11px]", unread ? "font-semibold text-accent-ink" : "text-ink-muted")}>
-                {thread.time}
-              </span>
-              <button
-                type="button"
-                aria-label={thread.starred ? "Retirer l'étoile" : "Marquer d'une étoile"}
-                aria-pressed={thread.starred}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onToggleStar();
-                }}
-                className="relative -mr-1 grid size-6 place-items-center rounded-full transition-colors before:absolute before:-inset-2.5 before:rounded-full before:content-[''] hover:bg-surface-2"
-              >
-                <Star
-                  className={cn(
-                    "size-3.5 transition-colors",
-                    thread.starred ? "fill-amber-400 text-amber-500" : "text-ink-muted group-hover:text-ink-soft",
-                  )}
-                />
-              </button>
+              {thread.time}
             </span>
           </div>
-
-          <p
-            className={cn(
-              "mt-0.5 truncate text-[13px]",
-              unread ? "font-semibold text-ink" : "font-medium text-ink-soft",
-            )}
-          >
-            {thread.subject}
-          </p>
-
-          {thirdLine}
-
-          {badges.length > 0 && (
-            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-              {badges.map((badge) => (
-                <span
-                  key={badge.label}
-                  className={cn(
-                    "inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[10.5px] font-bold",
-                    badge.className,
-                  )}
-                >
-                  {badge.label}
-                </span>
-              ))}
-            </div>
+          <div className="relative">
+            <p className={cn("mr-12 truncate", tight ? "text-[12.5px]" : "text-[13.5px]", !unread && "font-[570]")}>
+              {thread.subject}
+            </p>
+            <button
+              type="button"
+              aria-label={thread.starred ? "Retirer l'étoile" : "Marquer d'une étoile"}
+              aria-pressed={thread.starred}
+              onClick={(event) => {
+                event.stopPropagation();
+                onToggleStar();
+              }}
+              className="focus-ring absolute -top-1.5 -right-3.5 grid size-11 place-items-center rounded-full"
+            >
+              <Star
+                strokeWidth={1.8}
+                className={cn("size-[17px]", thread.starred ? "fill-amber-400 text-amber-500" : "text-ink-muted/60 group-hover:text-ink-soft")}
+              />
+            </button>
+            {thirdLine && <div className="mt-[3px] mr-6">{thirdLine}</div>}
+          </div>
+          {showAccount && account && (
+            <span data-account-chip={account.id} className="flex items-center gap-[5px] pt-0.5 text-[11px] font-[650] text-ink-muted">
+              <span aria-hidden className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: account.color }} />
+              <span className="truncate" title={account.label}>{account.label}</span>
+            </span>
           )}
         </div>
       </div>

@@ -95,7 +95,7 @@ function mount(spies: {
       </>
     );
   }
-  return render(
+  render(
     <PrefsProvider>
       <ThemeProvider>
         <PlanningProvider storage={createMemoryStorage()}>
@@ -106,6 +106,11 @@ function mount(spies: {
       </ThemeProvider>
     </PrefsProvider>,
   );
+  const toggle = screen.getByRole("button", { name: /^Résumé/ });
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByTestId("summary-attachments-mobile")).toBeNull();
+  fireEvent.click(toggle);
+  return toggle;
 }
 
 beforeEach(async () => {
@@ -172,10 +177,9 @@ describe("Boîte de réception mobile · résumé périodique", () => {
     expect(screen.getByTestId("summary-source-mobile").textContent).toBe("IA");
     expect(screen.getByTestId("summary-footer-mobile").textContent).toBe("Généré à 08:12");
 
-    const expandOverlay = screen.getByLabelText(/^Réafficher le /) as HTMLButtonElement;
-    expect(expandOverlay.className).toContain("pointer-events-none");
-    expect(expandOverlay.getAttribute("aria-hidden")).toBe("true");
-    expect(expandOverlay.tabIndex).toBe(-1);
+    const toggle = screen.getByRole("button", { name: /^Résumé/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.textContent).toContain("1 à traiter");
 
     const cardRoot = body.closest(".overflow-hidden") as HTMLElement | null;
     expect(cardRoot).toBeTruthy();
@@ -269,12 +273,16 @@ describe("Boîte de réception mobile · résumé périodique", () => {
   });
 
   it("garde le bouton de régénération comme seule relance manuelle", async () => {
-    mount();
+    const toggle = mount();
 
     const regenerate = await screen.findByLabelText("Régénérer le résumé");
 
     expect(regenerate.tagName).toBe("BUTTON");
     expect(screen.getAllByLabelText("Régénérer le résumé")).toHaveLength(1);
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByLabelText("Régénérer le résumé")).toBeNull();
+    expect(screen.queryByTestId("summary-attachments-mobile")).toBeNull();
   });
 
   it("affiche Hybride, Urgent et + Agenda sur mobile pour une décision avec rendez-vous", async () => {

@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { Archive, Check, ChevronDown, ChevronUp, Copy, CornerUpLeft, ExternalLink, Folder, FolderInput, Inbox, KeyRound, Layers, Loader2, PenLine, Plus, RotateCcw, Search, RefreshCw, Send, ShieldAlert, ShieldCheck, Sparkles, Trash2, type LucideIcon } from "lucide-react";
+import { Archive, Check, ChevronDown, ChevronRight, ChevronUp, Copy, CornerUpLeft, ExternalLink, Folder, FolderInput, Inbox, KeyRound, Layers, Loader2, Menu, PenLine, Plus, RefreshCw, RotateCcw, Search, Send, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, Trash2, WandSparkles, type LucideIcon } from "lucide-react";
 import type { FolderId, Mail } from "@/lib/mail";
 import { folderLabel } from "@/lib/mail";
-import { currentPeriod, summarySourceLabel, type SummaryRef } from "@/lib/summary";
+import { currentPeriod, ISO_DAY, summarySourceLabel, type SummaryRef } from "@/lib/summary";
 import { dueToneFor, formatDueDate } from "@/lib/tasks";
 import { threadsInFolder, type Thread } from "@/lib/threads";
 import { decisionMailKey } from "@/lib/decision-db";
@@ -15,7 +15,7 @@ import {
   type CustomCategory,
   type MailDecision,
 } from "@/lib/decision";
-import { countCleanupByFilter } from "@/lib/cleanup";
+import { cleanupScope, countCleanupByFilter } from "@/lib/cleanup";
 import { decisionDb, type CleanupReview } from "@/lib/decision-db";
 import {
   applyTrustRules,
@@ -35,17 +35,12 @@ import { openExternal } from "@/lib/open-external";
 import type { NewEventDraft } from "@/screens/new-event-sheet";
 import type { NewTaskDraft } from "@/screens/new-task-sheet";
 import { formatTotpCode } from "@/components/totp-popup";
-import { BrandMark } from "@/components/brand-mark";
+import briseWave from "@/assets/brise-wave.svg";
 import { usePrefs } from "@/lib/prefs";
 import { useMailStore } from "@/lib/store";
 import type { MailNavigation } from "@/lib/app-shortcuts";
 import { accentContrast } from "@/lib/theme";
 import { clockOf, cn, initials } from "@/lib/utils";
-import { Chip, IconButton } from "@/components/ui/primitives";
-import { AnimatedGradientText } from "@/components/ui/animated-text";
-import { BorderBeam } from "@/components/ui/border-beam";
-import { NumberTicker } from "@/components/ui/number-ticker";
-import { MeshGlow } from "@/components/ui/backdrops";
 import { ThreadRow } from "@/components/thread-row";
 import { EmptyTrashButton } from "@/components/empty-trash";
 import { HiddenFoldersRail } from "@/components/folder-row";
@@ -96,23 +91,10 @@ function resolveDefaultFilter(
   return "all";
 }
 
-function FilterCount({ active, count }: { active: boolean; count: number }) {
-  return (
-    <span
-      aria-hidden
-      className={cn(
-        "rounded-full px-1.5 text-[10px] font-bold",
-        active ? "bg-ink/10 text-accent-contrast" : "bg-accent-soft text-accent-ink",
-      )}
-    >
-      {count}
-    </span>
-  );
-}
+type FilterItem = { id: Filter; label: string; count?: number };
 
-const INTRO_HOLD_MS = 2000;
-
-const ISO_DAY = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+const QUICK_FILTERS = ["group:activite", "group:lecture", "tag:calendar_invite"];
+const FILTER_BUTTON = "focus-ring inline-flex min-h-[33px] max-w-full shrink-0 items-center gap-[5px] rounded-[9px] border border-line bg-surface-2 px-[11px] text-[11.5px] font-[650] text-ink-soft aria-pressed:border-accent aria-pressed:bg-accent-soft aria-pressed:text-accent-ink";
 
 const SUMMARY_CHIP =
   "focus-ring relative inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-line bg-surface px-2.5 text-[10.5px] font-bold text-ink-soft transition-colors duration-200 before:absolute before:-inset-y-2 before:inset-x-0 before:rounded-full before:content-['']";
@@ -240,11 +222,11 @@ export function InboxScreen({
   const [categoriesBannerDismissed, setCategoriesBannerDismissed] = useState(() =>
     isCategoriesOnboarded(),
   );
-  const [compact, setCompact] = useState(false);
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [infosOpen, setInfosOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [openCatFolder, setOpenCatFolder] = useState<string | null>(null);
-  const [sizes, setSizes] = useState({ hero: 0, bar: 0 });
   const [cursor, setCursor] = useState<number | null>(null);
   const [proposed, setProposed] = useState<Record<string, "added" | "existing">>({});
   const [proposedEvents, setProposedEvents] = useState<Record<string, "added" | "existing">>({});
@@ -273,6 +255,7 @@ export function InboxScreen({
       delete copyTimers.current[mailId];
     }, 2000);
   };
+  const scrollRef = useRef<HTMLDivElement>(null);
   const rowsRef = useRef<HTMLDivElement>(null);
   const wasOpen = useRef(false);
 
@@ -288,6 +271,10 @@ export function InboxScreen({
 
   useEffect(() => {
     userPickedFilter.current = false;
+    setFiltersOpen(false);
+    setOpenCatFolder(null);
+    setSummaryOpen(false);
+    scrollRef.current?.scrollTo(0, 0);
     setFilter(
       reception
         ? resolveDefaultFilter(
@@ -317,43 +304,12 @@ export function InboxScreen({
     decisionPrefs.customCategories,
   ]);
 
-  const selectFilter = useCallback((next: Filter) => {
+  function selectFilter(next: Filter) {
     userPickedFilter.current = true;
     setFilter(next);
-  }, []);
-
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const heroRef = useRef<HTMLDivElement>(null);
-  const barRef = useRef<HTMLDivElement>(null);
-
-  useLayoutEffect(() => {
-    const measure = () =>
-      setSizes({
-        hero: heroRef.current?.offsetHeight ?? 0,
-        bar: barRef.current?.offsetHeight ?? 0,
-      });
-    measure();
-    window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
-  }, []);
-
-  const collapse = useCallback(() => {
-    setCompact(true);
-  }, []);
-
-  useEffect(() => {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      setCompact(true);
-      return;
-    }
-
-    const timer = window.setTimeout(collapse, INTRO_HOLD_MS);
-    return () => window.clearTimeout(timer);
-  }, [collapse]);
-
-  const expand = useCallback(() => {
-    setCompact(false);
-  }, []);
+    if (!next.startsWith("custom:")) setOpenCatFolder(null);
+    scrollRef.current?.scrollTo(0, 0);
+  }
 
   const threads = useMemo(() => threadsInFolder(mails, folder, account), [mails, folder, account]);
   const heading =
@@ -424,14 +380,66 @@ export function InboxScreen({
       isThreadAnswered,
     ],
   );
-  const chipEntries = inboxChipEntries(smartCounts);
   const activeGroup = inboxGroupForFilter(filter);
+  const starred: FilterItem = { id: "starred", label: "Étoilés", count: starredCount };
+  const tabs: FilterItem[] = [
+    { id: "all", label: "Tous" },
+    { id: "unread", label: "Non lus", count: unreadCount },
+    smartActive ? { id: "needs_reply", label: "À répondre", count: smartCounts.needsReply } : starred,
+  ];
+  const files: FilterItem[] = [
+    { id: "attachments", label: "Fichiers", count: attachmentCount },
+    { id: "encrypted", label: "Chiffrés", count: encryptedCount },
+  ];
+  const quickFilters: FilterItem[] = [];
+  const moreFilters: FilterItem[] = [];
+  const categoryFolders = new Map<string, FilterItem[]>();
+  if (smartActive) {
+    moreFilters.push(starred, ...files);
+    for (const { id, label, count } of inboxChipEntries(smartCounts)) {
+      if (id === "needs_reply") continue;
+      const target = QUICK_FILTERS.includes(id) ? quickFilters : moreFilters;
+      target.push({ id: id as Filter, label, count });
+    }
+    for (const cat of decisionPrefs.customCategories) {
+      const item: FilterItem = { id: `custom:${cat.id}`, label: cat.name, count: smartCounts.custom[cat.id] ?? 0 };
+      const name = cat.folder?.trim();
+      if (name) {
+        const items = categoryFolders.get(name) ?? [];
+        items.push(item);
+        categoryFolders.set(name, items);
+      } else {
+        moreFilters.push(item);
+      }
+    }
+  } else {
+    quickFilters.push(...files);
+  }
+  const selectedFolder = decisionPrefs.customCategories.find((cat) => filter === `custom:${cat.id}`)?.folder?.trim();
+  const categoryFolder = openCatFolder ?? selectedFolder;
+  const filterButton = ({ id, label, count }: FilterItem) => {
+    const selected = id === filter;
+    const group = activeGroup && id === `group:${activeGroup.id}`;
+    const quick = QUICK_FILTERS.includes(id);
+    return (
+      <button
+        type="button"
+        key={id}
+        className={FILTER_BUTTON}
+        aria-pressed={selected || Boolean(group)}
+        onClick={() => selectFilter(selected && activeGroup && id.startsWith("tag:") ? `group:${activeGroup.id}` : id)}
+      >
+        <span className="truncate">{label}</span>
+        <span className={quick && !filtersOpen ? "sr-only" : "text-[11px] font-bold tabular-nums"}>{count}</span>
+      </button>
+    );
+  };
 
   const [cleanupReviews, setCleanupReviews] = useState<CleanupReview[]>([]);
   const [cleanupProtected, setCleanupProtected] = useState<string[]>([]);
 
   useEffect(() => {
-    if (!smartActive) return;
+    if (!smartActive || !active) return;
     let cancelled = false;
     const db = decisionDb();
     Promise.all([db.listCleanupReviews(), db.listProtectedSenders()])
@@ -450,7 +458,7 @@ export function InboxScreen({
     () =>
       smartActive
         ? countCleanupByFilter(
-            mails,
+            cleanupScope(mails, account),
             decisions,
             cleanupReviews,
             cleanupProtected,
@@ -459,7 +467,7 @@ export function InboxScreen({
             decisionPrefs.customCategories,
           ).all
         : 0,
-    [smartActive, mails, decisions, cleanupReviews, cleanupProtected, decisionPrefs.thresholds, decisionPrefs.customCategories],
+    [smartActive, mails, account, decisions, cleanupReviews, cleanupProtected, decisionPrefs.thresholds, decisionPrefs.customCategories],
   );
   const summaryById = useMemo(() => new Map(summaryMails.map((mail) => [mail.id, mail])), [summaryMails]);
   const summaryRows = (refs: SummaryRef[]) =>
@@ -711,997 +719,700 @@ export function InboxScreen({
   }, [openMail, cursor, selectedThreadId, focusRow]);
 
   return (
-    <div className="relative h-full">
-      <div ref={scrollRef} className="h-full overflow-y-auto no-scrollbar pb-32">
-        <MeshGlow className="h-56" />
-
-        <div
-          className="overflow-hidden transition-[height] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
-          style={{
-            height: sizes.hero > 0 ? (compact ? sizes.bar + 14 : sizes.hero) : undefined,
-          }}
-        >
-          <div
-            ref={heroRef}
-            className={cn(
-              "origin-top px-4 pt-4 min-[380px]:px-5 transition-[opacity,transform] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]",
-              compact ? "pointer-events-none scale-[0.96] opacity-0" : "scale-100 opacity-100",
-            )}
-          >
-            <div className="flex items-start justify-between gap-1.5">
-              <div className="flex min-w-0 items-center gap-2 min-[380px]:gap-2.5">
-                <IconButton
-                  aria-label="Ouvrir les dossiers"
-                  onClick={onOpenFolders}
-                  className="size-9 bg-accent-soft text-accent-ink hover:bg-accent-soft"
-                >
-                  <Inbox className="size-[18px]" strokeWidth={2.2} />
-                </IconButton>
-                <BrandMark
-                  size={38}
-                  className="rounded-xl shadow-[0_6px_16px_-8px_var(--accent)] max-[379px]:hidden"
-                />
-                <h1
-                  className={cn(
-                    "min-w-0 truncate leading-[1.05] font-extrabold tracking-[-0.035em] text-ink",
-                    mailDensity === "compact" ? "text-[18px]" : "text-[21px] min-[380px]:text-[24px]",
-                  )}
-                >
-                  {reception ? (
-                    <>
-                      Boîte de
-                      <br />
-                      <AnimatedGradientText>réception</AnimatedGradientText>
-                    </>
-                  ) : (
-                    <AnimatedGradientText>{heading}</AnimatedGradientText>
-                  )}
-                </h1>
-              </div>
-              <div className="flex shrink-0 items-center gap-0 min-[380px]:gap-1">
-                <IconButton aria-label="Rechercher" onClick={onSearch} className="max-[379px]:size-10 max-[379px]:min-w-10">
-                  <Search className="size-4" />
-                </IconButton>
-                <IconButton
-                  aria-label={syncing ? "Synchronisation en cours" : "Synchroniser le dossier"}
-                  aria-busy={syncing}
-                  onClick={syncFolder}
-                  disabled={syncing}
-                  className="max-[379px]:size-10 max-[379px]:min-w-10"
-                >
-                  <RefreshCw className={cn("size-4", syncing && "animate-spin")} />
-                </IconButton>
-              </div>
-            </div>
-
-            <div className="mt-2.5 mb-4 flex flex-wrap items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={onOpenAccounts}
-                className={cn(
-                  "inline-flex min-h-11 items-center gap-2 rounded-full border border-line bg-surface py-1 pr-2.5 pl-1",
-                  "text-left transition-colors hover:border-accent-ring",
-                )}
-              >
-                <span
-                  className="grid size-6 place-items-center rounded-full text-[10px] font-black"
-                  style={{
-                    backgroundColor: current?.color ?? "var(--accent)",
-                    color: current ? accentContrast(current.color) : "var(--accent-contrast)",
-                  }}
-                >
-                  {current ? current.label[0] : "∀"}
-                </span>
-                <span className="text-[11.5px] font-bold text-ink">
-                  {current ? current.label : "Tous les comptes"}
-                </span>
-                <span
-                  aria-hidden
-                  className="inline-flex items-center gap-1 rounded-full bg-accent-soft px-1.5 py-0.5 text-[10.5px] font-bold text-accent-ink"
-                >
-                  <NumberTicker value={unreadCount} /> non lus
-                </span>
-                <span className="sr-only">
-                  {unreadCount} conversation{unreadCount > 1 ? "s" : ""} non lue{unreadCount > 1 ? "s" : ""}
-                </span>
-                <ChevronDown className="size-3.5 text-ink-muted" />
-              </button>
-              <MobileEnvironmentPill />
-            </div>
-          </div>
+    <div className="relative flex h-full flex-col bg-canvas tracking-[-0.009em]">
+      <header className="relative z-10 shrink-0 bg-linear-to-b from-accent-soft to-canvas to-[170px] pt-3">
+        <div className="mb-1.5 flex h-10 items-center gap-3 pr-[18px] pl-3">
+          <button type="button" aria-label="Ouvrir les dossiers" onClick={onOpenFolders} className="focus-ring mr-auto grid size-9 place-items-center text-ink-soft">
+            <Menu className="size-[22px]" />
+          </button>
+          <MobileEnvironmentPill />
+          {(mode === "api" || filtersOpen || syncing) && (
+            <button
+              type="button"
+              aria-label={syncing ? "Synchronisation en cours" : "Synchroniser le dossier"}
+              aria-busy={syncing}
+              onClick={syncFolder}
+              disabled={syncing}
+              className="focus-ring grid size-[34px] place-items-center rounded-full text-ink-soft"
+            >
+              <RefreshCw className={cn("size-4", syncing && "animate-spin")} />
+            </button>
+          )}
+          <button type="button" aria-label="Rechercher" onClick={onSearch} className="focus-ring grid size-[34px] place-items-center rounded-full bg-surface text-ink-soft">
+            <Search className="size-[18px]" />
+          </button>
         </div>
-
-        {reception && (
-          <>
-            <div className="relative mx-5 min-h-[50px] overflow-hidden rounded-[26px] bg-accent-soft ring-1 ring-accent-ring/40">
-              {active && !compact ? <BorderBeam duration={9} /> : null}
-
+        <div className="flex items-center gap-0.5 pr-[13px] pl-5">
+          <h1 className="min-w-0 flex-1 truncate text-[25px] leading-8 font-[750] tracking-[-0.035em] text-ink max-[379px]:text-[22px]">
+            {heading}
+          </h1>
+          {onOpenCleanup && reception && smartActive && (
+            <button
+              type="button"
+              onClick={onOpenCleanup}
+              aria-label={cleanupCount ? `Nettoyage · ${cleanupCount}` : "Nettoyage"}
+              className="focus-ring inline-flex h-[30px] shrink-0 items-center justify-center gap-1.5 rounded-full border border-accent/25 bg-accent-soft px-[9px] text-[11.5px] font-[650] text-accent dark:text-accent-ink max-[360px]:w-8 max-[360px]:px-0"
+            >
+              <WandSparkles className="size-[15px]" />
+              <span className="max-[360px]:hidden">Nettoyage</span>
+              {cleanupCount > 0 && <span className="font-bold tabular-nums">{cleanupCount}</span>}
+            </button>
+          )}
+          <button
+            type="button"
+            aria-label="Filtres"
+            aria-expanded={filtersOpen}
+            onClick={() => {
+              setFiltersOpen(!filtersOpen);
+              scrollRef.current?.scrollTo(0, 0);
+            }}
+            className="focus-ring grid size-9 shrink-0 place-items-center rounded-full text-ink-soft aria-expanded:bg-accent-soft aria-expanded:text-accent-ink"
+          >
+            <SlidersHorizontal className="size-[18px]" strokeWidth={1.8} />
+          </button>
+        </div>
+        <div className="flex h-[43px] px-5 pt-0.5">
+          <button type="button" onClick={onOpenAccounts} aria-label="Changer de compte" className="focus-ring flex h-8 min-w-0 items-center gap-1.5 text-[13px] font-[650] text-ink-soft">
+            <span className="truncate">{current?.label ?? "Tous les comptes"}</span>
+            <ChevronDown className="size-3.5 shrink-0" strokeWidth={1.7} />
+          </button>
+        </div>
+        <div className="flex gap-[18px] overflow-x-auto border-b border-line px-[18px] pt-1 no-scrollbar">
+          {tabs.map(({ id, label, count }) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={filter === id}
+              onClick={() => selectFilter(id)}
+              className="focus-row relative flex h-[46px] shrink-0 items-center gap-1.5 pb-0.5 text-[13px] font-semibold text-ink-muted last:text-[12px] aria-pressed:text-accent dark:aria-pressed:text-accent-ink aria-pressed:after:absolute aria-pressed:after:inset-x-0 aria-pressed:after:bottom-0 aria-pressed:after:h-0.5 aria-pressed:after:rounded-full aria-pressed:after:bg-accent"
+            >
+              {label}
+              {count !== undefined && (
+                <span className="rounded-[7px] bg-accent/15 px-1.5 py-px text-[11px] font-[730] text-accent dark:text-accent-ink">{count}</span>
+              )}
+            </button>
+          ))}
+        </div>
+      </header>
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto no-scrollbar pb-[84px]">
+        <div className="flex flex-wrap items-center gap-1.5 px-3 pt-3 pb-[3px]">
+          {quickFilters.map(filterButton)}
+          {smartActive && (
+            <button
+              type="button"
+              aria-label="Catégories personnalisées"
+              onClick={() => {
+                setCategoriesAutoSuggest(false);
+                setCategoriesOpen(true);
+              }}
+              className={cn(FILTER_BUTTON, "w-[30px] justify-center border-dashed border-ink-muted bg-transparent px-0 text-ink-muted")}
+            >
+              <Plus className="size-4" />
+            </button>
+          )}
+          {moreFilters.filter(({ id }) => filtersOpen || filter === id || id === `group:${activeGroup?.id}`).map(filterButton)}
+          {Array.from(categoryFolders, ([name, items]) => {
+            if (!filtersOpen && name !== selectedFolder) return null;
+            return (
               <button
+                key={name}
                 type="button"
-                onClick={collapse}
-                aria-label="Réduire le résumé"
-                className={cn(
-                  "absolute top-2.5 right-2.5 z-10 grid size-7 place-items-center rounded-full bg-surface/80 text-accent-ink transition-opacity duration-200 before:absolute before:-inset-2 before:rounded-full before:content-['']",
-                  compact ? "pointer-events-none opacity-0" : "opacity-100",
-                )}
+                aria-expanded={categoryFolder === name}
+                onClick={() => setOpenCatFolder(categoryFolder === name ? null : name)}
+                className={FILTER_BUTTON}
               >
-                <ChevronUp className="size-3.5" />
+                <Folder className="size-3.5" />
+                <span className="truncate">{name}</span>
+                {items.reduce((sum, item) => sum + (item.count ?? 0), 0)}
+                <ChevronDown className="size-3" />
               </button>
+            );
+          })}
+          {filtersOpen && smartActive && !decisionPrefs.customCategories.length && !categoriesBannerDismissed && mails.length > 0 && (
+            <button
+              type="button"
+              className={FILTER_BUTTON}
+              onClick={() => {
+                markCategoriesOnboarded();
+                setCategoriesBannerDismissed(true);
+                setCategoriesAutoSuggest(true);
+                setCategoriesOpen(true);
+              }}
+            >
+              <Sparkles className="size-3.5" />
+              Proposer des catégories
+            </button>
+          )}
+          {filtersOpen && (
+            <div className="flex w-full items-center justify-between text-[11.5px] font-semibold text-ink-muted">
+              <span>{threads.length} conv. · {unreadCount} non lues · {folderStats("spam").unread} spam</span>
+            </div>
+          )}
+          {categoryFolder && (
+            <div className="flex w-full flex-wrap gap-1.5">
+              {categoryFolders.get(categoryFolder)?.map(filterButton)}
+            </div>
+          )}
+          {smartActive && activeGroup && (
+            <div className="flex w-full flex-wrap gap-1.5">
+              {activeGroup.tags.map((tag) => filterButton({ id: `tag:${tag}`, label: inboxTagLabel(tag), count: smartCounts.tags[tag] ?? 0 }))}
+            </div>
+          )}
+        </div>
+        {reception && summaryConfig.enabled && (
+          <div className="mx-[17px] mt-[10px] mb-1.5 overflow-hidden rounded-[15px] bg-linear-[104deg] from-accent-soft from-20% to-accent/20">
+            <button
+              type="button"
+              aria-expanded={summaryOpen}
+              onClick={() => setSummaryOpen(!summaryOpen)}
+              className="focus-row flex min-h-[61px] w-full items-center gap-3 bg-contain bg-right-bottom bg-no-repeat px-3.5 py-[11px] text-left text-accent dark:text-accent-ink"
+              style={{ backgroundImage: `url("${briseWave}")` }}
+            >
+              <span className="grid size-9 shrink-0 place-items-center rounded-[12px] bg-accent bg-linear-to-br from-white/25 to-transparent text-accent-contrast shadow-[0_3px_10px_var(--accent-ring)]">
+                <Sparkles className={cn("size-5", summaryLoading && "animate-pulse")} strokeWidth={1.8} />
+              </span>
+              <span className="min-w-0">
+                <span className="flex items-center gap-1.5 text-[13.5px] font-[750]">
+                  <span className="truncate">{summary?.period.label ?? summaryLabel}</span>
+                  {summary && (
+                    <span data-testid="summary-source-mobile" className="rounded-[5px] bg-surface px-[5px] py-px text-[10px] font-extrabold">
+                      {summarySourceLabel(summary.source)}
+                    </span>
+                  )}
+                </span>
+                <span className="mt-px block truncate text-[12px] font-[550] text-ink-soft">
+                  {summaryLoading ? (
+                    <span data-testid="summary-loading-mobile">Enrichissement…</span>
+                  ) : (
+                    <>{unreadCount} non lu{unreadCount > 1 ? "s" : ""}{summary && ` · ${actionRows.length} à traiter`}</>
+                  )}
+                </span>
+              </span>
+              <ChevronRight className={cn("ml-auto size-[17px] shrink-0", summaryOpen && "rotate-90")} />
+            </button>
+            {summaryOpen && summary && (
+              <div className="px-3.5 pb-3.5">
+                {showSummaryHeadline ? (
+                  <p className="mt-1.5 text-[12px] leading-relaxed font-medium text-ink">
+                    {summary.headline}
+                  </p>
+                ) : null}
+                <div
+                  data-testid="summary-attachments-mobile"
+                  className="mt-2 space-y-2"
+                >
+                  {!hasGroupedRows ? (
+                    <p className="py-2 text-center text-[11.5px] font-medium text-ink-muted">
+                      Tout a été lu sur la période.
+                    </p>
+                  ) : null}
+                  {authRows.length > 0 ? (
+                    <section>
+                      <SummaryTitle label="Vérification & accès" count={authRows.length} />
+                      <div className="space-y-1">
+                        {authRows.map(({ ref, mail }) => {
+                          const meta = summaryMetaFor(mail);
+                          const copied = Boolean(copiedCodes[ref.mailId]);
+                          return (
+                            <article
+                              key={ref.mailId}
+                              className="flex flex-col gap-1.5 rounded-[12px] border border-accent-ring/55 bg-surface px-2.5 py-1.5"
+                            >
+                              <div className="flex min-w-0 items-center gap-2">
+                                <span className="grid size-[22px] shrink-0 place-items-center rounded-[7px] border border-accent-ring bg-accent-soft text-accent-ink">
+                                  <KeyRound className="size-3" strokeWidth={2.4} />
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="min-w-0 truncate text-[11px] font-bold text-ink">
+                                      {mail.name}
+                                    </span>
+                                    <span className="inline-flex h-4 shrink-0 items-center rounded-full bg-accent-soft px-1.5 text-[9.5px] font-bold text-accent-ink">
+                                      {meta.totpCode
+                                        ? meta.totpService
+                                          ? `Code · ${meta.totpService}`
+                                          : "Code"
+                                        : meta.totpService
+                                          ? `Accès · ${meta.totpService}`
+                                          : "Vérification"}
+                                    </span>
+                                    <span className="ml-auto shrink-0 text-[10px] font-semibold text-ink-muted tabular-nums">
+                                      {summaryClock(mail)}
+                                    </span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpen(mail)}
+                                    className="focus-ring mt-0.5 block max-w-full truncate text-left text-[12px] leading-[1.35] font-bold text-accent-ink underline decoration-[1.5px] underline-offset-2"
+                                  >
+                                    {mail.subject}
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5 pl-[30px]">
+                                {meta.totpCode ? (
+                                  <>
+                                    <span
+                                      data-testid="summary-totp-code-mobile"
+                                      className="inline-flex h-6 items-center rounded-lg border border-accent-ring/50 bg-accent-soft px-2 font-mono text-[12.5px] font-extrabold tracking-[0.14em] text-ink tabular-nums select-all"
+                                    >
+                                      {formatTotpCode(meta.totpCode)}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => copyTotp(ref.mailId, meta.totpCode!)}
+                                      className={copied ? SUMMARY_CHIP_DONE : SUMMARY_CHIP_FILLED}
+                                    >
+                                      {copied ? (
+                                        <Check className="size-3" strokeWidth={2.8} />
+                                      ) : (
+                                        <Copy className="size-3" strokeWidth={2.4} />
+                                      )}
+                                      {copied ? "Copié !" : "Copier"}
+                                    </button>
+                                  </>
+                                ) : meta.authLink ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => openExternal(meta.authLink!)}
+                                    className={SUMMARY_CHIP_FILLED}
+                                  >
+                                    <ExternalLink className="size-3" strokeWidth={2.4} />
+                                    Ouvrir le lien
+                                  </button>
+                                ) : null}
+                                {!readOnly ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => onMailAction("delete", mail)}
+                                    className={SUMMARY_CHIP}
+                                  >
+                                    <Trash2 className="size-3" strokeWidth={2.4} />
+                                    Supprimer
+                                  </button>
+                                ) : null}
+                              </div>
+                            </article>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  ) : null}
+                  {actionRows.length > 0 ? (
+                    <section>
+                      <SummaryTitle label="À traiter" count={actionRows.length} />
+                      <div className="space-y-1">
+                        {actionRows.map(({ ref, mail }) => {
+                          const due = ref.due && ISO_DAY.test(ref.due) ? ref.due : null;
+                          const meta = summaryMetaFor(mail);
 
-              {summary ? (
+                          if (meta.suspect) {
+                            const suspectReason =
+                              ref.reason ||
+                              (meta.phishing
+                                ? "Hameçonnage détecté · Ne cliquez sur aucun lien"
+                                : "Alerte sécurité · injection détectée");
+                            return (
+                              <article
+                                key={ref.mailId}
+                                className={cn(
+                                  "flex flex-col gap-1.5 rounded-[12px] border bg-surface px-2.5 py-1.5",
+                                  meta.phishing ? "border-rose-500/35" : "border-amber-500/35",
+                                )}
+                              >
+                                <div className="flex min-w-0 items-center gap-2">
+                                  <span
+                                    className={cn(
+                                      "grid size-[22px] shrink-0 place-items-center rounded-[7px]",
+                                      meta.phishing
+                                        ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                                        : "bg-amber-500/15 text-amber-700 dark:text-amber-300",
+                                    )}
+                                  >
+                                    <ShieldAlert className="size-3.5" strokeWidth={2.4} />
+                                  </span>
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="min-w-0 truncate text-[11px] font-bold text-ink">
+                                        {mail.name}
+                                      </span>
+                                      <span
+                                        className={cn(
+                                          "inline-flex h-4 shrink-0 items-center rounded-full px-1.5 text-[9.5px] font-bold",
+                                          meta.phishing
+                                            ? "bg-rose-500/12 text-rose-700 dark:text-rose-300"
+                                            : "bg-amber-500/14 text-amber-700 dark:text-amber-300",
+                                        )}
+                                      >
+                                        {meta.phishing ? "Suspect · Phishing" : "Injection IA"}
+                                      </span>
+                                      <span className="ml-auto shrink-0 text-[10px] font-semibold text-ink-muted tabular-nums">
+                                        {summaryClock(mail)}
+                                      </span>
+                                    </div>
+                                    <div className="mt-0.5 flex min-w-0 items-baseline gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => onOpen(mail)}
+                                        className="focus-ring min-w-0 max-w-full truncate text-left text-[12px] leading-[1.35] font-bold text-accent-ink underline decoration-[1.5px] underline-offset-2"
+                                      >
+                                        {mail.subject}
+                                      </button>
+                                      <span aria-hidden="true" className="shrink-0 text-[11px] text-ink-muted">
+                                        —
+                                      </span>
+                                      <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-ink-soft">
+                                        {suspectReason}
+                                      </span>
+                                    </div>
+                                  </div>
+                                </div>
+                                {!readOnly ? (
+                                  <div className="flex flex-wrap items-center gap-1.5 pl-[30px]">
+                                    <button
+                                      type="button"
+                                      onClick={() => onMailAction("delete", mail)}
+                                      className="focus-ring inline-flex h-6 shrink-0 items-center gap-1 rounded-full bg-rose-600 px-2 text-[10px] font-bold text-white"
+                                    >
+                                      <Trash2 className="size-3" strokeWidth={2.4} />
+                                      Supprimer
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => trustSender(mail.email)}
+                                      className={SUMMARY_CHIP}
+                                    >
+                                      <ShieldCheck className="size-3" strokeWidth={2.4} />
+                                      Pas suspect
+                                    </button>
+                                  </div>
+                                ) : null}
+                              </article>
+                            );
+                          }
+
+                          if (meta.totpCode) {
+                            const copied = Boolean(copiedCodes[ref.mailId]);
+                            return (
+                              <article
+                                key={ref.mailId}
+                                className="flex flex-col gap-1.5 rounded-[12px] border border-accent-ring/55 bg-surface px-2.5 py-1.5"
+                              >
+                                <div className="flex min-w-0 items-center gap-2">
+                                  <span className="grid size-[22px] shrink-0 place-items-center rounded-[7px] border border-accent-ring bg-accent-soft text-accent-ink">
+                                    <KeyRound className="size-3" strokeWidth={2.4} />
+                                  </span>
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="min-w-0 truncate text-[11px] font-bold text-ink">
+                                        {mail.name}
+                                      </span>
+                                      <span className="inline-flex h-4 shrink-0 items-center rounded-full bg-accent-soft px-1.5 text-[9.5px] font-bold text-accent-ink">
+                                        {meta.totpService ? `Code · ${meta.totpService}` : "Code"}
+                                      </span>
+                                      <span className="ml-auto shrink-0 text-[10px] font-semibold text-ink-muted tabular-nums">
+                                        {summaryClock(mail)}
+                                      </span>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpen(mail)}
+                                      className="focus-ring mt-0.5 block max-w-full truncate text-left text-[12px] leading-[1.35] font-bold text-accent-ink underline decoration-[1.5px] underline-offset-2"
+                                    >
+                                      {mail.subject}
+                                    </button>
+                                  </div>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5 pl-[30px]">
+                                  <span
+                                    data-testid="summary-totp-code-mobile"
+                                    className="inline-flex h-6 items-center rounded-lg border border-accent-ring/50 bg-accent-soft px-2 font-mono text-[12.5px] font-extrabold tracking-[0.14em] text-ink tabular-nums select-all"
+                                  >
+                                    {formatTotpCode(meta.totpCode)}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => copyTotp(ref.mailId, meta.totpCode!)}
+                                    className={copied ? SUMMARY_CHIP_DONE : SUMMARY_CHIP_FILLED}
+                                  >
+                                    {copied ? (
+                                      <Check className="size-3" strokeWidth={2.8} />
+                                    ) : (
+                                      <Copy className="size-3" strokeWidth={2.4} />
+                                    )}
+                                    {copied ? "Copié !" : "Copier"}
+                                  </button>
+                                  {!readOnly ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => onMailAction("delete", mail)}
+                                      className={SUMMARY_CHIP}
+                                    >
+                                      <Trash2 className="size-3" strokeWidth={2.4} />
+                                      Supprimer
+                                    </button>
+                                  ) : null}
+                                </div>
+                              </article>
+                            );
+                          }
+
+                          return (
+                            <article
+                              key={ref.mailId}
+                              className="flex flex-col gap-1.5 rounded-[12px] border border-line bg-surface px-2.5 py-1.5"
+                            >
+                              <div className="flex min-w-0 items-center gap-2">
+                                <span className="grid size-[22px] shrink-0 place-items-center rounded-[7px] bg-accent/15 text-[9.5px] font-bold text-accent-ink">
+                                  {initials(mail.name)}
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="min-w-0 truncate text-[11px] font-bold text-ink">
+                                      {mail.name}
+                                    </span>
+                                    {meta.urgent ? (
+                                      <span className="inline-flex h-4 shrink-0 items-center rounded-full bg-rose-500/12 px-1.5 text-[9.5px] font-bold text-rose-700 dark:text-rose-300">
+                                        Urgent
+                                      </span>
+                                    ) : null}
+                                    {meta.customCategory ? (
+                                      <span
+                                        className={cn(
+                                          "inline-flex h-4 shrink-0 items-center rounded-full px-1.5 text-[9.5px] font-bold",
+                                          categoryColorStyle(meta.customCategory.color).pill,
+                                        )}
+                                      >
+                                        {meta.customCategory.name}
+                                      </span>
+                                    ) : null}
+                                    {due ? (
+                                      <span
+                                        className={cn(
+                                          "inline-flex h-4 shrink-0 items-center rounded-md px-1.5 text-[9.5px] font-bold",
+                                          SUMMARY_DUE_TONE[dueToneFor(due)],
+                                        )}
+                                      >
+                                        {formatDueDate(due)}
+                                      </span>
+                                    ) : null}
+                                    <span className="ml-auto shrink-0 text-[10px] font-semibold text-ink-muted tabular-nums">
+                                      {summaryClock(mail)}
+                                    </span>
+                                  </div>
+                                  <div className="mt-0.5 flex min-w-0 items-baseline gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpen(mail)}
+                                      className="focus-ring min-w-0 max-w-full truncate text-left text-[12px] leading-[1.35] font-bold text-accent-ink underline decoration-[1.5px] underline-offset-2"
+                                    >
+                                      {mail.subject}
+                                    </button>
+                                    {ref.reason ? (
+                                      <>
+                                        <span aria-hidden="true" className="shrink-0 text-[11px] text-ink-muted">
+                                          —
+                                        </span>
+                                        <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-ink-soft">
+                                          {ref.reason}
+                                        </span>
+                                      </>
+                                    ) : null}
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5 pl-[30px]">
+                                {!onPlanMail && proposed[ref.mailId] ? (
+                                  <button type="button" disabled className={SUMMARY_CHIP_DONE}>
+                                    <Check className="size-3 shrink-0" strokeWidth={2.8} />
+                                    {proposed[ref.mailId] === "added" ? "Ajouté" : "Déjà proposé"}
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (onPlanMail) {
+                                        const rawDec = triageDecisionFor(
+                                          mail,
+                                          decisionIndex.byKey,
+                                          decisionIndex.byMessageId,
+                                        );
+                                        const dec = rawDec
+                                          ? applyTrustRules(rawDec, mail.email, decisionPrefs)
+                                          : undefined;
+                                        onPlanMail(taskDraftFromMail(mail, ref, dec));
+                                        return;
+                                      }
+                                      const outcome = proposeSummaryAction(ref);
+                                      setProposed((current) => ({ ...current, [ref.mailId]: outcome }));
+                                    }}
+                                    className={SUMMARY_CHIP_FILLED}
+                                  >
+                                    <Plus className="size-3" strokeWidth={2.8} />
+                                    Planification
+                                  </button>
+                                )}
+                                {meta.hasEvent ? (
+                                  !onScheduleMail && proposedEvents[ref.mailId] ? (
+                                    <button type="button" disabled className={SUMMARY_CHIP_DONE}>
+                                      <Check className="size-3 shrink-0" strokeWidth={2.8} />
+                                      {proposedEvents[ref.mailId] === "added" ? "Ajouté" : "Déjà proposé"}
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (onScheduleMail) {
+                                          onScheduleMail(eventDraftFromMail(mail, ref));
+                                          return;
+                                        }
+                                        const outcome = proposeSummaryEvent(ref);
+                                        setProposedEvents((current) => ({
+                                          ...current,
+                                          [ref.mailId]: outcome,
+                                        }));
+                                      }}
+                                      className={SUMMARY_CHIP}
+                                    >
+                                      + Agenda
+                                    </button>
+                                  )
+                                ) : null}
+                                <button
+                                  type="button"
+                                  onClick={() => onReply(mail)}
+                                  className={SUMMARY_CHIP}
+                                >
+                                  {meta.needsReply ? (
+                                    <Sparkles className="size-3 text-accent-ink" strokeWidth={2.4} />
+                                  ) : (
+                                    <CornerUpLeft className="size-3" strokeWidth={2.4} />
+                                  )}
+                                  Répondre
+                                </button>
+                                {!readOnly && meta.folderSuggestion ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => moveSummaryMail(mail, meta.folderSuggestion!.path)}
+                                    className={SUMMARY_CHIP}
+                                  >
+                                    <FolderInput className="size-3" strokeWidth={2.4} />
+                                    Ranger dans {meta.folderSuggestion.label}
+                                  </button>
+                                ) : null}
+                                {!readOnly ? (
+                                  <div className="ml-auto flex items-center gap-0.5">
+                                    <button
+                                      type="button"
+                                      aria-label="Archiver"
+                                      onClick={() => onMailAction("archive", mail)}
+                                      className="focus-ring relative grid size-6 shrink-0 place-items-center rounded-full text-ink-muted transition-colors before:absolute before:-inset-2.5 before:rounded-full before:content-[''] hover:bg-surface-2 hover:text-ink"
+                                    >
+                                      <Archive className="size-3" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      aria-label="Supprimer"
+                                      onClick={() => onMailAction("delete", mail)}
+                                      className="focus-ring relative grid size-6 shrink-0 place-items-center rounded-full text-ink-muted transition-colors before:absolute before:-inset-2.5 before:rounded-full before:content-[''] hover:bg-rose-500/10 hover:text-rose-700 dark:hover:text-rose-300"
+                                    >
+                                      <Trash2 className="size-3" />
+                                    </button>
+                                  </div>
+                                ) : null}
+                              </div>
+                            </article>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  ) : null}
+
+                  {infoRows.length > 0 ? (
+                    <section>
+                      <button
+                        type="button"
+                        onClick={() => setInfosOpen(!infosOpen)}
+                        aria-expanded={infosOpen}
+                        className="focus-ring flex w-full items-center gap-2 rounded-[11px] border border-line bg-surface/65 px-2.5 py-1.5 text-left"
+                      >
+                        <span className="shrink-0 text-[10px] font-bold text-ink">
+                          Pour info
+                        </span>
+                        <span className="rounded-full bg-surface-2 px-1.5 py-0.5 text-[9.5px] font-bold text-ink-muted tabular-nums">
+                          {infoRows.length}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate text-[10px] font-semibold text-ink-muted">
+                          {[...new Set(infoRows.map((row) => row.mail.name))].slice(0, 2).join(", ")}
+                          {new Set(infoRows.map((row) => row.mail.name)).size > 2 ? "…" : ""}
+                        </span>
+                        <ChevronDown
+                          className={cn(
+                            "size-3.5 shrink-0 text-ink-muted transition-transform duration-200",
+                            infosOpen && "rotate-180",
+                          )}
+                        />
+                      </button>
+                      {infosOpen ? (
+                        <div className="mt-1 space-y-1">{infoRows.map((row) => summaryRow(row, "card"))}</div>
+                      ) : null}
+                    </section>
+                  ) : null}
+
+                  {notificationRows.length > 0 ? (
+                    <section>
+                      <button
+                        type="button"
+                        onClick={() => setNotificationsOpen(!notificationsOpen)}
+                        aria-expanded={notificationsOpen}
+                        className="focus-ring flex w-full items-center gap-2 rounded-[11px] border border-dashed border-accent-ring bg-surface/60 px-2.5 py-1.5 text-left"
+                      >
+                        <span className="shrink-0 text-[10px] font-bold text-accent-ink">
+                          Notifications &amp; listes · {notificationRows.length}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate text-[10px] font-semibold text-ink-muted">
+                          {[...new Set(notificationRows.map((row) => row.mail.name))].slice(0, 2).join(", ")}
+                          {new Set(notificationRows.map((row) => row.mail.name)).size > 2 ? "…" : ""}
+                        </span>
+                        <ChevronDown
+                          className={cn(
+                            "size-3.5 shrink-0 text-accent-ink transition-transform duration-200",
+                            notificationsOpen && "rotate-180",
+                          )}
+                        />
+                      </button>
+                      {notificationsOpen ? (
+                        <div className="mt-1 divide-y divide-line/70 rounded-[11px] border border-line bg-surface">
+                          {notificationRows.map((row) => summaryRow(row, "list"))}
+                        </div>
+                      ) : null}
+                    </section>
+                  ) : null}
+                </div>
+              <div
+                data-testid="summary-footer-mobile"
+                className="mt-2 flex items-center gap-1.5 text-[10px] font-bold text-ink-muted"
+              >
+                <span>{summaryLoading ? "Mise à jour…" : `Généré à ${clockOf(summary.generatedAt)}`}</span>
                 <button
                   type="button"
                   onClick={() => void refreshSummary(true)}
                   disabled={summaryLoading}
                   aria-label="Régénérer le résumé"
-                  className={cn(
-                    "absolute top-2.5 right-11 z-10 grid size-7 place-items-center rounded-full bg-surface/80 text-accent-ink transition-opacity duration-200 before:absolute before:-inset-2 before:rounded-full before:content-['']",
-                    compact ? "pointer-events-none opacity-0" : "opacity-100",
-                  )}
+                  className="focus-ring ml-auto grid size-9 place-items-center rounded-full bg-surface/80 text-accent-ink"
                 >
                   <RefreshCw className={cn("size-3.5", summaryLoading && "animate-spin")} />
                 </button>
-              ) : null}
-
-              <div
-                className={cn(
-                  "grid transition-[grid-template-rows] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]",
-                  compact ? "grid-rows-[0fr]" : "grid-rows-[1fr]",
-                )}
-              >
-                <div className="min-h-0 overflow-hidden">
-                  <div
-                    className={cn(
-                      "p-3.5 transition-opacity duration-200",
-                      compact ? "pointer-events-none opacity-0" : "opacity-100",
-                    )}
-                  >
-                <div className="flex items-center gap-2 pr-16">
-                  <span className="grid size-6 place-items-center rounded-full bg-accent/15">
-                    <Sparkles
-                      className={cn("size-3.5 text-accent-ink", summaryLoading && "animate-pulse")}
-                      strokeWidth={2.4}
-                    />
-                  </span>
-                  <p className="text-[10.5px] font-bold tracking-[0.14em] text-accent-ink uppercase">
-                    {summary?.period.label ?? summaryLabel}
-                  </p>
-                  {summaryLoading ? (
-                    <span
-                      data-testid="summary-loading-mobile"
-                      className="ml-auto inline-flex shrink-0 animate-pulse items-center gap-1 rounded-full bg-accent/15 px-2 py-0.5 text-[10px] font-bold text-accent-ink"
-                    >
-                      Enrichissement…
-                    </span>
-                  ) : null}
-                  {summary ? (
-                    <span
-                      data-testid="summary-source-mobile"
-                      className={cn(
-                        "rounded-full bg-surface px-2 py-0.5 text-[10px] font-bold text-accent-ink",
-                        !summaryLoading && "ml-auto",
-                      )}
-                    >
-                      {summarySourceLabel(summary.source)}
-                    </span>
-                  ) : null}
-                </div>
-                {summary ? (
-                  <>
-                    {showSummaryHeadline ? (
-                      <p className="mt-1.5 text-[12px] leading-relaxed font-medium text-ink">
-                        {summary.headline}
-                      </p>
-                    ) : null}
-                    <div
-                      data-testid="summary-attachments-mobile"
-                      className="mt-2 space-y-2"
-                    >
-                      {!hasGroupedRows ? (
-                        <p className="py-2 text-center text-[11.5px] font-medium text-ink-muted">
-                          Tout a été lu sur la période.
-                        </p>
-                      ) : null}
-                      {authRows.length > 0 ? (
-                        <section>
-                          <SummaryTitle label="Vérification & accès" count={authRows.length} />
-                          <div className="space-y-1">
-                            {authRows.map(({ ref, mail }) => {
-                              const meta = summaryMetaFor(mail);
-                              const copied = Boolean(copiedCodes[ref.mailId]);
-                              return (
-                                <article
-                                  key={ref.mailId}
-                                  className="flex flex-col gap-1.5 rounded-[12px] border border-accent-ring/55 bg-surface px-2.5 py-1.5"
-                                >
-                                  <div className="flex min-w-0 items-center gap-2">
-                                    <span className="grid size-[22px] shrink-0 place-items-center rounded-[7px] border border-accent-ring bg-accent-soft text-accent-ink">
-                                      <KeyRound className="size-3" strokeWidth={2.4} />
-                                    </span>
-                                    <div className="min-w-0 flex-1">
-                                      <div className="flex items-center gap-1.5">
-                                        <span className="min-w-0 truncate text-[11px] font-bold text-ink">
-                                          {mail.name}
-                                        </span>
-                                        <span className="inline-flex h-4 shrink-0 items-center rounded-full bg-accent-soft px-1.5 text-[9.5px] font-bold text-accent-ink">
-                                          {meta.totpCode
-                                            ? meta.totpService
-                                              ? `Code · ${meta.totpService}`
-                                              : "Code"
-                                            : meta.totpService
-                                              ? `Accès · ${meta.totpService}`
-                                              : "Vérification"}
-                                        </span>
-                                        <span className="ml-auto shrink-0 text-[10px] font-semibold text-ink-muted tabular-nums">
-                                          {summaryClock(mail)}
-                                        </span>
-                                      </div>
-                                      <button
-                                        type="button"
-                                        onClick={() => onOpen(mail)}
-                                        className="focus-ring mt-0.5 block max-w-full truncate text-left text-[12px] leading-[1.35] font-bold text-accent-ink underline decoration-[1.5px] underline-offset-2"
-                                      >
-                                        {mail.subject}
-                                      </button>
-                                    </div>
-                                  </div>
-                                  <div className="flex flex-wrap items-center gap-1.5 pl-[30px]">
-                                    {meta.totpCode ? (
-                                      <>
-                                        <span
-                                          data-testid="summary-totp-code-mobile"
-                                          className="inline-flex h-6 items-center rounded-lg border border-accent-ring/50 bg-accent-soft px-2 font-mono text-[12.5px] font-extrabold tracking-[0.14em] text-ink tabular-nums select-all"
-                                        >
-                                          {formatTotpCode(meta.totpCode)}
-                                        </span>
-                                        <button
-                                          type="button"
-                                          onClick={() => copyTotp(ref.mailId, meta.totpCode!)}
-                                          className={copied ? SUMMARY_CHIP_DONE : SUMMARY_CHIP_FILLED}
-                                        >
-                                          {copied ? (
-                                            <Check className="size-3" strokeWidth={2.8} />
-                                          ) : (
-                                            <Copy className="size-3" strokeWidth={2.4} />
-                                          )}
-                                          {copied ? "Copié !" : "Copier"}
-                                        </button>
-                                      </>
-                                    ) : meta.authLink ? (
-                                      <button
-                                        type="button"
-                                        onClick={() => openExternal(meta.authLink!)}
-                                        className={SUMMARY_CHIP_FILLED}
-                                      >
-                                        <ExternalLink className="size-3" strokeWidth={2.4} />
-                                        Ouvrir le lien
-                                      </button>
-                                    ) : null}
-                                    {!readOnly ? (
-                                      <button
-                                        type="button"
-                                        onClick={() => onMailAction("delete", mail)}
-                                        className={SUMMARY_CHIP}
-                                      >
-                                        <Trash2 className="size-3" strokeWidth={2.4} />
-                                        Supprimer
-                                      </button>
-                                    ) : null}
-                                  </div>
-                                </article>
-                              );
-                            })}
-                          </div>
-                        </section>
-                      ) : null}
-                      {actionRows.length > 0 ? (
-                        <section>
-                          <SummaryTitle label="À traiter" count={actionRows.length} />
-                          <div className="space-y-1">
-                            {actionRows.map(({ ref, mail }) => {
-                              const due = ref.due && ISO_DAY.test(ref.due) ? ref.due : null;
-                              const meta = summaryMetaFor(mail);
-
-                              if (meta.suspect) {
-                                const suspectReason =
-                                  ref.reason ||
-                                  (meta.phishing
-                                    ? "Hameçonnage détecté · Ne cliquez sur aucun lien"
-                                    : "Alerte sécurité · injection détectée");
-                                return (
-                                  <article
-                                    key={ref.mailId}
-                                    className={cn(
-                                      "flex flex-col gap-1.5 rounded-[12px] border bg-surface px-2.5 py-1.5",
-                                      meta.phishing ? "border-rose-500/35" : "border-amber-500/35",
-                                    )}
-                                  >
-                                    <div className="flex min-w-0 items-center gap-2">
-                                      <span
-                                        className={cn(
-                                          "grid size-[22px] shrink-0 place-items-center rounded-[7px]",
-                                          meta.phishing
-                                            ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
-                                            : "bg-amber-500/15 text-amber-700 dark:text-amber-300",
-                                        )}
-                                      >
-                                        <ShieldAlert className="size-3.5" strokeWidth={2.4} />
-                                      </span>
-                                      <div className="min-w-0 flex-1">
-                                        <div className="flex items-center gap-1.5">
-                                          <span className="min-w-0 truncate text-[11px] font-bold text-ink">
-                                            {mail.name}
-                                          </span>
-                                          <span
-                                            className={cn(
-                                              "inline-flex h-4 shrink-0 items-center rounded-full px-1.5 text-[9.5px] font-bold",
-                                              meta.phishing
-                                                ? "bg-rose-500/12 text-rose-700 dark:text-rose-300"
-                                                : "bg-amber-500/14 text-amber-700 dark:text-amber-300",
-                                            )}
-                                          >
-                                            {meta.phishing ? "Suspect · Phishing" : "Injection IA"}
-                                          </span>
-                                          <span className="ml-auto shrink-0 text-[10px] font-semibold text-ink-muted tabular-nums">
-                                            {summaryClock(mail)}
-                                          </span>
-                                        </div>
-                                        <div className="mt-0.5 flex min-w-0 items-baseline gap-1">
-                                          <button
-                                            type="button"
-                                            onClick={() => onOpen(mail)}
-                                            className="focus-ring min-w-0 max-w-full truncate text-left text-[12px] leading-[1.35] font-bold text-accent-ink underline decoration-[1.5px] underline-offset-2"
-                                          >
-                                            {mail.subject}
-                                          </button>
-                                          <span aria-hidden="true" className="shrink-0 text-[11px] text-ink-muted">
-                                            —
-                                          </span>
-                                          <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-ink-soft">
-                                            {suspectReason}
-                                          </span>
-                                        </div>
-                                      </div>
-                                    </div>
-                                    {!readOnly ? (
-                                      <div className="flex flex-wrap items-center gap-1.5 pl-[30px]">
-                                        <button
-                                          type="button"
-                                          onClick={() => onMailAction("delete", mail)}
-                                          className="focus-ring inline-flex h-6 shrink-0 items-center gap-1 rounded-full bg-rose-600 px-2 text-[10px] font-bold text-white"
-                                        >
-                                          <Trash2 className="size-3" strokeWidth={2.4} />
-                                          Supprimer
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => trustSender(mail.email)}
-                                          className={SUMMARY_CHIP}
-                                        >
-                                          <ShieldCheck className="size-3" strokeWidth={2.4} />
-                                          Pas suspect
-                                        </button>
-                                      </div>
-                                    ) : null}
-                                  </article>
-                                );
-                              }
-
-                              if (meta.totpCode) {
-                                const copied = Boolean(copiedCodes[ref.mailId]);
-                                return (
-                                  <article
-                                    key={ref.mailId}
-                                    className="flex flex-col gap-1.5 rounded-[12px] border border-accent-ring/55 bg-surface px-2.5 py-1.5"
-                                  >
-                                    <div className="flex min-w-0 items-center gap-2">
-                                      <span className="grid size-[22px] shrink-0 place-items-center rounded-[7px] border border-accent-ring bg-accent-soft text-accent-ink">
-                                        <KeyRound className="size-3" strokeWidth={2.4} />
-                                      </span>
-                                      <div className="min-w-0 flex-1">
-                                        <div className="flex items-center gap-1.5">
-                                          <span className="min-w-0 truncate text-[11px] font-bold text-ink">
-                                            {mail.name}
-                                          </span>
-                                          <span className="inline-flex h-4 shrink-0 items-center rounded-full bg-accent-soft px-1.5 text-[9.5px] font-bold text-accent-ink">
-                                            {meta.totpService ? `Code · ${meta.totpService}` : "Code"}
-                                          </span>
-                                          <span className="ml-auto shrink-0 text-[10px] font-semibold text-ink-muted tabular-nums">
-                                            {summaryClock(mail)}
-                                          </span>
-                                        </div>
-                                        <button
-                                          type="button"
-                                          onClick={() => onOpen(mail)}
-                                          className="focus-ring mt-0.5 block max-w-full truncate text-left text-[12px] leading-[1.35] font-bold text-accent-ink underline decoration-[1.5px] underline-offset-2"
-                                        >
-                                          {mail.subject}
-                                        </button>
-                                      </div>
-                                    </div>
-                                    <div className="flex flex-wrap items-center gap-1.5 pl-[30px]">
-                                      <span
-                                        data-testid="summary-totp-code-mobile"
-                                        className="inline-flex h-6 items-center rounded-lg border border-accent-ring/50 bg-accent-soft px-2 font-mono text-[12.5px] font-extrabold tracking-[0.14em] text-ink tabular-nums select-all"
-                                      >
-                                        {formatTotpCode(meta.totpCode)}
-                                      </span>
-                                      <button
-                                        type="button"
-                                        onClick={() => copyTotp(ref.mailId, meta.totpCode!)}
-                                        className={copied ? SUMMARY_CHIP_DONE : SUMMARY_CHIP_FILLED}
-                                      >
-                                        {copied ? (
-                                          <Check className="size-3" strokeWidth={2.8} />
-                                        ) : (
-                                          <Copy className="size-3" strokeWidth={2.4} />
-                                        )}
-                                        {copied ? "Copié !" : "Copier"}
-                                      </button>
-                                      {!readOnly ? (
-                                        <button
-                                          type="button"
-                                          onClick={() => onMailAction("delete", mail)}
-                                          className={SUMMARY_CHIP}
-                                        >
-                                          <Trash2 className="size-3" strokeWidth={2.4} />
-                                          Supprimer
-                                        </button>
-                                      ) : null}
-                                    </div>
-                                  </article>
-                                );
-                              }
-
-                              return (
-                                <article
-                                  key={ref.mailId}
-                                  className="flex flex-col gap-1.5 rounded-[12px] border border-line bg-surface px-2.5 py-1.5"
-                                >
-                                  <div className="flex min-w-0 items-center gap-2">
-                                    <span className="grid size-[22px] shrink-0 place-items-center rounded-[7px] bg-accent/15 text-[9.5px] font-bold text-accent-ink">
-                                      {initials(mail.name)}
-                                    </span>
-                                    <div className="min-w-0 flex-1">
-                                      <div className="flex items-center gap-1.5">
-                                        <span className="min-w-0 truncate text-[11px] font-bold text-ink">
-                                          {mail.name}
-                                        </span>
-                                        {meta.urgent ? (
-                                          <span className="inline-flex h-4 shrink-0 items-center rounded-full bg-rose-500/12 px-1.5 text-[9.5px] font-bold text-rose-700 dark:text-rose-300">
-                                            Urgent
-                                          </span>
-                                        ) : null}
-                                        {meta.customCategory ? (
-                                          <span
-                                            className={cn(
-                                              "inline-flex h-4 shrink-0 items-center rounded-full px-1.5 text-[9.5px] font-bold",
-                                              categoryColorStyle(meta.customCategory.color).pill,
-                                            )}
-                                          >
-                                            {meta.customCategory.name}
-                                          </span>
-                                        ) : null}
-                                        {due ? (
-                                          <span
-                                            className={cn(
-                                              "inline-flex h-4 shrink-0 items-center rounded-md px-1.5 text-[9.5px] font-bold",
-                                              SUMMARY_DUE_TONE[dueToneFor(due)],
-                                            )}
-                                          >
-                                            {formatDueDate(due)}
-                                          </span>
-                                        ) : null}
-                                        <span className="ml-auto shrink-0 text-[10px] font-semibold text-ink-muted tabular-nums">
-                                          {summaryClock(mail)}
-                                        </span>
-                                      </div>
-                                      <div className="mt-0.5 flex min-w-0 items-baseline gap-1">
-                                        <button
-                                          type="button"
-                                          onClick={() => onOpen(mail)}
-                                          className="focus-ring min-w-0 max-w-full truncate text-left text-[12px] leading-[1.35] font-bold text-accent-ink underline decoration-[1.5px] underline-offset-2"
-                                        >
-                                          {mail.subject}
-                                        </button>
-                                        {ref.reason ? (
-                                          <>
-                                            <span aria-hidden="true" className="shrink-0 text-[11px] text-ink-muted">
-                                              —
-                                            </span>
-                                            <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-ink-soft">
-                                              {ref.reason}
-                                            </span>
-                                          </>
-                                        ) : null}
-                                      </div>
-                                    </div>
-                                  </div>
-                                  <div className="flex flex-wrap items-center gap-1.5 pl-[30px]">
-                                    {!onPlanMail && proposed[ref.mailId] ? (
-                                      <button type="button" disabled className={SUMMARY_CHIP_DONE}>
-                                        <Check className="size-3 shrink-0" strokeWidth={2.8} />
-                                        {proposed[ref.mailId] === "added" ? "Ajouté" : "Déjà proposé"}
-                                      </button>
-                                    ) : (
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          if (onPlanMail) {
-                                            const rawDec = triageDecisionFor(
-                                              mail,
-                                              decisionIndex.byKey,
-                                              decisionIndex.byMessageId,
-                                            );
-                                            const dec = rawDec
-                                              ? applyTrustRules(rawDec, mail.email, decisionPrefs)
-                                              : undefined;
-                                            onPlanMail(taskDraftFromMail(mail, ref, dec));
-                                            return;
-                                          }
-                                          const outcome = proposeSummaryAction(ref);
-                                          setProposed((current) => ({ ...current, [ref.mailId]: outcome }));
-                                        }}
-                                        className={SUMMARY_CHIP_FILLED}
-                                      >
-                                        <Plus className="size-3" strokeWidth={2.8} />
-                                        Planification
-                                      </button>
-                                    )}
-                                    {meta.hasEvent ? (
-                                      !onScheduleMail && proposedEvents[ref.mailId] ? (
-                                        <button type="button" disabled className={SUMMARY_CHIP_DONE}>
-                                          <Check className="size-3 shrink-0" strokeWidth={2.8} />
-                                          {proposedEvents[ref.mailId] === "added" ? "Ajouté" : "Déjà proposé"}
-                                        </button>
-                                      ) : (
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            if (onScheduleMail) {
-                                              onScheduleMail(eventDraftFromMail(mail, ref));
-                                              return;
-                                            }
-                                            const outcome = proposeSummaryEvent(ref);
-                                            setProposedEvents((current) => ({
-                                              ...current,
-                                              [ref.mailId]: outcome,
-                                            }));
-                                          }}
-                                          className={SUMMARY_CHIP}
-                                        >
-                                          + Agenda
-                                        </button>
-                                      )
-                                    ) : null}
-                                    <button
-                                      type="button"
-                                      onClick={() => onReply(mail)}
-                                      className={SUMMARY_CHIP}
-                                    >
-                                      {meta.needsReply ? (
-                                        <Sparkles className="size-3 text-accent-ink" strokeWidth={2.4} />
-                                      ) : (
-                                        <CornerUpLeft className="size-3" strokeWidth={2.4} />
-                                      )}
-                                      Répondre
-                                    </button>
-                                    {!readOnly && meta.folderSuggestion ? (
-                                      <button
-                                        type="button"
-                                        onClick={() => moveSummaryMail(mail, meta.folderSuggestion!.path)}
-                                        className={SUMMARY_CHIP}
-                                      >
-                                        <FolderInput className="size-3" strokeWidth={2.4} />
-                                        Ranger dans {meta.folderSuggestion.label}
-                                      </button>
-                                    ) : null}
-                                    {!readOnly ? (
-                                      <div className="ml-auto flex items-center gap-0.5">
-                                        <button
-                                          type="button"
-                                          aria-label="Archiver"
-                                          onClick={() => onMailAction("archive", mail)}
-                                          className="focus-ring relative grid size-6 shrink-0 place-items-center rounded-full text-ink-muted transition-colors before:absolute before:-inset-2.5 before:rounded-full before:content-[''] hover:bg-surface-2 hover:text-ink"
-                                        >
-                                          <Archive className="size-3" />
-                                        </button>
-                                        <button
-                                          type="button"
-                                          aria-label="Supprimer"
-                                          onClick={() => onMailAction("delete", mail)}
-                                          className="focus-ring relative grid size-6 shrink-0 place-items-center rounded-full text-ink-muted transition-colors before:absolute before:-inset-2.5 before:rounded-full before:content-[''] hover:bg-rose-500/10 hover:text-rose-700 dark:hover:text-rose-300"
-                                        >
-                                          <Trash2 className="size-3" />
-                                        </button>
-                                      </div>
-                                    ) : null}
-                                  </div>
-                                </article>
-                              );
-                            })}
-                          </div>
-                        </section>
-                      ) : null}
-
-                      {infoRows.length > 0 ? (
-                        <section>
-                          <button
-                            type="button"
-                            onClick={() => setInfosOpen(!infosOpen)}
-                            aria-expanded={infosOpen}
-                            className="focus-ring flex w-full items-center gap-2 rounded-[11px] border border-line bg-surface/65 px-2.5 py-1.5 text-left"
-                          >
-                            <span className="shrink-0 text-[10px] font-bold text-ink">
-                              Pour info
-                            </span>
-                            <span className="rounded-full bg-surface-2 px-1.5 py-0.5 text-[9.5px] font-bold text-ink-muted tabular-nums">
-                              {infoRows.length}
-                            </span>
-                            <span className="min-w-0 flex-1 truncate text-[10px] font-semibold text-ink-muted">
-                              {[...new Set(infoRows.map((row) => row.mail.name))].slice(0, 2).join(", ")}
-                              {new Set(infoRows.map((row) => row.mail.name)).size > 2 ? "…" : ""}
-                            </span>
-                            <ChevronDown
-                              className={cn(
-                                "size-3.5 shrink-0 text-ink-muted transition-transform duration-200",
-                                infosOpen && "rotate-180",
-                              )}
-                            />
-                          </button>
-                          {infosOpen ? (
-                            <div className="mt-1 space-y-1">{infoRows.map((row) => summaryRow(row, "card"))}</div>
-                          ) : null}
-                        </section>
-                      ) : null}
-
-                      {notificationRows.length > 0 ? (
-                        <section>
-                          <button
-                            type="button"
-                            onClick={() => setNotificationsOpen(!notificationsOpen)}
-                            aria-expanded={notificationsOpen}
-                            className="focus-ring flex w-full items-center gap-2 rounded-[11px] border border-dashed border-accent-ring bg-surface/60 px-2.5 py-1.5 text-left"
-                          >
-                            <span className="shrink-0 text-[10px] font-bold text-accent-ink">
-                              Notifications &amp; listes · {notificationRows.length}
-                            </span>
-                            <span className="min-w-0 flex-1 truncate text-[10px] font-semibold text-ink-muted">
-                              {[...new Set(notificationRows.map((row) => row.mail.name))].slice(0, 2).join(", ")}
-                              {new Set(notificationRows.map((row) => row.mail.name)).size > 2 ? "…" : ""}
-                            </span>
-                            <ChevronDown
-                              className={cn(
-                                "size-3.5 shrink-0 text-accent-ink transition-transform duration-200",
-                                notificationsOpen && "rotate-180",
-                              )}
-                            />
-                          </button>
-                          {notificationsOpen ? (
-                            <div className="mt-1 divide-y divide-line/70 rounded-[11px] border border-line bg-surface">
-                              {notificationRows.map((row) => summaryRow(row, "list"))}
-                            </div>
-                          ) : null}
-                        </section>
-                      ) : null}
-                    </div>
-                  </>
-                ) : (
-                  <p className="mt-2 text-[12.5px] leading-relaxed font-medium text-ink">
-                    <span className="font-bold">
-                      {unreadCount} conversation{unreadCount > 1 ? "s" : ""} non lue{unreadCount > 1 ? "s" : ""}
-                    </span>{" "}
-                    {mode === "api"
-                      ? `dans « ${heading} ».`
-                      : "dans ta boîte de réception. Camille veut un retour sur les maquettes v3 avant vendredi."}
-                  </p>
-                )}
-                {summary ? (
-                  <div
-                    data-testid="summary-footer-mobile"
-                    className="mt-2 flex items-center gap-1.5 text-[10px] font-bold text-ink-muted"
-                  >
-                    <span>{summaryLoading ? "Mise à jour…" : `Généré à ${clockOf(summary.generatedAt)}`}</span>
-                  </div>
-                ) : null}
-                  </div>
-                </div>
               </div>
-
-              <button
-                type="button"
-                onClick={expand}
-                aria-hidden={!compact}
-                tabIndex={compact ? 0 : -1}
-                aria-label={`Réafficher le ${(summary?.period.label ?? summaryLabel).toLowerCase()}`}
-                className={cn(
-                  "absolute inset-0 flex h-[50px] w-full items-center gap-2 px-4 text-left transition-opacity duration-200",
-                  compact ? "opacity-100" : "pointer-events-none opacity-0",
-                )}
-              >
-                <Sparkles className="size-3.5 shrink-0 text-accent-ink" strokeWidth={2.4} />
-                <p className="truncate text-[11px] font-bold text-accent-ink">
-                  {summary?.period.label ?? summaryLabel}
-                </p>
-                <span className="shrink-0 rounded-full bg-surface px-2 py-0.5 text-[10px] font-bold text-accent-ink">
-                  {summary ? `${summary.mailCount} mail${summary.mailCount > 1 ? "s" : ""}` : `${unreadCount} non lus`}
-                </span>
-                <ChevronDown className="ml-auto size-3.5 shrink-0 text-accent-ink/70" />
-              </button>
-            </div>
-          </>
-        )}
-
-        <div className="mt-5 flex gap-2 overflow-x-auto px-5 pb-1 no-scrollbar">
-          <Chip active={filter === "all"} onClick={() => selectFilter("all")}>
-            Tous
-          </Chip>
-          <Chip active={filter === "unread"} onClick={() => selectFilter("unread")}>
-            Non lus
-            <span
-              aria-hidden
-              className={cn(
-                "rounded-full px-1.5 text-[10px] font-bold",
-                filter === "unread" ? "bg-ink/10 text-accent-contrast" : "bg-accent-soft text-accent-ink",
-              )}
-            >
-              {unreadCount}
-            </span>
-            <span className="sr-only">
-              {unreadCount} conversation{unreadCount > 1 ? "s" : ""} non lue{unreadCount > 1 ? "s" : ""}
-            </span>
-          </Chip>
-          <Chip active={filter === "starred"} onClick={() => selectFilter("starred")}>
-            Étoilés
-            <span
-              aria-hidden
-              className={cn(
-                "rounded-full px-1.5 text-[10px] font-bold",
-                filter === "starred" ? "bg-ink/10 text-accent-contrast" : "bg-accent-soft text-accent-ink",
-              )}
-            >
-              {starredCount}
-            </span>
-            <span className="sr-only">
-              {starredCount} conversation{starredCount > 1 ? "s" : ""} étoilée{starredCount > 1 ? "s" : ""}
-            </span>
-          </Chip>
-          <Chip active={filter === "attachments"} onClick={() => selectFilter("attachments")}>
-            <span>Fichiers</span>
-            <span
-              aria-hidden
-              className={cn(
-                "rounded-full px-1.5 py-0.2 text-[10px] font-bold",
-                filter === "attachments" ? "bg-ink/10 text-accent-contrast" : "bg-accent-soft text-accent-ink",
-              )}
-            >
-              {attachmentCount}
-            </span>
-            <span className="sr-only">
-              {attachmentCount} conversation{attachmentCount > 1 ? "s" : ""} avec pièces jointes
-            </span>
-          </Chip>
-          <Chip active={filter === "encrypted"} onClick={() => selectFilter("encrypted")}>
-            Chiffrés
-            <span
-              aria-hidden
-              className={cn(
-                "rounded-full px-1.5 text-[10px] font-bold",
-                filter === "encrypted" ? "bg-ink/10 text-accent-contrast" : "bg-accent-soft text-accent-ink",
-              )}
-            >
-              {encryptedCount}
-            </span>
-            <span className="sr-only">
-              {encryptedCount} conversation{encryptedCount > 1 ? "s" : ""} chiffrée{encryptedCount > 1 ? "s" : ""}
-            </span>
-          </Chip>
-          {smartActive ? (
-            <>
-              {chipEntries.map((item) => {
-                const activeChip = filter === item.id;
-                return (
-                  <Chip
-                    key={item.id}
-                    active={activeChip}
-                    onClick={() => selectFilter(item.id as Filter)}
-                  >
-                    {item.color ? (
-                      <span
-                        className={cn(
-                          "size-2 rounded-full",
-                          activeChip ? "bg-accent-contrast" : categoryColorStyle(item.color).dot,
-                        )}
-                      />
-                    ) : null}
-                    <span>{item.label}</span>
-                    <FilterCount active={activeChip} count={item.count} />
-                  </Chip>
-                );
-              })}
-              {(() => {
-                const ungrouped: CustomCategory[] = [];
-                const folderMap = new Map<string, CustomCategory[]>();
-                for (const cat of decisionPrefs.customCategories) {
-                  const fname = cat.folder?.trim();
-                  if (!fname) ungrouped.push(cat);
-                  else {
-                    const list = folderMap.get(fname) ?? [];
-                    list.push(cat);
-                    folderMap.set(fname, list);
-                  }
-                }
-                const folders = Array.from(folderMap.entries()).map(([name, items]) => ({
-                  name,
-                  items,
-                  total: items.reduce((sum, item) => sum + (smartCounts.custom[item.id] ?? 0), 0),
-                }));
-                const activeFolder =
-                  openCatFolder ??
-                  folders.find((f) => f.items.some((cat) => filter === `custom:${cat.id}`))?.name ??
-                  null;
-                return (
-                  <>
-                    {folders.map((folderGroup) => {
-                      const opened = activeFolder === folderGroup.name;
-                      return (
-                        <Chip
-                          key={`folder:${folderGroup.name}`}
-                          active={opened}
-                          onClick={() =>
-                            setOpenCatFolder((current) =>
-                              current === folderGroup.name ? null : folderGroup.name,
-                            )
-                          }
-                        >
-                          <Folder className="size-3.5" />
-                          <span>{folderGroup.name}</span>
-                          <FilterCount active={opened} count={folderGroup.total} />
-                          <ChevronDown
-                            className={cn(
-                              "size-3 transition-transform duration-150",
-                              opened && "rotate-180",
-                            )}
-                          />
-                        </Chip>
-                      );
-                    })}
-                    {ungrouped.map((cat) => {
-                      const catFilter: Filter = `custom:${cat.id}`;
-                      const activeChip = filter === catFilter;
-                      const style = categoryColorStyle(cat.color);
-                      const count = smartCounts.custom[cat.id] ?? 0;
-                      return (
-                        <Chip
-                          key={cat.id}
-                          active={activeChip}
-                          onClick={() => selectFilter(catFilter)}
-                        >
-                          <span className={cn("size-2 rounded-full", activeChip ? "bg-accent-contrast" : style.dot)} />
-                          <span>{cat.name}</span>
-                          <FilterCount active={activeChip} count={count} />
-                        </Chip>
-                      );
-                    })}
-                  </>
-                );
-              })()}
-              <Chip
-                onClick={() => {
-                  setCategoriesAutoSuggest(false);
-                  setCategoriesOpen(true);
-                }}
-              >
-                <Plus className="size-3.5" />
-                <span>Catégorie</span>
-              </Chip>
-              {decisionPrefs.customCategories.length === 0 &&
-              !categoriesBannerDismissed &&
-              mails.length > 0 ? (
-                <Chip
-                  onClick={() => {
-                    markCategoriesOnboarded();
-                    setCategoriesBannerDismissed(true);
-                    setCategoriesAutoSuggest(true);
-                    setCategoriesOpen(true);
-                  }}
-                >
-                  <Sparkles className="size-3.5" />
-                  <span>Proposer des catégories</span>
-                </Chip>
-              ) : null}
-              {onOpenCleanup ? (
-                <Chip onClick={onOpenCleanup}>
-                  <Sparkles className="size-3.5" />
-                  <span>Nettoyage</span>
-                  {cleanupCount > 0 ? (
-                    <span
-                      aria-hidden
-                      className="rounded-full bg-accent-soft px-1.5 text-[10px] font-bold text-accent-ink"
-                    >
-                      {cleanupCount}
-                    </span>
-                  ) : null}
-                </Chip>
-              ) : null}
-            </>
-          ) : null}
-        </div>
-        {smartActive ? (() => {
-          const folderItems = decisionPrefs.customCategories.filter(
-            (cat) => cat.folder?.trim() && (cat.folder.trim() === openCatFolder || filter === `custom:${cat.id}`),
-          );
-          const activeName =
-            openCatFolder ??
-            decisionPrefs.customCategories.find((cat) => filter === `custom:${cat.id}`)?.folder?.trim() ??
-            null;
-          const matched = activeName
-            ? decisionPrefs.customCategories.filter((cat) => cat.folder?.trim() === activeName)
-            : [];
-          if (!activeName || matched.length === 0 || folderItems.length === 0) return null;
-          return (
-            <div className="mt-1.5 flex items-center gap-2 overflow-x-auto px-5 pb-1 no-scrollbar">
-              <span className="shrink-0 text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">
-                {activeName}
-              </span>
-              {matched.map((cat) => {
-                const catFilter: Filter = `custom:${cat.id}`;
-                const activeChip = filter === catFilter;
-                const style = categoryColorStyle(cat.color);
-                const count = smartCounts.custom[cat.id] ?? 0;
-                return (
-                  <Chip
-                    key={cat.id}
-                    active={activeChip}
-                    onClick={() => selectFilter(catFilter)}
-                  >
-                    <span className={cn("size-2 rounded-full", activeChip ? "bg-accent-contrast" : style.dot)} />
-                    <span>{cat.name}</span>
-                    <FilterCount active={activeChip} count={count} />
-                  </Chip>
-                );
-              })}
-            </div>
-          );
-        })() : null}
-        {smartActive && activeGroup ? (
-          <div className="mt-1.5 flex items-center gap-2 overflow-x-auto px-5 pb-1 no-scrollbar">
-            <span className="shrink-0 text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">
-              {activeGroup.label}
-            </span>
-            {activeGroup.tags.map((tag) => {
-              const tagFilter = `tag:${tag}` as Filter;
-              const activeTag = filter === tagFilter;
-              const idleTone = activeGroup.color
-                ? categoryColorStyle(activeGroup.color).pill
-                : "border border-line bg-surface text-ink-soft hover:text-ink";
-              return (
-                <button
-                  key={tag}
-                  type="button"
-                  aria-pressed={activeTag}
-                  onClick={() =>
-                    selectFilter(activeTag ? (`group:${activeGroup.id}` as Filter) : tagFilter)
-                  }
-                  className={cn(
-                    "focus-ring inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-[11.5px] font-semibold transition-colors",
-                    activeTag ? "bg-accent text-accent-contrast" : idleTone,
-                  )}
-                >
-                  <span>{inboxTagLabel(tag)}</span>
-                  <span aria-hidden className="text-[10px] font-bold tabular-nums opacity-70">
-                    {smartCounts.tags[tag] ?? 0}
-                  </span>
-                </button>
-              );
-            })}
+              </div>
+            )}
           </div>
-        ) : null}
+        )}
 
         <div
           key={`${account}:${folder}:${folderPath ?? ""}:${filter}:${isDecisionReady ? 1 : 0}`}
           ref={rowsRef}
-          className="mt-3 space-y-1 px-1 [contain:layout_style]"
+          className="mx-[9px] mt-1.5 [contain:layout_style]"
         >
           <AnimatePresence initial={false}>
             {visible.map((thread, index) => (
@@ -1725,8 +1436,9 @@ export function InboxScreen({
                 tabIndex={-1}
                 aria-current={selectedThreadId === thread.id}
                 className={cn(
-                  "rounded-[18px] transition-colors duration-200",
-                  selectedThreadId === thread.id && "bg-accent-soft ring-1 ring-accent-ring",
+                  "relative scroll-mb-[84px] not-first:before:absolute not-first:before:inset-e-3 not-first:before:top-0 not-first:before:z-10 not-first:before:border-t not-first:before:border-line",
+                  mailDensity === "compact" ? "before:left-[56px]" : "before:left-[63px]",
+                  selectedThreadId === thread.id && "[&_[data-swipe]]:bg-accent-soft",
                 )}
               >
                 <ThreadRow
@@ -1803,57 +1515,6 @@ export function InboxScreen({
               </button>
             </div>
           )}
-        </div>
-      </div>
-
-      <div
-        ref={barRef}
-        className={cn(
-          "absolute inset-x-0 top-0 z-30 will-change-transform transition-[opacity,transform] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]",
-          compact ? "translate-y-0 opacity-100" : "pointer-events-none -translate-y-3.5 opacity-0",
-        )}
-      >
-        <div className="glass flex items-center gap-1.5 border-b border-line/70 px-3 pt-2.5 pb-2 min-[380px]:gap-2 min-[380px]:px-4">
-          <IconButton
-            aria-label="Ouvrir les dossiers"
-            onClick={onOpenFolders}
-            className="bg-accent-soft text-accent-ink hover:bg-accent-soft max-[379px]:size-10 max-[379px]:min-w-10"
-          >
-            <Inbox className="size-[18px]" strokeWidth={2.2} />
-          </IconButton>
-          <div className="min-w-0 flex-1 leading-tight">
-            <p className="truncate text-[12.5px] font-bold text-ink">{heading}</p>
-            <p className="truncate text-[10.5px] font-semibold text-ink-muted">
-              {threads.length} conv. · {unreadCount} non lues
-              {folderStats("spam").unread > 0 ? ` · ${folderStats("spam").unread} spam` : ""}
-            </p>
-          </div>
-          <div className="flex shrink-0 items-center gap-0.5">
-            <MobileEnvironmentPill />
-            <IconButton aria-label="Rechercher" onClick={onSearch} className="size-10 min-w-10">
-              <Search className="size-4" />
-            </IconButton>
-            <IconButton
-              aria-label={syncing ? "Synchronisation en cours" : "Synchroniser le dossier"}
-              aria-busy={syncing}
-              onClick={syncFolder}
-              disabled={syncing}
-              className="size-10 min-w-10"
-            >
-              <RefreshCw className={cn("size-4", syncing && "animate-spin")} />
-            </IconButton>
-            <IconButton aria-label="Changer de compte" onClick={onOpenAccounts} className="size-10 min-w-10">
-              <span
-                className="grid size-5 place-items-center rounded-full text-[10px] font-black"
-                style={{
-                  backgroundColor: current?.color ?? "var(--accent)",
-                  color: current ? accentContrast(current.color) : "var(--accent-contrast)",
-                }}
-              >
-                {current ? current.label[0] : "∀"}
-              </span>
-            </IconButton>
-          </div>
         </div>
       </div>
 

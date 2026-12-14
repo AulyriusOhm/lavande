@@ -74,8 +74,8 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
-describe("Boîte PC · mails non lus en carte accentuée", () => {
-  it("accentue la carte et pose une pastille sur l'avatar des seuls non-lus", async () => {
+describe("Boîte PC · lignes Brise", () => {
+  it("réserve la pastille aux non-lus et garde les séparateurs discrets", async () => {
     await openDesktop();
 
     const unread = rows().filter(isUnread);
@@ -84,14 +84,14 @@ describe("Boîte PC · mails non lus en carte accentuée", () => {
     expect(read.length).toBeGreaterThan(0);
 
     for (const row of unread) {
-      expect(card(row).className).toContain("border-accent-ring/60");
-      expect(card(row).className).toContain("bg-surface");
+      expect(card(row).className).toContain("after:bg-line");
+      expect(card(row).className).not.toContain("bg-accent-soft");
       expect(pastille(row)).toBeTruthy();
     }
 
     for (const row of read) {
-      expect(card(row).className).not.toContain("border-accent-ring/60");
-      expect(card(row).className).toContain("border-transparent");
+      expect(card(row).className).toContain("after:bg-line");
+      expect(card(row).className).not.toContain("bg-accent-soft");
       expect(pastille(row)).toBeNull();
     }
   });
@@ -108,8 +108,8 @@ describe("Boîte PC · mails non lus en carte accentuée", () => {
     const selected = target;
 
     expect(card(selected).className).toContain("bg-accent-soft");
-    expect(card(selected).className).toContain("ring-accent-ring");
-    expect(card(selected).className).toContain("border-transparent");
+    expect(card(selected).className).not.toContain("ring-accent-ring");
+    expect(card(selected).className).not.toContain("after:bg-line");
     expect(pastille(selected)).toBeNull();
   });
 });

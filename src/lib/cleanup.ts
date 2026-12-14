@@ -1,3 +1,4 @@
+import { ALL_ACCOUNTS } from "@/lib/accounts";
 import {
   DEFAULT_DECISION_THRESHOLDS,
   TAG_LABELS,
@@ -84,6 +85,14 @@ export type ReviewsInput =
   | Readonly<Record<string, CleanupReview>>;
 
 export type ProtectedSendersInput = readonly string[] | ReadonlySet<string>;
+
+function canReview(mail: Mail) {
+  return !mail.starred && !IGNORED_FOLDERS.has(mail.folder);
+}
+
+export function cleanupScope(mails: Mail[], account: string) {
+  return mails.filter((mail) => (account === ALL_ACCOUNTS || mail.account === account) && canReview(mail));
+}
 
 export function emptyCleanupStats(): CleanupSessionStats {
   return { trashed: 0, kept: 0, archived: 0, processed: 0 };
@@ -269,8 +278,7 @@ export function buildCleanupDeck(
   const deck: CleanupCard[] = [];
 
   for (const mail of mails) {
-    if (IGNORED_FOLDERS.has(mail.folder)) continue;
-    if (mail.starred) continue;
+    if (!canReview(mail)) continue;
 
     const senderEmail = mail.email.trim().toLowerCase();
     if (senderEmail && protectedSet.has(senderEmail)) continue;
@@ -385,7 +393,6 @@ export function groupCleanupBySender(cards: readonly CleanupCard[]): CleanupSend
   return groups;
 }
 
-/** Estimation lisible de l'espace libéré pour `count` mails nettoyés. */
 export function formatCleanupSize(count: number): string {
   if (!Number.isFinite(count) || count <= 0) return "0 Ko";
   const kb = Math.round(count * ESTIMATED_MAIL_KB);

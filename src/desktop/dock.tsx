@@ -1,16 +1,17 @@
-import { AnimatePresence, motion } from "motion/react";
-import { CalendarDays, CalendarPlus, Inbox, ListChecks, PenLine, Plus, Search, Settings2 } from "lucide-react";
-import { useMailStore } from "@/lib/store";
+import { CalendarDays, CalendarPlus, ListChecks, Mail, Moon, Plus, Search, Settings, SquarePen, Sun } from "lucide-react";
+import { BrandMark } from "@/components/brand-mark";
+import { DButton, DIconButton, Kbd } from "@/desktop/ui";
 import { usePrefs } from "@/lib/prefs";
-import { cn } from "@/lib/utils";
-import { Kbd } from "@/desktop/ui";
 import { detectModKey } from "@/lib/shortcuts";
+import { useMailStore } from "@/lib/store";
+import { useTheme } from "@/lib/theme";
+import { cn } from "@/lib/utils";
 
 export const DESKTOP_TABS = [
-  { id: "inbox", label: "Boîte", icon: Inbox },
+  { id: "inbox", label: "Courrier", icon: Mail },
   { id: "calendar", label: "Agenda", icon: CalendarDays },
   { id: "planning", label: "Planification", icon: ListChecks },
-  { id: "settings", label: "Réglages", icon: Settings2 },
+  { id: "settings", label: "Réglages", icon: Settings },
 ] as const;
 
 export type DesktopView = (typeof DESKTOP_TABS)[number]["id"];
@@ -30,95 +31,94 @@ export function DesktopDock({
   onNewEvent: () => void;
   onSearch: () => void;
 }) {
-  const { calendarEnabled, planningEnabled } = usePrefs();
+  const { calendarEnabled, planningEnabled, inboxPanes } = usePrefs();
   const { folderStats, readOnly } = useMailStore();
+  const { brand, dark, setDark } = useTheme();
   const unread = folderStats("inbox").unread;
+  const searchKey = detectModKey() === "meta" ? "⌘K" : "Ctrl+K";
   const tabs = DESKTOP_TABS.filter((tab) =>
     tab.id === "calendar" ? calendarEnabled : tab.id === "planning" ? planningEnabled : true,
   );
-  const fab =
-    readOnly || active === "settings"
-      ? null
-      : active === "planning"
-        ? { icon: Plus, label: "Nouvelle tâche", run: onNewTask }
-        : active === "calendar"
-          ? { icon: CalendarPlus, label: "Nouveau rendez-vous", run: onNewEvent }
-          : { icon: PenLine, label: "Nouveau message", run: onCompose };
+  const create = {
+    inbox: { icon: SquarePen, label: "Nouveau message", run: onCompose },
+    calendar: { icon: CalendarPlus, label: "Nouveau rendez-vous", run: onNewEvent },
+    planning: { icon: Plus, label: "Nouvelle tâche", run: onNewTask },
+    settings: null,
+  }[active];
 
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex justify-center px-6 pb-6">
-      <div className="relative flex justify-center">
-        <span aria-hidden="true" className="dock-aura" />
-        <span aria-hidden="true" className="dock-halo" />
-        <div className="pointer-events-auto relative flex items-center gap-1 rounded-full p-1.5 dock-glass shadow-[inset_0_1px_0_0_color-mix(in_oklab,white_16%,transparent),0_28px_64px_-24px_var(--accent),0_12px_28px_-18px_var(--accent)]">
-          {tabs.map((tab) => {
-            const isActive = active === tab.id;
-            const Icon = tab.icon;
-            return (
+    <header className="flex h-[72px] shrink-0 bg-surface max-[981px]:h-[62px] [@media(max-height:820px)]:h-[63px]">
+      <div
+        style={{ width: `clamp(160px, ${inboxPanes.rail}px, 480px)` }}
+        className={cn(
+          "flex shrink-0 items-center gap-2.5 border-b border-line pl-[25px]",
+          "max-[1100px]:max-w-[217px] max-[1100px]:pl-5 max-[981px]:max-w-16 max-[981px]:pl-3 max-[390px]:hidden",
+          "group-has-[[data-tier=wide]]/desktop:border-r group-has-[[data-tier=wide]]/desktop:border-b-0 group-has-[[data-tier=wide]]/desktop:bg-sidebar",
+        )}
+      >
+        <BrandMark size={35} className="shrink-0 rounded-lg" />
+        <strong className="truncate text-[23px] font-extrabold tracking-[-0.035em] max-[981px]:sr-only">{brand}</strong>
+      </div>
+      <div className="@container min-w-0 flex-1 border-b border-line">
+        <div className="flex h-full items-center gap-1 px-1 @min-[590px]:gap-3 @min-[590px]:px-4 @min-[960px]:gap-[clamp(20px,3vw,52px)] @min-[960px]:px-[2.2vw]">
+          <nav
+            aria-label="Navigation principale"
+            className="flex h-full shrink-0 @min-[590px]:gap-4 @min-[960px]:gap-[clamp(20px,2.25vw,42px)]"
+          >
+            {tabs.map(({ id, label, icon: Icon }) => (
               <button
-                key={tab.id}
+                key={id}
                 type="button"
-                onClick={() => onChange(tab.id)}
-                aria-current={isActive ? "page" : undefined}
+                title={label}
+                onClick={() => onChange(id)}
+                aria-current={active === id ? "page" : undefined}
                 className={cn(
-                  "focus-ring relative flex h-10 items-center gap-2 rounded-full px-3.5 transition-colors duration-300",
-                  isActive ? "text-accent-ink" : "text-ink-soft hover:text-ink",
+                  "focus-ring relative flex h-full min-w-10 items-center justify-center gap-1.5 text-[13px] font-[650] transition-colors",
+                  "focus-visible:outline-offset-[-3px] @min-[960px]:gap-2.5 @min-[960px]:text-sm",
+                  active === id
+                    ? "text-accent after:absolute after:inset-x-0 after:-bottom-px after:h-[3px] after:rounded-full after:bg-accent dark:text-accent-ink"
+                    : "text-ink-muted hover:text-accent-ink",
                 )}
               >
-                {isActive && (
-                  <motion.span
-                    layoutId="desktop-dock-pill"
-                    transition={{ type: "spring", stiffness: 420, damping: 34 }}
-                    className="absolute inset-0 rounded-full bg-accent-soft inset-ring-1 inset-ring-accent-ring"
-                  />
-                )}
-                <Icon className="relative z-10 size-[18px]" strokeWidth={isActive ? 2.4 : 1.9} />
-                <span className="relative z-10 text-[12.5px] font-semibold whitespace-nowrap">{tab.label}</span>
-                {tab.id === "inbox" && unread > 0 && (
-                  <span className="relative z-10 rounded-full bg-accent px-1.5 py-0.5 text-[9.5px] font-bold text-accent-contrast tabular-nums">
-                    {unread}
-                  </span>
-                )}
+                <Icon className="size-[19px]" strokeWidth={1.8} />
+                {id === "inbox" && <span className="sr-only">Boîte{unread > 0 && ` ${unread}`}</span>}
+                <span aria-hidden={id === "inbox"} className="sr-only @min-[590px]:not-sr-only">{label}</span>
               </button>
-            );
-          })}
-
+            ))}
+          </nav>
           <button
             type="button"
             onClick={onSearch}
-            className="focus-ring ml-1 flex h-10 items-center gap-2 rounded-full px-3 text-ink-soft transition-colors hover:text-ink"
             aria-label="Rechercher"
-            title={`Rechercher (${detectModKey() === "meta" ? "⌘K" : "Ctrl+K"})`}
-          >
-            <Search className="size-[17px]" strokeWidth={1.9} />
-            <Kbd>{detectModKey() === "meta" ? "⌘K" : "Ctrl+K"}</Kbd>
-          </button>
-
-          <AnimatePresence initial={false}>
-            {fab && (
-              <motion.div
-                key="fab"
-                initial={{ width: 0, opacity: 0 }}
-                animate={{ width: "auto", opacity: 1 }}
-                exit={{ width: 0, opacity: 0 }}
-                transition={{ type: "spring", stiffness: 380, damping: 34 }}
-                className="flex items-center overflow-hidden"
-              >
-                <div className="mx-1.5 h-6 w-px shrink-0 bg-accent-ring" />
-                <button
-                  type="button"
-                  onClick={fab.run}
-                  aria-label={fab.label}
-                  title={fab.label}
-                  className="focus-ring grid size-11 shrink-0 place-items-center rounded-full bg-accent text-accent-contrast ring-1 ring-accent-ring shadow-[0_12px_28px_-10px_var(--accent)] transition-transform duration-200 active:scale-90"
-                >
-                  <fab.icon className="size-[18px]" strokeWidth={2.4} />
-                </button>
-              </motion.div>
+            aria-haspopup="dialog"
+            title={`Rechercher (${searchKey})`}
+            className={cn(
+              "focus-ring ml-auto flex size-10 min-w-10 items-center justify-center gap-2.5 rounded-xl text-ink-muted transition-colors hover:bg-surface-2 hover:text-ink",
+              "@min-[760px]:w-[25vw] @min-[760px]:justify-start @min-[760px]:border @min-[760px]:border-line @min-[760px]:bg-reader-canvas",
+              "@min-[760px]:pr-3 @min-[760px]:pl-3.5 @min-[760px]:hover:border-accent-ring @min-[960px]:w-[min(28vw,500px)]",
             )}
-          </AnimatePresence>
+          >
+            <Search className="size-[17px] shrink-0" strokeWidth={1.8} />
+            <span className="hidden truncate text-[13px] font-medium @min-[760px]:block">Rechercher dans les mails</span>
+            <span className="ml-auto hidden shrink-0 @min-[960px]:block"><Kbd>{searchKey}</Kbd></span>
+          </button>
+          <DIconButton label={dark ? "Passer en thème clair" : "Passer en thème sombre"} onClick={() => setDark(!dark)}>
+            {dark ? <Sun className="size-5" /> : <Moon className="size-5" />}
+          </DIconButton>
+          {!readOnly && create && (
+            <DButton
+              variant="primary"
+              aria-label={create.label}
+              title={create.label}
+              onClick={create.run}
+              className={cn("px-2.5 @min-[1160px]:px-3.5", active === "inbox" && "group-has-[[data-tier=wide]]/desktop:hidden")}
+            >
+              <create.icon className="size-5" />
+              <span className="hidden @min-[1160px]:inline">{create.label}</span>
+            </DButton>
+          )}
         </div>
       </div>
-    </div>
+    </header>
   );
 }

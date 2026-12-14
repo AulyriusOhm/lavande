@@ -98,14 +98,16 @@ describe("boîte de réception mobile · actions au clavier", () => {
 });
 
 describe("boîte de réception · compteurs de filtres", () => {
-  it("pose les compteurs actifs sur bg-ink/10, pas sur un accent translucide", async () => {
-    await openMobile();
-    const chip = screen.getAllByRole("button").find((button) => button.textContent?.startsWith("Non lus"));
-    expect(chip).toBeTruthy();
-
-    fireEvent.click(chip!);
-    const counter = chip!.querySelector("span");
-    expect(counter?.className).toContain("bg-ink/10");
-    expect(counter?.className).not.toContain("bg-accent-contrast/25");
+  it("souligne l’onglet actif et filtre les conversations selon le compteur", async () => {
+    const all = await openMobile();
+    const unread = screen.getByRole("button", { name: /^Non lus/ });
+    const count = Number(unread.querySelector("span")?.textContent);
+    expect(count).toBeGreaterThan(0);
+    fireEvent.click(unread);
+    expect(unread.getAttribute("aria-pressed")).toBe("true");
+    expect(rows()).toHaveLength(count);
+    fireEvent.click(screen.getByRole("button", { name: "Tous" }));
+    expect(unread.getAttribute("aria-pressed")).toBe("false");
+    expect(rowIds()).toEqual(all);
   });
 });

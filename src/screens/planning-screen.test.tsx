@@ -6,7 +6,7 @@ import { MailStoreProvider } from "@/lib/store";
 import { PlanningProvider } from "@/lib/planning-store";
 import { PrefsProvider } from "@/lib/prefs";
 import { ThemeProvider } from "@/lib/theme";
-import { MAIL_SUGGESTIONS, type MailSuggestion, type Task } from "@/lib/tasks";
+import { MAIL_SUGGESTIONS, TASKS, type MailSuggestion, type Task } from "@/lib/tasks";
 import { useMailStore } from "@/lib/store";
 import { createMemoryStorage } from "@/lib/sync/storage";
 
@@ -35,6 +35,16 @@ function mount(suggestions: MailSuggestion[], tasks: Task[] = []) {
     { wrapper },
   );
 }
+
+it("garde la recherche active en vue tableau et en vue liste", () => {
+  mount([], [{ ...TASKS[0]!, title: "Tri courrier", state: "todo" }, { ...TASKS[1]!, title: "Rapport", state: "doing" }]);
+  fireEvent.change(screen.getByLabelText("Rechercher une tâche"), { target: { value: "courrier" } });
+  fireEvent.click(screen.getByRole("button", { name: "Tableau" }));
+  expect(screen.getByText("Tri courrier")).toBeTruthy();
+  expect(screen.queryByText("Rapport")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Liste" }));
+  expect(screen.getByText("Tri courrier")).toBeTruthy();
+});
 
 beforeEach(() => {
   window.localStorage.clear();

@@ -103,7 +103,7 @@ type Backend = {
   sent: unknown[];
 };
 
-function mockBackend(options: { threadMessages?: ApiMessage[]; threadStatus?: number } = {}): Backend {
+function mockBackend(options: { threadMessages?: ApiMessage[]; threadStatus?: number; listWithoutBody?: boolean } = {}): Backend {
   const backend: Backend = {
     calls: [],
     threadMessages: options.threadMessages ?? [sentMessage(), apiMessage()],
@@ -123,7 +123,10 @@ function mockBackend(options: { threadMessages?: ApiMessage[]; threadStatus?: nu
       return reply([apiFolder(INBOX, "inbox"), apiFolder(SENT, "sent")]);
     }
     if (path.startsWith(`/api/accounts/${ACCOUNT}/folders/${INBOX}/threads`)) {
-      return reply([apiThread([apiMessage({ flags: { unread: false, starred: true, answered: false } })])]);
+      return reply([apiThread([apiMessage({
+        flags: { unread: false, starred: true, answered: false },
+        ...(options.listWithoutBody && { body_text: null }),
+      })])]);
     }
     if (path.startsWith(`/api/accounts/${ACCOUNT}/folders/${SENT}/threads`)) return reply([]);
     if (path === `/api/accounts/${ACCOUNT}/threads/${THREAD}`) {
@@ -187,6 +190,18 @@ describe("fil complet du message ouvert", () => {
     const sent = hook.result.current.openThread?.messages.find((message) => message.id === SENT_ID);
     expect(sent?.folder).toBe("sent");
     expect(sent?.bodyFetched).toBe(false);
+  });
+
+  it("conserve le corps trouvé par la recherche quand la liste ne fournit qu'un aperçu", async () => {
+    mockBackend({ listWithoutBody: true, threadMessages: [sentMessage(), apiMessage({ body_text: null })] });
+    const { result } = mount();
+    await waitFor(() => expect(result.current.mails).toHaveLength(1));
+    const hit = { ...result.current.mails[0]!, starred: false, body: ["Corps recherché"], bodyFetched: true };
+    act(() => result.current.openMessage(hit));
+    await waitFor(() => expect(result.current.openThread?.messages).toHaveLength(2));
+    expect(result.current.openMail?.body).toEqual(hit.body);
+    expect(result.current.openMail?.starred).toBe(true);
+    expect(result.current.openThread?.primary.body).toEqual(hit.body);
   });
 
   it("garde la version locale d'un message, drapeaux et corps compris", async () => {

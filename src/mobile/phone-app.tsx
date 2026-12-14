@@ -15,7 +15,7 @@ import {
   taskDraftFromMail,
   triageDecisionFor,
 } from "@/lib/triage";
-import { Dock, TABS, type TabId } from "@/components/dock";
+import { Dock, enabledTabs, type TabId } from "@/components/dock";
 import { AccountSwitchSheet, InboxScreen as InboxView, MailboxSheet } from "@/screens/inbox-screen";
 import { MailContextMenu } from "@/components/mail-context-menu";
 import { AnalysePanel } from "@/components/analyse-panel";
@@ -38,7 +38,9 @@ import { EventDetailSheet } from "@/screens/event-detail-sheet";
 import { SettingsScreen as SettingsView } from "@/screens/settings-screen";
 import { MessageScreen } from "@/screens/message-screen";
 import { ComposeScreen } from "@/screens/compose-screen";
+import { cleanupScope } from "@/lib/cleanup";
 import { CleanupScreen } from "@/screens/cleanup-screen";
+import { ThreadSummary } from "@/components/thread-summary";
 import { PgpScreen } from "@/screens/pgp-screen";
 import { Notice } from "@/components/ui/notice";
 import { conflictingIds, type CalendarEvent } from "@/lib/calendar";
@@ -149,10 +151,7 @@ export function PhoneApp({ native }: { native?: boolean }) {
     cancelRemoveAccount,
   } = useMailStore();
   const order = useMemo<TabId[]>(
-    () =>
-      TABS.filter((tab) =>
-        tab.id === "calendar" ? calendarEnabled : tab.id === "planning" ? planningEnabled : true,
-      ).map((tab) => tab.id),
+    () => enabledTabs(calendarEnabled, planningEnabled).map((tab) => tab.id),
     [calendarEnabled, planningEnabled],
   );
 
@@ -201,20 +200,21 @@ export function PhoneApp({ native }: { native?: boolean }) {
       .map((option) => ({ path: option.path, label: option.label }));
   }, [folderOptions, folderRecords, openMail, prefs.hiddenFolders]);
 
+  const cleanupMails = useMemo(() => cleanupScope(mails, account), [mails, account]);
   const handleScanMoreCleanup = useCallback(async () => {
     if (cleanupScanning) return;
-    const untriaged = mails.filter(
+    const untriaged = cleanupMails.filter(
       (mail) =>
         mail.source && !triageDecisionFor(mail, decisionIndex.byKey, decisionIndex.byMessageId),
     );
     if (untriaged.length === 0) return;
     setCleanupScanning(true);
     try {
-      await triageMails(untriaged, false);
+      await triageMails(untriaged.slice(0, 50), false);
     } finally {
       setCleanupScanning(false);
     }
-  }, [cleanupScanning, decisionIndex, mails, triageMails]);
+  }, [cleanupScanning, decisionIndex, cleanupMails, triageMails]);
 
   const handleSuggestFolder = useCallback(
     (mail: Mail) => {
@@ -555,7 +555,7 @@ export function PhoneApp({ native }: { native?: boolean }) {
   return (
     <div
       className={cn(
-        "relative flex h-full flex-col overflow-hidden",
+        "relative flex h-full flex-col overflow-hidden pr-[env(safe-area-inset-right,0px)] pl-[env(safe-area-inset-left,0px)]",
         !native && "pt-[env(safe-area-inset-top,0px)] sm:pt-7",
       )}
     >
@@ -567,13 +567,13 @@ export function PhoneApp({ native }: { native?: boolean }) {
           style={{ transform: `translate3d(${-index * 100}%, 0, 0)` }}
         >
           {order.map((id) => (
-            <div key={id} className="h-full w-full shrink-0 [contain:layout_style_paint]">
+            <div key={id} inert={id !== tab} className="h-full w-full shrink-0 [contain:layout_style_paint]">
               {id === "inbox" && (
                 <InboxScreen
                   mails={mails}
                   account={account}
                   folder={folder}
-                  active={tab === "inbox"}
+                  active={tab === "inbox" && !cleanupOpen}
                   navigationRef={mailNav}
                   onOpenAccounts={openAccounts}
                   onOpenFolders={openFolders}
@@ -586,7 +586,7 @@ export function PhoneApp({ native }: { native?: boolean }) {
                   onNotSpam={moveToInbox}
                   onRestore={restoreMail}
                   onOpenMenu={setContextMail}
-                  onOpenCleanup={openCleanup}
+                  onOpenCleanup={readOnly ? undefined : openCleanup}
                   onPlanMail={readOnly ? undefined : openTaskDraft}
                   onScheduleMail={readOnly ? undefined : openEventDraft}
                 />
@@ -631,19 +631,13 @@ export function PhoneApp({ native }: { native?: boolean }) {
           ))}
         </div>
 
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-28 bg-gradient-to-t from-canvas via-canvas/80 to-transparent" />
-
-        <Dock
-          active={tab}
-          onChange={changeTab}
-          onCompose={openComposer}
-          onNewTask={openEmptyTaskDraft}
-          onNewEvent={openEmptyEventDraft}
-          readOnly={readOnly}
-        />
-
         {composeDraft && !composeOpen && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-[calc(env(safe-area-inset-bottom,0px)+5.75rem)] z-[24] flex justify-center px-4">
+          <div
+            className={cn(
+              "pointer-events-none absolute inset-x-0 bottom-[22px] z-[24] flex justify-center px-3",
+              tab !== "settings" && !readOnly && "pr-[85px]",
+            )}
+          >
             <div className="pointer-events-auto inline-flex items-center gap-0.5 rounded-full border border-line py-1 pr-1 pl-3.5 glass shadow-[0_14px_34px_-20px_var(--accent)]">
               <button
                 type="button"
@@ -682,6 +676,15 @@ export function PhoneApp({ native }: { native?: boolean }) {
         )}
       </div>
 
+      <Dock
+        active={tab}
+        onChange={changeTab}
+        onCompose={openComposer}
+        onNewTask={openEmptyTaskDraft}
+        onNewEvent={openEmptyEventDraft}
+        readOnly={readOnly}
+      />
+
       <AnimatePresence>
         {openMail && openThread && (
             <motion.div
@@ -694,6 +697,7 @@ export function PhoneApp({ native }: { native?: boolean }) {
             >
               <MessageScreen
                 thread={openThread}
+                threadSummary={<ThreadSummary messages={openThread.messages} />}
                 readOnly={readOnly}
                 bodyFetching={bodyFetching}
                 onFetchBody={fetchBody}
@@ -827,13 +831,13 @@ export function PhoneApp({ native }: { native?: boolean }) {
               transition={SLIDE_TRANSITION}
             >
               <CleanupScreen
-                mails={mails}
+                mails={cleanupMails}
                 decisions={decisions}
                 thresholds={prefs.decision.thresholds}
                 customCategories={prefs.decision.customCategories}
-                onTrash={(targets) => bulkMailAction("delete", targets)}
-                onArchive={(targets) => bulkMailAction("archive", targets)}
-                onRestore={(targets) => bulkMailAction("restore", targets)}
+                onTrash={(targets) => bulkMailAction("delete", targets, "cleanup")}
+                onArchive={(targets) => bulkMailAction("archive", targets, "cleanup")}
+                onRestore={mode === "api" ? undefined : (targets) => bulkMailAction("restore", targets, "cleanup")}
                 onOpenMail={(mail) => {
                   setCleanupOpen(false);
                   openMessage(mail);

@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import wave from "@/assets/brise-wave.svg";
+import { ThreadSummary } from "@/components/thread-summary";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   AlertTriangle,
@@ -26,7 +28,7 @@ import {
   Mail as MailIcon,
   MailOpen,
   Menu,
-  Moon,
+  MessagesSquare,
   MoreHorizontal,
   Paperclip,
   PenLine,
@@ -41,7 +43,6 @@ import {
   ShieldOff,
   Sparkles,
   Star,
-  Sun,
   Tag,
   Trash2,
   WandSparkles,
@@ -68,7 +69,7 @@ import {
   type DecisionThresholds,
   type MailDecision,
 } from "@/lib/decision";
-import { countCleanupByFilter } from "@/lib/cleanup";
+import { cleanupScope, countCleanupByFilter } from "@/lib/cleanup";
 import { decisionDb, type CleanupReview } from "@/lib/decision-db";
 import { decisionMailKey } from "@/lib/decision-db";
 import {
@@ -118,9 +119,7 @@ import { useTheme } from "@/lib/theme";
 import { clockOf, cn, initials } from "@/lib/utils";
 import { Avatar } from "@/components/ui/primitives";
 import { ShinyText } from "@/components/ui/animated-text";
-import { BlurFade } from "@/components/ui/blur-fade";
 import { BorderBeam } from "@/components/ui/border-beam";
-import { NumberTicker } from "@/components/ui/number-ticker";
 import { ShimmerButton } from "@/components/ui/shimmer-button";
 import { MailBody, MailBodyLoading } from "@/components/mail-body";
 import { MailRecipients } from "@/components/mail-recipients";
@@ -142,7 +141,6 @@ import {
   openMailInNewTab,
   syncMailTabs,
 } from "@/lib/mail-tabs";
-import { detectModKey } from "@/lib/shortcuts";
 import { openDetachedMailWindow } from "@/lib/mail-window-bus";
 import {
   replyBadgeLabel,
@@ -170,8 +168,6 @@ import {
   DChip,
   DIconButton,
   EmptyState,
-  Kbd,
-  PaneTitle,
   SectionLabel,
 } from "@/desktop/ui";
 
@@ -378,8 +374,8 @@ function RailItem({
       onClick={onClick}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "focus-ring flex h-9 min-w-0 flex-1 items-center gap-2.5 rounded-[11px] px-2.5 text-[12.5px] font-semibold transition-colors duration-200",
-        active ? "bg-accent-soft text-accent-ink" : "text-ink-soft hover:bg-surface-2 hover:text-ink",
+        "focus-ring flex h-10 min-w-0 flex-1 items-center gap-2.5 rounded-[11px] px-2.5 text-[13px] font-semibold transition-colors duration-200",
+        active ? "bg-accent-soft text-accent-ink" : "text-ink-soft hover:bg-surface hover:text-ink",
       )}
     >
       <span className="grid w-4 shrink-0 place-items-center">{icon}</span>
@@ -388,7 +384,7 @@ function RailItem({
         <span
           className={cn(
             "ml-auto rounded-full px-1.5 py-0.5 text-[10.5px] font-bold tabular-nums",
-            active ? "bg-surface text-accent-ink" : "bg-surface-2 text-ink-muted",
+            active ? "bg-accent text-accent-contrast" : "text-ink-muted",
           )}
         >
           {count}
@@ -720,18 +716,22 @@ export function MorningSummary({
         type="button"
         onClick={onToggle}
         aria-label={`Déplier le ${label.toLowerCase()}`}
-        className="focus-ring flex h-[52px] w-full items-center gap-2 rounded-full border border-accent-ring/60 bg-accent-soft px-4 text-[11.5px] font-bold text-accent-ink transition-colors duration-200 hover:border-accent-ring"
+        aria-expanded={false}
+        style={{ backgroundImage: `url("${wave}")` }}
+        className="focus-ring flex min-h-16 w-full items-center gap-3 rounded-2xl bg-accent-soft bg-size-[auto_100%] bg-right bg-no-repeat px-3.5 py-2 text-left text-accent-ink transition-colors hover:bg-accent-ring/60"
       >
-        <Sparkles className="size-4 shrink-0" strokeWidth={2.4} />
-        <span className="truncate">
-          {label}
-          {summary
-            ? ` · ${summary.mailCount} mail${summary.mailCount > 1 ? "s" : ""}`
-            : demo
-              ? ` · ${TO_DO} à traiter`
-              : ` · ${unread} non lus`}
+        <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-accent text-accent-contrast shadow-md shadow-accent/25">
+          <Sparkles className={cn("size-5", loading && "animate-pulse")} />
         </span>
-        <ChevronDown className="ml-auto size-4 shrink-0" />
+        <span className="min-w-0">
+          <span className="block truncate text-[13px] font-bold">{label}</span>
+          <span className="block truncate text-xs font-medium text-ink-soft">
+            {loading
+              ? "Enrichissement…"
+              : `${unread} non lu${unread > 1 ? "s" : ""}${summary ? ` · ${summary.mailCount} analysé${summary.mailCount > 1 ? "s" : ""}` : ""}`}
+          </span>
+        </span>
+        <ChevronDown className="ml-auto size-4 shrink-0 -rotate-90" />
       </button>
     );
   }
@@ -1199,7 +1199,6 @@ function ThreadRow({
   thread,
   selected,
   checked,
-  delay,
   decision = null,
   decisionPending = false,
   decisionThresholds = DEFAULT_DECISION_THRESHOLDS,
@@ -1221,7 +1220,6 @@ function ThreadRow({
   thread: Thread;
   selected: boolean;
   checked: boolean;
-  delay: number;
   decision?: MailDecision | null;
   decisionPending?: boolean;
   decisionThresholds?: DecisionThresholds;
@@ -1306,186 +1304,186 @@ function ThreadRow({
   ];
 
   return (
-    <BlurFade delay={delay} yOffset={10}>
+    <div
+      className={cn(
+        "group relative rounded-[14px] transition-colors duration-150",
+        selected || checked
+          ? "bg-accent-soft"
+          : "hover:bg-surface-2 after:absolute after:right-4 after:bottom-0 after:left-16 after:h-px after:bg-line",
+      )}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        onMenu({ x: event.clientX, y: event.clientY });
+      }}
+    >
+      <button
+        type="button"
+        onClick={(event) => onOpen(event)}
+        onDoubleClick={(event) => {
+          if (!onOpenNewTab) return;
+          event.preventDefault();
+          onOpenNewTab();
+        }}
+        onMouseDown={(event) => {
+          if (event.button === 1 && onOpenNewTab) event.preventDefault();
+        }}
+        onAuxClick={(event) => {
+          if (event.button !== 1 || !onOpenNewTab) return;
+          event.preventDefault();
+          onOpenNewTab();
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" && event.key !== " ") return;
+          event.preventDefault();
+          onOpen(null);
+        }}
+        aria-current={selected}
+        aria-pressed={checked}
+        data-mail-row={thread.id}
+        data-thread-count={thread.count}
+        aria-label={`${name} — ${thread.subject}${unread ? " · non lu" : ""}${
+          checked ? " · sélectionné" : ""
+        }`}
+        className="focus-row absolute inset-0 rounded-[16px]"
+      />
+
       <div
         className={cn(
-          "group relative rounded-[16px] border transition-colors duration-200",
-          selected || checked
-            ? "border-transparent bg-accent-soft ring-1 ring-accent-ring"
-            : unread
-              ? cn(
-                  "border-accent-ring/60 bg-surface hover:border-accent-ring",
-                  !tight && "shadow-[0_10px_30px_-24px_var(--accent)]",
-                )
-              : "border-transparent hover:bg-surface-2",
+          "pointer-events-none relative flex gap-3",
+          tight ? "px-3 py-2" : "px-4 py-[18px]",
         )}
-        onContextMenu={(event) => {
-          event.preventDefault();
-          onMenu({ x: event.clientX, y: event.clientY });
-        }}
       >
-        <button
-          type="button"
-          onClick={(event) => onOpen(event)}
-          onDoubleClick={(event) => {
-            if (!onOpenNewTab) return;
-            event.preventDefault();
-            onOpenNewTab();
-          }}
-          onMouseDown={(event) => {
-            if (event.button === 1 && onOpenNewTab) event.preventDefault();
-          }}
-          onAuxClick={(event) => {
-            if (event.button !== 1 || !onOpenNewTab) return;
-            event.preventDefault();
-            onOpenNewTab();
-          }}
-          onKeyDown={(event) => {
-            if (event.key !== "Enter" && event.key !== " ") return;
-            event.preventDefault();
-            onOpen(null);
-          }}
-          aria-current={selected}
-          aria-pressed={checked}
-          data-mail-row={thread.id}
-          aria-label={`${name} — ${thread.subject}${unread ? " · non lu" : ""}${
-            checked ? " · sélectionné" : ""
-          }`}
-          className="focus-row absolute inset-0 rounded-[16px]"
-        />
-
-        <div
-          className={cn(
-            "pointer-events-none relative flex gap-3",
-            tight ? "px-3 py-2" : "px-3.5 py-3",
-          )}
-        >
-          <div className="relative shrink-0">
-            {thread.count > 1 ? (
-              <div className={cn("relative", tight ? "h-[28px] w-[34px]" : "h-[40px] w-[48px]")}>
-                <span
-                  className={cn(
-                    "absolute bottom-0 rounded-full border border-line bg-surface-2/70",
-                    tight ? "left-[6px] size-[28px]" : "left-[8px] size-[34px]",
-                  )}
-                />
-                <span
-                  className={cn(
-                    "absolute bottom-0 rounded-full border border-line bg-surface-2/70",
-                    tight ? "left-[3px] size-[28px]" : "left-[4px] size-[34px]",
-                  )}
-                />
-                <Avatar
-                  name={avatarName}
-                  tone={mail.tone}
-                  size={tight ? 28 : 40}
-                  rounded="rounded-full"
-                  className="absolute bottom-0 left-0"
-                />
-              </div>
-            ) : (
-              <Avatar name={avatarName} tone={mail.tone} size={tight ? 28 : 40} rounded="rounded-full" />
-            )}
-            {checked ? (
-              <span className="absolute -top-1 -left-1 grid size-4 place-items-center rounded-full border-2 border-surface bg-accent text-accent-contrast">
-                <Check className="size-2.5" strokeWidth={3.5} />
-              </span>
-            ) : unread ? (
-              <span className="absolute top-0 left-0 size-2.5 rounded-full border-2 border-surface bg-accent" />
-            ) : null}
-          </div>
-
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5">
-              <p
+        <div className="relative shrink-0">
+          {thread.count > 1 ? (
+            <div className={cn("relative", tight ? "h-[28px] w-[34px]" : "h-[40px] w-[48px]")}>
+              <span
                 className={cn(
-                  "min-w-0 truncate text-[13px] leading-tight",
-                  unread ? "font-extrabold text-ink" : "font-semibold text-ink-soft",
+                  "absolute bottom-0 rounded-full border border-line bg-surface-2/70",
+                  tight ? "left-[6px] size-[28px]" : "left-[8px] size-[34px]",
                 )}
-              >
-                {name}
-              </p>
-              {account ? <Badge tone={accountTone(mail.account)}>{account.label}</Badge> : null}
-              {replyStatus ? (
-                <span
-                  className={cn(
-                    "inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-bold",
-                    replyStatus.kind === "colleague"
-                      ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
-                      : "bg-accent-soft text-accent-ink",
-                  )}
-                >
-                  <CornerUpLeft className="size-2.5" strokeWidth={2.6} />
-                  {replyBadgeLabel(replyStatus)}
-                </span>
-              ) : null}
-              {aiMode && suspect ? (
-                <span className="inline-flex shrink-0 items-center rounded-full bg-rose-500/12 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300">
-                  Suspect
-                </span>
-              ) : null}
-              {mail.pgp === "encrypted" ? (
-                <Lock className="size-3.5 shrink-0 text-emerald-700 dark:text-emerald-300" strokeWidth={2.6} />
-              ) : mail.pgp === "signed" ? (
-                <ShieldCheck className="size-3.5 shrink-0 text-sky-700 dark:text-sky-300" strokeWidth={2.6} />
-              ) : null}
-              <span className="ml-auto shrink-0 text-[11px] font-bold tabular-nums text-ink-muted">{thread.time}</span>
+              />
+              <span
+                className={cn(
+                  "absolute bottom-0 rounded-full border border-line bg-surface-2/70",
+                  tight ? "left-[3px] size-[28px]" : "left-[4px] size-[34px]",
+                )}
+              />
+              <Avatar
+                name={avatarName}
+                tone={mail.tone}
+                size={tight ? 28 : 40}
+                rounded="rounded-full"
+                className="absolute bottom-0 left-0"
+              />
             </div>
+          ) : (
+            <Avatar name={avatarName} tone={mail.tone} size={tight ? 28 : 40} rounded="rounded-full" />
+          )}
+          {checked ? (
+            <span className="absolute -top-1 -left-1 grid size-4 place-items-center rounded-full border-2 border-surface bg-accent text-accent-contrast">
+              <Check className="size-2.5" strokeWidth={3.5} />
+            </span>
+          ) : unread ? (
+            <span className="absolute top-0 left-0 size-2.5 rounded-full border-2 border-surface bg-accent" />
+          ) : null}
+        </div>
 
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
             <p
               className={cn(
-                "truncate text-ink",
-                tight ? "mt-0.5 text-[13px]" : "mt-1 text-[13.5px] leading-[18px]",
-                unread ? "font-bold" : "font-semibold",
+                "min-w-0 truncate text-[13px] leading-tight",
+                unread ? "font-extrabold text-ink" : "font-semibold text-ink-soft",
               )}
             >
-              {thread.subject}
+              {name}
             </p>
-
-            <PreviewLine
-              preview={preview}
-              previewStyle={previewStyle}
-              excerpt={(replyStatus ? replyPreviewLine(replyStatus) : null) ?? thread.preview}
-              decision={decision}
-              decisionThresholds={decisionThresholds}
-              customCategories={customCategories}
-              endPending={decisionPending}
-              tight={tight}
-            />
-
-            {!aiMode && decisionBadges.length > 0 ? (
-              <div className="mt-1.5 flex flex-wrap items-center gap-1">
-                {decisionBadges.map((badge) => (
-                  <span
-                    key={badge.label}
-                    className={cn(
-                      "inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-[10px] font-bold",
-                      badge.className,
-                    )}
-                  >
-                    {badge.label}
-                  </span>
-                ))}
-              </div>
+            {tight && account ? <Badge tone={accountTone(mail.account)}>{account.label}</Badge> : null}
+            {replyStatus ? (
+              <span
+                className={cn(
+                  "inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-bold",
+                  replyStatus.kind === "colleague"
+                    ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
+                    : "bg-accent-soft text-accent-ink",
+                )}
+              >
+                <CornerUpLeft className="size-2.5" strokeWidth={2.6} />
+                {replyBadgeLabel(replyStatus)}
+              </span>
             ) : null}
+            {aiMode && suspect ? (
+              <span className="inline-flex shrink-0 items-center rounded-full bg-rose-500/12 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300">
+                Suspect
+              </span>
+            ) : null}
+            {mail.pgp === "encrypted" ? (
+              <Lock className="size-3.5 shrink-0 text-emerald-700 dark:text-emerald-300" strokeWidth={2.6} />
+            ) : mail.pgp === "signed" ? (
+              <ShieldCheck className="size-3.5 shrink-0 text-sky-700 dark:text-sky-300" strokeWidth={2.6} />
+            ) : null}
+            <span className="ml-auto shrink-0 text-[11px] font-bold tabular-nums text-ink-muted">{thread.time}</span>
           </div>
-        </div>
 
-        <div
-          className={cn(
-            "glass absolute top-1.5 right-1.5 flex items-center gap-0.5 rounded-full p-0.5",
-            "pointer-events-none opacity-0 transition-opacity duration-200",
-            "group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100",
+          <p
+            className={cn(
+              "truncate text-ink",
+              tight ? "mt-0.5 text-[13px]" : "mt-1 text-[13.5px] leading-[18px]",
+              unread ? "font-bold" : "font-semibold",
+            )}
+          >
+            {thread.subject}
+          </p>
+
+          <PreviewLine
+            preview={preview}
+            previewStyle={previewStyle}
+            excerpt={(replyStatus ? replyPreviewLine(replyStatus) : null) ?? thread.preview}
+            decision={decision}
+            decisionThresholds={decisionThresholds}
+            customCategories={customCategories}
+            endPending={decisionPending}
+            tight={tight}
+          />
+
+          {!tight && account && (
+            <div className="mt-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-ink-muted">
+              <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: account.color }} />
+              <span className="truncate">{account.label}</span>
+            </div>
           )}
-        >
-          {quick.map((action) => (
-            <DIconButton key={action.label} label={action.label} onClick={action.run} className="size-6">
-              <ActionIcon action={action} size="size-3.5" />
-            </DIconButton>
-          ))}
+          {!aiMode && decisionBadges.length > 0 ? (
+            <div className="mt-1.5 flex flex-wrap items-center gap-1">
+              {decisionBadges.map((badge) => (
+                <span
+                  key={badge.label}
+                  className={cn(
+                    "inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-[10px] font-bold",
+                    badge.className,
+                  )}
+                >
+                  {badge.label}
+                </span>
+              ))}
+            </div>
+          ) : null}
         </div>
       </div>
-    </BlurFade>
+
+      <div
+        className={cn(
+          "glass absolute top-1.5 right-1.5 flex items-center gap-0.5 rounded-full p-0.5",
+          "pointer-events-none opacity-0 transition-opacity duration-200",
+          "group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100",
+        )}
+      >
+        {quick.map((action) => (
+          <DIconButton key={action.label} label={action.label} onClick={action.run} className="size-6">
+            <ActionIcon action={action} size="size-3.5" />
+          </DIconButton>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -1532,6 +1530,7 @@ export function DesktopInbox({
     moveToFolder,
     restoreMail,
     emptyTrash,
+    openComposer,
     openMessage,
     closeMessage,
     replyTo,
@@ -1564,7 +1563,7 @@ export function DesktopInbox({
     trustDomain,
     notify,
   } = useMailStore();
-  const { dark, setDark, brand } = useTheme();
+  const { brand } = useTheme();
   const prefs = usePrefs();
   const { decision: decisionPrefs } = prefs;
   const smartActive = decisionReady(decisionPrefs) || Object.keys(decisions).length > 0;
@@ -1595,7 +1594,8 @@ export function DesktopInbox({
     folderLabel: string;
     confidence: number;
   } | null>(null);
-  const [summaryOpen, setSummaryOpen] = useState(true);
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const [expandedHistory, setExpandedHistory] = useState<string | null>(null);
   const [collapsedPrevious, setCollapsedPrevious] = useState<string[]>([]);
   const [pgpKeys, setPgpKeys] = useState<PgpKey[] | null>(null);
   const [downloading, setDownloading] = useState<string | null>(null);
@@ -1835,11 +1835,12 @@ export function DesktopInbox({
     };
   }, [smartActive, cleanupOpen]);
 
+  const cleanupMails = useMemo(() => cleanupScope(mails, account), [mails, account]);
   const cleanupCount = useMemo(
     () =>
       smartActive
         ? countCleanupByFilter(
-            mails,
+            cleanupMails,
             decisions,
             cleanupReviews,
             cleanupProtected,
@@ -1848,12 +1849,12 @@ export function DesktopInbox({
             decisionPrefs.customCategories,
           ).all
         : 0,
-    [smartActive, mails, decisions, cleanupReviews, cleanupProtected, decisionPrefs.thresholds, decisionPrefs.customCategories],
+    [smartActive, cleanupMails, decisions, cleanupReviews, cleanupProtected, decisionPrefs.thresholds, decisionPrefs.customCategories],
   );
 
   const handleScanMoreCleanup = useCallback(async () => {
     if (cleanupScanning) return;
-    const untriaged = mails.filter(
+    const untriaged = cleanupMails.filter(
       (entry) =>
         entry.source && !triageDecisionFor(entry, decisionIndex.byKey, decisionIndex.byMessageId),
     );
@@ -1863,11 +1864,11 @@ export function DesktopInbox({
     }
     setCleanupScanning(true);
     try {
-      await triageMails(untriaged, false);
+      await triageMails(untriaged.slice(0, 50), false);
     } finally {
       setCleanupScanning(false);
     }
-  }, [cleanupScanning, decisionIndex, mails, triageMails]);
+  }, [cleanupScanning, decisionIndex, cleanupMails, triageMails]);
 
   const visible = threads.filter((thread) => {
     if (filter === "unread") return thread.unread > 0;
@@ -2435,7 +2436,8 @@ export function DesktopInbox({
       ? threadMessages.slice(0, openIndex)
       : threadMessages.filter((message) => message.id !== mail?.id);
   const later = openIndex >= 0 ? threadMessages.slice(openIndex + 1) : [];
-  const history = [...earlier, ...later];
+  const historyOpen = expandedHistory === mail?.id;
+  const history = historyOpen ? [...earlier, ...later] : later;
   const openReplyStatus =
     mail && openThread && mail.folder !== "sent" && mail.folder !== "drafts"
       ? threadReplyStatus(openThread, {
@@ -2455,9 +2457,6 @@ export function DesktopInbox({
   const toggleAllPrevious = (list: Mail[]) =>
     setCollapsedPrevious(allExpanded(list) ? list.map((message) => message.id) : []);
 
-  // Les messages du fil sont dépliés par défaut : leur corps se lit dès qu'ils
-  // sont visibles. La clé est la liste des corps manquants, pas `history`
-  // (nouveau tableau à chaque rendu) : une lecture ratée n'est pas rejouée.
   const pendingBodies = history
     .filter((message) => !collapsedPrevious.includes(message.id) && !message.bodyFetched)
     .map((message) => message.id)
@@ -2579,25 +2578,45 @@ export function DesktopInbox({
     );
   };
 
-  const historySection = (label: string, list: Mail[], suffix: string) =>
-    list.length === 0 ? null : (
-      <div className="mt-7 border-t border-line pt-4">
+  const historySection = (list: Mail[], previous: boolean) => {
+    if (!list.length || !mail) return null;
+    const expanded = !previous || historyOpen;
+    const suffix = previous ? "antérieurs" : "suivants";
+    const label = list.length === 1 ? `1 message ${suffix.slice(0, -1)}` : `${list.length} messages ${suffix}`;
+    return (
+      <div className="mt-4 rounded-2xl border border-line bg-surface p-3">
         <div className="flex items-center gap-2">
-          <SectionLabel>{label}</SectionLabel>
-          <button
-            type="button"
-            onClick={() => toggleAllPrevious(list)}
-            aria-label={`${allExpanded(list) ? "Tout replier" : "Tout déplier"} les messages ${suffix}`}
-            className="focus-ring relative ml-auto rounded-full px-2 py-0.5 text-[11.5px] font-bold text-ink-muted transition-colors duration-200 before:absolute before:-inset-2 before:rounded-full before:content-[''] hover:bg-surface-2 hover:text-ink"
-          >
-            {allExpanded(list) ? "Tout replier" : "Tout déplier"}
-          </button>
+          {previous ? (
+            <button
+              type="button"
+              aria-expanded={historyOpen}
+              onClick={() => setExpandedHistory(historyOpen ? null : mail.id)}
+              className="focus-ring flex min-w-0 flex-1 items-center gap-2 rounded-xl p-1 text-left hover:bg-surface-2"
+            >
+              <MessagesSquare className="size-5 shrink-0 text-accent-ink" />
+              <span className="min-w-0">
+                <span className="block text-[13px] font-bold">{label}</span>
+                <span className="block truncate text-xs text-ink-muted">{openThread?.participants.join(", ")}</span>
+              </span>
+              <ChevronDown className={cn("ml-auto size-4 shrink-0", historyOpen && "rotate-180")} />
+            </button>
+          ) : <SectionLabel>{label}</SectionLabel>}
+          {expanded && (
+            <button
+              type="button"
+              onClick={() => toggleAllPrevious(list)}
+              aria-label={`${allExpanded(list) ? "Tout replier" : "Tout déplier"} les messages ${suffix}`}
+              className="focus-ring ml-auto rounded-full px-2 py-2 text-xs font-bold text-ink-muted hover:bg-surface-2 hover:text-ink"
+            >
+              {allExpanded(list) ? "Tout replier" : "Tout déplier"}
+            </button>
+          )}
         </div>
-
-        <div className="mt-2.5 space-y-2.5">{list.map(messageCard)}</div>
+        {(previous || !earlier.length) && <ThreadSummary key={mail.id} messages={threadMessages} />}
+        {expanded && <div className="mt-2.5 space-y-2.5">{list.map(messageCard)}</div>}
       </div>
     );
-
+  };
 
   const readerActions: QuickAction[] = mail && !readOnly
     ? [
@@ -2738,13 +2757,6 @@ export function DesktopInbox({
               <BrandMark size={22} />
               <p className="text-[14.5px] font-extrabold tracking-[-0.035em] text-ink">{brand}</p>
               <DesktopEnvironmentBar variant="inline" className="ml-auto" />
-              <DIconButton
-                label={dark ? "Passer en thème clair" : "Passer en thème sombre"}
-                onClick={() => setDark(!dark)}
-                className={cn("size-8", !prefs.environments.enabled && "ml-auto")}
-              >
-                {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
-              </DIconButton>
             </div>
             {mailAccounts.length > 0 ? (
               <div
@@ -2804,7 +2816,7 @@ export function DesktopInbox({
 
         <aside
           className={cn(
-            "flex min-h-0 flex-col border-r border-line bg-canvas",
+            "flex min-h-0 flex-col border-r border-line bg-sidebar",
             portrait || tier !== "wide"
               ? portraitDrawerOpen
                 ? "absolute inset-y-0 left-0 z-40 w-[268px] shadow-2xl"
@@ -2814,10 +2826,20 @@ export function DesktopInbox({
         >
           <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-2.5 pt-3 pb-2">
             <div className="flex min-h-full flex-col">
-              <DesktopEnvironmentBar variant="rail" />
               <div className="flex items-center gap-2 px-1.5">
-                <BrandMark size={24} />
-                <p className="text-[15px] font-extrabold tracking-[-0.035em] text-ink">{brand}</p>
+                {!readOnly && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPortraitDrawerOpen(false);
+                      openComposer();
+                    }}
+                    className="focus-ring flex h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-accent px-2 text-[13px] font-bold text-accent-contrast shadow-md shadow-accent/20 hover:brightness-105"
+                  >
+                    <PenLine className="size-4 shrink-0" />
+                    <span className="truncate">Nouveau message</span>
+                  </button>
+                )}
                 {portrait || tier !== "wide" ? (
                   <DIconButton
                     label="Fermer les dossiers"
@@ -2826,20 +2848,16 @@ export function DesktopInbox({
                   >
                     <X className="size-4" />
                   </DIconButton>
-                ) : (
-                  <DIconButton
-                    label={dark ? "Passer en thème clair" : "Passer en thème sombre"}
-                    onClick={() => setDark(!dark)}
-                    className="ml-auto size-7"
-                  >
-                    {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
-                  </DIconButton>
-                )}
+                ) : null}
               </div>
 
-              <SectionLabel className="mt-4 mb-1.5 px-2.5">Comptes</SectionLabel>
-              <div className="space-y-0.5">
-                {(mailAccounts.length > 1) && (
+              <details className="group/accounts mt-4 space-y-0.5">
+                <summary aria-label="Choisir un compte mail" className="focus-ring flex h-10 cursor-pointer list-none items-center gap-2.5 rounded-xl px-2.5 text-[13px] font-bold hover:bg-surface">
+                  <Layers className="size-4 shrink-0" />
+                  <span className="truncate">{accountById(account)?.label ?? "Tous les comptes"}</span>
+                  <ChevronDown className="ml-auto size-4 shrink-0 group-open/accounts:rotate-180" />
+                </summary>
+                {mailAccounts.length > 1 && (
                   <RailItem
                     active={account === ALL_ACCOUNTS}
                     onClick={() => {
@@ -2864,9 +2882,9 @@ export function DesktopInbox({
                     icon={<span className="size-2 rounded-full" style={{ backgroundColor: entry.color }} />}
                   />
                 ))}
-              </div>
+              </details>
 
-              <SectionLabel className="mt-4 mb-1.5 px-2.5">Dossiers</SectionLabel>
+              <SectionLabel className="mt-3 mb-1.5 px-2.5">Dossiers</SectionLabel>
               <div className="space-y-0.5">
                 {folderRows.map((row) => {
                   const entry = row.node.item;
@@ -2992,7 +3010,8 @@ export function DesktopInbox({
           </div>
           <div className="shrink-0 px-2.5 pb-4 pt-2">
             <OutboxBadge />
-            <div className="rounded-[16px] border border-line bg-surface-2/60 p-2.5">
+            <DesktopEnvironmentBar variant="rail" />
+            <div className="border-t border-line px-2.5 pt-2.5">
               <div className="flex items-center gap-1.5">
                 <Lock className="size-3.5 shrink-0 text-accent-ink" strokeWidth={2.6} />
                 <p className="text-[11px] font-bold text-ink">PGP</p>
@@ -3002,7 +3021,7 @@ export function DesktopInbox({
                   </Badge>
                 ) : (
                   <span className="ml-auto text-[11px] font-semibold text-ink-muted">
-                    {pgpKeys === null ? "chargement…" : "aucune clé"}
+                    {pgpKeys === null ? "Chargement de la clé…" : "Aucune clé PGP"}
                   </span>
                 )}
               </div>
@@ -3028,11 +3047,7 @@ export function DesktopInbox({
                     </p>
                   ) : null}
                 </>
-              ) : (
-                <p className="mt-1.5 text-[11px] font-medium text-ink-muted">
-                  {pgpKeys === null ? "Chargement de la clé…" : "Aucune clé PGP"}
-                </p>
-              )}
+              ) : null}
             </div>
           </div>
         </aside>
@@ -3057,7 +3072,7 @@ export function DesktopInbox({
           )}
           style={portrait && mail ? { height: clampedPortraitListHeight } : undefined}
         >
-          <div className="shrink-0 px-4 pt-4 pb-2">
+          <div className="@container shrink-0 px-4 pt-5 pb-2">
             <div className="flex items-center gap-2">
               {!portrait && tier !== "wide" ? (
                 <DIconButton
@@ -3067,20 +3082,28 @@ export function DesktopInbox({
                   <Menu className="size-4" />
                 </DIconButton>
               ) : null}
-              <PaneTitle
-                small={prefs.mailDensity === "compact"}
-                hint={
-                  reception ? (
-                    <>
-                      <NumberTicker value={unreadThreads} /> non lus
-                    </>
-                  ) : (
-                    `${visible.length} conversation${visible.length > 1 ? "s" : ""}`
-                  )
-                }
+              <h1
+                className={cn(
+                  "min-w-0 flex-1 truncate font-extrabold tracking-[-0.04em] text-ink",
+                  prefs.mailDensity === "compact" ? "text-[15px]" : "text-[22px] @[350px]:text-[24px]",
+                )}
+                title={heading}
               >
                 {heading}
-              </PaneTitle>
+              </h1>
+              {reception && smartActive && !readOnly && (
+                <button
+                  type="button"
+                  onClick={() => setCleanupOpen(true)}
+                  aria-label={cleanupCount ? `Nettoyage · ${cleanupCount}` : "Nettoyage"}
+                  title="Nettoyage intelligent"
+                  className="focus-ring inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-accent-ring bg-accent-soft px-2.5 text-xs font-bold text-accent-ink"
+                >
+                  <WandSparkles className="size-3.5" />
+                  <span className="hidden @[360px]:inline">Nettoyage</span>
+                  {cleanupCount > 0 && <span className="tabular-nums">{cleanupCount}</span>}
+                </button>
+              )}
               <DIconButton
                 label={syncing ? "Synchronisation en cours" : "Synchroniser le dossier"}
                 onClick={syncFolder}
@@ -3089,28 +3112,7 @@ export function DesktopInbox({
               >
                 <RefreshCw className={cn("size-4", syncing && "animate-spin")} />
               </DIconButton>
-              {!portrait && tier !== "wide" ? (
-                <DIconButton
-                  label={dark ? "Passer en thème clair" : "Passer en thème sombre"}
-                  onClick={() => setDark(!dark)}
-                >
-                  {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
-                </DIconButton>
-              ) : null}
             </div>
-
-            <button
-              type="button"
-              onClick={onOpenSearch}
-              aria-label="Ouvrir la recherche globale"
-              className="focus-ring mt-3 flex h-9 w-full items-center gap-2 rounded-full border border-line bg-surface-2 px-3 text-[12px] font-semibold text-ink-muted transition-colors duration-200 hover:border-accent-ring hover:text-ink-soft"
-            >
-              <Search className="size-3.5 shrink-0" />
-              <span className="truncate">Rechercher dans tous les mails…</span>
-              <span className="ml-auto shrink-0">
-                <Kbd>{detectModKey() === "meta" ? "⌘K" : "Ctrl+K"}</Kbd>
-              </span>
-            </button>
 
             {!portrait && tier !== "wide" && (folderOptions.length > 0 || mailAccounts.length > 0) ? (
               <div className="mt-2.5 flex flex-wrap gap-1.5" data-testid="inbox-scope">
@@ -3156,12 +3158,23 @@ export function DesktopInbox({
               </div>
             ) : null}
 
-            <div className="mt-2.5 flex flex-wrap gap-1.5 pb-1">
+            <div className="no-scrollbar mt-2 flex gap-4 overflow-x-auto border-b border-line">
               {FILTERS.map((entry) => (
-                <DChip key={entry.id} active={filter === entry.id} onClick={() => selectFilter(entry.id)}>
+                <button
+                  key={entry.id}
+                  type="button"
+                  aria-pressed={filter === entry.id}
+                  onClick={() => selectFilter(entry.id)}
+                  className="focus-ring inline-flex h-10 shrink-0 items-center gap-1 border-b-[3px] border-transparent text-xs font-semibold text-ink-muted hover:text-ink aria-pressed:border-accent aria-pressed:text-accent-ink"
+                >
                   {entry.label}
-                </DChip>
+                  {entry.id === "unread" && unreadThreads > 0 && (
+                    <span className="rounded-lg bg-accent-soft px-1.5 text-[11px] text-accent-ink">{unreadThreads}</span>
+                  )}
+                </button>
               ))}
+            </div>
+            <div className="mt-2.5 flex flex-wrap gap-1.5 empty:hidden">
               {smartActive ? (
                 <>
                   {primarySmartChips.map((item) => {
@@ -3282,18 +3295,6 @@ export function DesktopInbox({
                       </button>
                     </span>
                   ) : null}
-                  <DChip onClick={() => setCleanupOpen(true)}>
-                    <Sparkles className="size-3.5" />
-                    <span>Nettoyage</span>
-                    {cleanupCount > 0 ? (
-                      <span
-                        aria-hidden
-                        className="rounded-full bg-accent-soft px-1.5 text-[10px] font-bold text-accent-ink tabular-nums"
-                      >
-                        {cleanupCount}
-                      </span>
-                    ) : null}
-                  </DChip>
                 </>
               ) : null}
             </div>
@@ -3413,7 +3414,7 @@ export function DesktopInbox({
             ref={listRef}
             className={cn(
               "mt-2 min-h-0 flex-1 overflow-y-auto px-2",
-              portrait && Boolean(mail) ? "pb-16" : "pb-[104px]",
+              selectedIds.size > 0 ? "pb-20" : "pb-4",
             )}
           >
             {reception ? (
@@ -3516,7 +3517,6 @@ export function DesktopInbox({
                         thread={thread}
                         selected={selectedThreadId === thread.id}
                         checked={selectedIds.has(thread.id)}
-                        delay={Math.min(0.4, 0.06 + index * 0.04)}
                         decision={decision}
                         decisionPending={decisionPending}
                         decisionThresholds={decisionPrefs.thresholds}
@@ -3561,6 +3561,12 @@ export function DesktopInbox({
                       </DButton>
                     </div>
                   ) : null}
+                  <div className="mt-3 flex justify-center">
+                    <DButton size="sm" variant="ghost" onClick={onOpenSearch}>
+                      <Search className="size-3.5" />
+                      Rechercher dans tous les mails
+                    </DButton>
+                  </div>
                   {filter === "all" && mode === "api" ? (
                     <div className="mt-3 flex justify-center">
                       <DButton size="sm" variant="soft" onClick={syncFolder} disabled={syncing}>
@@ -3588,7 +3594,7 @@ export function DesktopInbox({
               mails={selectedMails}
               folder={folder}
               allSelected={selectedIds.size >= visible.length}
-              bottomClass={portrait && Boolean(mail) ? "bottom-3" : "bottom-24"}
+              bottomClass="bottom-3"
               onAction={(kind) => {
                 bulkMailAction(kind, selectedMails);
                 clearSelection();
@@ -3637,7 +3643,7 @@ export function DesktopInbox({
           tabIndex={-1}
           aria-label="Panneau de lecture"
           className={cn(
-            "flex min-h-0 flex-col outline-none",
+            "flex min-h-0 flex-col bg-reader-canvas outline-none",
             portrait && (mail ? "flex-1" : "hidden"),
             !portrait && tier === "narrow" && "absolute inset-0 z-30 bg-canvas",
             !portrait && tier === "narrow" && !mail && "hidden",
@@ -3653,7 +3659,7 @@ export function DesktopInbox({
                 exit={{ opacity: 0 }}
                 transition={{ duration: reduceMotion ? 0 : 0.15 }}
               >
-              <div className="sticky top-0 z-20 shrink-0">
+              <div className="sticky top-0 z-20 flex shrink-0 flex-col">
                 {openTabs.length >= 2 ? (
                   <div
                     role="tablist"
@@ -3732,7 +3738,7 @@ export function DesktopInbox({
                 ) : null}
                 <header
                   className={cn(
-                    "flex items-start gap-3 bg-surface pt-4 pb-3",
+                    "order-1 flex items-start gap-3 bg-reader-canvas pt-5 pb-1",
                     !portrait && tier === "wide" ? "px-6" : "px-5",
                   )}
                 >
@@ -3749,7 +3755,7 @@ export function DesktopInbox({
                     </DIconButton>
                   ) : null}
                   <div className="min-w-0 flex-1">
-                    <h1 className="break-words text-[20px] leading-[1.28] font-extrabold tracking-[-0.03em] text-ink">
+                    <h1 className="break-words text-[clamp(20px,1.8vw,28px)] leading-[1.28] font-extrabold tracking-[-0.035em] text-ink">
                       {mail.subject}
                     </h1>
                     <div className="mt-1 flex min-w-0 flex-wrap items-center gap-2">
@@ -4022,11 +4028,11 @@ export function DesktopInbox({
 
               <div
                 className={cn(
-                  "min-h-0 flex-1 overflow-y-auto bg-reader-canvas py-5 pb-[120px]",
+                  "min-h-0 flex-1 overflow-y-auto bg-reader-canvas py-4 pb-8",
                   !portrait && tier === "wide" ? "px-6" : "px-4",
                 )}
               >
-                <BlurFade yOffset={6}>
+                <div>
                   {leadReply && openReplyStatus ? (
                     <div className="mb-5">
                       <section
@@ -4102,7 +4108,7 @@ export function DesktopInbox({
 
                   <article
                     data-testid="mail-reader-card"
-                    className="overflow-hidden rounded-[18px] border border-line bg-surface shadow-[0_1px_2px_rgba(27,21,35,0.04),0_8px_22px_-16px_rgba(27,21,35,0.14)]"
+                    className="overflow-hidden rounded-2xl border border-line bg-surface"
                   >
                     <div className="px-5 py-4">
                       <div className="flex items-center gap-3">
@@ -4328,21 +4334,12 @@ export function DesktopInbox({
                     </div>
                   </article>
 
-                  {historySection(
-                    `${earlier.length} message${earlier.length > 1 ? "s" : ""} antérieur${
-                      earlier.length > 1 ? "s" : ""
-                    }`,
-                    earlier,
-                    "antérieurs",
+                  {historySection(earlier, true)}
+                  {historySection(laterDisplay, false)}
+                  {earlier.length === 0 && laterDisplay.length === 0 && threadMessages.length > 1 && (
+                    <ThreadSummary key={mail.id} messages={threadMessages} />
                   )}
-                  {historySection(
-                    `${laterDisplay.length} message${laterDisplay.length > 1 ? "s" : ""} suivant${
-                      laterDisplay.length > 1 ? "s" : ""
-                    }`,
-                    laterDisplay,
-                    "suivants",
-                  )}
-                </BlurFade>
+                </div>
               </div>
               </motion.div>
             ) : (
@@ -4420,13 +4417,13 @@ export function DesktopInbox({
         >
           <div className="h-[min(86vh,760px)] w-full max-w-3xl overflow-hidden rounded-[28px] border border-line bg-canvas shadow-2xl">
             <CleanupScreen
-              mails={mails}
+              mails={cleanupMails}
               decisions={decisions}
               thresholds={decisionPrefs.thresholds}
               customCategories={decisionPrefs.customCategories}
-              onTrash={(targets) => bulkMailAction("delete", targets)}
-              onArchive={(targets) => bulkMailAction("archive", targets)}
-              onRestore={(targets) => bulkMailAction("restore", targets)}
+              onTrash={(targets) => bulkMailAction("delete", targets, "cleanup")}
+              onArchive={(targets) => bulkMailAction("archive", targets, "cleanup")}
+              onRestore={mode === "api" ? undefined : (targets) => bulkMailAction("restore", targets, "cleanup")}
               onOpenMail={(target) => {
                 setCleanupOpen(false);
                 openMessage(target);

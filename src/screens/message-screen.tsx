@@ -10,12 +10,17 @@ import {
   CornerUpLeft,
   CornerUpRight,
   Download,
+  Ellipsis,
   FolderInput,
+  Forward,
   ListTodo,
   Loader2,
   Lock,
+  type LucideIcon,
+  MessageSquareText,
   Paperclip,
   PenLine,
+  Reply,
   ReplyAll,
   RotateCcw,
   ShieldAlert,
@@ -24,13 +29,12 @@ import {
   Sparkles,
   Star,
   Trash2,
-  WandSparkles,
 } from "lucide-react";
 import { downloadAttachment } from "@/lib/attachments";
 import { isPhishing, isPromptInjection, type MailDecision } from "@/lib/decision";
 import { applyTrustRules, senderDomain } from "@/lib/triage";
 import type { Mail, MailAttachment } from "@/lib/mail";
-import { canReplyAll, folderLabel } from "@/lib/mail";
+import { canReplyAll, folderLabel, mailFolderLabel } from "@/lib/mail";
 import { messagePgpStatus } from "@/lib/pgp";
 import { resolvePgp, usePrefs } from "@/lib/prefs";
 import {
@@ -47,12 +51,17 @@ import { MailBody, MailBodyLoading, type MailSelectionContext } from "@/componen
 import { MailRecipients } from "@/components/mail-recipients";
 import { MessageTags } from "@/components/message-tags";
 import { PgpNotice, PgpStatusBadge } from "@/components/ui/pgp-badge";
-import { ShimmerButton } from "@/components/ui/shimmer-button";
 import { InvitationBanner } from "@/components/invitation-banner";
-import { MeshGlow } from "@/components/ui/backdrops";
+
+const toolbarIcon = "h-[42px] min-h-0 w-[37px] min-w-0 shrink-0 rounded-[10px] max-[375px]:w-8";
+const toolbarAction =
+  "focus-ring inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-[10px] px-[11px] text-[12.5px] whitespace-nowrap disabled:opacity-40 max-[375px]:gap-[5px] max-[375px]:px-2 max-[375px]:text-[11.5px]";
+const letter =
+  "space-y-[1.08em] text-[14.5px] leading-[1.63] font-[450] tracking-[-0.01em] text-ink [overflow-wrap:anywhere]";
 
 export function MessageScreen({
   thread,
+  threadSummary,
   onClose,
   onToggleStar,
   onReply,
@@ -84,6 +93,7 @@ export function MessageScreen({
   onTrustDomain,
 }: {
   thread: Thread;
+  threadSummary?: React.ReactNode;
   onClose: () => void;
   onToggleStar: () => void;
   onReply: (mail: Mail) => void;
@@ -131,6 +141,12 @@ export function MessageScreen({
 }) {
   const prefs = usePrefs();
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const moreButton = useRef<HTMLButtonElement>(null);
+  const closeActions = () => {
+    setActionsOpen(false);
+    moreButton.current?.focus();
+  };
   const [historyOpen, setHistoryOpen] = useState(false);
   const [followingOpen, setFollowingOpen] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -208,11 +224,9 @@ export function MessageScreen({
     };
   }, [mail, readOnly, decisionFolderSuggestion, onSuggestFolder, customFolders, folderThreshold]);
 
-  const activeFolderSuggestion =
-    !readOnly
-      ? (decisionFolderSuggestion ??
-        (asyncFolderSuggestion?.mailId === mail.id ? asyncFolderSuggestion : null))
-      : null;
+  const activeFolderSuggestion = !readOnly
+    ? (decisionFolderSuggestion ?? (asyncFolderSuggestion?.mailId === mail.id ? asyncFolderSuggestion : null))
+    : null;
 
   const handleAnalyseClick = () => {
     if (!onAnalyse) return;
@@ -253,10 +267,36 @@ export function MessageScreen({
   const inSpam = folderMail.folder === "spam";
   const inTrash = folderMail.folder === "trash";
   const inArchive = folderMail.folder === "archive";
+  const isDraft = mail.folder === "drafts";
+
+  const action = (label: string, Icon: LucideIcon, run?: (message: Mail) => void, danger = false) => (
+    <button
+      type="button"
+      disabled={!run}
+      onClick={() => {
+        closeActions();
+        run?.(mail);
+      }}
+      className={cn(
+        "flex min-h-11 w-full items-center gap-3 rounded-[10px] px-3 text-left text-[13px] font-semibold hover:bg-surface-2 disabled:opacity-40",
+        danger ? "text-red-700 dark:text-red-300" : "text-ink-soft",
+      )}
+    >
+      <Icon className="size-[18px]" />
+      {label}
+    </button>
+  );
+  let folderAction;
+  if (inTrash || inArchive) {
+    folderAction = onRestore && action(inTrash ? "Restaurer" : "Désarchiver", RotateCcw, onRestore);
+  } else if (inSpam) {
+    folderAction = onNotSpam && action("Non spam", ShieldCheck, onNotSpam);
+  } else {
+    folderAction = onArchive && action("Archiver", Archive, onArchive);
+  }
 
   const mailPgp = messagePgpStatus(mail);
-  const pgpLocked =
-    mail.pgp === "encrypted" && !mail.bodyFetched && !resolvePgp(prefs, mail.account).enabled;
+  const pgpLocked = mail.pgp === "encrypted" && !mail.bodyFetched && !resolvePgp(prefs, mail.account).enabled;
 
   const pgpBanner = (message: Mail) => {
     const status = messagePgpStatus(message);
@@ -276,7 +316,12 @@ export function MessageScreen({
     const hintText = hint?.mailId === message.id ? hint.text : null;
 
     return (
-      <div className="mt-4 space-y-2">
+      <div
+        className={cn(
+          "mt-6 grid gap-2.5 border-t border-line pt-4",
+          message.attachments.length > 1 && "grid-cols-2",
+        )}
+      >
         {message.attachments.map((file, index) => {
           const busy = download?.mailId === message.id && download.file === file.name;
           return (
@@ -286,13 +331,12 @@ export function MessageScreen({
               disabled={busy}
               onClick={() => void runDownload(message, file)}
               aria-label={`Télécharger ${file.name} (${file.size})`}
-              className="flex w-full items-center gap-3 rounded-2xl border border-line bg-surface px-3 py-2.5 text-left transition-colors hover:border-accent-ring disabled:opacity-60"
+              className="flex min-w-0 items-center gap-2 rounded-xl border border-line bg-surface p-2.5 text-left transition-colors hover:border-accent-ring disabled:opacity-60"
             >
-              <span className="grid size-9 place-items-center rounded-xl bg-accent-soft text-accent-ink">
-                <Paperclip className="size-4" />
-              </span>
               <span className="min-w-0 flex-1 leading-tight">
-                <span className="block truncate text-[12.5px] font-bold text-ink">{file.name}</span>
+                <span className="block text-[11px] font-bold text-ink [overflow-wrap:anywhere]">
+                  {file.name}
+                </span>
                 <span className="block text-[11px] text-ink-muted">{file.size}</span>
               </span>
               {busy ? (
@@ -304,7 +348,11 @@ export function MessageScreen({
           );
         })}
         {hintText ? (
-          <p role="status" aria-live="polite" className="px-1 text-[12px] leading-snug font-medium text-ink-muted">
+          <p
+            role="status"
+            aria-live="polite"
+            className="col-span-full text-[12px] leading-snug font-medium text-ink-muted"
+          >
             {hintText}
           </p>
         ) : null}
@@ -412,10 +460,7 @@ export function MessageScreen({
             <span className="block truncate text-[12.5px] text-ink-muted">{message.body[0]}</span>
           </span>
           <ChevronDown
-            className={cn(
-              "size-3.5 shrink-0 text-ink-muted transition-transform",
-              expanded && "rotate-180",
-            )}
+            className={cn("size-3.5 shrink-0 text-ink-muted transition-transform", expanded && "rotate-180")}
           />
         </button>
 
@@ -434,7 +479,7 @@ export function MessageScreen({
                   <MailBodyLoading className="mt-2" />
                 ) : message.body.length > 0 || message.html ? (
                   <MailBody
-                    className="mt-2 text-[13px] leading-[1.7] font-medium text-ink-soft"
+                    className={cn("mt-2", letter)}
                     html={message.html}
                     paragraphs={message.body}
                     source={message.source}
@@ -461,64 +506,122 @@ export function MessageScreen({
   );
 
   return (
-    <div className="relative flex h-full flex-col bg-canvas">
-      <MeshGlow className="h-40" />
-
-      <header className="relative z-10 flex items-center gap-1 px-2.5 pt-3 pb-1">
-        <IconButton aria-label="Retour" onClick={onClose}>
-          <ArrowLeft className="size-4.5" />
+    <div className="relative flex h-full flex-col bg-reader-canvas text-[14px] font-medium tracking-[-0.009em] [word-spacing:0.035em]">
+      <header className="flex h-14 shrink-0 items-center gap-1 border-b border-line bg-surface px-2 max-[375px]:gap-[3px] max-[375px]:px-1 [@media(max-height:570px)]:h-11 [&_svg]:size-[18px] max-[375px]:[&_svg]:size-4">
+        <IconButton aria-label="Retour" onClick={onClose} className={cn(toolbarIcon, "mr-0.5")}>
+          <ArrowLeft />
         </IconButton>
-        <div className={cn("ml-auto flex items-center", readOnly && "hidden")}>
-          {inTrash ? (
-            onRestore && (
-              <IconButton aria-label="Restaurer" onClick={() => onRestore(mail)}>
-                <RotateCcw className="size-4.5" />
-              </IconButton>
-            )
-          ) : inSpam ? (
-            onNotSpam && (
-              <IconButton aria-label="Non spam" onClick={() => onNotSpam(mail)}>
-                <ShieldCheck className="size-4.5" />
-              </IconButton>
-            )
-          ) : inArchive ? (
-            onRestore && (
-              <IconButton aria-label="Désarchiver" onClick={() => onRestore(mail)}>
-                <RotateCcw className="size-4.5" />
-              </IconButton>
-            )
-          ) : (
-            onArchive && (
-              <IconButton aria-label="Archiver" onClick={() => onArchive(mail)}>
-                <Archive className="size-4.5" />
-              </IconButton>
-            )
-          )}
-          {onDelete && (
-            <IconButton
-              aria-label={inTrash ? "Supprimer définitivement" : "Supprimer"}
-              onClick={() => onDelete(mail)}
+        {readOnly ? (
+          <p className="flex items-center gap-2 text-[11.5px] font-semibold text-ink-muted">
+            <Lock /> Démo · données d'exemple
+          </p>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={() => (isDraft ? onResume?.(mail) : onReply(mail))}
+              disabled={isDraft && !onResume}
+              className={cn(
+                toolbarAction,
+                "bg-accent bg-linear-[112deg] from-white/18 to-transparent font-[680] text-accent-contrast shadow-[0_3px_10px_color-mix(in_oklab,var(--accent)_26%,transparent)]",
+              )}
             >
-              <Trash2 className="size-4.5" />
-            </IconButton>
-          )}
-          <IconButton
-            aria-label={mail.starred ? "Retirer l'étoile" : "Marquer d'une étoile"}
-            aria-pressed={mail.starred}
-            onClick={onToggleStar}
-            className={mail.starred ? "text-amber-400" : undefined}
-          >
-            <Star className={cn("size-4.5", mail.starred && "fill-amber-400")} />
-          </IconButton>
-        </div>
+              {isDraft ? <PenLine /> : <Reply />}
+              {isDraft ? "Reprendre le brouillon" : "Répondre"}
+            </button>
+            {!isDraft && (
+              <button
+                type="button"
+                aria-label="Analyse"
+                onClick={handleAnalyseClick}
+                disabled={!onAnalyse}
+                className={cn(
+                  toolbarAction,
+                  "bg-accent-soft font-semibold text-accent-ink hover:bg-accent-ring",
+                )}
+              >
+                <Sparkles /> Analyse IA
+              </button>
+            )}
+            <div className="flex-1" />
+            {!isDraft && onSchedule && (
+              <IconButton aria-label="+ Agenda" onClick={() => onSchedule(mail)} className={toolbarIcon}>
+                <CalendarPlus />
+              </IconButton>
+            )}
+            {(!isDraft || folderAction || onDelete) && (
+              <button
+                ref={moreButton}
+                type="button"
+                aria-label="Plus d’actions"
+                aria-expanded={actionsOpen}
+                onClick={() => setActionsOpen(true)}
+                className={cn(toolbarIcon, "grid place-items-center text-ink-soft hover:bg-surface-2")}
+              >
+                <Ellipsis />
+              </button>
+            )}
+            {actionsOpen && (
+              <div
+                onKeyDown={(event) => {
+                  if (event.key !== "Escape") return;
+                  event.stopPropagation();
+                  closeActions();
+                }}
+                onBlur={(event) => {
+                  if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget))
+                    setActionsOpen(false);
+                }}
+                className="absolute inset-0 z-20 flex flex-col items-end p-2 pt-14 [@media(max-height:570px)]:pt-11"
+              >
+                <button
+                  autoFocus
+                  type="button"
+                  aria-label="Fermer les actions"
+                  onClick={closeActions}
+                  className="absolute inset-0"
+                />
+                <div className="relative w-60 overflow-y-auto rounded-2xl border border-line bg-surface p-1.5 shadow-lg">
+                  {canReplyAll(mail, selfEmail) && action("Répondre à tous", ReplyAll, onReplyAll)}
+                  {!isDraft && action("Transférer", Forward, onForward)}
+                  {!isDraft && onPromptAi && action("Prompt IA", MessageSquareText, onPromptAi)}
+                  {!isDraft && onPlan && action("Planifier", ListTodo, onPlan)}
+                  {folderAction}
+                  {onDelete &&
+                    action(inTrash ? "Supprimer définitivement" : "Supprimer", Trash2, onDelete, true)}
+                </div>
+              </div>
+            )}
+          </>
+        )}
       </header>
 
-      <div className="relative min-h-0 flex-1 overflow-y-auto no-scrollbar px-5 pb-6">
-        <BlurFade yOffset={6}>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="rounded-full bg-accent-soft px-2.5 py-1 text-[10.5px] font-bold text-accent-ink">
-              {folderLabel(folderMail.folder)}
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-3 pt-[13px] pb-[calc(12px+max(0px,env(safe-area-inset-bottom,0px)-var(--safe-bottom)))] max-[366px]:px-[9px] [@media(max-height:570px)]:pt-[5px]">
+        <div className="mx-[5px] shrink-0">
+          <div className="flex items-center justify-between gap-3.5">
+            <h1 className="line-clamp-2 text-[19px] leading-[1.28] font-[750] tracking-[-0.035em] text-pretty text-ink [overflow-wrap:anywhere] [@media(max-height:570px)]:text-[16px] [@media(max-height:520px)]:line-clamp-1">
+              {thread.subject}
+            </h1>
+            {!readOnly && (
+              <IconButton
+                aria-label={mail.starred ? "Retirer l'étoile" : "Marquer d'une étoile"}
+                aria-pressed={mail.starred}
+                onClick={onToggleStar}
+                className={cn(
+                  "-mr-[7px] size-9 min-h-9 min-w-9 rounded-[10px]",
+                  mail.starred && "text-amber-400",
+                )}
+              >
+                <Star className={cn("size-[21px]", mail.starred && "fill-amber-400")} />
+              </IconButton>
+            )}
+          </div>
+          <div className="mt-[5px] flex flex-wrap items-center gap-2 text-[11px] font-[550] text-ink-muted">
+            <span className="max-w-full truncate rounded-lg bg-accent-soft px-2 py-[3px] font-[680] text-accent-ink">
+              {mailFolderLabel(folderMail)}
             </span>
+            {selfEmail && <span className="min-w-0 flex-1 truncate">{selfEmail}</span>}
+            {thread.count > 1 && <span>{thread.count} messages</span>}
             {replyStatus ? (
               <span
                 className={cn(
@@ -538,36 +641,36 @@ export function MessageScreen({
               </span>
             ) : null}
             {thread.attachments > 0 ? (
-              <span className="inline-flex items-center gap-1 rounded-full bg-surface-2 px-2.5 py-1 text-[10.5px] font-semibold text-ink-soft">
-                <Paperclip className="size-3" />
-                {thread.attachments} pièce{thread.attachments > 1 ? "s" : ""} jointe
-                {thread.attachments > 1 ? "s" : ""}
+              <span className="ml-auto inline-flex items-center gap-1 text-accent-ink">
+                <Paperclip className="size-[15px]" />
+                {thread.attachments}
+                <span className="sr-only">
+                  {thread.attachments > 1 ? " pièces jointes" : " pièce jointe"}
+                </span>
               </span>
             ) : null}
             {activeFolderSuggestion ? (
               <button
                 type="button"
                 onClick={() => onMoveToFolder?.(mail, activeFolderSuggestion.folderPath)}
-                className="inline-flex items-center gap-1 rounded-full border border-accent-ring/60 bg-accent-soft px-2.5 py-1 text-[10.5px] font-bold text-accent-ink transition-transform active:scale-95"
+                className="inline-flex items-center gap-1 rounded-lg border border-accent-ring/60 bg-accent-soft px-2 py-1 text-[11px] font-semibold text-accent-ink [overflow-wrap:anywhere]"
               >
                 <FolderInput className="size-3" />
                 Ranger dans {activeFolderSuggestion.folderLabel}
               </button>
             ) : null}
           </div>
-
-          <h1 className="mt-3 text-[22px] leading-[1.25] font-extrabold tracking-[-0.02em] text-ink">
-            {thread.subject}
-          </h1>
-        </BlurFade>
+        </div>
 
         {leadReply && replyStatus ? (
-          <BlurFade delay={0.03}>
+          <BlurFade delay={0.03} className="shrink-0">
             <section
               data-testid="lead-reply-card"
-              aria-label={replyStatus.kind === "colleague" ? `Réponse de ${replyStatus.colleagueName}` : "Ta réponse"}
+              aria-label={
+                replyStatus.kind === "colleague" ? `Réponse de ${replyStatus.colleagueName}` : "Ta réponse"
+              }
               className={cn(
-                "mt-3.5 rounded-[22px] border p-4",
+                "mt-3 rounded-[13px] border p-[17px]",
                 replyStatus.kind === "colleague"
                   ? "border-emerald-500/35 bg-emerald-500/[0.06]"
                   : "border-accent-ring/50 bg-accent-soft/35",
@@ -598,7 +701,7 @@ export function MessageScreen({
                 <MailBodyLoading className="mt-3" />
               ) : leadReply.body.length > 0 || leadReply.html ? (
                 <MailBody
-                  className="mt-3 text-[13.5px] leading-[1.68]"
+                  className={cn("mt-3", letter)}
                   html={leadReply.html}
                   paragraphs={leadReply.body}
                   source={leadReply.source}
@@ -619,8 +722,9 @@ export function MessageScreen({
           </BlurFade>
         ) : null}
 
+        {thread.messages.length > 1 && threadSummary}
         {earlier.length > 0 && (
-          <BlurFade delay={0.04}>
+          <BlurFade delay={0.04} className="shrink-0">
             <button
               type="button"
               onClick={() => setHistoryOpen((value) => !value)}
@@ -680,7 +784,7 @@ export function MessageScreen({
         )}
 
         {later.length > 0 && (
-          <BlurFade delay={0.05}>
+          <BlurFade delay={0.05} className="shrink-0">
             <button
               type="button"
               onClick={() => setFollowingOpen((value) => !value)}
@@ -725,331 +829,238 @@ export function MessageScreen({
             </AnimatePresence>
           </BlurFade>
         )}
-        <BlurFade delay={0.06}>
-          <article className="mt-4 overflow-hidden rounded-[20px] border border-line bg-surface shadow-[0_1px_2px_rgba(27,21,35,0.04)]">
-            <div className="px-4 py-3.5">
-              <div className="flex items-center gap-3">
-                <Avatar name={mail.name} tone={mail.tone} size={40} rounded="rounded-full" />
-                <button
-                  type="button"
-                  onClick={() => setDetailsOpen((value) => !value)}
-                  aria-expanded={detailsOpen}
-                  aria-label={
-                    detailsOpen ? "Masquer le détail de l'expéditeur" : "Afficher le détail de l'expéditeur"
-                  }
-                  className="min-w-0 flex-1 text-left leading-tight"
-                >
-                  <span className="flex items-center gap-1">
-                    <span className="truncate text-[13px] font-bold text-ink">{mail.name}</span>
-                    <ChevronDown
-                      className={cn(
-                        "size-3.5 shrink-0 text-ink-muted transition-transform",
-                        detailsOpen && "rotate-180",
-                      )}
-                    />
-                  </span>
-                  <span className="block break-all text-left text-[12px] font-medium text-ink-muted">
-                    {mail.time}
-                  </span>
-                </button>
+        <div className="mx-[5px] my-2.5 shrink-0 [@media(max-height:570px)]:my-[3px]">
+          <div className="flex items-center gap-2.5">
+            <Avatar
+              name={mail.name}
+              size={35}
+              rounded="rounded-full"
+              className="bg-none bg-accent-soft text-accent-ink"
+            />
+            <div className="relative min-w-0 flex-1">
+              <button
+                type="button"
+                onClick={() => setDetailsOpen((value) => !value)}
+                aria-expanded={detailsOpen}
+                aria-label={
+                  detailsOpen ? "Masquer le détail de l'expéditeur" : "Afficher le détail de l'expéditeur"
+                }
+                className="block w-full truncate text-left text-[13.5px] font-bold text-ink after:absolute after:-inset-y-1 after:inset-x-0"
+              >
+                {mail.name}
+              </button>
+              <div className="flex items-center gap-[5px] text-[11.5px] text-ink-muted">
+                {mail.to || mail.cc ? (
+                  <MailRecipients mail={mail} className={cn("min-w-0", !detailsOpen && "[&_dd]:truncate")} />
+                ) : (
+                  "à moi"
+                )}
+                <ChevronDown
+                  className={cn("size-3.5 shrink-0 transition-transform", detailsOpen && "rotate-180")}
+                />
               </div>
-
-              <MailRecipients mail={mail} className="mt-2" />
-              <MessageTags source={mail.source} zimbra={accountZimbra} />
-
-              {detailsOpen && (
-                <dl className="mt-2 space-y-1 rounded-2xl bg-surface-2/70 px-3 py-2 text-[11.5px] font-medium text-ink-soft">
-                  <div className="flex gap-2">
-                    <dt className="shrink-0 font-bold text-ink-muted">De</dt>
-                    <dd className="min-w-0 break-all">
-                      {mail.name} &lt;{mail.email}&gt;
-                    </dd>
-                  </div>
-                  <div className="flex gap-2">
-                    <dt className="shrink-0 font-bold text-ink-muted">À</dt>
-                    <dd className="min-w-0 break-all">{mail.to ?? "moi"}</dd>
-                  </div>
-                  <div className="flex gap-2">
-                    <dt className="shrink-0 font-bold text-ink-muted">Date</dt>
-                    <dd className="min-w-0">{mail.date ?? mail.time}</dd>
-                  </div>
-                </dl>
-              )}
-
-              {mailPgp && (
-                <div className="mt-3">
-                  <div className="flex items-center gap-2">
-                    <PgpStatusBadge status={mailPgp} />
-                    <span className="text-[10.5px] font-semibold text-ink-muted">
-                      {mail.pgp === "encrypted" ? "message chiffré" : "message signé"}
-                    </span>
-                  </div>
-                  <PgpNotice status={mailPgp} />
-                </div>
-              )}
             </div>
-
-            {mail.attachments?.length ? (
-              <div className="border-t border-line bg-surface-2/55 px-4 py-3">
-                {attachmentList(mail)}
+            <time className="max-w-[35%] text-right text-xs text-ink-muted max-[366px]:text-[10px]">
+              {mail.time}
+            </time>
+          </div>
+          {detailsOpen && (
+            <dl className="mt-2 space-y-1 rounded-xl border border-line bg-surface px-3 py-2 text-[11.5px] text-ink-soft [overflow-wrap:anywhere]">
+              <div className="flex gap-2">
+                <dt className="font-bold text-ink-muted">Objet</dt>
+                <dd>{thread.subject}</dd>
               </div>
-            ) : null}
+              <div className="flex gap-2">
+                <dt className="font-bold text-ink-muted">De</dt>
+                <dd>
+                  {mail.name} &lt;{mail.email}&gt;
+                </dd>
+              </div>
+              <div className="flex gap-2">
+                <dt className="font-bold text-ink-muted">Date</dt>
+                <dd>{mail.date ?? mail.time}</dd>
+              </div>
+            </dl>
+          )}
+          <MessageTags source={mail.source} zimbra={accountZimbra} />
+        </div>
 
-            <div className="border-t border-line bg-surface px-4 py-4">
-              {pgpLocked ? (
-                <div
-                  role="status"
-                  className="mb-3 flex items-start gap-2.5 rounded-2xl border border-accent-ring/50 bg-surface-2 px-3.5 py-3"
-                >
-                  <ShieldOff className="mt-0.5 size-4 shrink-0 text-accent-ink" strokeWidth={2.4} />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[12.5px] leading-snug font-bold text-ink">
-                      Message chiffré · PGP désactivé pour ce compte
-                    </p>
-                    <p className="mt-1 text-[11.5px] leading-snug font-medium text-ink-soft">
-                      Active PGP pour ce compte dans les réglages pour le déchiffrer.
-                    </p>
-                    {onOpenPgp ? (
+        <article
+          className={cn(
+            "min-h-32 rounded-[13px] border border-line bg-surface p-[17px] shadow-[0_2px_6px_#15133a05] [overflow-wrap:anywhere] [scrollbar-width:thin]",
+            thread.messages.length > 1 || leadReply || historyOpen || followingOpen || detailsOpen
+              ? "flex-auto shrink-0"
+              : "flex-1 overflow-y-auto",
+          )}
+        >
+          {mailPgp && (
+            <div className="mb-3">
+              <div className="flex items-center gap-2">
+                <PgpStatusBadge status={mailPgp} />
+                <span className="text-[10.5px] font-semibold text-ink-muted">
+                  {mail.pgp === "encrypted" ? "message chiffré" : "message signé"}
+                </span>
+              </div>
+              <PgpNotice status={mailPgp} />
+            </div>
+          )}
+          {pgpLocked ? (
+            <div
+              role="status"
+              className="mb-3 flex items-start gap-2.5 rounded-2xl border border-accent-ring/50 bg-surface-2 px-3.5 py-3"
+            >
+              <ShieldOff className="mt-0.5 size-4 shrink-0 text-accent-ink" strokeWidth={2.4} />
+              <div className="min-w-0 flex-1">
+                <p className="text-[12.5px] leading-snug font-bold text-ink">
+                  Message chiffré · PGP désactivé pour ce compte
+                </p>
+                <p className="mt-1 text-[11.5px] leading-snug font-medium text-ink-soft">
+                  Active PGP pour ce compte dans les réglages pour le déchiffrer.
+                </p>
+                {onOpenPgp ? (
+                  <button
+                    type="button"
+                    onClick={onOpenPgp}
+                    className="mt-2 inline-flex min-h-11 items-center gap-1.5 rounded-full bg-accent-soft px-3 text-[12px] font-bold text-accent-ink transition-transform duration-200 active:scale-95"
+                  >
+                    Ouvrir les réglages
+                    <ChevronRight className="size-3.5" />
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+
+          {mail.source ? (
+            <InvitationBanner
+              variant="mobile"
+              accountId={mail.source.accountId}
+              folderPath={mail.source.folderPath}
+              uid={mail.source.uid}
+              attachments={mail.attachments}
+              selfEmail={selfEmail}
+              readOnly={readOnly}
+            />
+          ) : null}
+
+          {phishingAlert && (
+            <div
+              role="alert"
+              className="mb-3 flex items-start gap-2.5 rounded-2xl border border-red-500/40 bg-red-500/10 px-3.5 py-3 text-red-700 dark:text-red-300"
+            >
+              <ShieldAlert className="mt-0.5 size-4.5 shrink-0" strokeWidth={2.4} />
+              <div className="min-w-0 flex-1">
+                <p className="text-[12.5px] leading-snug font-bold">Alerte hameçonnage (phishing)</p>
+                <p className="mt-1 text-[11.5px] leading-snug font-medium">
+                  Ce message présente des signes d'hameçonnage. Ne clique pas sur les liens et n'ouvre pas les
+                  pièces jointes.
+                </p>
+                {!readOnly ? (
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleTrustSender}
+                      className="inline-flex min-h-8 items-center gap-1 rounded-full border border-red-500/30 bg-surface px-2.5 text-[11px] font-bold text-ink transition-colors hover:border-accent-ring"
+                    >
+                      <ShieldCheck className="size-3.5" strokeWidth={2.2} />
+                      Pas suspect
+                    </button>
+                    {trustedDomain ? (
                       <button
                         type="button"
-                        onClick={onOpenPgp}
-                        className="mt-2 inline-flex min-h-11 items-center gap-1.5 rounded-full bg-accent-soft px-3 text-[12px] font-bold text-accent-ink transition-transform duration-200 active:scale-95"
+                        onClick={handleTrustDomain}
+                        className="inline-flex min-h-8 items-center rounded-full border border-red-500/20 bg-surface/75 px-2.5 text-[11px] font-semibold text-ink-soft transition-colors hover:border-accent-ring hover:text-ink"
                       >
-                        Ouvrir les réglages
-                        <ChevronRight className="size-3.5" />
+                        Faire confiance au domaine
                       </button>
                     ) : null}
                   </div>
-                </div>
-              ) : null}
-
-              {mail.source ? (
-                <InvitationBanner
-                  variant="mobile"
-                  accountId={mail.source.accountId}
-                  folderPath={mail.source.folderPath}
-                  uid={mail.source.uid}
-                  attachments={mail.attachments}
-                  selfEmail={selfEmail}
-                  readOnly={readOnly}
-                />
-              ) : null}
-
-              {phishingAlert && (
-                <div
-                  role="alert"
-                  className="mb-3 flex items-start gap-2.5 rounded-2xl border border-red-500/40 bg-red-500/10 px-3.5 py-3 text-red-700 dark:text-red-300"
-                >
-                  <ShieldAlert className="mt-0.5 size-4.5 shrink-0" strokeWidth={2.4} />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[12.5px] leading-snug font-bold">
-                      Alerte hameçonnage (phishing)
-                    </p>
-                    <p className="mt-1 text-[11.5px] leading-snug font-medium">
-                      Ce message présente des signes d'hameçonnage. Ne clique pas sur les liens et n'ouvre pas les pièces jointes.
-                    </p>
-                    {!readOnly ? (
-                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={handleTrustSender}
-                          className="inline-flex min-h-8 items-center gap-1 rounded-full border border-red-500/30 bg-surface px-2.5 text-[11px] font-bold text-ink transition-colors hover:border-accent-ring"
-                        >
-                          <ShieldCheck className="size-3.5" strokeWidth={2.2} />
-                          Pas suspect
-                        </button>
-                        {trustedDomain ? (
-                          <button
-                            type="button"
-                            onClick={handleTrustDomain}
-                            className="inline-flex min-h-8 items-center rounded-full border border-red-500/20 bg-surface/75 px-2.5 text-[11px] font-semibold text-ink-soft transition-colors hover:border-accent-ring hover:text-ink"
-                          >
-                            Faire confiance au domaine
-                          </button>
-                        ) : null}
-                      </div>
-                    ) : null}
-                  </div>
-                </div>
-              )}
-
-              {promptInjectionAlert && (
-                <div
-                  role="status"
-                  className="mb-3 flex items-start gap-2.5 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-amber-800 dark:text-amber-300"
-                >
-                  <AlertTriangle className="mt-0.5 size-4 shrink-0" strokeWidth={2.4} />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[12px] leading-snug font-bold">
-                      Mail isolé des automatismes IA
-                    </p>
-                    <p className="mt-0.5 text-[11px] leading-snug font-medium">
-                      Tentative d'injection de prompt détectée · exclu des résumés et extractions automatiques.
-                    </p>
-                    {!readOnly ? (
-                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={handleTrustSender}
-                          className="inline-flex min-h-8 items-center gap-1 rounded-full border border-amber-500/30 bg-surface px-2.5 text-[11px] font-bold text-ink transition-colors hover:border-accent-ring"
-                        >
-                          <ShieldCheck className="size-3.5" strokeWidth={2.2} />
-                          Pas suspect
-                        </button>
-                        {trustedDomain ? (
-                          <button
-                            type="button"
-                            onClick={handleTrustDomain}
-                            className="inline-flex min-h-8 items-center rounded-full border border-amber-500/20 bg-surface/75 px-2.5 text-[11px] font-semibold text-ink-soft transition-colors hover:border-accent-ring hover:text-ink"
-                          >
-                            Faire confiance au domaine
-                          </button>
-                        ) : null}
-                      </div>
-                    ) : null}
-                  </div>
-                </div>
-              )}
-
-              {bodyLoading ? (
-                <MailBodyLoading />
-              ) : (
-                <MailBody
-                  html={mail.html}
-                  paragraphs={mail.body}
-                  source={mail.source}
-                  senderEmail={mail.email}
-                  encrypted={mail.pgp === "encrypted"}
-                  onSelectionContextMenu={onSelectionContextMenu}
-                />
-              )}
+                ) : null}
+              </div>
             </div>
-          </article>
-        </BlurFade>
+          )}
+
+          {promptInjectionAlert && (
+            <div
+              role="status"
+              className="mb-3 flex items-start gap-2.5 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-amber-800 dark:text-amber-300"
+            >
+              <AlertTriangle className="mt-0.5 size-4 shrink-0" strokeWidth={2.4} />
+              <div className="min-w-0 flex-1">
+                <p className="text-[12px] leading-snug font-bold">Mail isolé des automatismes IA</p>
+                <p className="mt-0.5 text-[11px] leading-snug font-medium">
+                  Tentative d'injection de prompt détectée · exclu des résumés et extractions automatiques.
+                </p>
+                {!readOnly ? (
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleTrustSender}
+                      className="inline-flex min-h-8 items-center gap-1 rounded-full border border-amber-500/30 bg-surface px-2.5 text-[11px] font-bold text-ink transition-colors hover:border-accent-ring"
+                    >
+                      <ShieldCheck className="size-3.5" strokeWidth={2.2} />
+                      Pas suspect
+                    </button>
+                    {trustedDomain ? (
+                      <button
+                        type="button"
+                        onClick={handleTrustDomain}
+                        className="inline-flex min-h-8 items-center rounded-full border border-amber-500/20 bg-surface/75 px-2.5 text-[11px] font-semibold text-ink-soft transition-colors hover:border-accent-ring hover:text-ink"
+                      >
+                        Faire confiance au domaine
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          )}
+
+          {bodyLoading ? (
+            <MailBodyLoading />
+          ) : (
+            <MailBody
+              className={letter}
+              html={mail.html}
+              paragraphs={mail.body}
+              source={mail.source}
+              senderEmail={mail.email}
+              encrypted={mail.pgp === "encrypted"}
+              onSelectionContextMenu={onSelectionContextMenu}
+            />
+          )}
+          {attachmentList(mail)}
+        </article>
       </div>
 
-      <div className="relative border-t border-line/80 px-5 py-3 glass safe-bottom sm:pb-5">
-        {confirmAnalyseInjection && (
-          <div
-            role="alertdialog"
-            aria-label="Confirmer l'analyse malgré l'injection de prompt"
-            className="mb-2 flex flex-wrap items-center gap-2 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-3 py-2"
-          >
-            <p className="min-w-0 flex-1 text-[11.5px] font-semibold text-ink">
-              Ce mail semble contenir une tentative d'injection de prompt. Analyser quand même ?
-            </p>
-            <button
-              type="button"
-              onClick={() => setConfirmAnalyseInjection(false)}
-              className="inline-flex min-h-11 items-center rounded-full px-3 text-[12px] font-bold text-ink-soft"
-            >
-              Annuler
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setConfirmAnalyseInjection(false);
-                onAnalyse?.(mail);
-              }}
-              className="inline-flex min-h-11 items-center rounded-full bg-amber-600 px-3 text-[12px] font-bold text-white"
-            >
-              Analyser quand même
-            </button>
-          </div>
-        )}
-        {readOnly ? (
-          <p className="flex items-center justify-center gap-1.5 text-[11.5px] font-semibold text-ink-muted">
-            <Lock className="size-3.5" strokeWidth={2.4} />
-            Démo · données d'exemple
+      {!readOnly && confirmAnalyseInjection && (
+        <div
+          role="alertdialog"
+          aria-label="Confirmer l'analyse malgré l'injection de prompt"
+          className="mx-3 mb-3 flex shrink-0 flex-wrap items-center gap-2 rounded-[13px] border border-amber-500/40 bg-amber-500/10 px-3 py-2"
+        >
+          <p className="min-w-0 flex-1 text-[11.5px] font-semibold text-ink">
+            Ce mail semble contenir une tentative d'injection de prompt. Analyser quand même ?
           </p>
-        ) : (
-        <>
-        {mail.folder !== "drafts" && (onPlan || onSchedule || onPromptAi) ? (
-          <div className="mb-2 flex flex-wrap items-center gap-1.5">
-            {onPromptAi ? (
-              <button
-                type="button"
-                onClick={() => onPromptAi(mail)}
-                className="relative inline-flex h-9 items-center gap-1.5 rounded-full border border-accent-ring/60 bg-accent-soft px-3 text-[11.5px] font-bold text-accent-ink transition-colors before:absolute before:-inset-y-1 before:inset-x-0 before:rounded-full before:content-[''] hover:border-accent-ring"
-              >
-                <WandSparkles className="size-3.5" strokeWidth={2.3} />
-                Prompt IA
-              </button>
-            ) : null}
-            {onPlan ? (
-              <button
-                type="button"
-                onClick={() => onPlan(mail)}
-                className="relative inline-flex h-9 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-[11.5px] font-bold text-ink-soft transition-colors before:absolute before:-inset-y-1 before:inset-x-0 before:rounded-full before:content-[''] hover:border-accent-ring hover:text-accent-ink"
-              >
-                <ListTodo className="size-3.5" strokeWidth={2.3} />
-                Planifier
-              </button>
-            ) : null}
-            {onSchedule ? (
-              <button
-                type="button"
-                onClick={() => onSchedule(mail)}
-                className="relative inline-flex h-9 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-[11.5px] font-bold text-ink-soft transition-colors before:absolute before:-inset-y-1 before:inset-x-0 before:rounded-full before:content-[''] hover:border-accent-ring hover:text-accent-ink"
-              >
-                <CalendarPlus className="size-3.5" strokeWidth={2.3} />
-                + Agenda
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-        <div className="flex items-center gap-2">
-          {mail.folder === "drafts" ? (
-            <ShimmerButton
-              onClick={() => onResume?.(mail)}
-              className="flex-1"
-              shimmerDuration={4}
-              disabled={!onResume}
-            >
-              <PenLine className="size-4" />
-              Reprendre le brouillon
-            </ShimmerButton>
-          ) : (
-            <>
-              <ShimmerButton onClick={() => onReply(mail)} className="flex-1" shimmerDuration={4}>
-                <CornerUpLeft className="size-4" />
-                Répondre
-              </ShimmerButton>
-              {canReplyAll(mail, selfEmail) ? (
-                <button
-                  type="button"
-                  onClick={() => onReplyAll?.(mail)}
-                  disabled={!onReplyAll}
-                  className="grid size-11 place-items-center rounded-full border border-line bg-surface text-ink-soft transition-colors hover:border-accent-ring hover:text-accent-ink disabled:pointer-events-none disabled:opacity-40"
-                  aria-label="Répondre à tous"
-                >
-                  <ReplyAll className="size-4.5" />
-                </button>
-              ) : null}
-              <button
-                type="button"
-                onClick={() => onForward?.(mail)}
-                disabled={!onForward}
-                className="grid size-11 place-items-center rounded-full border border-line bg-surface text-ink-soft transition-colors hover:border-accent-ring hover:text-accent-ink disabled:pointer-events-none disabled:opacity-40"
-                aria-label="Transférer"
-              >
-                <CornerUpRight className="size-4.5" />
-              </button>
-              <button
-                type="button"
-                onClick={handleAnalyseClick}
-                disabled={!onAnalyse}
-                className="grid size-11 place-items-center rounded-full border border-line bg-surface text-ink-soft transition-colors hover:border-accent-ring hover:text-accent-ink disabled:pointer-events-none disabled:opacity-40"
-                aria-label="Analyse"
-              >
-                <Sparkles className="size-4.5" />
-              </button>
-            </>
-          )}
+          <button
+            type="button"
+            onClick={() => setConfirmAnalyseInjection(false)}
+            className="inline-flex min-h-11 items-center rounded-full px-3 text-[12px] font-bold text-ink-soft"
+          >
+            Annuler
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setConfirmAnalyseInjection(false);
+              onAnalyse?.(mail);
+            }}
+            className="inline-flex min-h-11 items-center rounded-full bg-amber-600 px-3 text-[12px] font-bold text-white"
+          >
+            Analyser quand même
+          </button>
         </div>
-        </>
-        )}
-      </div>
+      )}
     </div>
   );
 }

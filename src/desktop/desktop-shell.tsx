@@ -255,58 +255,43 @@ function DesktopMain() {
   return (
     <div
       data-desktop
-      className="relative flex h-full w-full flex-col overflow-hidden bg-canvas text-ink"
+      className="group/desktop relative flex h-full w-full flex-col overflow-hidden bg-canvas text-ink"
     >
       <BackendBanner variant="desktop" />
       <ReadOnlyBanner variant="desktop" />
-      <main className="relative min-h-0 flex-1">
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.div
-            key={view}
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            className="h-full min-h-0"
-          >
-            {view === "inbox" && (
-              <DesktopInbox
-                onOpenSearch={() => setSearchOpen(true)}
-                navigationRef={mailNav}
-                openTabRef={openTabRef}
-                onOpenPgp={() => changeView("settings")}
-                onOpenNewTask={openNewTask}
-                onOpenNewEvent={openNewEvent}
-              />
-            )}
-            {view === "calendar" && (
-              <DesktopCalendar
-                onNewEvent={openNewEvent}
-                onEditEvent={(event) => {
-                  setEditingEvent(event);
-                  setNewEventOpen(true);
-                }}
-              />
-            )}
-            {view === "planning" && (
-              <DesktopPlanning
-                onNewTask={readOnly ? undefined : () => openNewTask()}
-                onOpenSync={() => changeView("settings")}
-              />
-            )}
-            {view === "settings" && <DesktopSettings onOpenPgp={() => setPgpOpen(true)} />}
-          </motion.div>
-        </AnimatePresence>
-      </main>
-
       <DesktopDock
         active={view}
         onChange={changeView}
         onCompose={openComposer}
-        onNewTask={() => openNewTask()}
-        onNewEvent={() => openNewEvent()}
-        onSearch={() => setSearchOpen(true)}
+        onNewTask={shortcutActions.newTask}
+        onNewEvent={shortcutActions.newEvent}
+        onSearch={shortcutActions.search}
       />
+      <main className="relative min-h-0 flex-1">
+        <div className="h-full min-h-0">
+          {view === "inbox" && (
+            <DesktopInbox
+              onOpenSearch={shortcutActions.search}
+              navigationRef={mailNav}
+              openTabRef={openTabRef}
+              onOpenPgp={() => changeView("settings")}
+              onOpenNewTask={openNewTask}
+              onOpenNewEvent={openNewEvent}
+            />
+          )}
+          {view === "calendar" && (
+            <DesktopCalendar
+              onNewEvent={openNewEvent}
+              onEditEvent={(event) => {
+                setEditingEvent(event);
+                setNewEventOpen(true);
+              }}
+            />
+          )}
+          {view === "planning" && <DesktopPlanning onOpenSync={() => changeView("settings")} />}
+          {view === "settings" && <DesktopSettings onOpenPgp={() => setPgpOpen(true)} />}
+        </div>
+      </main>
 
       <DesktopCompose />
       <DesktopSearch open={searchOpen} onClose={() => setSearchOpen(false)} />

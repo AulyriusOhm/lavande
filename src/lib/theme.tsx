@@ -6,7 +6,7 @@ import { isTauriShell } from "@/lib/open-external";
 import { applySystemBars } from "@/lib/system-bars";
 
 export const ACCENT_PRESETS = [
-  { name: "Lavande", value: "#705ce8" },
+  { name: "Lavande", value: "#6b51da" },
   { name: "Iris", value: "#5550e6" },
   { name: "Lilas", value: "#9333ea" },
   { name: "Rose poudré", value: "#d92672" },
@@ -19,7 +19,7 @@ export const ACCENT_PRESETS = [
 
 /** Anciennes teintes pastel des préréglages : migrées vers leurs versions contrastées (texte blanc ≥ 4,5:1). */
 const LEGACY_PRESET_MAP: Record<string, string> = {
-  "#8b7cf6": "#705ce8",
+  "#8b7cf6": ACCENT_PRESETS[0].value,
   "#6366f1": "#5550e6",
   "#c084fc": "#9333ea",
   "#f472b6": "#d92672",
@@ -36,13 +36,13 @@ const CONTRAST_LIGHT = "#ffffff";
 const CONTRAST_DARK = "#1b1523";
 const CONTRAST_FALLBACK = "#000000";
 const CONTRAST_MIN = 4.5;
-const THEME_INK = { light: "#1b1523", dark: "#f4f1fa" };
+const THEME_INK = { light: "#212134", dark: "#f5f4ff" };
 const TAG_TINT = 0.16;
 const TAG_SURFACES = {
-  light: ["#fbfaff", "#ffffff", "#f6f3fd"],
-  dark: ["#0e0c13", "#16131f", "#1d1929"],
+  light: ["#ffffff", "#f6f5fd", "#f6f6fb", "#f7f6fb"],
+  dark: ["#1a1924", "#201e30", "#28263a", "#242332"],
 };
-const THEME_COLOR = { light: "#fbfaff", dark: "#0e0c13", amoled: "#000000" };
+const THEME_COLOR = { light: "#ffffff", dark: "#1a1924", amoled: "#000000" };
 
 export type ThemeMode = "light" | "dark" | "auto";
 const DARK_QUERY = "(prefers-color-scheme: dark)";

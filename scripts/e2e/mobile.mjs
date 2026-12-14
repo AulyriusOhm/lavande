@@ -16,7 +16,6 @@ const actionSheet = (page) => page.getByRole("dialog", { name: "Actions du messa
 const composeTo = (page) => page.locator("#compose-to");
 const composeSubject = (page) => page.locator("#compose-subject");
 const composeBody = (page) => page.locator(".rich-editor [contenteditable='true']");
-const expandSummary = (page) => page.locator('[aria-label^="Réafficher le "]');
 
 /**
  * « Ouvrir les dossiers » existe deux fois : dans l'en-tête (replié au bout de
@@ -51,7 +50,6 @@ async function selectAccount(page, name) {
  * repos, sinon synchro par l'API du démon et rechargement.
  */
 async function syncInbox(page, api) {
-  await expandSummary(page).dispatchEvent("click");
   const idle = page.getByLabel("Synchroniser le dossier");
   try {
     await idle.waitFor({ timeout: 15_000 });
@@ -71,27 +69,6 @@ async function longPress(page, line) {
   await page.mouse.down();
   await page.waitForTimeout(650);
   await page.mouse.up();
-}
-
-async function opacityOf(locator) {
-  return Number(await locator.evaluate((element) => getComputedStyle(element).opacity));
-}
-
-/**
- * La carte résumé se replie toute seule deux secondes après l'arrivée : ses deux
- * chevrons portent l'état (opacité animée), pas une classe.
- */
-async function waitSummary(page, selector, open) {
-  await page.waitForFunction(
-    ({ selector, open }) => {
-      const button = document.querySelector(selector);
-      if (!button) return false;
-      const opacity = Number(getComputedStyle(button).opacity);
-      return open ? opacity > 0.9 : opacity < 0.1;
-    },
-    { selector, open },
-    { timeout: 30_000 },
-  );
 }
 
 // 1. Réception mobile : la coquille s'ouvre sur la liste (phase ready, pas de
@@ -430,13 +407,10 @@ export async function mobileSettingsPersistence({ page, check }) {
   });
 }
 
-// 6. Carte résumé de la réception : badge de source « local » (aucun LLM en
-// E2E), repli automatique deux secondes après l'arrivée, dépliage et repli
-// manuels. Les états ne se lisent qu'à l'opacité animée des deux chevrons.
 export async function mobileSummaryCard({ page, check }) {
   const badge = page.locator('[data-testid="summary-source-mobile"]');
-  const cardBody = badge.locator("xpath=../..");
-  const collapse = page.getByLabel("Réduire le résumé", { exact: true });
+  const toggle = page.getByRole("button").filter({ has: badge });
+  const body = page.getByTestId("summary-attachments-mobile");
 
   if (
     !(await check("résumé mobile : carte et badge « local » en boîte de réception", async () => {
@@ -444,20 +418,8 @@ export async function mobileSummaryCard({ page, check }) {
       await badge.waitFor({ timeout: 60_000 });
       const source = (await badge.innerText()).trim();
       if (source !== "local") throw new Error(`badge « ${source} » au lieu de « local »`);
-      const text = await cardBody.innerText();
-      if (!text.includes("sur la période")) throw new Error(`résumé inattendu : « ${text.slice(0, 120)} »`);
-      return `${source} · ${text.split("\n").slice(0, 2).join(" · ")}`;
-    }))
-  ) {
-    return;
-  }
-
-  if (
-    !(await check("résumé mobile : la carte se replie deux secondes après l'arrivée", async () => {
-      await waitSummary(page, '[aria-label^="Réafficher le "]', true);
-      const body = await opacityOf(cardBody);
-      if (body > 0.1) throw new Error(`corps encore visible (opacité ${body})`);
-      return `replié · corps opacité ${body}`;
+      if ((await toggle.getAttribute("aria-expanded")) !== "false" || await body.isVisible()) throw new Error("résumé déjà ouvert");
+      return source;
     }))
   ) {
     return;
@@ -465,25 +427,19 @@ export async function mobileSummaryCard({ page, check }) {
 
   if (
     !(await check("résumé mobile : déplier ramène le texte", async () => {
-      await expandSummary(page).click();
-      await waitSummary(page, '[aria-label="Réduire le résumé"]', true);
-      const body = await opacityOf(cardBody);
-      if (body < 0.9) throw new Error(`corps masqué (opacité ${body})`);
-      const text = await cardBody.innerText();
-      if (!text.includes("sur la période")) throw new Error(`résumé absent : « ${text.slice(0, 120)} »`);
-      return `déplié · corps opacité ${body}`;
+      await toggle.click();
+      await body.waitFor();
+      if ((await toggle.getAttribute("aria-expanded")) !== "true" || !(await body.innerText()).trim()) throw new Error("résumé vide ou masqué");
+      return "déplié";
     }))
   ) {
     return;
   }
 
-  await check("résumé mobile : « Réduire le résumé » replie la carte", async () => {
-    // La hauteur de la carte est animée : le hit-test du bouton absolute est
-    // instable, le handler collapse est certain.
-    await collapse.dispatchEvent("click");
-    await waitSummary(page, '[aria-label^="Réafficher le "]', true);
-    const body = await opacityOf(cardBody);
-    if (body > 0.1) throw new Error(`corps encore visible (opacité ${body})`);
-    return `replié · corps opacité ${body}`;
+  await check("résumé mobile : un deuxième appui replie la carte", async () => {
+    await toggle.click();
+    await body.waitFor({ state: "hidden" });
+    if ((await toggle.getAttribute("aria-expanded")) !== "false") throw new Error("résumé encore déplié");
+    return "replié";
   });
 }
