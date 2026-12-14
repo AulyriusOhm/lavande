@@ -20,6 +20,25 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [0.9.14] — 2026-12-14 — Interface Brise sur PC et mobile, résumé de fil et nettoyage intelligent
+
+Une nouvelle présentation plus claire et cohérente sur ordinateur comme sur téléphone, avec une navigation fixe en haut sur PC, une barre d’onglets épurée sur mobile, le résumé de conversation à la demande et un nettoyage intelligent configurable.
+
+### Nouveautés
+- **Navigation Brise sur PC et mobile** — Barre haute unifiée sur ordinateur (logo, onglets fixes et recherche globale) et barre d’onglets plate avec bouton d’action flottant sur téléphone.
+- **Résumé de fil à la demande** — Résume l’ensemble d’une conversation en un clic depuis le lecteur PC ou mobile lorsqu’un fournisseur IA est configuré et autorisé, sans jamais exposer les messages chiffrés ou signalés comme dangereux.
+- **Réglages du nettoyage intelligent** — Choisis les catégories supplémentaires proposées au nettoyage et gère la liste des expéditeurs protégés directement depuis *Réglages → Nettoyage intelligent*.
+
+### Améliorations
+- **Boîte de réception et lecteur harmonisés** — Liste de conversations plus lisible, résumé du jour compact dépliable à la demande, et actions principales placées en tête du lecteur sur PC comme sur téléphone.
+- **Nettoyage par compte avec confirmation** — Le compteur, l’analyse et la revue suivent le compte sélectionné, avec confirmation préalable des lots avant archivage ou mise à la corbeille.
+- **Rédaction et planification affinées** — Fenêtre de rédaction PC redimensionnable et agrandissable sans perdre sa géométrie, recherche complète des tâches sur mobile et contraste renforcé en mode sombre et AMOLED.
+
+### Correctifs
+- **Compteur de nettoyage mobile à jour** — Le badge *Nettoyage* se rafraîchit immédiatement après fermeture de la revue.
+- **Défilement du lecteur mobile** — Déplier le résumé d’un fil ne crée plus de zone de défilement imbriquée dans le corps du message.
+- **Finitions d’interface** — Correction de l’accord pluriel dans la barre d’annulation du nettoyage et de la recherche vide en vue tableau mobile.
+
 ## [0.9.13] — 2026-12-12 — Boîte plus légère et synchronisation plus fiable
 
 Parcours les longues listes de mails sans recharger les conversations déjà affichées. Les actions hors ligne et les mises à jour de l’agenda suivent mieux tes dernières modifications.
