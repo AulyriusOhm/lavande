@@ -57,7 +57,7 @@ describe("boîte de réception mobile · densité", () => {
     expect(clampTwo()).toBe(0);
     expect(clampOne()).toBeGreaterThan(0);
     expect(document.querySelector('[data-mail-row] [role="button"]')?.className).toContain("py-[11px]");
-    expect(screen.getByRole("heading", { name: /réception/ }).className).toContain("text-[25px]");
+    expect(screen.getByRole("heading", { name: /réception/ }).className).toContain("text-[21px]");
   });
 
   it("n'affiche aucune troisième ligne quand l'aperçu est coupé", async () => {

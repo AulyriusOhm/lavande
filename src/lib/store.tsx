@@ -111,10 +111,20 @@ import {
   triageRecentMails,
 } from "@/lib/triage";
 import { mailApi, errorText, waitForOAuthSession } from "@/lib/api";
-import type { LiveEvent } from "@/lib/api";
+import type { ApiMessage, LiveEvent } from "@/lib/api";
 import type { NewAccount } from "@/lib/api";
 import { dispatch, enqueue, hasQueuedFlags, isPendingRemoval, outboxGeneration, startOutbox, type OutboxJob } from "@/lib/outbox";
 import { listCacheKey, readListCache, writeListCache } from "@/lib/offline-cache";
+import { createRefreshGate } from "@/lib/mailbox-refresh";
+import { useMailboxRecovery } from "@/lib/use-mailbox-recovery";
+import {
+  findNotificationMail,
+  notificationLocator,
+  notificationTargetFromLiveMail,
+  pickNotificationMessage,
+  pickThreadMessage,
+  type NotificationOpenTarget,
+} from "@/lib/notification-open";
 import { subscribeEvents } from "@/lib/sse";
 import { haptic } from "@/lib/haptics";
 import { shellLayout } from "@/lib/native";
@@ -531,6 +541,10 @@ export type MailStoreValue = {
   sendDraft: (draft: ComposeDraft) => void;
   retryBackend: () => void;
   refreshMailbox: () => Promise<void>;
+  /** Recharge la liste affichée et les comptes (ouverture depuis une notification de groupe). */
+  refreshInbox: () => void;
+  /** Ouvre le mail visé par une notification Android, même absent de la liste chargée. */
+  openNotificationTarget: (target: NotificationOpenTarget) => Promise<boolean>;
   useDemo: () => void;
   syncFolder: () => void;
   /** Relève un dossier du rail, quel que soit le dossier consulté. */
@@ -644,7 +658,8 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   );
   const [mode, setMode] = useState<MailMode>(mailMode);
   const [phase, setPhase] = useState<BackendPhase>(() => (mode === "demo" ? "ready" : "loading"));
-  const [backendError, setBackendError] = useState<string | null>(null);
+  const [backendFailure, setBackendError] = useState<unknown>(null);
+  const backendError = backendFailure == null ? null : errorText(backendFailure);
   const [accounts, setAccounts] = useState<Account[]>(() => (mode === "demo" ? ACCOUNTS : []));
   const [folderRecords, setFolderRecords] = useState<FolderRecord[]>([]);
   const [mails, setMails] = useState<Mail[]>(() =>
@@ -668,6 +683,10 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   const [syncing, setSyncing] = useState(false);
   const [folderCounts, setFolderCounts] = useState<Record<string, { total: number; unread: number }>>({});
   const [revision, setRevision] = useState(0);
+  const listRefreshGate = useRef(createRefreshGate());
+  const finishListRefresh = useCallback((success: boolean) => {
+    listRefreshGate.current.settle(Date.now(), success);
+  }, []);
   const [connectOpen, setConnectOpen] = useState(false);
   const [removeTarget, setRemoveTarget] = useState<Account | null>(null);
   const [selectedDate, setSelectedDate] = useState(TODAY_ISO);
@@ -951,10 +970,12 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       if (nextAccount === ALL_ACCOUNTS && current !== ALL_ACCOUNTS) setFolderState("unified");
       setPhase("ready");
     } catch (error) {
-      setBackendError(errorText(error));
+      setBackendError(error);
       setPhase("offline");
     }
   }, []);
+
+  useMailboxRecovery(mode === "api" ? phase : null, backendFailure, bootstrap);
 
   useEffect(() => {
     if (mode === "api") void bootstrap();
@@ -989,6 +1010,45 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       // Un drapeau non relu ne casse rien : la prochaine liste le corrige.
     }
   }, []);
+
+  const requestListRefresh = useCallback(
+    (force = false): boolean => {
+      if (mode !== "api" || phase !== "ready" || isComposeWindow()) return false;
+      if (!listRefreshGate.current.request(Date.now(), { force })) return false;
+      setRevision((value) => value + 1);
+      return true;
+    },
+    [mode, phase],
+  );
+
+  const refreshInbox = useCallback(() => {
+    if (mode !== "api" || phase !== "ready" || isComposeWindow()) return;
+    requestListRefresh(true);
+    void refreshAccounts();
+  }, [mode, phase, refreshAccounts, requestListRefresh]);
+
+  // Retour au premier plan ou réseau retrouvé : la liste n'est rechargée que
+  // si elle est assez ancienne, et jamais deux fois à la fois.
+  useEffect(() => {
+    if (mode !== "api" || phase !== "ready" || isComposeWindow()) return;
+    const onReturn = () => {
+      if (document.visibilityState === "hidden") return;
+      if (requestListRefresh()) void refreshAccounts();
+    };
+    const onOnline = () => {
+      if (requestListRefresh()) void refreshAccounts();
+    };
+    document.addEventListener("visibilitychange", onReturn);
+    window.addEventListener("focus", onReturn);
+    window.addEventListener("lavande:app-resume", onReturn);
+    window.addEventListener("online", onOnline);
+    return () => {
+      document.removeEventListener("visibilitychange", onReturn);
+      window.removeEventListener("focus", onReturn);
+      window.removeEventListener("lavande:app-resume", onReturn);
+      window.removeEventListener("online", onOnline);
+    };
+  }, [mode, phase, requestListRefresh, refreshAccounts]);
 
   // Détection Zimbra réelle : un compte à mot de passe n'est pas forcément Zimbra
   // (imap.lanro.eu ne l'est pas). On sonde GetInfo une fois ; le résultat gate l'UI.
@@ -1071,6 +1131,12 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   };
   const liveMails = useRef(mails);
   liveMails.current = mails;
+  const mailAccountsLive = useRef(mailAccounts);
+  mailAccountsLive.current = mailAccounts;
+  const folderRecordsLive = useRef(folderRecords);
+  folderRecordsLive.current = folderRecords;
+  const modeLive = useRef(mode);
+  modeLive.current = mode;
 
   const mergeDecisions = useCallback((items: MailDecision[]) => {
     if (items.length === 0) return;
@@ -1264,8 +1330,18 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (mode !== "api" || !mailSyncOn || isComposeWindow()) return;
+    let disconnected = false;
     const stream = subscribeEvents({
       handlers: {
+        open: () => {
+          if (!disconnected) return;
+          disconnected = false;
+          void refreshAccounts();
+          requestListRefresh();
+        },
+        error: () => {
+          disconnected = true;
+        },
         mail: (data) => {
           try {
             const payload = JSON.parse(data) as LiveEvent;
@@ -1315,7 +1391,12 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
                   );
                   continue;
                 }
-                void notifyNewMail(notice.from, notice.subject);
+                const target = notificationTargetFromLiveMail(
+                  notice,
+                  payload.account_id,
+                  payload.folder_path,
+                );
+                void notifyNewMail(notice.from, notice.subject, target ?? undefined);
               }
               // Repli : un démon antérieur à la notification par mail ne pousse
               // pas `new_mails`, et l'arrivée resterait muette.
@@ -1352,7 +1433,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       },
     });
     return () => stream.close();
-  }, [account, mailSyncOn, mergeDecisions, mode, refreshAccounts]);
+  }, [account, mailSyncOn, mergeDecisions, mode, refreshAccounts, requestListRefresh]);
 
   const retryBackend = useCallback(() => {
     if (mode === "api") void bootstrap();
@@ -1446,13 +1527,18 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   }, [mode, phase, aiTargets, folderRecords, revision]);
 
   useEffect(() => {
-    if (mode !== "api" || phase !== "ready" || isComposeWindow()) return;
+    if (mode !== "api" || phase !== "ready" || isComposeWindow()) {
+      finishListRefresh(false);
+      return;
+    }
     if (targets.length === 0) {
       setMails([]);
       setHasMore(false);
+      finishListRefresh(true);
       return;
     }
     let cancelled = false;
+    let succeeded = false;
     const fetchEpoch = mutationEpochRef.current;
     const previewRuns: { keys: string[]; done: boolean }[] = [];
     setThreadsLoading(true);
@@ -1518,6 +1604,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         setMails(loadedMails);
         setOfflineAt(null);
         writeListCache(cacheKey, loadedMails);
+        succeeded = true;
         for (const group of pendingPreviews(loadedMails, previewAttempts.current)) {
           const keys = group.uids.map((uid) => previewKeyOf(group.accountId, group.folderPath, uid));
           for (const key of keys) previewAttempts.current.add(key);
@@ -1561,7 +1648,10 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         if (failed) notify(errorText(failed.reason));
       })
       .finally(() => {
-        if (!cancelled) setThreadsLoading(false);
+        if (!cancelled) {
+          setThreadsLoading(false);
+          finishListRefresh(succeeded);
+        }
       });
     return () => {
       cancelled = true;
@@ -1570,7 +1660,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         for (const key of run.keys) previewAttempts.current.delete(key);
       }
     };
-  }, [mode, phase, targets, pages, account, folder, folderPath, folderRecords, revision, notify, filterPendingRemovals]);
+  }, [mode, phase, targets, pages, account, folder, folderPath, folderRecords, revision, notify, filterPendingRemovals, finishListRefresh]);
 
   const folderOptions = useMemo<FolderOption[]>(() => {
     const all = account === ALL_ACCOUNTS;
@@ -2156,6 +2246,116 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   );
 
   const closeMessage = useCallback(() => setOpenMail(null), []);
+
+  /**
+   * Cible d'une notification Android : compte autorisé, message retrouvé dans
+   * la liste ou lu dans son fil côté démon même s'il n'est pas en cache. Un
+   * compte désactivé (périmètre mails), retiré ou différent est refusé avant
+   * toute lecture réseau.
+   */
+  const openNotificationTarget = useCallback(
+    async (target: NotificationOpenTarget): Promise<boolean> => {
+      if (target.kind !== "mail") return false;
+      const accountId = target.account;
+      const allowed = () =>
+        modeLive.current === "api" &&
+        mailAccountsLive.current.some((entry) => entry.id === accountId);
+      if (!allowed()) return false;
+      const local = findNotificationMail(liveMails.current, target);
+      if (local) {
+        if (local.account !== accountId) return false;
+        openMessage(local);
+        return true;
+      }
+      const locator = notificationLocator(target);
+      const records = () => folderRecordsLive.current;
+      const inboxPath = () =>
+        folderRecordsLive.current.find(
+          (record) => record.accountId === accountId && record.role === "inbox",
+        )?.path ?? "INBOX";
+      const rejected = (error: unknown): boolean => {
+        if (!error || typeof error !== "object") return false;
+        const { status, kind } = error as { status?: unknown; kind?: unknown };
+        return (
+          status === 401 ||
+          status === 403 ||
+          kind === "auth" ||
+          kind === "oauth" ||
+          kind === "oauth_revoked"
+        );
+      };
+      const convert = (message: ApiMessage): Mail | undefined => {
+        if (message.account_id !== accountId) return undefined;
+        const converted = messageToMail(message, records());
+        return converted.account === accountId ? converted : undefined;
+      };
+      const direct = async (threadId: string): Promise<{ mail?: Mail; stop?: boolean }> => {
+        try {
+          const thread = await mailApi.thread(accountId, threadId);
+          if (!allowed()) return { stop: true };
+          if (!thread || thread.account_id !== accountId) return {};
+          const picked = pickThreadMessage(thread, target);
+          if (!picked || picked.account_id !== accountId) return {};
+          return { mail: convert(picked) };
+        } catch (error) {
+          return rejected(error) ? { stop: true } : {};
+        }
+      };
+      let mail: Mail | undefined;
+      if (locator) {
+        try {
+          const message = await mailApi.message(accountId, locator.folderPath, locator.uid);
+          if (!allowed()) return false;
+          if (message.uid === locator.uid && message.folder_path?.toUpperCase() === "INBOX" &&
+              (!target.messageId || message.message_id?.trim() === target.messageId)) {
+            mail = convert(message);
+          }
+        } catch (error) {
+          if (rejected(error) || !allowed()) return false;
+        }
+      }
+      if (!mail && target.threadId) {
+        const result = await direct(target.threadId);
+        if (result.stop) return false;
+        mail = result.mail;
+      }
+      if (!mail) {
+        if (!allowed()) return false;
+        try {
+          await mailApi.sync(accountId, inboxPath());
+        } catch (error) {
+          if (rejected(error) || !allowed()) return false;
+          // Synchro de secours muette : la lecture des fils décide.
+        }
+        if (!allowed()) return false;
+        if (target.threadId) {
+          const result = await direct(target.threadId);
+          if (result.stop) return false;
+          mail = result.mail;
+        }
+        if (!mail && (target.messageId || locator)) {
+          try {
+            const threads = await mailApi.threads(accountId, inboxPath(), 200, 0);
+            if (!allowed()) return false;
+            const picked = pickNotificationMessage(
+              threads.filter((thread) => thread.account_id === accountId),
+              target,
+            );
+            if (picked) mail = convert(picked);
+          } catch (error) {
+            if (rejected(error)) return false;
+            mail = undefined;
+          }
+        }
+      }
+      if (!mail || mail.account !== accountId) return false;
+      if (!allowed()) return false;
+      openMessage(mail);
+      requestListRefresh(true);
+      return true;
+    },
+    [openMessage, requestListRefresh],
+  );
 
   // Un mail ouvert qui quitte le dossier ne laisse pas le lecteur vide : le
   // corps sort et le fil suivant de la liste affichée se charge (s'il en reste
@@ -4680,6 +4880,8 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       saveToDrafts,
       retryBackend,
       refreshMailbox: bootstrap,
+      refreshInbox,
+      openNotificationTarget,
       useDemo,
       syncFolder,
       syncFolderAt,
@@ -4835,6 +5037,8 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       reconnectAccount,
       triageMails,
       bootstrap,
+      refreshInbox,
+      openNotificationTarget,
     ],
   );
 

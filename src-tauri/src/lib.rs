@@ -300,6 +300,38 @@ mod android_commands {
     }
 
     #[tauri::command]
+    pub async fn consume_pending_open(sync: State<'_, SyncPluginHandle>) -> Result<Value, String> {
+        forward(&sync.0, "consumePendingOpen", Value::Null).await
+    }
+
+    #[tauri::command]
+    pub async fn notify_mail(
+        sync: State<'_, SyncPluginHandle>,
+        title: String,
+        body: String,
+        account: String,
+        message_id: String,
+        thread_id: String,
+        folder_path: String,
+        uid: u32,
+    ) -> Result<Value, String> {
+        forward(
+            &sync.0,
+            "notifyMail",
+            serde_json::json!({
+                "title": title,
+                "body": body,
+                "account": account,
+                "messageId": message_id,
+                "threadId": thread_id,
+                "folderPath": folder_path,
+                "uid": uid,
+            }),
+        )
+        .await
+    }
+
+    #[tauri::command]
     pub async fn set_bars_appearance(
         bars: State<'_, UiBarsPluginHandle>,
         dark: bool,
@@ -370,7 +402,9 @@ pub fn run() {
                 android_commands::background_sync_state,
                 android_commands::set_muted_accounts,
                 android_commands::set_widget_agenda_summary,
-                android_commands::sync_now
+                android_commands::sync_now,
+                android_commands::consume_pending_open,
+                android_commands::notify_mail
             ])
             .build(),
     );

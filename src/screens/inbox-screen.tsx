@@ -1,18 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { Archive, Check, ChevronDown, ChevronRight, ChevronUp, Copy, CornerUpLeft, ExternalLink, Folder, FolderInput, Inbox, KeyRound, Layers, Loader2, Menu, PenLine, Plus, RefreshCw, RotateCcw, Search, Send, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, Trash2, WandSparkles, type LucideIcon } from "lucide-react";
+import { Archive, Check, ChevronDown, ChevronRight, ChevronUp, Copy, CornerUpLeft, ExternalLink, Folder, FolderInput, Inbox, KeyRound, Layers, Loader2, Menu, PenLine, Plus, RefreshCw, RotateCcw, Search, Send, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, Tag, Trash2, WandSparkles, X, type LucideIcon } from "lucide-react";
 import type { FolderId, Mail } from "@/lib/mail";
 import { folderLabel } from "@/lib/mail";
 import { currentPeriod, ISO_DAY, summarySourceLabel, type SummaryRef } from "@/lib/summary";
 import { dueToneFor, formatDueDate } from "@/lib/tasks";
 import { threadsInFolder, type Thread } from "@/lib/threads";
 import { decisionMailKey } from "@/lib/decision-db";
-import { ALL_ACCOUNTS } from "@/lib/accounts";
+import { ALL_ACCOUNTS, type Account } from "@/lib/accounts";
 import {
   decisionReady,
   isExcludedFromPriority,
   matchesCustomCategory,
   type CustomCategory,
+  type DecisionThresholds,
   type MailDecision,
 } from "@/lib/decision";
 import { cleanupScope, countCleanupByFilter } from "@/lib/cleanup";
@@ -36,10 +37,11 @@ import type { NewEventDraft } from "@/screens/new-event-sheet";
 import type { NewTaskDraft } from "@/screens/new-task-sheet";
 import { formatTotpCode } from "@/components/totp-popup";
 import briseWave from "@/assets/brise-wave.svg";
-import { usePrefs } from "@/lib/prefs";
+import { usePrefs, type MailDensity, type MailPreview, type MailPreviewStyle } from "@/lib/prefs";
 import { useMailStore } from "@/lib/store";
 import type { MailNavigation } from "@/lib/app-shortcuts";
-import { accentContrast } from "@/lib/theme";
+import { accentContrast, useOptionalTheme } from "@/lib/theme";
+import { BrandMark } from "@/components/brand-mark";
 import { clockOf, cn, initials } from "@/lib/utils";
 import { ThreadRow } from "@/components/thread-row";
 import { EmptyTrashButton } from "@/components/empty-trash";
@@ -54,7 +56,6 @@ import {
 import { moveFolderPath } from "@/lib/folder-tree";
 import { threadReplyStatus } from "@/lib/reply-status";
 import { teamContextOf } from "@/lib/team";
-import { MobileEnvironmentPill } from "@/components/environment-bar";
 
 type Filter =
   | "all"
@@ -124,6 +125,77 @@ function SummaryTitle({ label, count }: { label: string; count: number }) {
   );
 }
 
+type InboxThreadRowProps = {
+  thread: Thread;
+  delay: number;
+  showAccount: boolean;
+  density: MailDensity;
+  preview: MailPreview;
+  previewStyle: MailPreviewStyle;
+  decisionPending: boolean;
+  decision: MailDecision | undefined;
+  decisionThresholds: DecisionThresholds;
+  customCategories: readonly CustomCategory[];
+  accountById: (id: string) => Account | undefined;
+  decisionReady: boolean;
+  onOpen: (mail: Mail) => void;
+  onToggleStar: (id: string) => void;
+  onMailAction: (kind: "delete" | "archive" | "read", mail: Mail) => void;
+  onReply: (mail: Mail) => void;
+  onNotSpam?: (mail: Mail) => void;
+  onRestore?: (mail: Mail) => void;
+  onOpenMenu?: (mail: Mail) => void;
+};
+
+const InboxThreadRow = memo(function InboxThreadRow({
+  thread,
+  delay,
+  showAccount,
+  density,
+  preview,
+  previewStyle,
+  decisionPending,
+  decision,
+  decisionThresholds,
+  customCategories,
+  accountById,
+  decisionReady,
+  onOpen,
+  onToggleStar,
+  onMailAction,
+  onReply,
+  onNotSpam,
+  onRestore,
+  onOpenMenu,
+}: InboxThreadRowProps) {
+  const mail = thread.primary;
+  return (
+    <ThreadRow
+      thread={thread}
+      delay={delay}
+      showAccount={showAccount}
+      density={density}
+      preview={preview}
+      previewStyle={previewStyle}
+      decisionPending={decisionPending}
+      decision={decision}
+      decisionThresholds={decisionThresholds}
+      customCategories={customCategories}
+      accountById={accountById}
+      decisionReady={decisionReady}
+      onOpen={() => onOpen(mail)}
+      onToggleStar={() => onToggleStar(mail.id)}
+      onDelete={() => onMailAction("delete", mail)}
+      onArchive={() => onMailAction("archive", mail)}
+      onToggleRead={() => onMailAction("read", mail)}
+      onReply={() => onReply(mail)}
+      onNotSpam={onNotSpam ? () => onNotSpam(mail) : undefined}
+      onRestore={onRestore ? () => onRestore(mail) : undefined}
+      onLongPress={onOpenMenu ? () => onOpenMenu(mail) : undefined}
+    />
+  );
+});
+
 export function InboxScreen({
   mails,
   account,
@@ -166,10 +238,13 @@ export function InboxScreen({
   onScheduleMail?: (draft: NewEventDraft) => void;
 }) {
   const reduceMotion = useReducedMotion();
+  const theme = useOptionalTheme();
+  const brandName = theme?.brand ?? "Lavande";
   const {
     summary: summaryConfig,
     decision: decisionPrefs,
     mailDensity,
+    setMailDensity,
     mailPreview,
     mailPreviewStyle,
     teamContext,
@@ -224,6 +299,8 @@ export function InboxScreen({
   );
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [balMenuOpen, setBalMenuOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
   const [infosOpen, setInfosOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [openCatFolder, setOpenCatFolder] = useState<string | null>(null);
@@ -258,6 +335,17 @@ export function InboxScreen({
   const scrollRef = useRef<HTMLDivElement>(null);
   const rowsRef = useRef<HTMLDivElement>(null);
   const wasOpen = useRef(false);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const onScroll = () => {
+      const y = el.scrollTop;
+      setScrolled((prev) => (prev ? y > 8 : y > 20));
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, []);
 
   const focusRow = useCallback((id: string | null) => {
     if (!id || !rowsRef.current) return;
@@ -316,10 +404,19 @@ export function InboxScreen({
     folderOptions.find(
       (entry) => entry.id === folder && (entry.id !== "other" || entry.path === folderPath),
     )?.label ?? folderLabel(folder);
-  const unreadCount = threads.filter((thread) => thread.unread > 0).length;
-  const starredCount = threads.filter((thread) => thread.starred).length;
-  const attachmentCount = threads.filter((thread) => thread.attachments > 0).length;
-  const encryptedCount = threads.filter((thread) => thread.encrypted > 0).length;
+  const { unreadCount, starredCount, attachmentCount, encryptedCount } = useMemo(() => {
+    let unread = 0;
+    let starred = 0;
+    let attachments = 0;
+    let encrypted = 0;
+    for (const thread of threads) {
+      if (thread.unread > 0) unread += 1;
+      if (thread.starred) starred += 1;
+      if (thread.attachments > 0) attachments += 1;
+      if (thread.encrypted > 0) encrypted += 1;
+    }
+    return { unreadCount: unread, starredCount: starred, attachmentCount: attachments, encryptedCount: encrypted };
+  }, [threads]);
 
   const decisionIndex = useMemo(() => indexDecisions(decisions), [decisions]);
   const decisionForThread = useCallback(
@@ -350,6 +447,18 @@ export function InboxScreen({
     },
     [decisionIndex, isDecisionReady, triagePendingKeys],
   );
+
+  const decisionsByThread = useMemo(() => {
+    const map = new Map<string, MailDecision | undefined>();
+    for (const thread of threads) map.set(thread.id, decisionForThread(thread));
+    return map;
+  }, [threads, decisionForThread]);
+
+  const pendingByThread = useMemo(() => {
+    const map = new Map<string, boolean>();
+    for (const thread of threads) map.set(thread.id, decisionPendingFor(thread));
+    return map;
+  }, [threads, decisionPendingFor]);
 
   const isThreadAnswered = useCallback(
     (thread: Thread) => {
@@ -585,31 +694,35 @@ export function InboxScreen({
 
   const current = accountById(account);
 
-  const visible = threads.filter((thread) => {
-    if (filter === "unread") return thread.unread > 0;
-    if (filter === "starred") return thread.starred;
-    if (filter === "attachments") return thread.attachments > 0;
-    if (filter === "encrypted") return thread.encrypted > 0;
-    if (filter === "all") return true;
-    const dec = decisionForThread(thread);
-    if (filter === "priority") {
-      return !isExcludedFromPriority(dec, decisionPrefs.customCategories);
-    }
-    if (!dec) return false;
-    if (filter === "needs_reply") {
-      return dec.needsReply >= decisionPrefs.thresholds.category && !isThreadAnswered(thread);
-    }
-    if (filter.startsWith("group:")) {
-      const group = inboxGroup(filter.slice("group:".length));
-      return Boolean(group?.tags.includes(dec.category));
-    }
-    if (filter.startsWith("tag:")) return dec.category === filter.slice("tag:".length);
-    if (filter.startsWith("custom:")) {
-      const id = filter.slice("custom:".length);
-      return matchesCustomCategory(dec.category, id);
-    }
-    return true;
-  });
+  const visible = useMemo(
+    () =>
+      threads.filter((thread) => {
+        if (filter === "unread") return thread.unread > 0;
+        if (filter === "starred") return thread.starred;
+        if (filter === "attachments") return thread.attachments > 0;
+        if (filter === "encrypted") return thread.encrypted > 0;
+        if (filter === "all") return true;
+        const dec = decisionsByThread.get(thread.id);
+        if (filter === "priority") {
+          return !isExcludedFromPriority(dec, decisionPrefs.customCategories);
+        }
+        if (!dec) return false;
+        if (filter === "needs_reply") {
+          return dec.needsReply >= decisionPrefs.thresholds.category && !isThreadAnswered(thread);
+        }
+        if (filter.startsWith("group:")) {
+          const group = inboxGroup(filter.slice("group:".length));
+          return Boolean(group?.tags.includes(dec.category));
+        }
+        if (filter.startsWith("tag:")) return dec.category === filter.slice("tag:".length);
+        if (filter.startsWith("custom:")) {
+          const id = filter.slice("custom:".length);
+          return matchesCustomCategory(dec.category, id);
+        }
+        return true;
+      }),
+    [threads, filter, decisionsByThread, decisionPrefs.customCategories, decisionPrefs.thresholds, isThreadAnswered],
+  );
 
   const currentIndex = useMemo(() => {
     if (openMail) {
@@ -719,13 +832,25 @@ export function InboxScreen({
   }, [openMail, cursor, selectedThreadId, focusRow]);
 
   return (
-    <div className="relative flex h-full flex-col bg-canvas tracking-[-0.009em]">
-      <header className="relative z-10 shrink-0 bg-linear-to-b from-accent-soft to-canvas to-[170px] pt-3">
-        <div className="mb-1.5 flex h-10 items-center gap-3 pr-[18px] pl-3">
-          <button type="button" aria-label="Ouvrir les dossiers" onClick={onOpenFolders} className="focus-ring mr-auto grid size-9 place-items-center text-ink-soft">
+    <div className="relative flex h-full flex-col bg-topbar-bg tracking-[-0.009em]">
+      {/* Bandeau topbar Lavande / Orchidée détaché par les moustaches du corps */}
+      <div className="relative z-10 shrink-0 bg-topbar-bg pt-2 pb-2">
+        <div className="flex h-10 items-center gap-2 pr-[14px] pl-2.5">
+          <button type="button" aria-label="Ouvrir les dossiers" onClick={onOpenFolders} className="focus-ring grid size-9 shrink-0 place-items-center rounded-xl text-ink-soft">
             <Menu className="size-[22px]" />
           </button>
-          <MobileEnvironmentPill />
+          {scrolled ? (
+            <span className="min-w-0 flex-1 truncate text-[16px] font-[760] tracking-[-0.025em] text-ink">
+              {heading}
+            </span>
+          ) : (
+            <span className="mr-auto flex min-w-0 items-center gap-2">
+              <BrandMark size={24} className="rounded-[7px]" />
+              <span className="brand-wordmark truncate text-[20px] leading-none font-bold text-ink">
+                {brandName}
+              </span>
+            </span>
+          )}
           {(mode === "api" || filtersOpen || syncing) && (
             <button
               type="button"
@@ -733,68 +858,71 @@ export function InboxScreen({
               aria-busy={syncing}
               onClick={syncFolder}
               disabled={syncing}
-              className="focus-ring grid size-[34px] place-items-center rounded-full text-ink-soft"
+              className="focus-ring grid size-[34px] shrink-0 place-items-center rounded-full text-ink-soft"
             >
               <RefreshCw className={cn("size-4", syncing && "animate-spin")} />
             </button>
           )}
-          <button type="button" aria-label="Rechercher" onClick={onSearch} className="focus-ring grid size-[34px] place-items-center rounded-full bg-surface text-ink-soft">
+          <button type="button" aria-label="Rechercher" onClick={onSearch} className="focus-ring grid size-[34px] shrink-0 place-items-center rounded-full border border-line bg-surface text-ink-soft">
             <Search className="size-[18px]" />
           </button>
         </div>
-        <div className="flex items-center gap-0.5 pr-[13px] pl-5">
-          <h1 className="min-w-0 flex-1 truncate text-[25px] leading-8 font-[750] tracking-[-0.035em] text-ink max-[379px]:text-[22px]">
-            {heading}
-          </h1>
-          {onOpenCleanup && reception && smartActive && (
-            <button
-              type="button"
-              onClick={onOpenCleanup}
-              aria-label={cleanupCount ? `Nettoyage · ${cleanupCount}` : "Nettoyage"}
-              className="focus-ring inline-flex h-[30px] shrink-0 items-center justify-center gap-1.5 rounded-full border border-accent/25 bg-accent-soft px-[9px] text-[11.5px] font-[650] text-accent dark:text-accent-ink max-[360px]:w-8 max-[360px]:px-0"
-            >
-              <WandSparkles className="size-[15px]" />
-              <span className="max-[360px]:hidden">Nettoyage</span>
-              {cleanupCount > 0 && <span className="font-bold tabular-nums">{cleanupCount}</span>}
-            </button>
-          )}
-          <button
-            type="button"
-            aria-label="Filtres"
-            aria-expanded={filtersOpen}
-            onClick={() => {
-              setFiltersOpen(!filtersOpen);
-              scrollRef.current?.scrollTo(0, 0);
-            }}
-            className="focus-ring grid size-9 shrink-0 place-items-center rounded-full text-ink-soft aria-expanded:bg-accent-soft aria-expanded:text-accent-ink"
+      </div>
+
+      {/* Corps de l'application avec coins arrondis supérieurs (« moustaches ») */}
+      <div className="mobile-app-sheet relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        <header className={cn("relative z-10 shrink-0 bg-canvas transition-[padding] duration-150", scrolled ? "pt-0.5" : "pt-2.5")}>
+          <div
+            className={cn(
+              "overflow-hidden transition-[max-height,opacity] duration-200 ease-out",
+              scrolled ? "pointer-events-none max-h-0 opacity-0" : "max-h-[82px] opacity-100",
+            )}
           >
-            <SlidersHorizontal className="size-[18px]" strokeWidth={1.8} />
-          </button>
-        </div>
-        <div className="flex h-[43px] px-5 pt-0.5">
-          <button type="button" onClick={onOpenAccounts} aria-label="Changer de compte" className="focus-ring flex h-8 min-w-0 items-center gap-1.5 text-[13px] font-[650] text-ink-soft">
-            <span className="truncate">{current?.label ?? "Tous les comptes"}</span>
-            <ChevronDown className="size-3.5 shrink-0" strokeWidth={1.7} />
-          </button>
-        </div>
-        <div className="flex gap-[18px] overflow-x-auto border-b border-line px-[18px] pt-1 no-scrollbar">
-          {tabs.map(({ id, label, count }) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={filter === id}
-              onClick={() => selectFilter(id)}
-              className="focus-row relative flex h-[46px] shrink-0 items-center gap-1.5 pb-0.5 text-[13px] font-semibold text-ink-muted last:text-[12px] aria-pressed:text-accent dark:aria-pressed:text-accent-ink aria-pressed:after:absolute aria-pressed:after:inset-x-0 aria-pressed:after:bottom-0 aria-pressed:after:h-0.5 aria-pressed:after:rounded-full aria-pressed:after:bg-accent"
-            >
-              {label}
-              {count !== undefined && (
-                <span className="rounded-[7px] bg-accent/15 px-1.5 py-px text-[11px] font-[730] text-accent dark:text-accent-ink">{count}</span>
-              )}
-            </button>
-          ))}
-        </div>
-      </header>
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto no-scrollbar pb-[84px]">
+            <div className="flex items-center gap-2 pr-[14px] pl-[18px]">
+              <h1 className="min-w-0 flex-1 truncate text-[21px] leading-[27px] font-extrabold tracking-[-0.035em] text-ink">
+                {heading}
+              </h1>
+              <button
+                type="button"
+                aria-label="Filtres"
+                aria-expanded={balMenuOpen || filtersOpen}
+                onClick={() => setBalMenuOpen(true)}
+                className="focus-ring grid size-9 shrink-0 place-items-center rounded-full text-ink-soft hover:bg-surface-2 aria-expanded:bg-accent-soft aria-expanded:text-accent-ink"
+              >
+                <SlidersHorizontal className="size-[18px]" strokeWidth={1.8} />
+              </button>
+            </div>
+            <div className="flex h-[30px] items-center px-[18px]">
+              <button type="button" onClick={onOpenAccounts} aria-label="Changer de compte" className="focus-ring flex h-7 min-w-0 items-center gap-1.5 text-[12.5px] font-semibold text-ink-soft">
+                <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
+                <span className="truncate">{current?.label ?? "Tous les comptes"}</span>
+                <ChevronDown className="size-3.5 shrink-0" strokeWidth={1.7} />
+              </button>
+            </div>
+          </div>
+          <div className="flex gap-[18px] overflow-x-auto border-b border-line px-[18px] pt-0.5 no-scrollbar">
+            {tabs.map(({ id, label, count }) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={filter === id}
+                onClick={() => selectFilter(id)}
+                className={cn(
+                  "focus-row relative flex shrink-0 items-center gap-1.5 pb-0.5 text-[13px] font-semibold text-ink-muted last:text-[12px] aria-pressed:text-accent dark:aria-pressed:text-accent-ink aria-pressed:after:absolute aria-pressed:after:inset-x-0 aria-pressed:after:bottom-0 aria-pressed:after:h-0.5 aria-pressed:after:rounded-full aria-pressed:after:bg-accent",
+                  scrolled ? "h-9" : "h-[42px]",
+                )}
+              >
+                {label}
+                {count !== undefined && (
+                  <span className="rounded-[7px] bg-surface-2 px-1.5 py-px text-[11px] font-[730] text-ink-soft">
+                    {count}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        </header>
+        <div ref={scrollRef} className="perf-scroll min-h-0 flex-1 overflow-y-auto no-scrollbar pb-[84px]">
         <div className="flex flex-wrap items-center gap-1.5 px-3 pt-3 pb-[3px]">
           {quickFilters.map(filterButton)}
           {smartActive && (
@@ -1441,26 +1569,26 @@ export function InboxScreen({
                   selectedThreadId === thread.id && "[&_[data-swipe]]:bg-accent-soft",
                 )}
               >
-                <ThreadRow
+                <InboxThreadRow
                   thread={thread}
                   delay={Math.min(0.4, 0.16 + index * 0.05)}
                   showAccount={account === ALL_ACCOUNTS}
                   density={mailDensity}
                   preview={mailPreview}
                   previewStyle={mailPreviewStyle}
-                  decisionPending={decisionPendingFor(thread)}
-                  decision={decisionForThread(thread)}
+                  decisionPending={pendingByThread.get(thread.id) ?? false}
+                  decision={decisionsByThread.get(thread.id)}
                   decisionThresholds={decisionPrefs.thresholds}
                   customCategories={decisionPrefs.customCategories}
-                  onOpen={() => onOpen(thread.primary)}
-                  onToggleStar={() => onToggleStar(thread.primary.id)}
-                  onDelete={() => onMailAction("delete", thread.primary)}
-                  onArchive={() => onMailAction("archive", thread.primary)}
-                  onToggleRead={() => onMailAction("read", thread.primary)}
-                  onReply={() => onReply(thread.primary)}
-                  onNotSpam={onNotSpam ? () => onNotSpam(thread.primary) : undefined}
-                  onRestore={onRestore ? () => onRestore(thread.primary) : undefined}
-                  onLongPress={onOpenMenu ? () => onOpenMenu(thread.primary) : undefined}
+                  accountById={accountById}
+                  decisionReady={isDecisionReady}
+                  onOpen={onOpen}
+                  onToggleStar={onToggleStar}
+                  onMailAction={onMailAction}
+                  onReply={onReply}
+                  onNotSpam={onNotSpam}
+                  onRestore={onRestore}
+                  onOpenMenu={onOpenMenu}
                 />
               </motion.div>
             ))}
@@ -1517,6 +1645,144 @@ export function InboxScreen({
           )}
         </div>
       </div>
+      </div>
+
+      {balMenuOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end bg-scrim"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Actions de la boîte"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setBalMenuOpen(false);
+          }}
+        >
+          <div className="w-full max-h-[80%] overflow-y-auto rounded-t-[22px] bg-surface pb-[max(18px,env(safe-area-inset-bottom,0px))] shadow-xl">
+            <div className="flex items-center justify-between border-b border-line px-4 py-3.5">
+              <h2 className="text-[16px] font-extrabold text-ink">Actions de la boîte</h2>
+              <button
+                type="button"
+                aria-label="Fermer"
+                onClick={() => setBalMenuOpen(false)}
+                className="focus-ring grid size-8 place-items-center rounded-full text-ink-soft hover:bg-surface-2"
+              >
+                <X className="size-[18px]" />
+              </button>
+            </div>
+            <div className="divide-y divide-line px-2 py-1">
+              {onOpenCleanup && reception && smartActive && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBalMenuOpen(false);
+                    onOpenCleanup();
+                  }}
+                  className="focus-row flex w-full items-center gap-3 px-3 py-3 text-left hover:bg-surface-2"
+                >
+                  <span className="grid size-8 shrink-0 place-items-center rounded-[10px] bg-surface-2 text-ink-soft">
+                    <WandSparkles className="size-4" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[13.5px] font-bold text-ink">
+                      Nettoyage intelligent{cleanupCount > 0 ? ` · ${cleanupCount}` : ""}
+                    </span>
+                    <span className="block text-[11.5px] text-ink-muted">
+                      Archiver ou nettoyer les infolettres et notifications
+                    </span>
+                  </span>
+                  <ChevronRight className="size-4 shrink-0 text-ink-muted" />
+                </button>
+              )}
+              {smartActive && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBalMenuOpen(false);
+                    setCategoriesAutoSuggest(false);
+                    setCategoriesOpen(true);
+                  }}
+                  className="focus-row flex w-full items-center gap-3 px-3 py-3 text-left hover:bg-surface-2"
+                >
+                  <span className="grid size-8 shrink-0 place-items-center rounded-[10px] bg-surface-2 text-ink-soft">
+                    <Tag className="size-4" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[13.5px] font-bold text-ink">Gestion des tags &amp; catégories</span>
+                    <span className="block text-[11.5px] text-ink-muted">
+                      Personnaliser les catégories et règles de tri
+                    </span>
+                  </span>
+                  <ChevronRight className="size-4 shrink-0 text-ink-muted" />
+                </button>
+              )}
+              <button
+                type="button"
+                role="switch"
+                aria-checked={mailDensity === "compact"}
+                onClick={() => setMailDensity(mailDensity === "compact" ? "cozy" : "compact")}
+                className="focus-row flex w-full items-center gap-3 px-3 py-3 text-left hover:bg-surface-2"
+              >
+                <span className="grid size-8 shrink-0 place-items-center rounded-[10px] bg-surface-2 text-ink-soft">
+                  <SlidersHorizontal className="size-4" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[13.5px] font-bold text-ink">Affichage compact</span>
+                  <span className="block text-[11.5px] text-ink-muted">
+                    Afficher plus de messages à l'écran
+                  </span>
+                </span>
+                <span
+                  className={cn(
+                    "relative inline-block h-[22px] w-10 shrink-0 rounded-full transition-colors",
+                    mailDensity === "compact" ? "bg-accent" : "bg-line",
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "absolute top-[3px] left-[3px] size-4 rounded-full bg-white transition-transform",
+                      mailDensity === "compact" && "translate-x-[18px]",
+                    )}
+                  />
+                </span>
+              </button>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={filtersOpen}
+                onClick={() => {
+                  setFiltersOpen(!filtersOpen);
+                  setBalMenuOpen(false);
+                  scrollRef.current?.scrollTo(0, 0);
+                }}
+                className="focus-row flex w-full items-center gap-3 px-3 py-3 text-left hover:bg-surface-2"
+              >
+                <span className="grid size-8 shrink-0 place-items-center rounded-[10px] bg-surface-2 text-ink-soft">
+                  <Sparkles className="size-4" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[13.5px] font-bold text-ink">Filtres &amp; statistiques</span>
+                  <span className="block text-[11.5px] text-ink-muted">
+                    Afficher tous les filtres et le compteur conv. / spam
+                  </span>
+                </span>
+                <span
+                  className={cn(
+                    "relative inline-block h-[22px] w-10 shrink-0 rounded-full transition-colors",
+                    filtersOpen ? "bg-accent" : "bg-line",
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "absolute top-[3px] left-[3px] size-4 rounded-full bg-white transition-transform",
+                      filtersOpen && "translate-x-[18px]",
+                    )}
+                  />
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <CategoryManagerSheet
         open={categoriesOpen}

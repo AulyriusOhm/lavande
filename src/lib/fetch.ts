@@ -26,3 +26,24 @@ export async function remoteFetch(url: string, init: RequestInit): Promise<Respo
     );
   }
 }
+
+/**
+ * Borne une opération réseau : la promesse rejette en AbortError au délai,
+ * même si le transport sous-jacent ignore l'abandon (lecture d'un corps figé).
+ */
+export function withTimeout<T>(
+  operation: Promise<T>,
+  timeoutMs: number,
+  onTimeout?: () => void,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new DOMException("délai dépassé", "AbortError"));
+      onTimeout?.();
+    }, timeoutMs);
+  });
+  return Promise.race([operation, expired]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+}

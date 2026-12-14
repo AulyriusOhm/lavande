@@ -787,7 +787,7 @@ dependencies = [
 
 [[package]]
 name = "lavande-sync"
-version = "0.9.14"
+version = "0.9.15"
 dependencies = [
  "anyhow",
  "argon2",

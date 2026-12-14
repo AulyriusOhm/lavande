@@ -21,6 +21,8 @@ fn main() {
                         "set_muted_accounts",
                         "set_widget_agenda_summary",
                         "sync_now",
+                        "consume_pending_open",
+                        "notify_mail",
                     ])
                     .default_permission(tauri_build::DefaultPermissionRule::AllowAllCommands),
             )

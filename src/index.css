@@ -24,12 +24,22 @@
     U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
+@font-face {
+  font-family: "Fraunces";
+  font-style: normal;
+  font-weight: 600 700;
+  font-display: swap;
+  src: url("./assets/fonts/fraunces-latin.woff2") format("woff2");
+}
+
 :root {
-  --canvas: #ffffff;
+  /* 60 % — Dominante neutre calme */
+  --canvas: #f7f6fb;
   --reader-canvas: #f7f6fb;
   --sidebar: #f6f5fd;
+  /* 30 % — Surfaces structurantes */
   --surface: #ffffff;
-  --surface-2: #f6f6fb;
+  --surface-2: #efedf8;
   --ink: #212134;
   --ink-soft: #48495f;
   --ink-muted: #686a80;
@@ -50,11 +60,13 @@
   --z-menu: 80;
   --z-toast: 90;
 
+  /* 10 % — Accent Lavande */
   --accent: #6b51da;
   --accent-contrast: #ffffff;
-  --accent-soft: color-mix(in oklab, var(--accent) 12%, white);
-  --accent-ring: color-mix(in oklab, var(--accent) 34%, white);
-  --accent-ink: color-mix(in oklab, var(--accent) 52%, #241b3a);
+  --accent-soft: color-mix(in oklab, var(--accent) 11%, white);
+  --accent-ring: color-mix(in oklab, var(--accent) 32%, white);
+  --accent-ink: color-mix(in oklab, var(--accent) 58%, #241b3a);
+  --topbar-bg: color-mix(in oklab, var(--accent) 13%, #f7f6fb);
 
   --sync-offline-dot: #b45309;
   --sync-offline-soft: #fff5e6;
@@ -68,22 +80,23 @@
 }
 
 .dark {
-  --canvas: #1a1924;
-  --reader-canvas: #242332;
-  --sidebar: #201e30;
-  --surface: #1a1924;
+  --canvas: #14131c;
+  --reader-canvas: #14131c;
+  --sidebar: #1b1929;
+  --surface: #1e1d2b;
   --surface-2: #28263a;
   --ink: #f5f4ff;
   --ink-soft: #d5d4e4;
-  --ink-muted: #aaa8bd;
-  --line: #353345;
+  --ink-muted: #9c9ab2;
+  --line: #312f43;
   --scrim: rgba(0, 0, 0, 0.58);
   --shadow-color: 265 60% 4%;
   --sheet-shadow: 0 -3px 12px rgba(0, 0, 0, 0.45);
 
-  --accent-soft: color-mix(in oklab, var(--accent) 24%, #16131f);
-  --accent-ring: color-mix(in oklab, var(--accent) 45%, #16131f);
+  --accent-soft: color-mix(in oklab, var(--accent) 20%, #1e1d2b);
+  --accent-ring: color-mix(in oklab, var(--accent) 42%, #1e1d2b);
   --accent-ink: color-mix(in oklab, var(--accent) 55%, white);
+  --topbar-bg: color-mix(in oklab, var(--accent) 18%, #14131c);
 
   --sync-offline-dot: #fbbf24;
   --sync-offline-soft: #2e2410;
@@ -100,18 +113,21 @@
   --canvas: #000000;
   --reader-canvas: #000000;
   --sidebar: #0a0a0d;
-  --surface: #0a0a0d;
-  --surface-2: #131318;
-  --line: #2c2938;
+  --surface: #0e0e14;
+  --surface-2: #181722;
+  --line: #282536;
   --scrim: rgba(0, 0, 0, 0.74);
-  --accent-soft: color-mix(in oklab, var(--accent) 22%, #000000);
-  --accent-ring: color-mix(in oklab, var(--accent) 46%, #000000);
+  --accent-soft: color-mix(in oklab, var(--accent) 20%, #0e0e14);
+  --accent-ring: color-mix(in oklab, var(--accent) 44%, #0e0e14);
+  --topbar-bg: color-mix(in oklab, var(--accent) 16%, #000000);
 }
 
 @theme inline {
   --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-brand: "Fraunces", Georgia, serif;
 
   --color-canvas: var(--canvas);
+  --color-topbar-bg: var(--topbar-bg);
   --color-sidebar: var(--sidebar);
   --color-reader-canvas: var(--reader-canvas);
   --color-surface: var(--surface);
@@ -174,15 +190,46 @@
 .native-shell {
   padding-top: var(--native-top);
   padding-bottom: max(var(--safe-bottom), var(--ime-bottom));
-  background-color: var(--canvas);
+  background-color: var(--topbar-bg);
 }
 
-/* Arrondi discret : liseré + ombre révèlent le coin sans bande colorée (haut uni). */
+/* Arrondi supérieur créant les deux « moustaches » concaves détachant la topbar. */
 .native-sheet {
   background: var(--canvas);
-  border-radius: 18px 18px 0 0;
-  border-top: 1px solid var(--line);
+  border-radius: 24px 24px 0 0;
   box-shadow: var(--sheet-shadow);
+}
+
+.mobile-app-sheet {
+  background: var(--canvas);
+  border-radius: 24px 24px 0 0;
+  box-shadow: 0 -2px 12px rgba(33, 33, 52, 0.05);
+}
+
+.dark .mobile-app-sheet {
+  box-shadow: 0 -2px 14px rgba(0, 0, 0, 0.35);
+}
+
+.brand-wordmark {
+  font-family: var(--font-brand);
+  font-variation-settings: "SOFT" 100, "opsz" 24;
+  letter-spacing: -0.025em;
+}
+
+/* Optimisations de rendu mobile (WebView Android / Safari iOS) */
+.perf-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 76px;
+}
+
+.perf-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 84px;
+}
+
+.perf-scroll {
+  contain: layout style;
+  -webkit-overflow-scrolling: touch;
 }
 
 @utility no-scrollbar {

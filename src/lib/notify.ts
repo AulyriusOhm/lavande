@@ -7,6 +7,7 @@ import {
   channels,
 } from "@tauri-apps/plugin-notification";
 import { isNativeShell } from "@/lib/native";
+import type { MailNotificationTarget } from "@/lib/notification-open";
 import { isTauriShell } from "@/lib/open-external";
 
 const BASE_TITLE = "Lavande";
@@ -68,10 +69,36 @@ async function allowed(): Promise<boolean> {
   return ready;
 }
 
-async function notify(kind: NotifyKind, title: string, body: string): Promise<void> {
+async function notifyAndroidMail(
+  title: string,
+  body: string,
+  target: MailNotificationTarget,
+): Promise<void> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("plugin:lavandebgsync|notify_mail", {
+    title,
+    body,
+    account: target.account,
+    messageId: target.messageId ?? "",
+    threadId: target.threadId ?? "",
+    folderPath: target.folderPath ?? "",
+    uid: target.uid ?? 0,
+  });
+}
+
+async function notify(
+  kind: NotifyKind,
+  title: string,
+  body: string,
+  target?: MailNotificationTarget,
+): Promise<void> {
   if (!isTauriShell() || document.hasFocus()) return;
   try {
     if (!(await allowed())) return;
+    if (kind === "mail" && target && isNativeShell()) {
+      await notifyAndroidMail(title, body, target);
+      return;
+    }
     const id = nextId();
     sendNotification(
       isNativeShell() ? { id, title, body, channelId: CHANNELS[kind].id } : { id, title, body },
@@ -81,8 +108,12 @@ async function notify(kind: NotifyKind, title: string, body: string): Promise<vo
   }
 }
 
-export async function notifyNewMail(sender: string, subject: string): Promise<void> {
-  await notify("mail", sender || "Nouveau message", subject);
+export async function notifyNewMail(
+  sender: string,
+  subject: string,
+  target?: MailNotificationTarget,
+): Promise<void> {
+  await notify("mail", sender || "Nouveau message", subject, target);
 }
 
 export function notifyCalendarEvent(title: string, startsAt: string): void {

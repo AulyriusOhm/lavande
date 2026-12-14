@@ -13,6 +13,7 @@ if (!existsSync(genDir)) {
 }
 
 const REQUIRED_IMPORTS = [
+  "android.content.Intent",
   "android.os.Bundle",
   "android.view.ViewGroup",
   "androidx.activity.enableEdgeToEdge",
@@ -21,6 +22,12 @@ const REQUIRED_IMPORTS = [
 
 const CLASS_BODY = `class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
+    // Lancement à froid depuis une notification : la cible est mémorisée avant
+    // que la WebView ne charge, le front la consomme une fois prêt. Une
+    // recréation d'activité ne recapture pas l'intent d'origine déjà consommé.
+    if (savedInstanceState == null && LavandeNotificationOpen.capture(applicationContext, intent)) {
+      intent.action = null
+    }
     enableEdgeToEdge()
     // Sans SHORT_EDGES, l'encoche reste peinte par le fond natif au lieu du canvas web.
     val attrs = window.attributes
@@ -46,10 +53,31 @@ const CLASS_BODY = `class MainActivity : TauriActivity() {
     LavandePushReceiver.enrol(this)
   }
 
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    if (LavandeNotificationOpen.capture(applicationContext, intent)) {
+      intent.action = null
+      signalOpenTarget()
+    }
+  }
+
   override fun onResume() {
     super.onResume()
     // Un reload de la WebView perd les styles injectés : forcer la réinjection.
     LavandeUiBars.refresh(this)
+    // Retour au premier plan : le front recharge une liste périmée (dédupliqué).
+    signalEvent("lavande:app-resume")
+    if (LavandeNotificationOpen.hasPending(applicationContext)) signalOpenTarget()
+  }
+
+  /** Réveille le front sans porter la cible : il la relit par le plugin, une seule fois. */
+  private fun signalOpenTarget() = signalEvent("lavande:open-target")
+
+  private fun signalEvent(event: String) {
+    val root = findViewById<ViewGroup>(android.R.id.content) ?: return
+    val script = "window.dispatchEvent(new Event('" + event + "'))"
+    LavandeUiBars.findWebView(root)?.evaluateJavascript(script, null)
   }
 }
 `;
@@ -498,6 +526,326 @@ class InstallResultReceiver : BroadcastReceiver() {
       PackageInstaller.STATUS_SUCCESS -> { }
       else -> android.util.Log.e("LavandeUpdater", "Installation échouée : \${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
     }
+  }
+}
+`;
+
+const NOTIFICATION_OPEN_KT = `package mail.lavande.app
+
+import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
+import org.json.JSONException
+import org.json.JSONObject
+import java.security.MessageDigest
+import java.security.SecureRandom
+
+/**
+ * Ouverture ciblée depuis une notification de la synchro de fond. Seuls des
+ * identifiants sont transmis (compte + identité stable du message), jamais
+ * l'expéditeur ni le sujet ; l'intent porte en plus un secret par installation
+ * qui écarte les intents forgés par une autre application.
+ */
+object LavandeNotificationOpen {
+  const val ACTION_OPEN_MAIL = "mail.lavande.app.action.OPEN_MAIL"
+  const val ACTION_OPEN_INBOX = "mail.lavande.app.action.OPEN_INBOX"
+  const val KIND_MAIL = "mail"
+  const val KIND_INBOX = "inbox"
+  const val KIND_NONE = "none"
+  private const val EXTRA_TOKEN = "mail.lavande.app.open.TOKEN"
+  private const val EXTRA_KIND = "mail.lavande.app.open.KIND"
+  private const val EXTRA_ACCOUNT = "mail.lavande.app.open.ACCOUNT"
+  private const val EXTRA_MESSAGE_ID = "mail.lavande.app.open.MESSAGE_ID"
+  private const val EXTRA_THREAD_ID = "mail.lavande.app.open.THREAD_ID"
+  private const val EXTRA_FOLDER_PATH = "mail.lavande.app.open.FOLDER_PATH"
+  private const val EXTRA_UID = "mail.lavande.app.open.UID"
+  private const val PREFS = "lavande_open"
+  private const val KEY_TOKEN = "open_token"
+  private const val KEY_PENDING = "pending_open"
+  private const val MAX_ACCOUNT = 128
+  private const val MAX_ID = 512
+  private const val MAX_FOLDER = 512
+  private const val MAX_UID = 4294967295L
+  private const val TAG = "LavandeSync"
+
+  private fun prefs(context: Context): SharedPreferences =
+    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+  /** Secret par installation : un intent forgé par une autre app ne le connaît pas. */
+  @Synchronized
+  fun token(context: Context): String {
+    val preferences = prefs(context)
+    val existing = preferences.getString(KEY_TOKEN, "") ?: ""
+    if (existing.isNotEmpty()) return existing
+    val bytes = ByteArray(24)
+    SecureRandom().nextBytes(bytes)
+    val generated = bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    preferences.edit().putString(KEY_TOKEN, generated).commit()
+    return generated
+  }
+
+  private fun sameToken(expected: String, received: String): Boolean =
+    expected.isNotEmpty() && MessageDigest.isEqual(expected.toByteArray(), received.toByteArray())
+
+  private fun clean(value: String, max: Int): String? {
+    val trimmed = value.trim()
+    if (trimmed.isEmpty() || trimmed.length > max) return null
+    if (trimmed.any { it == '\\u0000' || it == '\\n' || it == '\\r' }) return null
+    return trimmed
+  }
+
+  private fun flags(): Int =
+    Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+
+  fun mailIntent(
+    context: Context,
+    account: String,
+    messageId: String,
+    threadId: String,
+    folderPath: String = "",
+    uid: Long = 0,
+  ): Intent =
+    Intent(context, MainActivity::class.java)
+      .setAction(ACTION_OPEN_MAIL)
+      .addFlags(flags())
+      .putExtra(EXTRA_TOKEN, token(context))
+      .putExtra(EXTRA_KIND, KIND_MAIL)
+      .putExtra(EXTRA_ACCOUNT, account)
+      .putExtra(EXTRA_MESSAGE_ID, messageId)
+      .putExtra(EXTRA_THREAD_ID, threadId)
+      .putExtra(EXTRA_FOLDER_PATH, folderPath)
+      .putExtra(EXTRA_UID, uid)
+
+  fun inboxIntent(context: Context): Intent =
+    Intent(context, MainActivity::class.java)
+      .setAction(ACTION_OPEN_INBOX)
+      .addFlags(flags())
+      .putExtra(EXTRA_TOKEN, token(context))
+      .putExtra(EXTRA_KIND, KIND_INBOX)
+
+  private fun uidLocator(folderPath: String, uid: Long): Boolean =
+    uid > 0L && uid <= MAX_UID && folderPath.equals("INBOX", ignoreCase = true)
+
+  /**
+   * Mémorise la cible d'un toucher de notification (lancement à froid comme
+   * onNewIntent), uniquement si l'intent porte le secret de l'installation et
+   * une identité complète. Rien d'autre n'est conservé.
+   */
+  @Synchronized
+  fun capture(context: Context, intent: Intent?): Boolean {
+    if (intent == null) return false
+    val action = intent.action
+    if (action != ACTION_OPEN_MAIL && action != ACTION_OPEN_INBOX) return false
+    if (!sameToken(token(context), intent.getStringExtra(EXTRA_TOKEN) ?: "")) return false
+    val kind = intent.getStringExtra(EXTRA_KIND)
+    val payload = JSONObject()
+    if (action == ACTION_OPEN_INBOX) {
+      if (kind != KIND_INBOX) return false
+      payload.put("kind", KIND_INBOX)
+    } else {
+      if (kind != KIND_MAIL) return false
+      val account = clean(intent.getStringExtra(EXTRA_ACCOUNT) ?: "", MAX_ACCOUNT) ?: return false
+      if (LavandeBgPrefs.muted(context).contains(account)) return false
+      val messageId = clean(intent.getStringExtra(EXTRA_MESSAGE_ID) ?: "", MAX_ID) ?: ""
+      val threadId = clean(intent.getStringExtra(EXTRA_THREAD_ID) ?: "", MAX_ID) ?: ""
+      val folderPath = clean(intent.getStringExtra(EXTRA_FOLDER_PATH) ?: "", MAX_FOLDER) ?: ""
+      val uid = intent.getLongExtra(EXTRA_UID, 0L)
+      val locator = uidLocator(folderPath, uid)
+      if (messageId.isEmpty() && threadId.isEmpty() && !locator) return false
+      payload.put("kind", KIND_MAIL)
+      payload.put("account", account)
+      if (messageId.isNotEmpty()) payload.put("messageId", messageId)
+      if (threadId.isNotEmpty()) payload.put("threadId", threadId)
+      if (locator) {
+        payload.put("folderPath", folderPath)
+        payload.put("uid", uid)
+      }
+    }
+    prefs(context).edit().putString(KEY_PENDING, payload.toString()).commit()
+    return true
+  }
+
+  /** Une seule consommation par toucher : la reprise suivante ne rouvre pas le même mail. */
+  @Synchronized
+  fun consume(context: Context): JSONObject? {
+    val preferences = prefs(context)
+    val raw = preferences.getString(KEY_PENDING, "") ?: ""
+    if (raw.isEmpty()) return null
+    val parsed = try {
+      JSONObject(raw)
+    } catch (error: JSONException) {
+      android.util.Log.e(TAG, "ouverture notification illisible")
+      preferences.edit().remove(KEY_PENDING).commit()
+      return null
+    }
+    val kind = parsed.optString("kind")
+    if (kind == KIND_INBOX) {
+      preferences.edit().remove(KEY_PENDING).commit()
+      return JSONObject().put("kind", KIND_INBOX)
+    }
+    if (kind != KIND_MAIL) {
+      preferences.edit().remove(KEY_PENDING).commit()
+      return null
+    }
+    val account = clean(parsed.optString("account", ""), MAX_ACCOUNT)
+    val messageId = clean(parsed.optString("messageId", ""), MAX_ID) ?: ""
+    val threadId = clean(parsed.optString("threadId", ""), MAX_ID) ?: ""
+    val folderPath = clean(parsed.optString("folderPath", ""), MAX_FOLDER) ?: ""
+    val uid = parsed.optLong("uid", 0L)
+    val locator = uidLocator(folderPath, uid)
+    if (account == null) {
+      preferences.edit().remove(KEY_PENDING).commit()
+      return null
+    }
+    if (
+      LavandeBgPrefs.muted(context).contains(account) ||
+      (messageId.isEmpty() && threadId.isEmpty() && !locator)
+    ) {
+      preferences.edit().remove(KEY_PENDING).commit()
+      return null
+    }
+    val result = JSONObject().put("kind", KIND_MAIL).put("account", account)
+    if (messageId.isNotEmpty()) result.put("messageId", messageId)
+    if (threadId.isNotEmpty()) result.put("threadId", threadId)
+    if (locator) {
+      result.put("folderPath", folderPath)
+      result.put("uid", uid)
+    }
+    preferences.edit().remove(KEY_PENDING).commit()
+    return result
+  }
+
+  @Synchronized
+  fun hasPending(context: Context): Boolean =
+    (prefs(context).getString(KEY_PENDING, "") ?: "").isNotEmpty()
+}
+
+`;
+
+const NOTIFICATION_BUILDER_KT = `package mail.lavande.app
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import org.json.JSONObject
+
+/**
+ * Construction commune des notifications de mail : la synchro de fond et le
+ * flux SSE passé par la WebView partagent le même canal, la même intention
+ * d'ouverture fiable et le même rendu.
+ */
+object LavandeMailNotify {
+  const val CHANNEL_ID = "mails"
+  private const val GROUP_KEY = "lavande.mails"
+  private const val MAX_ID = 512
+  private const val MAX_ACCOUNT = 128
+  private const val MAX_UID = 4294967295L
+
+  /** \`null\` JSON devient chaîne vide, jamais le littéral « null ». */
+  fun jsonText(json: JSONObject, key: String): String =
+    if (!json.has(key) || json.isNull(key)) "" else json.optString(key, "").trim()
+
+  fun ensureChannel(manager: NotificationManagerCompat) {
+    if (Build.VERSION.SDK_INT < 26) return
+    val channel = NotificationChannel(
+      CHANNEL_ID,
+      "Nouveaux mails",
+      NotificationManager.IMPORTANCE_HIGH,
+    )
+    channel.description = "Un message arrive dans la boîte de réception d'un compte"
+    manager.createNotificationChannel(channel)
+  }
+
+  fun build(
+    context: Context,
+    title: String,
+    body: String,
+    subText: String?,
+    group: String,
+    contentIntent: PendingIntent,
+    bigText: String? = null,
+    groupSummary: Boolean = false,
+  ): Notification {
+    val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+      .setSmallIcon(R.drawable.ic_lavande_notification)
+      .setContentTitle(title)
+      .setContentText(body)
+      .setSubText(subText)
+      .setPriority(NotificationCompat.PRIORITY_HIGH)
+      .setAutoCancel(true)
+      .setContentIntent(contentIntent)
+      .setGroup(group)
+    if (bigText != null) builder.setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
+    if (groupSummary) builder.setGroupSummary(true)
+    return builder.build()
+  }
+
+  private fun identity(value: String, max: Int): String {
+    val trimmed = value.trim()
+    if (trimmed.isEmpty() || trimmed.length > max) return ""
+    if (trimmed == "null") return ""
+    if (trimmed.any { it == '\\u0000' || it == '\\n' || it == '\\r' }) return ""
+    return trimmed
+  }
+
+  /** Notification ciblée du flux SSE : mêmes identifiants et mêmes garde-fous que le fond. */
+  fun notifyMail(
+    context: Context,
+    title: String,
+    body: String,
+    subText: String?,
+    account: String,
+    messageId: String,
+    threadId: String,
+    folderPath: String,
+    uid: Long,
+  ): Boolean {
+    val manager = NotificationManagerCompat.from(context)
+    if (!manager.areNotificationsEnabled()) return false
+    val cleanAccount = identity(account, MAX_ACCOUNT)
+    if (cleanAccount.isEmpty()) return false
+    if (LavandeBgPrefs.muted(context).contains(cleanAccount)) return false
+    val cleanMessageId = identity(messageId, MAX_ID)
+    val cleanThreadId = identity(threadId, MAX_ID)
+    val cleanFolder = identity(folderPath, MAX_ID)
+    val cleanUid = if (uid > 0L && uid <= MAX_UID) uid else 0L
+    val locator = cleanUid > 0L && cleanFolder.equals("INBOX", ignoreCase = true)
+    if (cleanMessageId.isEmpty() && cleanThreadId.isEmpty() && !locator) return false
+    ensureChannel(manager)
+    val key = cleanMessageId.ifEmpty {
+      cleanThreadId.ifEmpty { "INBOX:" + cleanUid }
+    }
+    val requestCode = (cleanAccount + "|" + key).hashCode()
+    val contentIntent = PendingIntent.getActivity(
+      context,
+      requestCode,
+      LavandeNotificationOpen.mailIntent(
+        context,
+        cleanAccount,
+        cleanMessageId,
+        cleanThreadId,
+        if (locator) cleanFolder else "",
+        if (locator) cleanUid else 0L,
+      ),
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+    manager.notify(
+      requestCode,
+      build(
+        context,
+        title.ifEmpty { "Nouveau message" },
+        body,
+        subText,
+        GROUP_KEY + "." + cleanAccount,
+        contentIntent,
+      ),
+    )
+    return true
   }
 }
 `;
@@ -989,7 +1337,7 @@ class LavandeSyncWorker(context: Context, params: WorkerParameters) :
     if (!manager.areNotificationsEnabled()) return
     // App au premier plan : le flux SSE (src/lib/notify.ts) notifie déjà.
     if (foreground(context)) return
-    ensureChannel(manager)
+    LavandeMailNotify.ensureChannel(manager)
 
     val keys = mutableListOf<String>()
     for (index in 0 until mails.length()) {
@@ -1004,7 +1352,6 @@ class LavandeSyncWorker(context: Context, params: WorkerParameters) :
 
     val known = LavandeBgPrefs.notified(context).toMutableList()
     val seen = known.toMutableSet()
-    val open = contentIntent(context)
     val fresh = mutableListOf<JSONObject>()
     for (index in 0 until mails.length()) {
       val mail = mails.optJSONObject(index) ?: continue
@@ -1013,39 +1360,35 @@ class LavandeSyncWorker(context: Context, params: WorkerParameters) :
       if (!seen.add(key)) continue
       known.add(key)
       fresh.add(mail)
-      val account = mail.optString("account")
+      val account = jsonText(mail, "account")
       manager.notify(
         key.hashCode(),
-        NotificationCompat.Builder(context, CHANNEL_ID)
-          .setSmallIcon(R.drawable.ic_lavande_notification)
-          .setContentTitle(mail.optString("from").ifEmpty { "Nouveau message" })
-          .setContentText(mail.optString("subject"))
-          .setSubText(if (labels.size > 1) mail.optString("label") else null)
-          .setPriority(NotificationCompat.PRIORITY_HIGH)
-          .setAutoCancel(true)
-          .setContentIntent(open)
-          .setGroup("\$GROUP_KEY.\$account")
-          .build(),
+        LavandeMailNotify.build(
+          context,
+          jsonText(mail, "from").ifEmpty { "Nouveau message" },
+          jsonText(mail, "subject"),
+          if (labels.size > 1) jsonText(mail, "label") else null,
+          "\$GROUP_KEY.\$account",
+          mailContentIntent(context, mail, key.hashCode()),
+        ),
       )
     }
     LavandeBgPrefs.setNotified(context, known)
     if (fresh.size < 2) return
     manager.notify(
       GROUP_ID,
-      NotificationCompat.Builder(context, CHANNEL_ID)
-        .setSmallIcon(R.drawable.ic_lavande_notification)
-        .setContentTitle("\${fresh.size} nouveaux mails")
-        .setContentText(fresh.joinToString(" · ") { it.optString("from") })
-        .setStyle(
-          NotificationCompat.BigTextStyle()
-            .bigText(fresh.joinToString("\\n") { it.optString("from") + " — " + it.optString("subject") }),
-        )
-        .setPriority(NotificationCompat.PRIORITY_HIGH)
-        .setAutoCancel(true)
-        .setContentIntent(open)
-        .setGroup(GROUP_KEY)
-        .setGroupSummary(true)
-        .build(),
+      LavandeMailNotify.build(
+        context,
+        "\${fresh.size} nouveaux mails",
+        fresh.joinToString(" · ") { jsonText(it, "from") },
+        null,
+        GROUP_KEY,
+        inboxContentIntent(context),
+        bigText = fresh.joinToString("\\n") {
+          jsonText(it, "from") + " — " + jsonText(it, "subject")
+        },
+        groupSummary = true,
+      ),
     )
   }
 
@@ -1058,28 +1401,34 @@ class LavandeSyncWorker(context: Context, params: WorkerParameters) :
     mail.optBoolean("unread", false) &&
       (!mail.has("should_notify") || mail.optBoolean("should_notify", true))
 
+  /** \`null\` JSON devient une chaîne vide, jamais le littéral « null ». */
+  private fun jsonText(mail: JSONObject, key: String): String =
+    if (!mail.has(key) || mail.isNull(key)) "" else mail.optString(key, "").trim()
+
   /** \`id\` du fil ne bouge pas quand un nouveau message s'y ajoute : \`message_id\` prime. */
   private fun keyOf(mail: JSONObject): String {
-    val identity = mail.optString("message_id").ifEmpty { mail.optString("id") }
-    return mail.optString("account") + "|" + identity
+    val identity = jsonText(mail, "message_id").ifEmpty { jsonText(mail, "id") }
+    return jsonText(mail, "account") + "|" + identity
   }
 
-  private fun ensureChannel(manager: NotificationManagerCompat) {
-    if (Build.VERSION.SDK_INT < 26) return
-    val channel = NotificationChannel(
-      CHANNEL_ID,
-      "Nouveaux mails",
-      NotificationManager.IMPORTANCE_HIGH,
+  /** Cible stable d'une notification : compte + \`message_id\` (sinon id du fil). */
+  private fun mailContentIntent(context: Context, mail: JSONObject, requestCode: Int): PendingIntent {
+    val account = jsonText(mail, "account")
+    val messageId = jsonText(mail, "message_id")
+    val threadId = jsonText(mail, "id")
+    return PendingIntent.getActivity(
+      context,
+      requestCode,
+      LavandeNotificationOpen.mailIntent(context, account, messageId, threadId),
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
-    channel.description = "Un message arrive dans la boîte de réception d'un compte"
-    manager.createNotificationChannel(channel)
   }
 
-  private fun contentIntent(context: Context): PendingIntent = PendingIntent.getActivity(
+  /** Résumé de groupe : ouvre la boîte de réception rafraîchie, sans cible de mail. */
+  private fun inboxContentIntent(context: Context): PendingIntent = PendingIntent.getActivity(
     context,
-    0,
-    Intent(context, MainActivity::class.java)
-      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+    GROUP_ID,
+    LavandeNotificationOpen.inboxIntent(context),
     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
   )
 
@@ -1118,6 +1467,17 @@ class MutedAccountsArgs { var ids: List<String> = emptyList() }
 
 @InvokeArg
 class AgendaSummaryArgs { var summary: String = "" }
+
+@InvokeArg
+class NotifyMailArgs {
+  var title: String = ""
+  var body: String = ""
+  var account: String = ""
+  var messageId: String = ""
+  var threadId: String = ""
+  var folderPath: String = ""
+  var uid: Long = 0
+}
 
 @TauriPlugin
 class BackgroundSyncPlugin(private val activity: Activity) : Plugin(activity) {
@@ -1167,6 +1527,42 @@ class BackgroundSyncPlugin(private val activity: Activity) : Plugin(activity) {
     LavandeSyncWorker.requestOnce(activity)
     val result = JSObject()
     result.put("ok", true)
+    invoke.resolve(result)
+  }
+
+  @Command
+  fun consumePendingOpen(invoke: Invoke) {
+    val pending = LavandeNotificationOpen.consume(activity)
+    val result = JSObject()
+    if (pending == null) {
+      result.put("kind", LavandeNotificationOpen.KIND_NONE)
+    } else {
+      result.put("kind", pending.optString("kind"))
+      if (pending.has("account")) result.put("account", pending.optString("account"))
+      if (pending.has("messageId")) result.put("messageId", pending.optString("messageId"))
+      if (pending.has("threadId")) result.put("threadId", pending.optString("threadId"))
+      if (pending.has("folderPath")) result.put("folderPath", pending.optString("folderPath"))
+      if (pending.has("uid")) result.put("uid", pending.optLong("uid"))
+    }
+    invoke.resolve(result)
+  }
+
+  @Command
+  fun notifyMail(invoke: Invoke) {
+    val args = invoke.parseArgs(NotifyMailArgs::class.java)
+    val shown = LavandeMailNotify.notifyMail(
+      activity,
+      args.title,
+      args.body,
+      null,
+      args.account,
+      args.messageId,
+      args.threadId,
+      args.folderPath,
+      args.uid,
+    )
+    val result = JSObject()
+    result.put("shown", shown)
     invoke.resolve(result)
   }
 
@@ -2200,6 +2596,16 @@ await writeStatic(
   path.join(kotlinDir, "LavandeBgPrefs.kt"),
   BG_PREFS_KT,
   "java/mail/lavande/app/LavandeBgPrefs.kt",
+);
+await writeStatic(
+  path.join(kotlinDir, "LavandeNotificationOpen.kt"),
+  NOTIFICATION_OPEN_KT,
+  "java/mail/lavande/app/LavandeNotificationOpen.kt",
+);
+await writeStatic(
+  path.join(kotlinDir, "LavandeMailNotify.kt"),
+  NOTIFICATION_BUILDER_KT,
+  "java/mail/lavande/app/LavandeMailNotify.kt",
 );
 await writeStatic(
   path.join(kotlinDir, "BackgroundSyncLib.kt"),

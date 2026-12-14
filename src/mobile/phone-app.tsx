@@ -64,6 +64,11 @@ import { AccountRemoveDialog, BackendBanner, BackendLoading, ReadOnlyBanner } fr
 import { ConnectScreen } from "@/screens/connect-screen";
 import { WelcomeOnboarding, hasCompletedWelcome } from "@/screens/welcome-onboarding";
 import { isRemote } from "@/lib/connection";
+import { ALL_ACCOUNTS } from "@/lib/accounts";
+import {
+  NOTIFICATION_OPEN_EVENT,
+  consumePendingNotificationOpen,
+} from "@/lib/notification-open";
 import { useShortcuts } from "@/lib/shortcuts";
 import { appShortcuts, type MailNavigation } from "@/lib/app-shortcuts";
 import { ShortcutsOverlay } from "@/components/shortcuts-overlay";
@@ -149,6 +154,8 @@ export function PhoneApp({ native }: { native?: boolean }) {
     closeConnect,
     removeTarget,
     cancelRemoveAccount,
+    refreshInbox,
+    openNotificationTarget,
   } = useMailStore();
   const order = useMemo<TabId[]>(
     () => enabledTabs(calendarEnabled, planningEnabled).map((tab) => tab.id),
@@ -175,6 +182,55 @@ export function PhoneApp({ native }: { native?: boolean }) {
   const [movingTask, setMovingTask] = useState<Task | null>(null);
   const [cleanupOpen, setCleanupOpen] = useState(false);
   const [cleanupScanning, setCleanupScanning] = useState(false);
+
+  const notificationRef = useRef({ openNotificationTarget, refreshInbox, account, setFolder });
+  notificationRef.current = { openNotificationTarget, refreshInbox, account, setFolder };
+
+  useEffect(() => {
+    if (mode !== "api" || phase !== "ready") return;
+    let cancelled = false;
+    let running = false;
+    let again = false;
+    const drain = async (): Promise<void> => {
+      if (cancelled) return;
+      if (running) {
+        again = true;
+        return;
+      }
+      running = true;
+      try {
+        do {
+          again = false;
+          const target = await consumePendingNotificationOpen();
+          if (cancelled) break;
+          if (!target) continue;
+          setTab("inbox");
+          if (target.kind === "mail" && await notificationRef.current.openNotificationTarget(target)) continue;
+          if (cancelled) break;
+          closeMessage();
+          const current = notificationRef.current;
+          current.setFolder(current.account === ALL_ACCOUNTS ? "unified" : "inbox");
+          current.refreshInbox();
+        } while (again && !cancelled);
+      } finally {
+        running = false;
+      }
+    };
+    void drain();
+    const onSignal = () => void drain();
+    const onVisible = () => {
+      if (document.visibilityState !== "hidden") void drain();
+    };
+    window.addEventListener(NOTIFICATION_OPEN_EVENT, onSignal);
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(NOTIFICATION_OPEN_EVENT, onSignal);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
+  }, [mode, phase, closeMessage]);
 
   const decisionIndex = useMemo(() => indexDecisions(decisions), [decisions]);
   const openMailDecision = useMemo(() => {

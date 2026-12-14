@@ -122,6 +122,39 @@ async fn a_reconnecting_client_replays_what_it_missed() {
     assert!(duplicate.is_err(), "un événement rejoué est émis deux fois");
 }
 
+/// Un redémarrage du serveur remet la séquence à zéro : un `Last-Event-ID`
+/// plus grand que la séquence courante vient de l'instance précédente. Il ne
+/// doit ni rejouer les anciennes notifications, ni masquer le direct.
+#[tokio::test]
+async fn a_cursor_from_before_a_restart_does_not_mask_live_events() {
+    let (_directory, state) = state().await;
+    for _ in 0..3 {
+        state.events().publish(event("mail"));
+    }
+
+    let request = Request::builder()
+        .uri(format!("/api/events?token={}", state.token()))
+        .header("last-event-id", "500")
+        .body(Body::empty())
+        .expect("requête");
+    let response = app(state.clone()).oneshot(request).await.expect("réponse");
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut body = response.into_body().into_data_stream();
+
+    state.events().publish(event("mail"));
+    let chunk = tokio::time::timeout(Duration::from_secs(5), body.next())
+        .await
+        .expect("le direct doit arriver malgré le curseur périmé")
+        .expect("chunk")
+        .expect("octets");
+    let text = String::from_utf8_lossy(&chunk);
+    assert!(
+        text.contains("id: 4"),
+        "aucun ancien événement rejoué : {text}"
+    );
+    assert!(text.contains("event: mail"), "{text}");
+}
+
 /// Un type qui n'est pas du courrier voyage sous son propre nom de trame :
 /// c'est ce qui permettra à un client serveur d'écouter le planning, les
 /// comptes ou les préférences séparément, sans décoder chaque trame.

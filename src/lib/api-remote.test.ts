@@ -48,6 +48,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   shell(false);
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
@@ -87,6 +88,51 @@ describe("api · mode remote", () => {
     const url = await api.mailApi.eventsUrl();
     expect(url).toBe("https://lavande.exemple/api/events");
     expect(url).not.toContain("token=");
+  });
+});
+
+describe("api · mode remote · délais et mutations", () => {
+  it("un corps de réponse qui ne finit pas est borné par le délai", async () => {
+    vi.useFakeTimers();
+    const api = await bootRemote();
+    let signal: AbortSignal | undefined;
+    httpFetchMock.mockImplementation(async (_url: string, init: RequestInit) => {
+      signal = init.signal ?? undefined;
+      return {
+        ok: true,
+        status: 200,
+        json: () => new Promise(() => undefined),
+        text: () => new Promise(() => undefined),
+      } as unknown as Response;
+    });
+    const pending = api.mailApi.accounts().then(
+      () => null,
+      (error: unknown) => error,
+    );
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(httpFetchMock).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(15_000);
+    const error = await pending;
+    expect(error).toMatchObject({ name: "ApiError", kind: "timeout", status: 0 });
+    expect(String((error as Error).message)).toContain("délai dépassé");
+    expect(signal?.aborted).toBe(true);
+  }, 1000);
+
+  it("n'essaie jamais deux fois une mutation après une panne", async () => {
+    vi.useFakeTimers();
+    const api = await bootRemote();
+    httpFetchMock.mockRejectedValue(new Error("connection refused"));
+    const pending = api.mailApi.renameAccount("a1", "Bureau").then(
+      () => null,
+      (error: unknown) => error,
+    );
+
+    await vi.advanceTimersByTimeAsync(0);
+    const error = await pending;
+    expect(error).toMatchObject({ name: "ApiError", kind: "network" });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(httpFetchMock).toHaveBeenCalledTimes(1);
   });
 });
 

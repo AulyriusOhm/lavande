@@ -45,7 +45,7 @@ export const Dock = memo(function Dock({
   }[active];
 
   return (
-    <div className="relative z-20 shrink-0 bg-canvas pb-[max(0px,env(safe-area-inset-bottom,0px)_-_var(--safe-bottom))]">
+    <div className="relative z-20 shrink-0 bg-surface pb-[max(0px,env(safe-area-inset-bottom,0px)_-_var(--safe-bottom))]">
       <nav aria-label="Navigation principale" className="flex h-[68px] justify-center border-t border-line">
         <div className="flex w-full max-w-[520px]">
           {tabs.map(({ id, label, title, icon: Icon }) => {

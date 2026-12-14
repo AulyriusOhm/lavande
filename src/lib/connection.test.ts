@@ -38,6 +38,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   shell(false);
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
@@ -178,6 +179,26 @@ describe("connection · appairage", () => {
     expect(invokeMock).not.toHaveBeenCalledWith("store_connection", expect.anything());
     expect(connection.isRemote()).toBe(false);
   });
+
+  it("serveur muet : l'appairage abandonne au délai, rien n'est écrit", async () => {
+    vi.useFakeTimers();
+    shell(true);
+    serveConnection("local", null, false);
+    httpFetchMock.mockImplementation(() => new Promise<Response>(() => undefined));
+    const connection = await loadConnection();
+    await connection.connectionReady;
+    const pending = connection.pairWithServer("https://lavande.exemple", "ABC123").then(
+      () => null,
+      (error: unknown) => error,
+    );
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(httpFetchMock).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(15_000);
+    const error = await pending;
+    expect(String((error as Error).message)).toContain("délai dépassé");
+    expect(invokeMock).not.toHaveBeenCalledWith("store_connection", expect.anything());
+  }, 1000);
 
   it("URL invalide : refus avant tout appel réseau", async () => {
     shell(true);

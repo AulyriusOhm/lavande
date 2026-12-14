@@ -68,4 +68,24 @@ describe("étiquette de compte de la ligne de mail", () => {
     renderRow(THREAD, false);
     expect(screen.queryByText(ACCOUNT.label)).toBeNull();
   });
+
+  it("lit le compte et l'état de décision fournis par la liste, sans le store", () => {
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <PrefsProvider>
+        <ThemeProvider>{children}</ThemeProvider>
+      </PrefsProvider>
+    );
+    render(
+      <ThreadRow
+        thread={THREAD}
+        showAccount
+        accountById={(id) => (id === ACCOUNT.id ? ACCOUNT : undefined)}
+        decisionReady
+        onOpen={() => {}}
+        onToggleStar={() => {}}
+      />,
+      { wrapper },
+    );
+    expect(screen.getByText(ACCOUNT.label)).toBeTruthy();
+  });
 });

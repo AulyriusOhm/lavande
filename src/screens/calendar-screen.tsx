@@ -28,7 +28,6 @@ import { externalBadge } from "@/lib/ics";
 import { draftFromSuggestion, type EventDraft, type MailSuggestion } from "@/lib/tasks";
 import { sourceAccountLabel } from "@/lib/accounts";
 import { useMailStore } from "@/lib/store";
-import { MobileEnvironmentPill } from "@/components/environment-bar";
 import { cn } from "@/lib/utils";
 import { EventSuggestionRow } from "@/components/event-suggestion-row";
 import { SectionTitle } from "@/components/ui/primitives";
@@ -43,6 +42,65 @@ const BADGE_TONE = {
   green: "border-emerald-500/40 text-emerald-700 dark:text-emerald-300",
   amber: "border-amber-500/40 text-amber-700 dark:text-amber-300",
 };
+
+function CalendarSuggestions({
+  suggestions,
+  onAcceptSuggestion,
+  onDismissSuggestion,
+}: {
+  suggestions: MailSuggestion[];
+  onAcceptSuggestion?: (draft: EventDraft) => void;
+  onDismissSuggestion?: (suggestion: MailSuggestion) => void;
+}) {
+  const { accounts, mails, openMessage } = useMailStore();
+  const eventSuggestions = useMemo(
+    () => suggestions.filter((suggestion) => suggestion.kind === "event"),
+    [suggestions],
+  );
+  if (eventSuggestions.length === 0) return null;
+  return (
+    <section className="mt-4" data-testid="event-suggestions">
+      <SectionTitle
+        hint={`${eventSuggestions.length} proposition${eventSuggestions.length > 1 ? "s" : ""}`}
+      >
+        <span className="inline-flex items-center gap-1.5">
+          <Sparkles className="size-3 text-accent-ink" strokeWidth={2.6} aria-hidden="true" />
+          Suggestions de RDV
+        </span>
+      </SectionTitle>
+      <div className="px-5">
+        {eventSuggestions.map((suggestion, index) => (
+          <EventSuggestionRow
+            key={suggestion.id}
+            suggestion={suggestion}
+            account={sourceAccountLabel(accounts, suggestion.account)}
+            mail={mails.find((mail) => mail.id === suggestion.mailId)}
+            last={index === eventSuggestions.length - 1}
+            onAccept={() => onAcceptSuggestion?.(draftFromSuggestion(suggestion))}
+            onOpenMail={(mail) => openMessage(mail)}
+            onDismiss={() => onDismissSuggestion?.(suggestion)}
+          />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function CalendarFooter({ sourceCount }: { sourceCount: number }) {
+  const { accounts } = useMailStore();
+  const footerSources =
+    sourceCount === 0
+      ? "Aucune source externe"
+      : `${sourceCount} source${sourceCount > 1 ? "s" : ""} externe${sourceCount > 1 ? "s" : ""}`;
+  const footerAccounts =
+    accounts.length === 0 ? "Aucun compte" : `${accounts.length} compte${accounts.length > 1 ? "s" : ""}`;
+  return (
+    <p className="mt-5 flex items-center justify-center gap-1 px-5 text-[10.5px] font-medium text-ink-muted">
+      <Clock className="size-3" />
+      {`${footerSources} · ${footerAccounts}`}
+    </p>
+  );
+}
 
 export function CalendarScreen({
   events,
@@ -63,22 +121,9 @@ export function CalendarScreen({
   onSelectedDateChange?: (date: string) => void;
   suggestions?: MailSuggestion[];
 }) {
-  const { accounts, mails, openMessage } = useMailStore();
   const [calendars] = useCalendars();
-  const footerSources =
-    sourceCount === 0
-      ? "Aucune source externe"
-      : `${sourceCount} source${sourceCount > 1 ? "s" : ""} externe${sourceCount > 1 ? "s" : ""}`;
-  const footerAccounts =
-    accounts.length === 0 ? "Aucun compte" : `${accounts.length} compte${accounts.length > 1 ? "s" : ""}`;
-  const footerLabel = `${footerSources} · ${footerAccounts}`;
   const [view, setView] = useState({ year: CURRENT_YEAR, month: CURRENT_MONTH });
   const [selected, setSelected] = useState(TODAY_ISO);
-
-  const eventSuggestions = useMemo(
-    () => suggestions.filter((suggestion) => suggestion.kind === "event"),
-    [suggestions],
-  );
 
   const pick = (date: string) => {
     setSelected(date);
@@ -119,25 +164,26 @@ export function CalendarScreen({
   };
 
   return (
-    <div className="relative h-full overflow-y-auto no-scrollbar bg-linear-to-b from-accent-soft via-canvas via-40 to-canvas pb-24">
+    <div className="relative flex h-full flex-col bg-topbar-bg">
+      <div className="h-2.5 shrink-0 bg-topbar-bg" aria-hidden="true" />
+      <div className="mobile-app-sheet perf-scroll relative min-h-0 flex-1 overflow-y-auto no-scrollbar bg-canvas pb-24">
 
-      <header className="relative px-5 pt-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex min-w-0 items-baseline gap-2.5">
-            <h1 className="whitespace-nowrap text-[26px] leading-tight font-extrabold tracking-[-0.04em] text-ink max-[379px]:text-[23px]">
+      <header className="relative px-4 pt-3.5">
+        <div className="flex min-h-9 items-center justify-between gap-3">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <h1 className="truncate whitespace-nowrap text-[22px] leading-tight font-extrabold tracking-[-0.035em] text-ink capitalize">
               {monthLabel(view.month)}
             </h1>
-            <span className="shrink-0 rounded-full bg-accent-soft px-2.5 py-1 text-[12px] font-extrabold text-accent-ink">
+            <span className="shrink-0 rounded-full border border-line bg-surface px-2.5 py-0.5 text-[11.5px] font-bold text-ink-soft">
               {view.year}
             </span>
           </div>
-          <div className="flex shrink-0 items-center gap-1">
-            <MobileEnvironmentPill className="mr-0.5" />
+          <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
               onClick={() => shiftMonth(-1)}
               aria-label="Mois précédent"
-              className="grid size-11 place-items-center rounded-full border border-line bg-surface text-ink-soft transition-colors hover:border-accent-ring"
+              className="grid size-[34px] place-items-center rounded-full border border-line bg-surface text-ink-soft transition-colors hover:bg-surface-2 hover:text-ink"
             >
               <ChevronLeft className="size-4" />
             </button>
@@ -145,7 +191,7 @@ export function CalendarScreen({
               type="button"
               onClick={() => shiftMonth(1)}
               aria-label="Mois suivant"
-              className="grid size-11 place-items-center rounded-full border border-line bg-surface text-ink-soft transition-colors hover:border-accent-ring"
+              className="grid size-[34px] place-items-center rounded-full border border-line bg-surface text-ink-soft transition-colors hover:bg-surface-2 hover:text-ink"
             >
               <ChevronRight className="size-4" />
             </button>
@@ -321,37 +367,14 @@ export function CalendarScreen({
         )}
       </div>
 
-      {eventSuggestions.length > 0 && (
-        <section className="mt-4" data-testid="event-suggestions">
-          <SectionTitle
-            hint={`${eventSuggestions.length} proposition${eventSuggestions.length > 1 ? "s" : ""}`}
-          >
-            <span className="inline-flex items-center gap-1.5">
-              <Sparkles className="size-3 text-accent-ink" strokeWidth={2.6} aria-hidden="true" />
-              Suggestions de RDV
-            </span>
-          </SectionTitle>
-          <div className="px-5">
-            {eventSuggestions.map((suggestion, index) => (
-              <EventSuggestionRow
-                key={suggestion.id}
-                suggestion={suggestion}
-                account={sourceAccountLabel(accounts, suggestion.account)}
-                mail={mails.find((mail) => mail.id === suggestion.mailId)}
-                last={index === eventSuggestions.length - 1}
-                onAccept={() => onAcceptSuggestion?.(draftFromSuggestion(suggestion))}
-                onOpenMail={(mail) => openMessage(mail)}
-                onDismiss={() => onDismissSuggestion?.(suggestion)}
-              />
-            ))}
-          </div>
-        </section>
-      )}
+      <CalendarSuggestions
+        suggestions={suggestions}
+        onAcceptSuggestion={onAcceptSuggestion}
+        onDismissSuggestion={onDismissSuggestion}
+      />
 
-      <p className="mt-5 flex items-center justify-center gap-1 px-5 text-[10.5px] font-medium text-ink-muted">
-        <Clock className="size-3" />
-        {footerLabel}
-      </p>
+      <CalendarFooter sourceCount={sourceCount} />
+      </div>
     </div>
   );
 }

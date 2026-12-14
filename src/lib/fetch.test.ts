@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { remoteFetch } from "@/lib/fetch";
+import { remoteFetch, withTimeout } from "@/lib/fetch";
 
 const httpFetchMock = vi.fn();
 
@@ -70,5 +70,35 @@ describe("remoteFetch", () => {
     await expect(remoteFetch("https://lavande.exemple/api/health", {})).rejects.toThrow(
       "requête réseau impossible (plugin HTTP)",
     );
+  });
+});
+
+describe("withTimeout", () => {
+  it("rejette en AbortError au délai et prévient l'appelant", async () => {
+    vi.useFakeTimers();
+    try {
+      const expired = vi.fn();
+      const pending = withTimeout(new Promise<never>(() => undefined), 15_000, expired).catch(
+        (error: unknown) => error,
+      );
+      await vi.advanceTimersByTimeAsync(15_000);
+      const error = await pending;
+      expect(error).toMatchObject({ name: "AbortError" });
+      expect(expired).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("rend la valeur avant le délai et annule son minuteur", async () => {
+    vi.useFakeTimers();
+    try {
+      const expired = vi.fn();
+      await expect(withTimeout(Promise.resolve("ok"), 15_000, expired)).resolves.toBe("ok");
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(expired).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

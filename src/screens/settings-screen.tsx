@@ -485,7 +485,9 @@ export function SettingsScreen({
     ).length;
 
   return (
-    <div ref={scrollRef} className="relative h-full overflow-y-auto no-scrollbar bg-linear-to-b from-accent-soft via-canvas via-40 to-canvas pb-24">
+    <div className="relative flex h-full flex-col bg-topbar-bg">
+      <div className="h-2.5 shrink-0 bg-topbar-bg" aria-hidden="true" />
+      <div ref={scrollRef} className="mobile-app-sheet perf-scroll relative min-h-0 flex-1 overflow-y-auto no-scrollbar bg-canvas pb-24">
 
       <header className="relative px-5 pt-4">
         {group ? (
@@ -2816,6 +2818,7 @@ export function SettingsScreen({
         onClose={() => setCategoriesOpen(false)}
         onRetriage={() => triageMails(mails, true)}
       />
+      </div>
     </div>
   );
 }

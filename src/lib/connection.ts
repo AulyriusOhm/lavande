@@ -122,6 +122,9 @@ function pairingKind(): "android" | "pc" {
 /** Longueur d'un code d'appairage, pour le champ de saisie. */
 export const CODE_LENGTH = 6;
 
+/** Délai maximal de l'échange du code d'appairage (en-têtes et corps). */
+const PAIR_TIMEOUT_MS = 15_000;
+
 /** URL du serveur sans slash final ; le schéma doit être http(s). */
 function normalizeServerUrl(raw: string): string {
   const trimmed = raw.trim();
@@ -158,22 +161,34 @@ async function redeem(serverUrl: string, code: string): Promise<string> {
   // L'appairage est une requête cross-origin (tauri:// → https) et la route
   // /auth/pairing/redeem est hors couche CORS : le fetch du webview échouerait
   // (« Load failed »). On passe par le plugin HTTP natif, comme le reste du remote.
-  const { remoteFetch } = await import("@/lib/fetch");
-  const response = await remoteFetch(`${serverUrl}/auth/pairing/redeem`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      code: code.trim().toUpperCase(),
-      name: pairingName(pairingKind()),
-      kind: pairingKind(),
-    }),
-  });
-  if (!response.ok) throw new Error(await failure(response));
-  const body = (await response.json()) as { device_token?: unknown };
-  if (typeof body.device_token !== "string" || body.device_token === "") {
-    throw new Error("le serveur n'a pas rendu de jeton d'appareil");
+  const { remoteFetch, withTimeout } = await import("@/lib/fetch");
+  const controller = new AbortController();
+  const operation = (async () => {
+    const response = await remoteFetch(`${serverUrl}/auth/pairing/redeem`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        code: code.trim().toUpperCase(),
+        name: pairingName(pairingKind()),
+        kind: pairingKind(),
+      }),
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new Error(await failure(response));
+    const body = (await response.json()) as { device_token?: unknown };
+    if (typeof body.device_token !== "string" || body.device_token === "") {
+      throw new Error("le serveur n'a pas rendu de jeton d'appareil");
+    }
+    return body.device_token;
+  })();
+  try {
+    return await withTimeout(operation, PAIR_TIMEOUT_MS, () => controller.abort());
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw new Error("le serveur n'a pas répondu : délai dépassé");
+    }
+    throw error;
   }
-  return body.device_token;
 }
 
 /**

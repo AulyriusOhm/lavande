@@ -4,6 +4,7 @@ import { Archive, CalendarDays, CornerUpLeft, MailOpen, RotateCcw, ShieldCheck, 
 import { useMailStore } from "@/lib/store";
 import { haptic } from "@/lib/haptics";
 import type { Thread } from "@/lib/threads";
+import type { Account } from "@/lib/accounts";
 import { cn } from "@/lib/utils";
 import { Avatar } from "@/components/ui/primitives";
 import { BlurFade } from "@/components/ui/blur-fade";
@@ -53,28 +54,7 @@ function tagBadge(category: string): { label: string; className: string } | null
   };
 }
 
-export function ThreadRow({
-  thread,
-  onOpen,
-  onToggleStar,
-  onDelete,
-  onArchive,
-  onReply,
-  onToggleRead,
-  onNotSpam,
-  onRestore,
-  onLongPress,
-  delay = 0,
-  showPreview = true,
-  showAccount = false,
-  density = "cozy",
-  preview = "ai",
-  previewStyle = "signaux",
-  decisionPending = false,
-  decision = null,
-  decisionThresholds = DEFAULT_DECISION_THRESHOLDS,
-  customCategories = [],
-}: {
+type ThreadRowProps = {
   thread: Thread;
   onOpen: () => void;
   onToggleStar: () => void;
@@ -95,9 +75,38 @@ export function ThreadRow({
   decision?: MailDecision | null;
   decisionThresholds?: DecisionThresholds;
   customCategories?: readonly CustomCategory[];
-}) {
+};
+
+type ThreadRowStore = {
+  accountById: (id: string) => Account | undefined;
+  decisionReady: boolean;
+};
+
+function ThreadRowView({
+  thread,
+  onOpen,
+  onToggleStar,
+  onDelete,
+  onArchive,
+  onReply,
+  onToggleRead,
+  onNotSpam,
+  onRestore,
+  onLongPress,
+  delay = 0,
+  showPreview = true,
+  showAccount = false,
+  density = "cozy",
+  preview = "ai",
+  previewStyle = "signaux",
+  decisionPending = false,
+  decision = null,
+  decisionThresholds = DEFAULT_DECISION_THRESHOLDS,
+  customCategories = [],
+  accountById,
+  decisionReady,
+}: ThreadRowProps & ThreadRowStore) {
   const mail = thread.primary;
-  const { accountById, isDecisionReady } = useMailStore();
   const account = accountById(mail.account);
   const senderName = mail.folder === "sent" && mail.to ? `À ${mail.to}` : mail.name;
   const avatarName = mail.folder === "sent" && mail.to ? mail.to : mail.name;
@@ -106,7 +115,7 @@ export function ThreadRow({
   const reduceMotion = useReducedMotion();
   const tight = density === "compact";
   const avatarSize = tight ? 32 : 39;
-  const aiActive = preview === "ai" && isDecisionReady;
+  const aiActive = preview === "ai" && decisionReady;
   const replyStatus =
     mail.folder === "sent" || mail.folder === "drafts"
       ? null
@@ -231,7 +240,7 @@ export function ThreadRow({
 
   useEffect(() => {
     if (!onLongPress) return;
-    window.addEventListener("scroll", cancelPress, true);
+    window.addEventListener("scroll", cancelPress, { capture: true, passive: true });
     return () => window.removeEventListener("scroll", cancelPress, true);
   }, [onLongPress, cancelPress]);
 
@@ -297,7 +306,7 @@ export function ThreadRow({
   };
 
   return (
-    <BlurFade delay={delay} yOffset={14}>
+    <BlurFade delay={delay} yOffset={14} className="perf-row">
       <SwipeAction leading={leading()} trailing={trailing()} className="rounded-none">
       <div
         role="button"
@@ -422,4 +431,18 @@ export function ThreadRow({
       </SwipeAction>
     </BlurFade>
   );
+}
+
+function ThreadRowWithStore(props: ThreadRowProps) {
+  const { accountById, isDecisionReady } = useMailStore();
+  return <ThreadRowView {...props} accountById={accountById} decisionReady={isDecisionReady} />;
+}
+
+export function ThreadRow(props: ThreadRowProps & Partial<ThreadRowStore>) {
+  if (props.accountById && props.decisionReady !== undefined) {
+    return (
+      <ThreadRowView {...props} accountById={props.accountById} decisionReady={props.decisionReady} />
+    );
+  }
+  return <ThreadRowWithStore {...props} />;
 }

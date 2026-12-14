@@ -47,7 +47,9 @@ async fn events(
         .headers()
         .get("last-event-id")
         .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.trim().parse::<u64>().ok());
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        // Après redémarrage, l'ancien curseur ne doit pas masquer les nouveaux événements.
+        .map(|id| id.min(state.events().current_seq()));
     // S'abonner **avant** de photographier l'anneau : un événement publié entre
     // les deux arrive alors dans les deux, et le curseur n'en émet qu'un.
     let (receiver, cancel) = match tag.as_deref() {

@@ -53,17 +53,16 @@ describe("coquille native", () => {
     expect(sheet!.className).toContain("overflow-hidden");
   });
 
-  it("peint le haut en canvas uni, arrondi discret sans bande", () => {
+  it("peint le haut en topbar teintée et détache la feuille arrondie", () => {
     const css = readFileSync(path.join(process.cwd(), "src/index.css"), "utf8");
 
     expect(css).not.toContain("--statusband");
-    expect(css).toMatch(/\.native-shell \{[^}]*background-color: var\(--canvas\)/);
+    expect(css).toMatch(/\.native-shell \{[^}]*background-color: var\(--topbar-bg\)/);
     expect(css).not.toContain(".native-shell::before");
     expect(css).not.toContain("linear-gradient");
     expect(css).not.toContain("background-size");
     expect(css.split("--sheet-shadow:").length - 1).toBe(2);
-    expect(css).toMatch(/\.native-sheet \{[^}]*border-radius: 18px 18px 0 0/);
-    expect(css).toMatch(/\.native-sheet \{[^}]*border-top: 1px solid var\(--line\)/);
+    expect(css).toMatch(/\.native-sheet \{[^}]*border-radius: 24px 24px 0 0/);
     expect(css).toMatch(/\.native-sheet \{[^}]*box-shadow: var\(--sheet-shadow\)/);
   });
 });

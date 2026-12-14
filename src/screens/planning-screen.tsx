@@ -11,8 +11,6 @@ import { cn } from "@/lib/utils";
 import { BlurFade } from "@/components/ui/blur-fade";
 import { SwipeAction } from "@/components/ui/swipe-action";
 import { NumberTicker } from "@/components/ui/number-ticker";
-import { SyncBadge } from "@/components/sync-badge";
-import { MobileEnvironmentPill } from "@/components/environment-bar";
 import { useEscapeLayer } from "@/desktop/escape";
 import { useBackLayer } from "@/lib/back";
 
@@ -39,7 +37,7 @@ export function PlanningScreen({
   onNewTask,
   movingTask,
   onMovingChange,
-  onOpenSync,
+  onOpenSync: _onOpenSync,
 }: {
   tasks: Task[];
   setTasks: React.Dispatch<React.SetStateAction<Task[]>>;
@@ -142,7 +140,11 @@ export function PlanningScreen({
   const activeAssignee =
     assigneeFilter !== null && assignees.includes(assigneeFilter) ? assigneeFilter : null;
   const stateTasks =
-    filter === "all" ? tasks : filter === "suggestion" ? [] : tasks.filter((task) => task.state === filter);
+    filter === "all" || (board && filter !== "suggestion")
+      ? tasks
+      : filter === "suggestion"
+        ? []
+        : tasks.filter((task) => task.state === filter);
   const search = query.trim().toLocaleLowerCase();
   const visibleTasks = stateTasks.filter((task) => {
     if (activeAssignee !== null && task.assignee !== activeAssignee) return false;
@@ -159,7 +161,7 @@ export function PlanningScreen({
       .toLocaleLowerCase();
     return haystack.includes(search);
   });
-  const columns = board && filter === "all";
+  const columns = board && filter !== "suggestion";
   const groups = columns
     ? visibleStates.map(({ id }) => ({ id, items: visibleTasks.filter((task) => task.state === id) }))
     : [{ id: null, items: visibleTasks }];
@@ -174,32 +176,32 @@ export function PlanningScreen({
   useBackLayer(Boolean(moving), () => setMoving(null));
 
   return (
-    <div className="relative h-full">
+    <div className="relative flex h-full flex-col bg-topbar-bg">
+      <div className="h-2.5 shrink-0 bg-topbar-bg" aria-hidden="true" />
       <div
         ref={scrollRef}
-        className="no-scrollbar h-full overflow-y-auto bg-linear-to-b from-accent-soft via-canvas via-40 to-canvas pb-24"
+        className={cn(
+          "mobile-app-sheet perf-scroll no-scrollbar min-h-0 flex-1 bg-canvas",
+          columns ? "flex flex-col overflow-hidden" : "overflow-y-auto pb-24",
+        )}
       >
-        <motion.div style={{ height: headerHeight, opacity: headerOpacity }} className="overflow-hidden">
-          <motion.header ref={headerRef} style={{ scale: headerScale }} className="relative origin-top px-5 pt-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h1 className="text-[25px] leading-tight font-extrabold tracking-[-0.04em] text-ink">Planification</h1>
-              <div className="flex flex-wrap items-center gap-2">
-                <MobileEnvironmentPill />
-                <SyncBadge onOpen={onOpenSync} />
-                <span className="text-[11px] font-semibold text-ink-muted">
-                  <NumberTicker value={tasks.filter((task) => task.state !== "done").length} /> ouverte
-                  {tasks.filter((task) => task.state !== "done").length > 1 ? "s" : ""}
-                </span>
-              </div>
+        <motion.div style={columns ? undefined : { height: headerHeight, opacity: headerOpacity }} className="shrink-0 overflow-hidden">
+          <motion.header ref={headerRef} style={columns ? undefined : { scale: headerScale }} className="relative origin-top px-4 pt-3.5">
+            <div className="flex items-baseline justify-between gap-2">
+              <h1 className="text-[22px] leading-tight font-extrabold tracking-[-0.035em] text-ink">Planification</h1>
+              <span className="text-[12px] font-semibold text-ink-muted">
+                <NumberTicker value={tasks.filter((task) => task.state !== "done").length} /> ouverte
+                {tasks.filter((task) => task.state !== "done").length > 1 ? "s" : ""}
+              </span>
             </div>
-            <div className="mt-3 flex items-center gap-2">
+            <div className="mt-2.5 flex items-center gap-2">
               <input
                 type="search"
                 aria-label="Rechercher une tâche"
                 placeholder="Rechercher une tâche"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                className="focus-ring h-10 min-w-0 flex-1 rounded-xl border border-line bg-surface px-3 text-[13px]"
+                className="focus-ring h-[38px] min-w-0 flex-1 rounded-xl border border-line bg-surface px-3 text-[13px]"
               />
               <button
                 type="button"
@@ -207,7 +209,7 @@ export function PlanningScreen({
                   setBoard(!columns);
                   setFilter("all");
                 }}
-                className="focus-ring flex h-10 items-center gap-1.5 rounded-xl border border-line bg-surface px-2.5 text-xs font-bold"
+                className="focus-ring flex h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-line bg-surface px-2.5 text-xs font-bold text-ink-soft"
               >
                 {columns ? <ListChecks className="size-4" /> : <Columns3 className="size-4" />}
                 {columns ? "Liste" : "Tableau"}
@@ -216,12 +218,12 @@ export function PlanningScreen({
           </motion.header>
         </motion.div>
 
-        <motion.div style={{ height: barSpace }} />
+        {!columns && <motion.div style={{ height: barSpace }} />}
 
-        <div className="relative">
+        <div className="relative shrink-0">
           <div
             ref={filtersRef}
-            className="mt-4 flex gap-2 overflow-x-auto px-5 pb-1 no-scrollbar"
+            className="mt-2.5 flex gap-1.5 overflow-x-auto px-4 pb-1 no-scrollbar"
             style={{ touchAction: "pan-x", overscrollBehaviorX: "contain" }}
           >
             <button
@@ -286,7 +288,13 @@ export function PlanningScreen({
                   ref={(element) => {
                     chips.current[state.id] = element;
                   }}
-                  onClick={() => setFilter(state.id)}
+                  onClick={() => {
+                    setFilter(state.id);
+                    if (columns) {
+                      const col = scrollRef.current?.querySelector<HTMLElement>(`[data-kb-col="${state.id}"]`);
+                      col?.scrollIntoView({ behavior: "smooth", inline: "start", block: "nearest" });
+                    }
+                  }}
                   aria-pressed={active}
                   className={cn(
                     CHIP,
@@ -344,7 +352,7 @@ export function PlanningScreen({
           )}
         </div>
 
-        <div className="mt-3 space-y-1.5 px-4">
+        <div className={cn(columns ? "mt-2 flex min-h-0 flex-1 flex-col overflow-hidden px-3.5 pb-3" : "mt-3 space-y-1.5 px-4")}>
           {showSuggestions && suggestions.length > 0 ? (
             <p className="px-1 text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">Suggestions</p>
           ) : null}
@@ -441,28 +449,31 @@ export function PlanningScreen({
           ) : null}
 
           {visibleTasks.length > 0 && (
-            <div className={columns ? "flex snap-x gap-3 overflow-x-auto" : undefined}>
+            <div className={columns ? "flex min-h-0 flex-1 snap-x snap-mandatory gap-2.5 overflow-x-auto overflow-y-hidden no-scrollbar" : undefined}>
               {groups.map(({ id, items }) => (
                 <div
                   key={id ?? "list"}
+                  data-kb-col={id ?? undefined}
                   className={cn(
-                    "space-y-2",
-                    columns && "w-[86%] shrink-0 snap-start rounded-2xl border border-transparent bg-reader-canvas p-2.5 [.amoled_&]:border-line",
+                    columns
+                      ? "flex h-full w-[88%] shrink-0 snap-start flex-col overflow-hidden rounded-2xl border border-line bg-surface-2"
+                      : "space-y-2",
                   )}
                 >
                 {id && (
-                  <h2 className="px-1 text-[13px] font-bold">
+                  <h2 className="shrink-0 border-b border-line px-3 py-2.5 text-[13px] font-bold text-ink">
                     {columnLabelFor(kanban, id)} · {items.length}
                   </h2>
                 )}
+                <div className={columns ? "perf-scroll min-h-0 flex-1 space-y-2 overflow-y-auto p-2 pb-20 no-scrollbar" : "space-y-2"}>
                 {items.map((task, index) => {
                   const meta = stateMeta(task.state);
                   const done = task.state === "done";
                   return (
-                    <BlurFade key={task.id} delay={Math.min(0.3, index * 0.04)} yOffset={10}>
+                    <BlurFade key={task.id} delay={Math.min(0.2, index * 0.03)} yOffset={8}>
                       <div
                         className={cn(
-                          "flex items-start gap-3 rounded-2xl border px-3 py-2.5 transition-colors",
+                          "perf-card flex items-start gap-3 rounded-2xl border px-3 py-2.5 transition-colors",
                           done ? "border-line/70 bg-surface/60" : "border-line bg-surface hover:border-accent-ring/70",
                         )}
                       >
@@ -561,6 +572,7 @@ export function PlanningScreen({
                     </BlurFade>
                   );
                 })}
+                </div>
               </div>
             ))}
             </div>

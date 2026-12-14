@@ -10,7 +10,7 @@
  */
 import { apiBase, apiToken, errorText, mailApi } from "@/lib/api";
 import { connectionReady, isRemote, subscribeConnection } from "@/lib/connection";
-import { remoteFetch } from "@/lib/fetch";
+import { remoteFetch, withTimeout } from "@/lib/fetch";
 
 export type EventHandlers = Record<string, (data: string) => void>;
 
@@ -19,6 +19,12 @@ export type Subscription = { close: () => void };
 /** Délai avant reprise : doublé à chaque coupure, plafonné. */
 const RETRY_MIN_MS = 1000;
 const RETRY_MAX_MS = 30_000;
+
+/** Le serveur envoie un keep-alive toutes les 20 s : 45 s de silence = lien mort. */
+const IDLE_TIMEOUT_MS = 45_000;
+
+/** Une connexion qui n'a pas rendu ses en-têtes dans ce délai est abandonnée. */
+const STARTUP_TIMEOUT_MS = 15_000;
 
 /** Une trame SSE : `id` pour la reprise, `event` pour le routage, `data` utile. */
 type Frame = { id: string | null; event: string; data: string };
@@ -43,26 +49,38 @@ function parseBlock(block: string): Frame | null {
   return { id, event, data: data.join("\n") };
 }
 
-/** Lit le corps au fil de l'eau ; l'abandon du flux fait échouer `reader.read()`. */
+/**
+ * Lit le corps au fil de l'eau, avec un délai d'inactivité borné : un réseau
+ * suspendu laisse `reader.read()` en attente indéfiniment sans ce garde-fou.
+ */
 async function readBody(
   body: ReadableStream<Uint8Array>,
   onFrame: (frame: Frame) => void,
+  isCurrent: () => boolean,
+  register: (reader: ReadableStreamDefaultReader<Uint8Array>) => void,
 ): Promise<void> {
   const reader = body.getReader();
+  register(reader);
   const decoder = new TextDecoder();
   let buffer = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return;
-    buffer = (buffer + decoder.decode(value, { stream: true })).replace(/\r\n/g, "\n");
-    let split = buffer.indexOf("\n\n");
-    while (split !== -1) {
-      const block = buffer.slice(0, split);
-      buffer = buffer.slice(split + 2);
-      const frame = parseBlock(block);
-      if (frame !== null) onFrame(frame);
-      split = buffer.indexOf("\n\n");
+  try {
+    for (;;) {
+      if (!isCurrent()) return;
+      const { done, value } = await withTimeout(reader.read(), IDLE_TIMEOUT_MS);
+      if (!isCurrent()) return;
+      if (done) return;
+      buffer = (buffer + decoder.decode(value, { stream: true })).replace(/\r\n/g, "\n");
+      let split = buffer.indexOf("\n\n");
+      while (split !== -1) {
+        const block = buffer.slice(0, split);
+        buffer = buffer.slice(split + 2);
+        const frame = parseBlock(block);
+        if (frame !== null && isCurrent()) onFrame(frame);
+        split = buffer.indexOf("\n\n");
+      }
     }
+  } finally {
+    void reader.cancel().catch(() => undefined);
   }
 }
 
@@ -72,47 +90,109 @@ async function readBody(
  * curseur en en-têtes.
  */
 function streamRemote(handlers: EventHandlers, initialId?: string): Subscription {
-  const controller = new AbortController();
   let closed = false;
   let lastId = initialId ?? null;
   let retry = RETRY_MIN_MS;
   let timer = 0;
+  type Attempt = {
+    controller: AbortController;
+    reader: ReadableStreamDefaultReader<Uint8Array> | null;
+  };
+  let active: Attempt | null = null;
 
-  const dispatch = (frame: Frame) => {
-    if (frame.id !== null) lastId = frame.id;
-    handlers[frame.event]?.(frame.data);
+  const release = (attempt: Attempt) => {
+    if (active === attempt) active = null;
+    attempt.controller.abort();
+    if (attempt.reader !== null) {
+      const reader = attempt.reader;
+      attempt.reader = null;
+      void reader.cancel().catch(() => undefined);
+    }
+  };
+
+  const schedule = () => {
+    if (closed) return;
+    const delay = retry;
+    retry = Math.min(RETRY_MAX_MS, retry * 2);
+    timer = window.setTimeout(() => {
+      timer = 0;
+      void connect();
+    }, delay);
   };
 
   const connect = async (): Promise<void> => {
     if (closed) return;
+    window.clearTimeout(timer);
+    timer = 0;
+    if (active !== null) release(active);
+    const attempt: Attempt = { controller: new AbortController(), reader: null };
+    active = attempt;
+    const isCurrent = () => !closed && active === attempt;
+    let fatal = false;
     try {
       const [base, token] = await Promise.all([apiBase(), apiToken()]);
+      if (!isCurrent()) return;
       const headers: Record<string, string> = { accept: "text/event-stream" };
       if (token) headers.authorization = `Bearer ${token}`;
       if (lastId !== null) headers["last-event-id"] = lastId;
-      const response = await remoteFetch(`${base}/events`, {
-        headers,
-        signal: controller.signal,
-      });
+      const response = await withTimeout(
+        remoteFetch(`${base}/events`, {
+          headers,
+          signal: attempt.controller.signal,
+        }),
+        STARTUP_TIMEOUT_MS,
+        () => attempt.controller.abort(),
+      );
+      if (!isCurrent()) return;
       if (!response.ok || response.body === null) {
+        fatal = response.status === 401 || response.status === 403;
+        void response.body?.cancel().catch(() => undefined);
         throw new Error(`flux d'événements refusé (${response.status})`);
       }
       // Le flux est ouvert : la prochaine coupure repart du délai court.
       retry = RETRY_MIN_MS;
       handlers.open?.("");
-      await readBody(response.body, dispatch);
+      const dispatch = (frame: Frame) => {
+        if (!isCurrent()) return;
+        if (frame.id !== null) lastId = frame.id;
+        handlers[frame.event]?.(frame.data);
+      };
+      await readBody(
+        response.body,
+        dispatch,
+        isCurrent,
+        (reader) => {
+          if (active === attempt) attempt.reader = reader;
+        },
+      );
     } catch (error) {
-      // Jeton révoqué, réseau coupé : on retente, le serveur reste seul juge.
-      if (closed || controller.signal.aborted) return;
+      if (!isCurrent()) return;
       console.warn(`flux d'événements interrompu : ${errorText(error)}`);
     }
-    if (closed) return;
+    if (!isCurrent()) return;
+    release(attempt);
     // Coupure : l'écran passe en déconnecté, la reprise suit avec le curseur.
     handlers.error?.("");
-    const delay = retry;
-    retry = Math.min(RETRY_MAX_MS, retry * 2);
-    timer = window.setTimeout(() => void connect(), delay);
+    if (fatal) {
+      stopListening();
+      return;
+    }
+    schedule();
   };
+
+  const wake = () => {
+    retry = RETRY_MIN_MS;
+    void connect();
+  };
+  const onVisibility = () => {
+    if (document.visibilityState === "visible") wake();
+  };
+  const stopListening = () => {
+    window.removeEventListener("online", wake);
+    document.removeEventListener("visibilitychange", onVisibility);
+  };
+  window.addEventListener("online", wake);
+  document.addEventListener("visibilitychange", onVisibility);
 
   void connect();
 
@@ -120,7 +200,9 @@ function streamRemote(handlers: EventHandlers, initialId?: string): Subscription
     close: () => {
       closed = true;
       window.clearTimeout(timer);
-      controller.abort();
+      timer = 0;
+      stopListening();
+      if (active !== null) release(active);
     },
   };
 }

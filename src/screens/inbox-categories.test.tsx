@@ -188,6 +188,7 @@ describe("InboxScreen · catégories intelligentes et custom", () => {
     await screen.findByRole("button", { name: /^À répondre/ });
     expect(screen.queryByRole("button", { name: /^Prioritaire/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Filtres" }));
+    fireEvent.click(screen.getByRole("switch", { name: /Filtres & statistiques/ }));
     expect(screen.getByRole("button", { name: /^Prioritaire/ })).toBeTruthy();
 
     // Pastilles sur les lignes
@@ -230,8 +231,9 @@ describe("InboxScreen · catégories intelligentes et custom", () => {
     expect(visibleSubjects()).toHaveLength(1);
     expect(visibleSubjects()[0]).toContain("Facture avril");
 
-    // Bouton Nettoyage avec compteur
-    const cleanupBtn = screen.getByRole("button", { name: /Nettoyage/ });
+    // Bouton Nettoyage avec compteur (dans la feuille « Actions de la boîte »)
+    fireEvent.click(screen.getByRole("button", { name: "Filtres" }));
+    const cleanupBtn = screen.getByRole("button", { name: /Nettoyage intelligent/ });
     expect(cleanupBtn.textContent).toContain("2");
     fireEvent.click(cleanupBtn);
     expect(onOpenCleanup).toHaveBeenCalledTimes(1);
@@ -299,6 +301,7 @@ describe("InboxScreen · catégories intelligentes et custom", () => {
     expect(screen.getByRole("button", { name: /^Lecture/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /^RDV/ })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Filtres" }));
+    fireEvent.click(screen.getByRole("switch", { name: /Filtres & statistiques/ }));
 
     // Compteurs par groupe : Codes & Auth = auth_totp + login_alert
     expect(screen.getByRole("button", { name: /^Codes & Auth/ }).textContent).toContain("2");

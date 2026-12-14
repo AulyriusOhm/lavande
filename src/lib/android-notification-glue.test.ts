@@ -1,0 +1,114 @@
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+const repo = process.cwd();
+const generator = path.join(repo, "scripts", "patch-android.mjs");
+let root = "";
+let kotlinDir = "";
+
+const read = (name: string) => readFileSync(path.join(kotlinDir, name), "utf8");
+
+function runGenerator() {
+  const result = spawnSync(process.execPath, [generator], { cwd: root, encoding: "utf8" });
+  if (result.status !== 0) {
+    throw new Error(`generator failed: ${result.stderr || result.stdout}`);
+  }
+  return result.stdout;
+}
+
+beforeAll(() => {
+  root = mkdtempSync(path.join(tmpdir(), "lavande-android-"));
+  const main = path.join(root, "src-tauri", "gen", "android", "app", "src", "main");
+  const source = path.join(main, "java", "mail", "lavande", "app");
+  mkdirSync(source, { recursive: true });
+  mkdirSync(path.join(main, "res", "values"), { recursive: true });
+  writeFileSync(
+    path.join(source, "MainActivity.kt"),
+    `package mail.lavande.app\n\nimport android.os.Bundle\n\nclass MainActivity : TauriActivity() {\n}\n`,
+  );
+  writeFileSync(
+    path.join(main, "res", "values", "colors.xml"),
+    `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n</resources>\n`,
+  );
+  writeFileSync(
+    path.join(main, "AndroidManifest.xml"),
+    `<?xml version="1.0" encoding="utf-8"?>\n<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n    <application android:label="Lavande">\n        <activity android:name=".MainActivity" />\n    </application>\n</manifest>\n`,
+  );
+  kotlinDir = source;
+  runGenerator();
+});
+
+afterAll(() => {
+  if (root) rmSync(root, { recursive: true, force: true });
+});
+
+describe("glue Android des notifications (générateur sur un projet temporaire)", () => {
+  it("est idempotent au second passage", () => {
+    const first = runGenerator();
+    const second = runGenerator();
+    expect(first.trim().length).toBeGreaterThan(0);
+    expect(second).toContain("aucune modification nécessaire");
+  });
+
+  it("donne à chaque mail son contentIntent avec l'identité compte + message", () => {
+    const worker = read("LavandeSyncWorker.kt");
+    expect(worker).not.toContain("val open = contentIntent(context)");
+    expect(worker).toContain("mailContentIntent(context, mail, key.hashCode())");
+    expect(worker).toContain("inboxContentIntent(context)");
+    expect(worker).toContain('jsonText(mail, "message_id")');
+    expect(worker).toContain('jsonText(mail, "id")');
+    expect(worker).toContain('if (!mail.has(key) || mail.isNull(key)) "" else mail.optString(key, "").trim()');
+    expect(worker).toContain("LavandeMailNotify.build(");
+    expect(worker).toContain("LavandeMailNotify.ensureChannel(manager)");
+  });
+
+  it("authentifie les intents, valide le localisateur INBOX et ne transporte que des identifiants", () => {
+    const open = read("LavandeNotificationOpen.kt");
+    expect(open).toContain("EXTRA_TOKEN");
+    expect(open).toContain("MessageDigest.isEqual");
+    expect(open).toContain("ACTION_OPEN_MAIL");
+    expect(open).toContain("ACTION_OPEN_INBOX");
+    expect(open).toContain("EXTRA_FOLDER_PATH");
+    expect(open).toContain("EXTRA_UID");
+    expect(open).toContain("LavandeBgPrefs.muted(context).contains(account)");
+    expect(open).toContain('uid > 0L && uid <= MAX_UID && folderPath.equals("INBOX", ignoreCase = true)');
+    expect(open).toContain("putString(KEY_PENDING, payload.toString()).commit()");
+    expect(open).not.toMatch(/putExtra\([^)]*(subject|from|body|label)/i);
+    expect(open).not.toContain("subject");
+    expect(open).not.toContain("body");
+    expect(open).not.toContain("from");
+    const builder = read("LavandeMailNotify.kt");
+    expect(builder).toContain("object LavandeMailNotify");
+    expect(builder).toContain("fun jsonText(json: JSONObject, key: String)");
+    expect(builder).toContain("if (!json.has(key) || json.isNull(key))");
+    expect(builder).toContain("fun notifyMail(");
+    expect(builder).toContain("fun build(");
+  });
+
+  it("capture une seule fois, survit jusqu'à consommation et expose les commandes du plugin", () => {
+    const main = read("MainActivity.kt");
+    expect(main).toContain("override fun onCreate");
+    expect(main).toContain("savedInstanceState == null");
+    expect(main).toContain("LavandeNotificationOpen.capture(applicationContext, intent)");
+    expect(main).toContain("intent.action = null");
+    expect(main).toContain("override fun onNewIntent(intent: Intent)");
+    expect(main).toContain("lavande:open-target");
+    expect(main).toContain("lavande:app-resume");
+    const plugin = read("BackgroundSyncPlugin.kt");
+    expect(plugin).toContain("fun consumePendingOpen(invoke: Invoke)");
+    expect(plugin).toContain("LavandeNotificationOpen.consume(activity)");
+    expect(plugin).toContain('result.put("folderPath", pending.optString("folderPath"))');
+    expect(plugin).toContain("fun notifyMail(invoke: Invoke)");
+    expect(plugin).toContain("LavandeMailNotify.notifyMail(");
+    expect(plugin).toContain("class NotifyMailArgs");
+    const build = readFileSync(path.join(repo, "src-tauri", "build.rs"), "utf8");
+    expect(build).toContain('"notify_mail"');
+    const lib = readFileSync(path.join(repo, "src-tauri", "src", "lib.rs"), "utf8");
+    expect(lib).toContain("pub async fn notify_mail");
+    expect(lib).toContain('"notifyMail"');
+    expect(lib).toContain("android_commands::notify_mail");
+  });
+});

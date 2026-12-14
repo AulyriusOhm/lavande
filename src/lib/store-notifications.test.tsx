@@ -80,7 +80,21 @@ const arrival = (accountId: string, inserted = 1) => ({
   report: { folder_path: "INBOX", inserted, flags_updated: 0, removed: 0 },
 });
 
-const notice = (accountId: string, uid: number, from: string, subject: string) => ({
+const notice = (
+  accountId: string,
+  uid: number,
+  from: string,
+  subject: string,
+): {
+  id: string;
+  account: string;
+  label: string;
+  subject: string;
+  from: string;
+  date: number;
+  unread: boolean;
+  message_id: string | null;
+} => ({
   id: `${accountId}:INBOX:${uid}`,
   account: accountId,
   label: accountId === ALPHA ? "Perso" : "Travail",
@@ -197,8 +211,57 @@ describe("notifications de nouveaux mails · une par mail", () => {
     );
 
     await waitFor(() => expect(notifyNewMail).toHaveBeenCalledTimes(2));
-    expect(notifyNewMail).toHaveBeenNthCalledWith(1, "Marc Dupont", "Planning de la semaine");
-    expect(notifyNewMail).toHaveBeenNthCalledWith(2, "Léa", "Facture de mars");
+    expect(notifyNewMail).toHaveBeenNthCalledWith(
+      1,
+      "Marc Dupont",
+      "Planning de la semaine",
+      { kind: "mail", account: ALPHA, messageId: "<m3@x>", folderPath: "INBOX", uid: 3 },
+    );
+    expect(notifyNewMail).toHaveBeenNthCalledWith(
+      2,
+      "Léa",
+      "Facture de mars",
+      { kind: "mail", account: ALPHA, messageId: "<m2@x>", folderPath: "INBOX", uid: 2 },
+    );
+  });
+
+  it("transmet le compte et le localisateur INBOX validé sans message_id", async () => {
+    mount();
+    const source = await arrivalListener();
+
+    source.emit(
+      "mail",
+      arrivalWith(ALPHA, [
+        { ...notice(ALPHA, 7, "Nina", "Sans identifiant"), message_id: null },
+      ]),
+    );
+
+    await waitFor(() => expect(notifyNewMail).toHaveBeenCalledTimes(1));
+    expect(notifyNewMail).toHaveBeenCalledWith("Nina", "Sans identifiant", {
+      kind: "mail",
+      account: ALPHA,
+      folderPath: "INBOX",
+      uid: 7,
+    });
+  });
+
+  it("refuse un notice.id qui ne désigne pas le message INBOX annoncé", async () => {
+    mount();
+    const source = await arrivalListener();
+
+    source.emit(
+      "mail",
+      arrivalWith(ALPHA, [
+        {
+          ...notice(ALPHA, 8, "Nina", "Identifiant douteux"),
+          id: "beta:INBOX:8",
+          message_id: "null",
+        },
+      ]),
+    );
+
+    await waitFor(() => expect(notifyNewMail).toHaveBeenCalledTimes(1));
+    expect(notifyNewMail).toHaveBeenCalledWith("Nina", "Identifiant douteux", undefined);
   });
 
   it("se tait pour un compte hors périmètre mails", async () => {

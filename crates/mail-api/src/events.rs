@@ -342,13 +342,20 @@ impl Events {
         }
     }
 
+    pub(crate) fn current_seq(&self) -> u64 {
+        self.seq.load(Ordering::SeqCst)
+    }
+
     /// Événements postérieurs à `last_id`, du plus ancien au plus récent. Vide
     /// quand le client est à jour, ou quand sa coupure dépasse l'anneau : un
     /// rejeu partiel serait pire qu'aucun, le client resynchronise alors par
     /// l'API.
     pub fn replay_after(&self, last_id: u64) -> Vec<(u64, Event)> {
         let ring = self.ring.lock().unwrap_or_else(|error| error.into_inner());
-        if ring.front().is_some_and(|(seq, _)| *seq > last_id + 1) {
+        if ring
+            .front()
+            .is_some_and(|(seq, _)| *seq > last_id.saturating_add(1))
+        {
             return Vec::new();
         }
         ring.iter()
@@ -1514,6 +1521,22 @@ mod tests {
             .collect();
         assert_eq!(seqs.first(), Some(&201));
         assert_eq!(seqs.len(), RING_CAPACITY + 10 - 200);
+    }
+
+    #[test]
+    fn the_current_sequence_is_the_last_published() {
+        let events = Events::default();
+        assert_eq!(events.current_seq(), 0);
+        events.publish(published("mail"));
+        events.publish(published("mail"));
+        assert_eq!(events.current_seq(), 2);
+    }
+
+    #[test]
+    fn a_cursor_at_the_ceiling_replays_nothing() {
+        let events = Events::default();
+        events.publish(published("mail"));
+        assert!(events.replay_after(u64::MAX).is_empty());
     }
 
     #[test]

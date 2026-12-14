@@ -1,6 +1,6 @@
 import { connectionReady, isRemote, remoteServerUrl, subscribeConnection } from "@/lib/connection";
 import { READ_ONLY_NOTICE, demoReadOnly } from "@/lib/demo-mode";
-import { remoteFetch } from "@/lib/fetch";
+import { remoteFetch, withTimeout } from "@/lib/fetch";
 import type { AnalyseResult } from "@/lib/analyse";
 import type { CalendarEvent } from "@/lib/calendar";
 import type { CalendarDef } from "@/lib/calendars";
@@ -1244,55 +1244,56 @@ function transport(error: unknown): ApiError {
   return new ApiError(error instanceof Error ? error.message : "échec réseau", "network", 0);
 }
 
-async function daemonFetch(
+async function daemonFetch<T>(
   path: string,
   options: RequestOptions,
-  init: (headers: Record<string, string>) => RequestInit,
-): Promise<Response> {
+  consume: (response: Response) => Promise<T>,
+): Promise<T> {
   if (demoReadOnly) throw new ApiError(READ_ONLY_NOTICE, "config", 0);
   await connectionReady;
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), options.timeout ?? SHORT_TIMEOUT);
   const relay = () => controller.abort();
-  options.signal?.addEventListener("abort", relay);
+  if (options.signal?.aborted) relay();
+  else options.signal?.addEventListener("abort", relay);
 
-  try {
+  const run = async (): Promise<T> => {
     const token = await apiToken();
     const headers: Record<string, string> = {};
     if (token) headers["authorization"] = `Bearer ${token}`;
     const url = `${base()}${path}`;
-    const request: RequestInit = { ...init(headers), signal: controller.signal };
+    if (options.body !== undefined) headers["content-type"] = "application/json";
+    const request: RequestInit = {
+      method: options.method ?? "GET",
+      headers,
+      body: JSON.stringify(options.body),
+      signal: controller.signal,
+    };
     // En remote le serveur est d'une autre origine que le webview : le fetch du
     // webview échouerait sur le CORS, la requête part donc côté Rust.
     const response = isRemote() ? await remoteFetch(url, request) : await fetch(url, request);
     if (!response.ok) throw await envelope(response);
-    return response;
+    return await consume(response);
+  };
+
+  try {
+    return await withTimeout(run(), options.timeout ?? SHORT_TIMEOUT, () => controller.abort());
   } catch (error) {
     throw loginRedirect(transport(error));
   } finally {
-    window.clearTimeout(timer);
     options.signal?.removeEventListener("abort", relay);
   }
 }
 
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const response = await daemonFetch(path, options, (headers) => ({
-    method: options.method ?? "GET",
-    headers: options.body === undefined ? headers : { ...headers, "content-type": "application/json" },
-    body: options.body === undefined ? undefined : JSON.stringify(options.body),
-  }));
-  if (response.status === 204) return undefined as unknown as T;
-  return (await response.json()) as T;
+  return daemonFetch(path, options, async (response) => {
+    if (response.status === 204) return undefined as T;
+    return (await response.json()) as T;
+  });
 }
 
 /** Même jeton et même enveloppe d'erreur, mais le corps reste binaire. */
 async function requestBlob(path: string, options: RequestOptions = {}): Promise<Blob> {
-  const response = await daemonFetch(path, options, (headers) => ({
-    method: options.method ?? "GET",
-    headers: options.body === undefined ? headers : { ...headers, "content-type": "application/json" },
-    body: options.body === undefined ? undefined : JSON.stringify(options.body),
-  }));
-  return await response.blob();
+  return daemonFetch(path, options, (response) => response.blob());
 }
 
 const accountPath = (id: string) => `/accounts/${encodeURIComponent(id)}`;

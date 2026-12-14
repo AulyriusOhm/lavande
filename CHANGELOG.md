@@ -20,6 +20,26 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [0.9.15] — 2026-12-14 — Interface mobile affinée, fluidité et ouverture depuis les notifications
+
+Une expérience mobile plus apaisée et plus fluide grâce à la règle des couleurs 60/30/10, un en-tête qui se replie au défilement, un menu d’actions dédié et l’ouverture directe d’un mail depuis sa notification Android.
+
+### Nouveautés
+- **Feuille « Actions de la boîte » sur mobile** — Regroupe dans un panneau dédié le nettoyage intelligent avec son compteur, la gestion des tags et catégories, l’affichage compact et l’affichage des filtres et statistiques.
+- **En-tête mobile repliable au défilement** — La barre supérieure laisse place au nom du dossier dès que tu parcours tes conversations, libérant davantage d’espace pour la lecture de la liste.
+- **Ouverture directe depuis une notification Android** — Toucher une notification de nouveau message ouvre désormais directement la conversation correspondante dans l’application.
+
+### Améliorations
+- **Équilibre visuel 60/30/10 en clair, sombre et AMOLED** — Arrière-plan apaisé, surfaces structurées (dont la barre d’onglets inférieure), bande supérieure teintée à coins courbés et couleur d’accent réservée aux actions et états actifs.
+- **Identité Lavande et Orchidée dans la barre mobile** — Affiche le logo et le titre typographique Lavande en thème clair et Orchidée en thème sombre et AMOLED, sans police externe chargée par le réseau.
+- **Fluidité renforcée sur téléphone** — Rendu paresseux des lignes de messages et des cartes de planification, défilement passif sans blocage et transitions allégées dans l’application mobile.
+- **Reprise réseau et rafraîchissement de boîte plus fiables** — La boîte se resynchronise proprement au retour de veille ou après une coupure réseau sans multiplier les requêtes inutiles.
+
+### Correctifs
+- **En-tête de l’Agenda mobile désencombré** — Le titre du mois, l’année et les flèches de navigation ne se chevauchent plus sur les écrans étroits.
+- **Vue Tableau (Kanban) mobile pleine hauteur** — Les colonnes occupent désormais toute la hauteur disponible avec défilement indépendant, tout en conservant les puces de statut visibles pour sauter directement vers une colonne.
+- **Lisibilité du titre de la boîte sur mobile** — Le titre *Boîte de réception* reste lisible sans troncature et les pastilles techniques superflues sont retirées des en-têtes mobiles.
+
 ## [0.9.14] — 2026-12-14 — Interface Brise sur PC et mobile, résumé de fil et nettoyage intelligent
 
 Une nouvelle présentation plus claire et cohérente sur ordinateur comme sur téléphone, avec une navigation fixe en haut sur PC, une barre d’onglets épurée sur mobile, le résumé de conversation à la demande et un nettoyage intelligent configurable.
