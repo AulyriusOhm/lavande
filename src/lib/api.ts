@@ -1244,6 +1244,31 @@ function transport(error: unknown): ApiError {
   return new ApiError(error instanceof Error ? error.message : "échec réseau", "network", 0);
 }
 
+const REMOTE_GET_RETRY_DELAYS_MS = [250, 750] as const;
+
+function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) {
+    return Promise.reject(new DOMException("requête annulée", "AbortError"));
+  }
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException("requête annulée", "AbortError"));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function isTransientNetworkError(error: unknown): boolean {
+  if (error instanceof ApiError) return false;
+  if (error instanceof DOMException && error.name === "AbortError") return false;
+  return true;
+}
+
 async function daemonFetch<T>(
   path: string,
   options: RequestOptions,
@@ -1256,6 +1281,10 @@ async function daemonFetch<T>(
   if (options.signal?.aborted) relay();
   else options.signal?.addEventListener("abort", relay);
 
+  const method = (options.method ?? "GET").toUpperCase();
+  const maxRetries =
+    isRemote() && (method === "GET" || method === "HEAD") ? REMOTE_GET_RETRY_DELAYS_MS.length : 0;
+
   const run = async (): Promise<T> => {
     const token = await apiToken();
     const headers: Record<string, string> = {};
@@ -1263,16 +1292,31 @@ async function daemonFetch<T>(
     const url = `${base()}${path}`;
     if (options.body !== undefined) headers["content-type"] = "application/json";
     const request: RequestInit = {
-      method: options.method ?? "GET",
+      method,
       headers,
       body: JSON.stringify(options.body),
       signal: controller.signal,
     };
     // En remote le serveur est d'une autre origine que le webview : le fetch du
-    // webview échouerait sur le CORS, la requête part donc côté Rust.
-    const response = isRemote() ? await remoteFetch(url, request) : await fetch(url, request);
-    if (!response.ok) throw await envelope(response);
-    return await consume(response);
+    // webview échouerait sur le CORS, la requête part donc côté Rust. Les
+    // lectures idempotentes tolèrent deux courtes reprises sur coupure réseau
+    // transitoire (sortie de veille Android, bascule Wi-Fi/4G, reset TLS).
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        const response = isRemote() ? await remoteFetch(url, request) : await fetch(url, request);
+        if (!response.ok) throw await envelope(response);
+        return await consume(response);
+      } catch (error) {
+        if (
+          attempt >= maxRetries ||
+          controller.signal.aborted ||
+          !isTransientNetworkError(error)
+        ) {
+          throw error;
+        }
+        await sleepAbortable(REMOTE_GET_RETRY_DELAYS_MS[attempt], controller.signal);
+      }
+    }
   };
 
   try {

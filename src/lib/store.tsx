@@ -110,7 +110,7 @@ import {
   triageDecisionFor,
   triageRecentMails,
 } from "@/lib/triage";
-import { mailApi, errorText, waitForOAuthSession } from "@/lib/api";
+import { ApiError, mailApi, errorText, waitForOAuthSession } from "@/lib/api";
 import type { ApiMessage, LiveEvent } from "@/lib/api";
 import type { NewAccount } from "@/lib/api";
 import { dispatch, enqueue, hasQueuedFlags, isPendingRemoval, outboxGeneration, startOutbox, type OutboxJob } from "@/lib/outbox";
@@ -1645,7 +1645,17 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
             return last !== undefined && last.status === "fulfilled" && last.value.length === PAGE_SIZE;
           }),
         );
-        if (failed) notify(errorText(failed.reason));
+        if (failed) {
+          const transient =
+            failed.reason instanceof ApiError &&
+            (failed.reason.kind === "network" || failed.reason.kind === "timeout");
+          if (transient) {
+            console.warn("actualisation partielle des dossiers :", errorText(failed.reason));
+            notify("Certains dossiers n'ont pas pu être actualisés (connexion instable)");
+          } else {
+            notify(errorText(failed.reason));
+          }
+        }
       })
       .finally(() => {
         if (!cancelled) {

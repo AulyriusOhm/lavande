@@ -9,8 +9,53 @@
  * les appelants n'ont rien à changer. Le local (boucle locale) et le webmail
  * (même origine, cookie de session) gardent le `fetch` du webview.
  */
+/**
+ * Plafond de requêtes HTTP simultanées vers le serveur distant.
+ *
+ * `@tauri-apps/plugin-http` crée un `reqwest::Client` neuf par appel (aucun
+ * pool de connexions ni réutilisation TLS). Sans plafond, l'ouverture ou la
+ * reprise mobile déclenche des dizaines de handshakes TCP/TLS en parallèle
+ * (`targets` + `aiTargets`), ce qui sature la pile réseau Android et provoque
+ * des « error sending request for url » intermittents.
+ */
+export const MAX_CONCURRENT_REMOTE = 6;
+
+let inFlightRemote = 0;
+const remoteQueue: Array<() => void> = [];
+
+function acquireRemoteSlot(signal?: AbortSignal | null): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(new DOMException("requête annulée", "AbortError"));
+  }
+  if (inFlightRemote < MAX_CONCURRENT_REMOTE) {
+    inFlightRemote += 1;
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      const index = remoteQueue.indexOf(grant);
+      if (index !== -1) remoteQueue.splice(index, 1);
+      reject(new DOMException("requête annulée", "AbortError"));
+    };
+    const grant = () => {
+      signal?.removeEventListener("abort", onAbort);
+      inFlightRemote += 1;
+      resolve();
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    remoteQueue.push(grant);
+  });
+}
+
+function releaseRemoteSlot(): void {
+  inFlightRemote = Math.max(0, inFlightRemote - 1);
+  const next = remoteQueue.shift();
+  if (next) next();
+}
+
 export async function remoteFetch(url: string, init: RequestInit): Promise<Response> {
   const { fetch: tauriFetch } = await import("@tauri-apps/plugin-http");
+  await acquireRemoteSlot(init.signal);
   try {
     return await tauriFetch(url, init);
   } catch (error) {
@@ -24,6 +69,8 @@ export async function remoteFetch(url: string, init: RequestInit): Promise<Respo
         ? `requête réseau impossible : ${detail}`
         : "requête réseau impossible (plugin HTTP)",
     );
+  } finally {
+    releaseRemoteSlot();
   }
 }
 

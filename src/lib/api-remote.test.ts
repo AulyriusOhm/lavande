@@ -134,6 +134,34 @@ describe("api · mode remote · délais et mutations", () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(httpFetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it("réessaie une lecture GET après une erreur réseau transitoire", async () => {
+    vi.useFakeTimers();
+    const api = await bootRemote();
+    httpFetchMock
+      .mockRejectedValueOnce("error sending request for url (https://lavande.exemple/api/accounts/a1/folders/Outbox/threads)")
+      .mockResolvedValueOnce(reply([]));
+
+    const pending = api.mailApi.threads("a1", "Outbox", 50, 0);
+    await vi.advanceTimersByTimeAsync(250);
+    await expect(pending).resolves.toEqual([]);
+    expect(httpFetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("abandonne après 3 tentatives sur une coupure réseau persistante", async () => {
+    vi.useFakeTimers();
+    const api = await bootRemote();
+    httpFetchMock.mockRejectedValue("error sending request for url (https://lavande.exemple/api/accounts)");
+
+    const pending = api.mailApi.accounts().then(
+      () => null,
+      (error: unknown) => error,
+    );
+    await vi.advanceTimersByTimeAsync(1_500);
+    const error = await pending;
+    expect(error).toMatchObject({ name: "ApiError", kind: "network", status: 0 });
+    expect(httpFetchMock).toHaveBeenCalledTimes(3);
+  });
 });
 
 describe("api · mode local", () => {

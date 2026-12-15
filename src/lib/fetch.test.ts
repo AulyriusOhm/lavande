@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { remoteFetch, withTimeout } from "@/lib/fetch";
+import { MAX_CONCURRENT_REMOTE, remoteFetch, withTimeout } from "@/lib/fetch";
 
 const httpFetchMock = vi.fn();
 
@@ -70,6 +70,67 @@ describe("remoteFetch", () => {
     await expect(remoteFetch("https://lavande.exemple/api/health", {})).rejects.toThrow(
       "requête réseau impossible (plugin HTTP)",
     );
+  });
+
+  it("plafonne la concurrence pour éviter la saturation TLS/socket", async () => {
+    let active = 0;
+    let peak = 0;
+    const releases: Array<() => void> = [];
+    httpFetchMock.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          active += 1;
+          peak = Math.max(peak, active);
+          releases.push(() => {
+            active -= 1;
+            resolve({ ok: true, status: 200 });
+          });
+        }),
+    );
+
+    const total = MAX_CONCURRENT_REMOTE + 4;
+    const pending = Array.from({ length: total }, (_, i) =>
+      remoteFetch(`https://lavande.exemple/api/item/${i}`, {}),
+    );
+
+    await vi.waitFor(() => expect(releases).toHaveLength(MAX_CONCURRENT_REMOTE));
+    expect(peak).toBe(MAX_CONCURRENT_REMOTE);
+
+    while (releases.length > 0) {
+      releases.shift()?.();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+
+    await expect(Promise.all(pending)).resolves.toHaveLength(total);
+    expect(peak).toBe(MAX_CONCURRENT_REMOTE);
+  });
+
+  it("annule une requête en file d'attente sans solliciter le plugin", async () => {
+    const releases: Array<() => void> = [];
+    httpFetchMock.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          releases.push(() => resolve({ ok: true, status: 200 }));
+        }),
+    );
+
+    const active = Array.from({ length: MAX_CONCURRENT_REMOTE }, (_, i) =>
+      remoteFetch(`https://lavande.exemple/api/busy/${i}`, {}),
+    );
+    await vi.waitFor(() => expect(releases).toHaveLength(MAX_CONCURRENT_REMOTE));
+
+    const controller = new AbortController();
+    const queued = remoteFetch("https://lavande.exemple/api/queued", {
+      signal: controller.signal,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    controller.abort();
+
+    await expect(queued).rejects.toMatchObject({ name: "AbortError" });
+    expect(httpFetchMock).toHaveBeenCalledTimes(MAX_CONCURRENT_REMOTE);
+
+    for (const release of releases) release();
+    await Promise.all(active);
   });
 });
 
