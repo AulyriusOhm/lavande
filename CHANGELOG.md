@@ -20,6 +20,21 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [0.9.16] — 2026-12-15 — Fiabilité mobile, sécurité PGP et corbeille en un geste
+
+Une version centrée sur le confort mobile au quotidien, avec une connexion distante plus résiliente, un bouton de suppression accessible en un geste dans les messages et un durcissement cryptographique.
+
+### Améliorations
+- **Suppression en un geste depuis un message mobile** — Le bouton poubelle est désormais directement accessible dans la barre supérieure du lecteur de mail sur téléphone, sans ouvrir le menu d’actions.
+
+### Correctifs
+- **Connexion distante plus fiable sur téléphone** — Les actualisations en mode serveur lissent désormais les requêtes simultanées et relancent automatiquement les lectures interrompues par une coupure passagère, mettant fin aux erreurs réseau intermittentes.
+- **Coins arrondis propres dans le lecteur de mail mobile** — L’arrière-plan teinté de la barre supérieure reste continu derrière les coins arrondis des vues plein écran, sans zones noires sous la barre d’état.
+
+### Sécurité
+- **Validation OpenPGP renforcée** — Mise à jour du moteur OpenPGP pour bloquer l’acceptation de clés publiques non signées.
+- **Effacement mémoire des secrets et sauvegardes** — Les clés de chiffrement et données déchiffrées du coffre et des archives sont désormais effacées de la mémoire dès la fin de leur utilisation.
+
 ## [0.9.15] — 2026-12-14 — Interface mobile affinée, fluidité et ouverture depuis les notifications
 
 Une expérience mobile plus apaisée et plus fluide grâce à la règle des couleurs 60/30/10, un en-tête qui se replie au défilement, un menu d’actions dédié et l’ouverture directe d’un mail depuis sa notification Android.
