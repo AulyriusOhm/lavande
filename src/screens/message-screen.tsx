@@ -549,7 +549,16 @@ export function MessageScreen({
                 <CalendarPlus />
               </IconButton>
             )}
-            {(!isDraft || folderAction || onDelete) && (
+            {onDelete && (
+              <IconButton
+                aria-label={inTrash ? "Supprimer définitivement" : "Supprimer"}
+                onClick={() => onDelete(mail)}
+                className={cn(toolbarIcon, "text-rose-600 hover:bg-rose-500/10 dark:text-rose-400")}
+              >
+                <Trash2 />
+              </IconButton>
+            )}
+            {(!isDraft || folderAction) && (
               <button
                 ref={moreButton}
                 type="button"
@@ -587,8 +596,6 @@ export function MessageScreen({
                   {!isDraft && onPromptAi && action("Prompt IA", MessageSquareText, onPromptAi)}
                   {!isDraft && onPlan && action("Planifier", ListTodo, onPlan)}
                   {folderAction}
-                  {onDelete &&
-                    action(inTrash ? "Supprimer définitivement" : "Supprimer", Trash2, onDelete, true)}
                 </div>
               </div>
             )}

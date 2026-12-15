@@ -336,12 +336,12 @@ describe("en-tête du lecteur mobile", () => {
     const mail = { ...MAIL, to: "roman@test.fr, equipe@test.fr" };
     const onReply = vi.fn();
     const onToggleStar = vi.fn();
+    const onDelete = vi.fn();
     const actions = {
       "Répondre à tous": vi.fn(),
       Transférer: vi.fn(),
       "Prompt IA": vi.fn(),
       Archiver: vi.fn(),
-      Supprimer: vi.fn(),
     };
     render(
       <PrefsProvider>
@@ -355,7 +355,7 @@ describe("en-tête du lecteur mobile", () => {
           onForward={actions.Transférer}
           onPromptAi={actions["Prompt IA"]}
           onArchive={actions.Archiver}
-          onDelete={actions.Supprimer}
+          onDelete={onDelete}
         />
       </PrefsProvider>,
     );
@@ -363,6 +363,8 @@ describe("en-tête du lecteur mobile", () => {
     const bar = within(screen.getByRole("banner"));
     fireEvent.click(bar.getByRole("button", { name: "Répondre" }));
     expect(onReply).toHaveBeenCalledWith(mail);
+    fireEvent.click(bar.getByRole("button", { name: "Supprimer" }));
+    expect(onDelete).toHaveBeenCalledWith(mail);
     fireEvent.click(screen.getByLabelText("Marquer d'une étoile"));
     expect(onToggleStar).toHaveBeenCalledOnce();
     const more = bar.getByRole("button", { name: "Plus d’actions" });
