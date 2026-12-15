@@ -473,6 +473,12 @@ fn threads_in_folder_attaches_newer_sent_reply_without_altering_counts() {
     let mut my_reply = message(2, "t-replied", "Roman", "Re: Demande devis", 20);
     my_reply.folder_path = "Sent".to_string();
     my_reply.preview = "Voici le devis mis à jour".to_string();
+    my_reply.attachments.push(AttachmentMeta {
+        filename: "devis.pdf".to_string(),
+        mime: "application/pdf".to_string(),
+        size: 128,
+        inline: false,
+    });
 
     let old_q = message(3, "t-followup", "Client", "Bug VPN", 10);
     let mut old_reply = message(4, "t-followup", "Roman", "Re: Bug VPN", 15);
@@ -507,6 +513,9 @@ fn threads_in_folder_attaches_newer_sent_reply_without_altering_counts() {
     assert_eq!(sent.uid, 2);
     assert_eq!(sent.folder_path, "Sent");
     assert_eq!(sent.preview, "Voici le devis mis à jour");
+    assert_eq!(sent.attachments, my_reply.attachments);
+    let page = store.threads_in_folder("perso", "INBOX", 1, 1).unwrap();
+    assert_eq!(page[0].sent_reply.as_ref(), Some(sent));
 }
 
 #[test]

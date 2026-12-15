@@ -38,6 +38,7 @@ import type { NewTaskDraft } from "@/screens/new-task-sheet";
 import { formatTotpCode } from "@/components/totp-popup";
 import briseWave from "@/assets/brise-wave.svg";
 import { usePrefs, type MailDensity, type MailPreview, type MailPreviewStyle } from "@/lib/prefs";
+import { useInboxPaging } from "@/lib/use-inbox-paging";
 import { useMailStore } from "@/lib/store";
 import type { MailNavigation } from "@/lib/app-shortcuts";
 import { accentContrast, useOptionalTheme } from "@/lib/theme";
@@ -333,6 +334,7 @@ export function InboxScreen({
     }, 2000);
   };
   const scrollRef = useRef<HTMLDivElement>(null);
+  useInboxPaging(scrollRef, mode === "api" && hasMore && !threadsLoading, loadMore);
   const rowsRef = useRef<HTMLDivElement>(null);
   const wasOpen = useRef(false);
 
@@ -1632,14 +1634,15 @@ export function InboxScreen({
               )}
             </div>
           )}
-          {mode === "api" && hasMore && !threadsLoading && (
+          {mode === "api" && hasMore && (
             <div className="flex justify-center py-4">
               <button
                 type="button"
                 onClick={loadMore}
+                disabled={threadsLoading}
                 className="focus-ring inline-flex min-h-11 items-center rounded-full border border-line bg-surface px-3.5 py-2 text-[12px] font-bold text-ink-soft transition-colors hover:border-accent-ring hover:text-accent-ink"
               >
-                Charger plus
+                {threadsLoading ? "Chargement…" : "Charger plus"}
               </button>
             </div>
           )}

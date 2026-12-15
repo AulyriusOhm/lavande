@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { useInboxPaging } from "@/lib/use-inbox-paging";
+import { act, fireEvent, renderHook, waitFor } from "@testing-library/react";
 import type { ApiAccount, ApiFolder, ApiMessage, ApiThread } from "@/lib/api";
 import { PlanningProvider } from "@/lib/planning-store";
 import { PrefsProvider } from "@/lib/prefs";
@@ -95,7 +96,7 @@ function mockBackend(threads = THREADS) {
   return offsets;
 }
 
-function mount() {
+function mount(list: HTMLDivElement | null = null) {
   const wrapper = ({ children }: { children: ReactNode }) => (
     <PrefsProvider>
       <PlanningProvider storage={createMemoryStorage()}>
@@ -103,7 +104,12 @@ function mount() {
       </PlanningProvider>
     </PrefsProvider>
   );
-  return renderHook(() => useMailStore(), { wrapper });
+  const container = { current: list };
+  return renderHook(() => {
+    const store = useMailStore();
+    useInboxPaging(container, store.hasMore && !store.threadsLoading, store.loadMore);
+    return store;
+  }, { wrapper });
 }
 
 beforeEach(() => {
@@ -130,6 +136,29 @@ describe("pagination des fils en mode api", () => {
     await waitFor(() => expect(result.current.mails).toHaveLength(FIRST_PAGE + SECOND_PAGE));
     expect(result.current.hasMore).toBe(false);
     expect(offsets).toEqual([0, 0, FIRST_PAGE]);
+  });
+
+  it("précharge une seule page par approche du bas et s'arrête à la fin", async () => {
+    const offsets = mockBackend(Array.from({ length: 103 }, (_, i) => apiThread(i + 1)));
+    const list = document.createElement("div");
+    Object.defineProperties(list, { clientHeight: { value: 500 }, scrollHeight: { value: 4000 } });
+    const scroll = (scrollTop: number) => fireEvent.scroll(list, { target: { scrollTop } });
+    const { result } = mount(list);
+    await waitFor(() => expect(result.current.mails).toHaveLength(50));
+    scroll(2999);
+    expect(result.current.pages).toBe(1);
+    act(() => {
+      scroll(3000);
+      scroll(3100);
+    });
+    await waitFor(() => expect(result.current.mails).toHaveLength(100));
+    scroll(3050);
+    expect(result.current.pages).toBe(2);
+    scroll(3200);
+    await waitFor(() => expect(result.current.mails).toHaveLength(103));
+    scroll(3300);
+    expect(result.current.hasMore).toBe(false);
+    expect(offsets).toEqual([0, 0, 50, 100]);
   });
 
   it("ne duplique pas un fil à la frontière de deux pages", async () => {

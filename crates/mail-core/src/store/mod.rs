@@ -472,7 +472,7 @@ impl Store {
             .optional()?;
         let Some(row) = row else { return Ok(None) };
         let mut message = row.into_message()?;
-        let mut attachments = attachments_of_on(&conn, account_id, folder_path, Some(uid))?;
+        let mut attachments = attachments_of_on(&conn, account_id, folder_path, Some(&[uid]))?;
         message.attachments = attachments.remove(&uid).unwrap_or_default();
         Ok(Some(message))
     }
@@ -1117,7 +1117,8 @@ impl Store {
                 .or_default()
                 .push(message);
         }
-        let mut attachments = attachments_of_on(&conn, account_id, folder_path, None)?;
+        let uids: Vec<_> = groups.values().flatten().map(|mail| mail.uid).collect();
+        let mut attachments = attachments_of_on(&conn, account_id, folder_path, Some(&uids))?;
         for messages in groups.values_mut() {
             for message in messages {
                 message.attachments = attachments.remove(&message.uid).unwrap_or_default();
@@ -1156,8 +1157,13 @@ impl Store {
                 }
                 if !sent_replies.is_empty() {
                     for sent_folder in &sent_folders {
+                        let uids: Vec<_> = sent_replies
+                            .values()
+                            .filter(|reply| reply.folder_path == *sent_folder)
+                            .map(|reply| reply.uid)
+                            .collect();
                         let mut sent_attachments =
-                            attachments_of_on(&conn, account_id, sent_folder, None)?;
+                            attachments_of_on(&conn, account_id, sent_folder, Some(&uids))?;
                         for reply in sent_replies.values_mut() {
                             if reply.folder_path == *sent_folder {
                                 reply.attachments =
@@ -1564,14 +1570,24 @@ fn attachments_of_on(
     conn: &Connection,
     account_id: &str,
     folder_path: &str,
-    uid: Option<u32>,
+    uids: Option<&[u32]>,
 ) -> Result<HashMap<u32, Vec<AttachmentMeta>>, MailError> {
-    let mut statement = conn.prepare(
+    let mut values: Vec<&dyn ToSql> = vec![&account_id, &folder_path];
+    let json;
+    let filter = match uids {
+        Some([]) => return Ok(HashMap::new()),
+        Some(uids) => {
+            json = serde_json::to_string(uids)?;
+            values.push(&json);
+            "AND uid IN (SELECT value FROM json_each(?3))"
+        }
+        None => "",
+    };
+    let mut statement = conn.prepare(&format!(
         "SELECT uid, filename, mime, size, inline FROM attachments \
-         WHERE account_id = ?1 AND folder_path = ?2 AND (?3 IS NULL OR uid = ?3) \
-         ORDER BY uid, idx",
-    )?;
-    let rows = statement.query_map(params![account_id, folder_path, uid], |row| {
+         WHERE account_id = ?1 AND folder_path = ?2 {filter} ORDER BY uid, idx"
+    ))?;
+    let rows = statement.query_map(values.as_slice(), |row| {
         Ok((
             row.get::<_, u32>(0)?,
             AttachmentMeta {

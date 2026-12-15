@@ -101,6 +101,7 @@ import { BrandMark } from "@/components/brand-mark";
 import { PGP_STATE, formatKeyDate, keyLabel, keyState, messagePgpStatus, shortFingerprint, type PgpKey } from "@/lib/pgp";
 import { PgpNotice } from "@/components/ui/pgp-badge";
 import { listKeys } from "@/lib/pgp-api";
+import { useInboxPaging } from "@/lib/use-inbox-paging";
 import { useMailStore, type BulkKind } from "@/lib/store";
 import {
   DEFAULT_INBOX_PANES,
@@ -1622,6 +1623,7 @@ export function DesktopInbox({
   const [readerTagsOpen, setReaderTagsOpen] = useState(false);
   const readerMoreRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  useInboxPaging(listRef, mode === "api" && hasMore && !threadsLoading, loadMore);
   const readerRef = useRef<HTMLElement>(null);
   const pendingFocus = useRef<"reader" | "list" | null>(null);
 
@@ -3498,6 +3500,7 @@ export function DesktopInbox({
                   return (
                     <motion.div
                       key={thread.id}
+                      className="perf-row"
                       layout={reduceMotion || visible.length > 50 ? false : "position"}
                       exit={
                         reduceMotion
@@ -3578,10 +3581,10 @@ export function DesktopInbox({
                 </div>
               ) : null}
 
-              {mode === "api" && hasMore && !threadsLoading ? (
+              {mode === "api" && hasMore ? (
                 <div className="flex justify-center px-3 py-4">
-                  <DButton size="sm" variant="ghost" onClick={loadMore}>
-                    Charger plus
+                  <DButton size="sm" variant="ghost" onClick={loadMore} disabled={threadsLoading}>
+                    {threadsLoading ? "Chargement…" : "Charger plus"}
                   </DButton>
                 </div>
               ) : null}
