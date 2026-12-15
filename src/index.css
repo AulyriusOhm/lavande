@@ -198,6 +198,7 @@
   background: var(--canvas);
   border-radius: 24px 24px 0 0;
   box-shadow: var(--sheet-shadow);
+  isolation: isolate;
 }
 
 .mobile-app-sheet {

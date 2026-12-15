@@ -95,7 +95,7 @@ export default function App() {
 
 function NativeShell() {
   return (
-    <div className="relative h-full w-full overflow-hidden bg-canvas native-shell">
+    <div className="relative h-full w-full overflow-hidden native-shell">
       <div className="native-sheet relative h-full w-full overflow-hidden">
         <Suspense fallback={<div className="h-full w-full bg-canvas" />}>
           <PhoneApp native />

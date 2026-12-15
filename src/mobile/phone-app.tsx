@@ -745,13 +745,14 @@ export function PhoneApp({ native }: { native?: boolean }) {
         {openMail && openThread && (
             <motion.div
               key={openMail.id}
-              className="absolute inset-0 z-[36] bg-canvas will-change-transform [contain:layout_style_paint]"
+              className="absolute inset-0 z-[36] bg-topbar-bg will-change-transform"
               initial={{ x: "100%" }}
               animate={{ x: 0 }}
               exit={{ x: "100%" }}
               transition={SLIDE_TRANSITION}
             >
-              <MessageScreen
+              <div className="mobile-app-sheet relative h-full w-full overflow-hidden">
+                <MessageScreen
                 thread={openThread}
                 threadSummary={<ThreadSummary messages={openThread.messages} />}
                 readOnly={readOnly}
@@ -872,6 +873,7 @@ export function PhoneApp({ native }: { native?: boolean }) {
                   onRetry={() => void runAnalyse(openMail, true)}
                 />
               ) : null}
+              </div>
             </motion.div>
           )}
         </AnimatePresence>
@@ -880,28 +882,30 @@ export function PhoneApp({ native }: { native?: boolean }) {
           {cleanupOpen && (
             <motion.div
               key="cleanup"
-              className="absolute inset-0 z-[35] bg-canvas will-change-transform [contain:layout_style_paint]"
+              className="absolute inset-0 z-[35] bg-topbar-bg will-change-transform"
               initial={{ x: "100%" }}
               animate={{ x: 0 }}
               exit={{ x: "100%" }}
               transition={SLIDE_TRANSITION}
             >
-              <CleanupScreen
-                mails={cleanupMails}
-                decisions={decisions}
-                thresholds={prefs.decision.thresholds}
-                customCategories={prefs.decision.customCategories}
-                onTrash={(targets) => bulkMailAction("delete", targets, "cleanup")}
-                onArchive={(targets) => bulkMailAction("archive", targets, "cleanup")}
-                onRestore={mode === "api" ? undefined : (targets) => bulkMailAction("restore", targets, "cleanup")}
-                onOpenMail={(mail) => {
-                  setCleanupOpen(false);
-                  openMessage(mail);
-                }}
-                onScanMore={handleScanMoreCleanup}
-                scanning={cleanupScanning}
-                onClose={() => setCleanupOpen(false)}
-              />
+              <div className="mobile-app-sheet relative h-full w-full overflow-hidden">
+                <CleanupScreen
+                  mails={cleanupMails}
+                  decisions={decisions}
+                  thresholds={prefs.decision.thresholds}
+                  customCategories={prefs.decision.customCategories}
+                  onTrash={(targets) => bulkMailAction("delete", targets, "cleanup")}
+                  onArchive={(targets) => bulkMailAction("archive", targets, "cleanup")}
+                  onRestore={mode === "api" ? undefined : (targets) => bulkMailAction("restore", targets, "cleanup")}
+                  onOpenMail={(mail) => {
+                    setCleanupOpen(false);
+                    openMessage(mail);
+                  }}
+                  onScanMore={handleScanMoreCleanup}
+                  scanning={cleanupScanning}
+                  onClose={() => setCleanupOpen(false)}
+                />
+              </div>
             </motion.div>
           )}
         </AnimatePresence>
@@ -910,13 +914,15 @@ export function PhoneApp({ native }: { native?: boolean }) {
           {pgpOpen && (
             <motion.div
               key="pgp"
-              className="absolute inset-0 z-[32] bg-canvas will-change-transform [contain:layout_style_paint]"
+              className="absolute inset-0 z-[32] bg-topbar-bg will-change-transform"
               initial={{ x: "100%" }}
               animate={{ x: 0 }}
               exit={{ x: "100%" }}
               transition={SLIDE_TRANSITION}
             >
-              <PgpScreen onClose={() => setPgpOpen(false)} />
+              <div className="mobile-app-sheet relative h-full w-full overflow-hidden">
+                <PgpScreen onClose={() => setPgpOpen(false)} />
+              </div>
             </motion.div>
           )}
         </AnimatePresence>
@@ -925,13 +931,14 @@ export function PhoneApp({ native }: { native?: boolean }) {
           {detail && (
             <motion.div
               key="task"
-              className="absolute inset-0 z-[34] bg-canvas will-change-transform [contain:layout_style_paint]"
+              className="absolute inset-0 z-[34] bg-topbar-bg will-change-transform"
               initial={{ x: "100%" }}
               animate={{ x: 0 }}
               exit={{ x: "100%" }}
               transition={SLIDE_TRANSITION}
             >
-              <TaskScreen
+              <div className="mobile-app-sheet relative h-full w-full overflow-hidden">
+                <TaskScreen
                 task={detail.task}
                 suggestion={Boolean(detail.suggestion)}
                 mail={mails.find((mail) => mail.id === detail.task.mailId) ?? null}
@@ -992,7 +999,8 @@ export function PhoneApp({ native }: { native?: boolean }) {
                         });
                       }
                 }
-              />
+                />
+              </div>
             </motion.div>
           )}
         </AnimatePresence>
@@ -1001,13 +1009,15 @@ export function PhoneApp({ native }: { native?: boolean }) {
           {mcpOpen && (
             <motion.div
               key="mcp"
-              className="absolute inset-0 z-[33] bg-canvas will-change-transform [contain:layout_style_paint]"
+              className="absolute inset-0 z-[33] bg-topbar-bg will-change-transform"
               initial={{ x: "100%" }}
               animate={{ x: 0 }}
               exit={{ x: "100%" }}
               transition={SLIDE_TRANSITION}
             >
-              <McpScreen onClose={() => setMcpOpen(false)} />
+              <div className="mobile-app-sheet relative h-full w-full overflow-hidden">
+                <McpScreen onClose={() => setMcpOpen(false)} />
+              </div>
             </motion.div>
           )}
         </AnimatePresence>
@@ -1016,21 +1026,22 @@ export function PhoneApp({ native }: { native?: boolean }) {
           {searchOpen && (
             <motion.div
               key="search"
-              className="absolute inset-0 z-30 bg-canvas will-change-transform [contain:layout_style_paint]"
+              className="absolute inset-0 z-30 bg-topbar-bg will-change-transform"
               initial={{ opacity: 0, y: 24 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 24 }}
               transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
             >
-              <button
-                type="button"
-                onClick={() => setSearchOpen(false)}
-                aria-label="Fermer la recherche"
-                className="focus-ring absolute top-2 right-4 z-10 inline-flex min-h-11 items-center rounded-full bg-surface px-3.5 text-[12px] font-bold text-ink-soft shadow-sm"
-              >
-                Fermer
-              </button>
-              <SearchScreen
+              <div className="mobile-app-sheet relative h-full w-full overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setSearchOpen(false)}
+                  aria-label="Fermer la recherche"
+                  className="focus-ring absolute top-2 right-4 z-10 inline-flex min-h-11 items-center rounded-full bg-surface px-3.5 text-[12px] font-bold text-ink-soft shadow-sm"
+                >
+                  Fermer
+                </button>
+                <SearchScreen
                 onOpen={openMessage}
                 onToggleStar={toggleStar}
                 onMailAction={mailAction}
@@ -1038,6 +1049,7 @@ export function PhoneApp({ native }: { native?: boolean }) {
                 onNotSpam={moveToInbox}
                 onRestore={restoreMail}
               />
+              </div>
             </motion.div>
           )}
         </AnimatePresence>
@@ -1216,13 +1228,15 @@ export function PhoneApp({ native }: { native?: boolean }) {
           {connectOpen && (
             <motion.div
               key="connect"
-              className="absolute inset-0 z-[60] bg-canvas will-change-transform"
+              className="absolute inset-0 z-[60] bg-topbar-bg will-change-transform"
               initial={{ x: "100%" }}
               animate={{ x: 0 }}
               exit={{ x: "100%" }}
               transition={SLIDE_TRANSITION}
             >
-              <ConnectScreen onClose={closeConnect} />
+              <div className="mobile-app-sheet relative h-full w-full overflow-hidden">
+                <ConnectScreen onClose={closeConnect} />
+              </div>
             </motion.div>
           )}
         </AnimatePresence>
