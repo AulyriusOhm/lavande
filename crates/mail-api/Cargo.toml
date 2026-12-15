@@ -1,6 +1,6 @@
 [package]
 name = "lavande-mail-api"
-version = "0.9.16"
+version = "0.9.17"
 edition = "2021"
 description = "HTTP API for the Lavande mail daemon"
 

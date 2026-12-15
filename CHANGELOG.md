@@ -20,6 +20,17 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [0.9.17] — 2026-12-15 — Défilement continu et mises à jour Android
+
+Les conversations plus anciennes se chargent pendant le défilement. Sur Android, une coupure de réseau ne retarde plus d’une journée la recherche de mises à jour.
+
+### Améliorations
+- **Chargement au fil du défilement** — Sur ordinateur et mobile, Lavande prépare les conversations suivantes avant que tu arrives en bas de la liste, sans attendre un clic sur « Charger plus ».
+- **Dossiers riches en pièces jointes** — Lavande charge les informations sur les pièces jointes des conversations affichées plutôt que celles de tout le dossier.
+
+### Correctifs
+- **Mises à jour Android au démarrage** — Si la vérification automatique est activée, Lavande recherche une nouvelle version à chaque démarrage. En cas d’échec, l’application réessaie au retour du réseau, à la reprise ou après cinq minutes.
+
 ## [0.9.16] — 2026-12-15 — Fiabilité mobile, sécurité PGP et corbeille en un geste
 
 Une version centrée sur le confort mobile au quotidien, avec une connexion distante plus résiliente, un bouton de suppression accessible en un geste dans les messages et un durcissement cryptographique.
