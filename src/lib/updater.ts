@@ -252,6 +252,7 @@ function pendingAndroidUpdate(apk: AndroidApk, notes: string): PendingUpdate {
 
 const LAST_CHECK_KEY = "lavande:updater-last-check";
 const HOUR = 3_600_000;
+const ANDROID_RETRY_DELAY = 5 * 60_000;
 const DEFAULT_SCHEDULE: UpdatesPrefs = { autoCheck: true, intervalHours: 24 };
 
 type UpdaterSnapshot = { phase: UpdatePhase; current: string | null };
@@ -264,7 +265,7 @@ let installing: Promise<void> | null = null;
 let readingVersion: Promise<void> | null = null;
 let schedule: UpdatesPrefs = DEFAULT_SCHEDULE;
 let timer: ReturnType<typeof setTimeout> | null = null;
-let subscribers = 0;
+let retryAndroidCheck = false;
 
 const resolveBackend = () => (isNativeShell() ? androidUpdater() : tauriUpdater());
 
@@ -275,7 +276,7 @@ function publish(patch: Partial<UpdaterSnapshot>) {
 
 const report = (phase: UpdatePhase) => publish({ phase });
 
-/** Horodatage de la dernière vérification terminée : 0 si aucune. */
+/** Dernière vérification enregistrée (réussie sur Android), 0 si aucune. */
 export function lastCheckAt(): number {
   try {
     const value = Number(window.localStorage.getItem(LAST_CHECK_KEY) ?? 0);
@@ -299,23 +300,21 @@ function clearTimer() {
   timer = null;
 }
 
-function isDue() {
-  const last = lastCheckAt();
-  return last === 0 || Date.now() - last >= schedule.intervalHours * HOUR;
-}
-
 /** Une seule vérification à la fois, partagée par tous les consommateurs. */
 function check(options: { silent?: boolean } = {}) {
   if (!updaterSupported()) return Promise.resolve<PendingUpdate | null>(null);
   if (checking) return checking;
+  clearTimer();
   checking = (async () => {
     try {
-      const found = await checkForUpdate(resolveBackend(), report, options);
-      pending = found;
-      return found;
+      pending = await checkForUpdate(resolveBackend(), report, options);
+      const { kind } = snapshot.phase;
+      retryAndroidCheck = isNativeShell() && (kind === "idle" || kind === "error");
+      if (!retryAndroidCheck) stampCheck();
+      return pending;
     } finally {
       checking = null;
-      stampCheck();
+      plan(retryAndroidCheck ? ANDROID_RETRY_DELAY : schedule.intervalHours * HOUR);
     }
   })();
   return checking;
@@ -344,37 +343,38 @@ function readVersion() {
     });
 }
 
-function plan() {
+function plan(wait: number): void {
   clearTimer();
-  if (subscribers === 0 || !schedule.autoCheck || !updaterSupported()) return;
-  const wait = Math.max(0, lastCheckAt() + schedule.intervalHours * HOUR - Date.now());
-  timer = setTimeout(() => {
-    timer = null;
-    void tick();
-  }, wait);
+  if (listeners.size === 0 || !schedule.autoCheck || checking || !updaterSupported()) return;
+  if (wait > 0) timer = setTimeout(tick, wait);
+  else void check({ silent: true });
 }
 
-async function tick() {
-  if (subscribers === 0 || !updaterSupported()) return;
-  if (!schedule.autoCheck) {
-    clearTimer();
-    return;
-  }
-  if (isDue()) await check({ silent: true });
-  plan();
+function tick(): void {
+  const last = lastCheckAt();
+  const due = last + schedule.intervalHours * HOUR;
+  plan(last === 0 || retryAndroidCheck ? 0 : due - Date.now());
 }
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  subscribers += 1;
-  if (subscribers === 1) {
+  if (listeners.size === 1) {
     readVersion();
-    void tick();
+    if (updaterSupported() && isNativeShell()) {
+      window.addEventListener("lavande:app-resume", tick);
+      window.addEventListener("online", tick);
+      plan(0);
+    } else {
+      tick();
+    }
   }
   return () => {
     listeners.delete(listener);
-    subscribers -= 1;
-    if (subscribers === 0) clearTimer();
+    if (listeners.size === 0) {
+      clearTimer();
+      window.removeEventListener("lavande:app-resume", tick);
+      window.removeEventListener("online", tick);
+    }
   };
 }
 
@@ -384,7 +384,7 @@ const getSnapshot = () => snapshot;
 export function configureUpdaterSchedule(next: UpdatesPrefs) {
   if (next.autoCheck === schedule.autoCheck && next.intervalHours === schedule.intervalHours) return;
   schedule = { ...next };
-  void tick();
+  tick();
 }
 
 const unsupportedCheck = () => Promise.resolve<PendingUpdate | null>(null);

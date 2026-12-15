@@ -194,20 +194,21 @@ Exemple de manifeste :
 - `src/lib/updater.ts` : états (`idle`, `checking`, `current`, `available`,
   `downloading`, `installing`, `error`, `unsupported`), `checkForUpdate`,
   `installAndRelaunch`, backend Tauri réel et hook `useUpdater`.
-  Hors coquille de bureau (`isTauriShell()` faux, Android, tests) : aucun plugin
+  Hors coquille Tauri (navigateur, maquette) : aucun plugin
   n'est chargé, tout répond « non pris en charge ».
 - **État partagé** : la phase, la version installée et la mise à jour en attente
   vivent dans un store de module (`useSyncExternalStore`), pas dans chaque
   composant. Une seule vérification et une seule installation à la fois pour
   tous les consommateurs ; une vérification lancée depuis les réglages s'affiche
   donc dans la popup, et réciproquement.
-- **Planification** : au premier abonné, une vérification silencieuse part si
-  aucune n'a encore eu lieu ou si l'intervalle est écoulé. La date de la dernière
-  vérification terminée (succès **ou** erreur) est conservée dans
-  `localStorage` sous `lavande:updater-last-check` (ms). La boucle replanifie
-  ensuite un `setTimeout` jusqu'à l'échéance suivante ; elle tourne une seule
-  fois quel que soit le nombre de `useUpdater()` montés, et s'arrête au dernier
-  démontage. Les erreurs réseau d'une vérification de fond sont silencieuses.
+- **Planification** : si la vérification automatique est activée, Android vérifie
+  à chaque démarrage, le bureau uniquement à l'échéance ou au premier lancement.
+  `lavande:updater-last-check` dans `localStorage` (ms) date le dernier succès
+  sur Android et la dernière tentative sur le bureau. Android rattrape une
+  échéance à la reprise de l'app et réessaie après un échec au bout de 5 minutes
+  ou dès la reprise de l'app ou du réseau. Les erreurs de fond restent silencieuses.
+  Un seul minuteur est partagé par tous les `useUpdater()` et s'arrête au dernier
+  démontage.
 - **Réglages → Mise à jour** (PC, mobile et webmail) : version installée, « Vérifier les
   mises à jour », état, barre de progression, « Installer et redémarrer », réglages de
   **Vérification automatique** (`updates` : `{ autoCheck, intervalHours }`, défauts `true` / `24`),

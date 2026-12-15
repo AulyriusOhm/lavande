@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { Download, RotateCw, Sparkles } from "lucide-react";
 import { ReleaseNotesGroups, categoryCountLabel } from "@/components/release-notes";
 import { ShimmerButton } from "@/components/ui/shimmer-button";
@@ -45,7 +45,7 @@ export function UpdatePopup() {
   const [closed, setClosed] = useState<string | null>(null);
   const [installing, setInstalling] = useState<string | null>(null);
 
-  useEffect(() => configureUpdaterSchedule(updates), [updates]);
+  useLayoutEffect(() => configureUpdaterSchedule(updates), [updates]);
 
   const available = phase.kind === "available" ? phase : null;
   const running = phase.kind === "downloading" || phase.kind === "installing" ? phase : null;
