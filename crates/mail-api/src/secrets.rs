@@ -26,6 +26,7 @@ use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 use crate::error::ApiError;
 use crate::private_file;
@@ -279,10 +280,11 @@ impl FileSecrets {
             .map_err(|_| ApiError::internal("config", "verrou du coffre de secrets empoisonné"))
     }
 
-    fn key(&self) -> Result<[u8; KEY_LEN], ApiError> {
+    fn key(&self) -> Result<Zeroizing<[u8; KEY_LEN]>, ApiError> {
         match fs::read(&self.key_path) {
             Ok(bytes) if bytes.len() == KEY_LEN => {
-                let mut key = [0u8; KEY_LEN];
+                let bytes = Zeroizing::new(bytes);
+                let mut key = Zeroizing::new([0u8; KEY_LEN]);
                 key.copy_from_slice(&bytes);
                 Ok(key)
             }
@@ -308,9 +310,9 @@ impl FileSecrets {
                         ),
                     ));
                 }
-                let mut key = [0u8; KEY_LEN];
-                rand::rngs::OsRng.fill_bytes(&mut key);
-                private_file::write_private(&self.key_path, &key)?;
+                let mut key = Zeroizing::new([0u8; KEY_LEN]);
+                rand::rngs::OsRng.fill_bytes(&mut *key);
+                private_file::write_private(&self.key_path, &*key)?;
                 Ok(key)
             }
             Err(error) => Err(ApiError::internal(
@@ -335,10 +337,13 @@ impl FileSecrets {
             return Err(corrupt(&self.secrets_path));
         }
         let (nonce, ciphertext) = bytes.split_at(NONCE_LEN);
-        let cipher = XChaCha20Poly1305::new((&self.key()?).into());
-        let plaintext = cipher
-            .decrypt(XNonce::from_slice(nonce), ciphertext)
-            .map_err(|_| corrupt(&self.secrets_path))?;
+        let key = self.key()?;
+        let cipher = XChaCha20Poly1305::new((&*key).into());
+        let plaintext = Zeroizing::new(
+            cipher
+                .decrypt(XNonce::from_slice(nonce), ciphertext)
+                .map_err(|_| corrupt(&self.secrets_path))?,
+        );
         serde_json::from_slice(&plaintext).map_err(|error| {
             ApiError::internal(
                 "config",
@@ -351,10 +356,11 @@ impl FileSecrets {
     }
 
     fn store(&self, secrets: &BTreeMap<String, AccountSecrets>) -> Result<(), ApiError> {
-        let plaintext = serde_json::to_vec(secrets).map_err(|error| {
+        let plaintext = Zeroizing::new(serde_json::to_vec(secrets).map_err(|error| {
             ApiError::internal("config", format!("sérialisation des secrets : {error}"))
-        })?;
-        let cipher = XChaCha20Poly1305::new((&self.key()?).into());
+        })?);
+        let key = self.key()?;
+        let cipher = XChaCha20Poly1305::new((&*key).into());
         let mut nonce = [0u8; NONCE_LEN];
         rand::rngs::OsRng.fill_bytes(&mut nonce);
         let ciphertext = cipher
@@ -466,7 +472,7 @@ mod tests {
         fs::write(&key_path, expected).expect("écriture de la clé");
 
         let secrets = FileSecrets::open_with_key(dir.path(), Some(key_path)).expect("ouverture");
-        assert_eq!(secrets.key().expect("clé"), expected);
+        assert_eq!(*secrets.key().expect("clé"), expected);
     }
 
     /// Un chemin externe absent est une erreur de déploiement : générer la clé

@@ -88,10 +88,12 @@ fn a_generated_key_expires() {
     );
 
     let signature = &key.public().details.users[0].signatures[0];
-    let lifetime: std::time::Duration = signature
-        .key_expiration_time()
-        .expect("sous-paquet KeyExpirationTime")
-        .into();
+    let lifetime = std::time::Duration::from_secs(u64::from(
+        signature
+            .key_expiration_time()
+            .and_then(|expiration| expiration.as_secs())
+            .expect("sous-paquet KeyExpirationTime"),
+    ));
     assert_eq!(lifetime, pgp::KEY_LIFETIME);
 
     let reread = PgpKey::parse(&key.public_armored().expect("export")).expect("relecture");

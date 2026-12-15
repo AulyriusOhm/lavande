@@ -136,18 +136,16 @@ impl PgpKey {
     /// Expiration announced by the latest self-signature of the user ID.
     fn expires_at(&self) -> Option<DateTime<Utc>> {
         let created_at = system_time(self.public.primary_key.created_at());
-        let lifetime: std::time::Duration = self
+        let lifetime_secs = self
             .public
             .details
             .users
             .iter()
             .flat_map(|user| user.signatures.iter())
             .filter_map(|signature| signature.key_expiration_time())
-            .next()?
-            .into();
-        chrono::Duration::from_std(lifetime)
-            .ok()
-            .map(|lifetime| created_at + lifetime)
+            .filter_map(|expiration| expiration.as_secs())
+            .next()?;
+        Some(created_at + chrono::Duration::seconds(i64::from(lifetime_secs)))
     }
 }
 
@@ -212,7 +210,7 @@ fn with_lifetime(
     secret: SignedSecretKey,
     lifetime: std::time::Duration,
 ) -> Result<SignedSecretKey, MailError> {
-    let lifetime = pgp::types::Duration::try_from(lifetime).map_err(keygen_error)?;
+    let lifetime = pgp::types::ExpirationDuration::try_from(lifetime).map_err(keygen_error)?;
     let SignedSecretKey {
         primary_key,
         mut details,

@@ -30,6 +30,7 @@ use flate2::Compression;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use zeroize::Zeroizing;
 
 use crate::calendar_sources::{self, CalendarSource};
 use crate::config_file::{StoredAccount, StoredAuth};
@@ -496,7 +497,11 @@ pub fn validate_passphrase(passphrase: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-fn derive_key(passphrase: &str, salt: &[u8], kdf: KdfParams) -> Result<[u8; 32], ApiError> {
+fn derive_key(
+    passphrase: &str,
+    salt: &[u8],
+    kdf: KdfParams,
+) -> Result<Zeroizing<[u8; 32]>, ApiError> {
     if !(MIN_KDF_M_COST..=MAX_KDF_M_COST).contains(&kdf.m_cost)
         || !(MIN_KDF_T_COST..=MAX_KDF_T_COST).contains(&kdf.t_cost)
         || !(MIN_KDF_P_COST..=MAX_KDF_P_COST).contains(&kdf.p_cost)
@@ -509,9 +514,9 @@ fn derive_key(passphrase: &str, salt: &[u8], kdf: KdfParams) -> Result<[u8; 32],
     let params = Params::new(kdf.m_cost, kdf.t_cost, kdf.p_cost, Some(32))
         .map_err(|error| ApiError::internal("backup", format!("paramètres Argon2 : {error}")))?;
     let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
-    let mut key = [0u8; 32];
+    let mut key = Zeroizing::new([0u8; 32]);
     argon2
-        .hash_password_into(passphrase.as_bytes(), salt, &mut key)
+        .hash_password_into(passphrase.as_bytes(), salt, &mut *key)
         .map_err(|error| ApiError::internal("backup", format!("dérivation de clé : {error}")))?;
     Ok(key)
 }
@@ -526,16 +531,21 @@ pub fn encrypt_bundle_with_kdf(
     kdf: KdfParams,
 ) -> Result<Vec<u8>, ApiError> {
     validate_passphrase(passphrase)?;
-    let json = serde_json::to_vec(bundle)
-        .map_err(|error| ApiError::internal("backup", format!("sérialisation bundle : {error}")))?;
+    let json = Zeroizing::new(
+        serde_json::to_vec(bundle).map_err(|error| {
+            ApiError::internal("backup", format!("sérialisation bundle : {error}"))
+        })?,
+    );
 
     let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
     encoder
         .write_all(&json)
         .map_err(|error| ApiError::internal("backup", format!("compression bundle : {error}")))?;
-    let compressed = encoder
-        .finish()
-        .map_err(|error| ApiError::internal("backup", format!("finalisation gzip : {error}")))?;
+    let compressed = Zeroizing::new(
+        encoder
+            .finish()
+            .map_err(|error| ApiError::internal("backup", format!("finalisation gzip : {error}")))?,
+    );
 
     let mut salt = [0u8; SALT_LEN];
     let mut nonce = [0u8; NONCE_LEN];
@@ -552,7 +562,7 @@ pub fn encrypt_bundle_with_kdf(
     debug_assert_eq!(header.len(), AAD_LEN);
 
     let key = derive_key(passphrase, &salt, kdf)?;
-    let cipher = XChaCha20Poly1305::new((&key).into());
+    let cipher = XChaCha20Poly1305::new((&*key).into());
     let ciphertext = cipher
         .encrypt(
             XNonce::from_slice(&nonce),
@@ -602,21 +612,23 @@ pub fn decrypt_bundle(archive: &[u8], passphrase: &str) -> Result<LavandeBundle,
     }
 
     let key = derive_key(passphrase, salt, kdf)?;
-    let cipher = XChaCha20Poly1305::new((&key).into());
-    let compressed = cipher
-        .decrypt(
-            XNonce::from_slice(nonce),
-            Payload {
-                msg: ciphertext,
-                aad,
-            },
-        )
-        .map_err(|_| {
-            ApiError::bad_request(
-                "backup",
-                "mot de passe incorrect ou fichier de sauvegarde corrompu",
+    let cipher = XChaCha20Poly1305::new((&*key).into());
+    let compressed = Zeroizing::new(
+        cipher
+            .decrypt(
+                XNonce::from_slice(nonce),
+                Payload {
+                    msg: ciphertext,
+                    aad,
+                },
             )
-        })?;
+            .map_err(|_| {
+                ApiError::bad_request(
+                    "backup",
+                    "mot de passe incorrect ou fichier de sauvegarde corrompu",
+                )
+            })?,
+    );
 
     let decoder = GzDecoder::new(compressed.as_slice());
     let mut limited = decoder.take(MAX_DECOMPRESSED_BYTES + 1);
