@@ -32,8 +32,8 @@ const apiFolder = (): ApiFolder => ({
 const reply = (body: unknown) =>
   ({ ok: true, status: 200, statusText: "", json: async () => body }) as unknown as Response;
 
-// Chaque révision lit la liste affichée et les dossiers IA : deux requêtes de fils.
-const LIST_REQUESTS_PER_REFRESH = 2;
+// Les lectures concurrentes de la liste et des dossiers IA sont dédupliquées en une requête.
+const LIST_REQUESTS_PER_REFRESH = 1;
 const calls = { list: 0, accounts: 0, sync: 0 };
 
 class FakeEventSource {

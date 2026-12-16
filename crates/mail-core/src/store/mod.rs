@@ -15,7 +15,7 @@ use crate::mime::ParsedMessage;
 use crate::model::{Address, AttachmentMeta, Flags, Folder, FolderRole, Message, PgpState, Thread};
 
 const SCHEMA: &str = include_str!("schema.sql");
-const SCHEMA_VERSION: i64 = 12;
+const SCHEMA_VERSION: i64 = 13;
 
 /// Rows reindexed per statement when `migrate` fills the FTS index of a
 /// database written before it existed: a big mailbox must not hold the daemon
@@ -32,6 +32,14 @@ const MESSAGE_COLUMNS: &str = "account_id, folder_path, uid, uidvalidity, thread
      in_reply_to, references_json, from_json, to_json, cc_json, subject, date, unread, starred, \
      answered, size, pgp, preview, body_text, body_html, pgp_detail, spam_score, spam_action, \
      spam_symbols";
+/// Same column shape as `MESSAGE_COLUMNS`, omitting `body_text` and `body_html`
+/// so list and search queries avoid reading SQLite overflow pages and sending
+/// megabytes of HTML over HTTP before a message is actually opened.
+const MESSAGE_SUMMARY_COLUMNS: &str =
+    "account_id, folder_path, uid, uidvalidity, thread_id, message_id, \
+     in_reply_to, references_json, from_json, to_json, cc_json, subject, date, unread, starred, \
+     answered, size, pgp, preview, NULL AS body_text, NULL AS body_html, pgp_detail, spam_score, \
+     spam_action, spam_symbols";
 
 /// How long a uid the store just dropped stays tombstoned. Exchange applies a
 /// `MOVE` asynchronously: the IDLE watcher of the source folder wakes on the
@@ -124,6 +132,12 @@ impl Store {
     fn from_connection(conn: Connection) -> Result<Self, MailError> {
         conn.pragma_update(None, "foreign_keys", true)?;
         let _ = conn.query_row("PRAGMA journal_mode=WAL", [], |row| row.get::<_, String>(0));
+        let _ = conn.execute_batch(
+            "PRAGMA synchronous = NORMAL;
+             PRAGMA temp_store = MEMORY;
+             PRAGMA cache_size = -64000;
+             PRAGMA mmap_size = 268435456;",
+        );
         conn.busy_timeout(Duration::from_secs(5))?;
         Ok(Self {
             conn: Mutex::new(conn),
@@ -399,6 +413,112 @@ impl Store {
         Ok(())
     }
 
+    /// Inserts a batch of imported headers, aligns parent/reply threads, and
+    /// updates FTS + contacts inside a **single** SQLite transaction so a
+    /// 500-message IMAP batch commits once instead of 500 times.
+    pub fn upsert_headers_batch(&self, items: &[(Message, bool)]) -> Result<usize, MailError> {
+        if items.is_empty() {
+            return Ok(0);
+        }
+        let conn = self.conn()?;
+        let tx = conn.unchecked_transaction()?;
+        {
+            let mut stmt = tx.prepare_cached(
+                "INSERT INTO messages (account_id, folder_path, uid, uidvalidity, \
+                 thread_id, message_id, in_reply_to, references_json, from_json, to_json, cc_json, \
+                 subject, date, unread, starred, answered, size, pgp, preview, body_text, body_html, \
+                 pgp_detail, has_attachment) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, \
+                 ?17, ?18, ?19, ?20, ?21, ?22, ?23) \
+                 ON CONFLICT(account_id, folder_path, uid) DO UPDATE SET \
+                 uidvalidity = excluded.uidvalidity, thread_id = excluded.thread_id, \
+                 message_id = excluded.message_id, in_reply_to = excluded.in_reply_to, \
+                 references_json = excluded.references_json, from_json = excluded.from_json, \
+                 to_json = excluded.to_json, cc_json = excluded.cc_json, \
+                 subject = excluded.subject, date = excluded.date, unread = excluded.unread, \
+                 starred = excluded.starred, answered = excluded.answered, \
+                 size = excluded.size, pgp = excluded.pgp, \
+                 has_attachment = MAX(messages.has_attachment, excluded.has_attachment)",
+            )?;
+            for (message, has_attachment) in items {
+                stmt.execute(params![
+                    message.account_id,
+                    message.folder_path,
+                    message.uid,
+                    message.uidvalidity,
+                    message.thread_id,
+                    message.message_id,
+                    message.in_reply_to,
+                    to_json(&message.references)?,
+                    to_json(&message.from)?,
+                    to_json(&message.to)?,
+                    to_json(&message.cc)?,
+                    message.subject,
+                    message.date.map(format_date),
+                    message.flags.unread,
+                    message.flags.starred,
+                    message.flags.answered,
+                    message.size,
+                    message.pgp.as_str(),
+                    message.preview,
+                    message.body_text,
+                    message.body_html,
+                    to_json_option(&message.pgp_detail)?,
+                    has_attachment,
+                ])?;
+                if !message.attachments.is_empty() {
+                    tx.execute(
+                        "DELETE FROM attachments WHERE account_id = ?1 AND folder_path = ?2 AND uid = ?3",
+                        params![message.account_id, message.folder_path, message.uid],
+                    )?;
+                    insert_attachments(
+                        &tx,
+                        &message.account_id,
+                        &message.folder_path,
+                        message.uid,
+                        &message.attachments,
+                    )?;
+                }
+                index_message(
+                    &tx,
+                    rowid_of(&tx, &message.account_id, &message.folder_path, message.uid)?,
+                )?;
+                collect_contacts(
+                    &tx,
+                    &message.account_id,
+                    &message.folder_path,
+                    &message.from,
+                    &message.to,
+                    &message.cc,
+                    message.date.map(format_date).as_deref(),
+                )?;
+                let thread_id = match message.in_reply_to.as_deref() {
+                    Some(in_reply_to) => {
+                        match thread_of_message_on(&tx, &message.account_id, in_reply_to)? {
+                            Some(parent_thread) if parent_thread != message.thread_id => {
+                                rethread_on(
+                                    &tx,
+                                    &message.account_id,
+                                    &message.folder_path,
+                                    message.uid,
+                                    &parent_thread,
+                                )?;
+                                parent_thread
+                            }
+                            _ => message.thread_id.clone(),
+                        }
+                    }
+                    None => message.thread_id.clone(),
+                };
+                if let Some(message_id) = &message.message_id {
+                    relink_replies_on(&tx, &message.account_id, message_id, &thread_id)?;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(items.len())
+    }
+
     /// Writes the aperçu of one message, leaving its body alone: it comes from
     /// the first bytes the sync pulled, not from a stored body.
     pub fn set_preview(
@@ -416,6 +536,32 @@ impl Store {
             params![account_id, folder_path, uid, preview],
         )?;
         index_message(&tx, rowid_of(&tx, account_id, folder_path, uid)?)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Writes a batch of previews inside a single SQLite transaction.
+    pub fn set_previews_batch(
+        &self,
+        account_id: &str,
+        folder_path: &str,
+        entries: &[(u32, String)],
+    ) -> Result<(), MailError> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let conn = self.conn()?;
+        let tx = conn.unchecked_transaction()?;
+        {
+            let mut stmt = tx.prepare_cached(
+                "UPDATE messages SET preview = ?4 \
+                 WHERE account_id = ?1 AND folder_path = ?2 AND uid = ?3",
+            )?;
+            for (uid, preview) in entries {
+                stmt.execute(params![account_id, folder_path, uid, preview])?;
+                index_message(&tx, rowid_of(&tx, account_id, folder_path, *uid)?)?;
+            }
+        }
         tx.commit()?;
         Ok(())
     }
@@ -1019,7 +1165,8 @@ impl Store {
         ];
         let limit = if filter.limit <= 0 { -1 } else { filter.limit };
         let offset = filter.offset.max(0);
-        let mut sql = format!("SELECT {MESSAGE_COLUMNS} FROM messages WHERE account_id = ?1");
+        let mut sql =
+            format!("SELECT {MESSAGE_SUMMARY_COLUMNS} FROM messages WHERE account_id = ?1");
         let mut values: Vec<&dyn ToSql> = vec![&account_id];
         if let Some(matched) = &matched {
             values.push(matched);
@@ -1058,7 +1205,12 @@ impl Store {
             .map(|message| message.folder_path.clone())
             .collect();
         for folder in folders {
-            let mut attachments = attachments_of_on(&conn, account_id, &folder, None)?;
+            let uids: Vec<u32> = messages
+                .iter()
+                .filter(|m| m.folder_path == folder)
+                .map(|m| m.uid)
+                .collect();
+            let mut attachments = attachments_of_on(&conn, account_id, &folder, Some(&uids))?;
             for message in messages.iter_mut().filter(|m| m.folder_path == folder) {
                 message.attachments = attachments.remove(&message.uid).unwrap_or_default();
             }
@@ -1100,7 +1252,7 @@ impl Store {
 
         let placeholders = vec!["?"; ids.len()].join(", ");
         let sql = format!(
-            "SELECT {MESSAGE_COLUMNS} FROM messages \
+            "SELECT {MESSAGE_SUMMARY_COLUMNS} FROM messages \
              WHERE account_id = ?1 AND folder_path = ?2 AND thread_id IN ({placeholders})"
         );
         let mut values: Vec<&dyn ToSql> = vec![&account_id, &folder_path];
@@ -1135,7 +1287,7 @@ impl Store {
             if !sent_folders.is_empty() {
                 let folder_placeholders = vec!["?"; sent_folders.len()].join(", ");
                 let reply_sql = format!(
-                    "SELECT {MESSAGE_COLUMNS} FROM messages \
+                    "SELECT {MESSAGE_SUMMARY_COLUMNS} FROM messages \
                      WHERE account_id = ?1 AND folder_path IN ({folder_placeholders}) \
                      AND thread_id IN ({placeholders}) \
                      ORDER BY date DESC, uid DESC"
@@ -1221,7 +1373,12 @@ impl Store {
             .map(|message| message.folder_path.clone())
             .collect();
         for folder in folders {
-            let mut attachments = attachments_of_on(&conn, account_id, &folder, None)?;
+            let uids: Vec<u32> = messages
+                .iter()
+                .filter(|m| m.folder_path == folder)
+                .map(|m| m.uid)
+                .collect();
+            let mut attachments = attachments_of_on(&conn, account_id, &folder, Some(&uids))?;
             for message in messages.iter_mut().filter(|m| m.folder_path == folder) {
                 message.attachments = attachments.remove(&message.uid).unwrap_or_default();
             }
@@ -1533,7 +1690,8 @@ fn messages_in_folder_on(
     for row in rows {
         messages.push(row?.into_message()?);
     }
-    let mut attachments = attachments_of_on(conn, account_id, folder_path, None)?;
+    let uids: Vec<u32> = messages.iter().map(|m| m.uid).collect();
+    let mut attachments = attachments_of_on(conn, account_id, folder_path, Some(&uids))?;
     for message in &mut messages {
         message.attachments = attachments.remove(&message.uid).unwrap_or_default();
     }
@@ -2444,6 +2602,34 @@ impl Store {
         )
         .optional()
         .map_err(MailError::from)
+    }
+
+    /// Loads decisions for a batch of UIDs in a single query instead of N+1
+    /// `get_decision` calls.
+    pub fn decisions_for_uids(
+        &self,
+        account_id: &str,
+        folder_path: &str,
+        uids: &[u32],
+    ) -> Result<Vec<MailDecision>, MailError> {
+        if uids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let conn = self.conn()?;
+        let json = serde_json::to_string(uids)?;
+        let sql = format!(
+            "SELECT {DECISION_COLUMNS} FROM mail_decisions \
+             WHERE account_id = ?1 AND folder_path = ?2 \
+             AND uid IN (SELECT value FROM json_each(?3))"
+        );
+        let mut statement = conn.prepare(&sql)?;
+        let rows =
+            statement.query_map(params![account_id, folder_path, json], decision_from_row)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
     }
 
     pub fn get_decision_by_message_id(

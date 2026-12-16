@@ -775,26 +775,26 @@ struct Target<'a> {
     uidvalidity: u32,
 }
 
-/// Writes one envelope read from the server: headers only, never a body. `false`
-/// when the headers are unreadable — the message is skipped, not fatal.
-fn store_header(
+/// Builds one envelope read from the server: headers only, never a body.
+/// `None` when tombstoned or unreadable — skipped, not fatal.
+fn build_header(
     store: &Store,
     target: &Target<'_>,
     uid: u32,
     flags: Flags,
     size: u32,
     raw: &[u8],
-) -> Result<bool, MailError> {
+) -> Option<(Message, bool)> {
     let account_id = target.account_id;
     let folder_path = target.folder_path;
     if store.is_tombstoned(account_id, folder_path, uid) {
-        return Ok(false);
+        return None;
     }
     let parsed = match mime::parse_headers(raw) {
         Ok(parsed) => parsed,
         Err(error) => {
             tracing::warn!(account = account_id, folder = folder_path, uid, %error, "message illisible, ignoré");
-            return Ok(false);
+            return None;
         }
     };
     let message = Message {
@@ -829,21 +829,7 @@ fn store_header(
         spam_symbols: Vec::new(),
         attachments: parsed.attachments,
     };
-    store.upsert_message_with_attachment(&message, mime::announces_attachments(raw))?;
-    let thread_id = match message.in_reply_to.as_deref() {
-        Some(in_reply_to) => match store.thread_of_message(account_id, in_reply_to)? {
-            Some(parent_thread) if parent_thread != message.thread_id => {
-                store.rethread(account_id, folder_path, uid, &parent_thread)?;
-                parent_thread
-            }
-            _ => message.thread_id.clone(),
-        },
-        None => message.thread_id.clone(),
-    };
-    if let Some(message_id) = &message.message_id {
-        store.relink_replies(account_id, message_id, &thread_id)?;
-    }
-    Ok(true)
+    Some((message, mime::announces_attachments(raw)))
 }
 
 /// Reads and stores the metadata of `uids` only: `BODY.PEEK[HEADER]`, never the
@@ -858,7 +844,7 @@ async fn import_metadata(
     server: &HashMap<u32, (Flags, u32)>,
 ) -> Result<usize, MailError> {
     let fetches = fetch_headers(session, uids).await?;
-    let mut inserted = 0;
+    let mut batch = Vec::with_capacity(fetches.len());
     for fetch in fetches {
         let (Some(uid), Some(raw)) = (fetch.uid, fetch.header()) else {
             continue;
@@ -866,11 +852,11 @@ async fn import_metadata(
         let Some((flags, size)) = server.get(&uid) else {
             continue;
         };
-        if store_header(store, target, uid, *flags, *size, raw)? {
-            inserted += 1;
+        if let Some(entry) = build_header(store, target, uid, *flags, *size, raw) {
+            batch.push(entry);
         }
     }
-    Ok(inserted)
+    store.upsert_headers_batch(&batch)
 }
 
 /// The `uid1,uid2,…` set a `UID FETCH` selector takes.
@@ -920,17 +906,17 @@ pub async fn import_headers(
         .try_collect()
         .await
         .map_err(imap_error)?;
-    let mut inserted = 0;
+    let mut batch = Vec::with_capacity(fetches.len());
     for fetch in fetches {
         let (Some(uid), Some(raw)) = (fetch.uid, fetch.header()) else {
             continue;
         };
         let size = fetch.size.unwrap_or_default();
-        if store_header(store, &target, uid, flags_of(&fetch), size, raw)? {
-            inserted += 1;
+        if let Some(entry) = build_header(store, &target, uid, flags_of(&fetch), size, raw) {
+            batch.push(entry);
         }
     }
-    Ok(inserted)
+    store.upsert_headers_batch(&batch)
 }
 
 /// A server-side `SEARCH`, one field per IMAP key: the server matches bodies and
@@ -1086,6 +1072,7 @@ async fn import_previews(
             return false;
         }
     };
+    let mut batch = Vec::with_capacity(fetches.len());
     for fetch in fetches {
         let (Some(uid), Some(raw), Some(snippet)) = (fetch.uid, fetch.header(), fetch.text())
         else {
@@ -1097,9 +1084,10 @@ async fn import_previews(
         if parsed.preview.is_empty() {
             continue;
         }
-        if let Err(error) = store.set_preview(account_id, folder_path, uid, &parsed.preview) {
-            tracing::warn!(uid, %error, "aperçu non enregistré");
-        }
+        batch.push((uid, parsed.preview));
+    }
+    if let Err(error) = store.set_previews_batch(account_id, folder_path, &batch) {
+        tracing::warn!(%error, "lot d'aperçus non enregistré");
     }
     true
 }
@@ -1161,6 +1149,21 @@ pub async fn fetch_body(
     keys: &PgpKeyring,
 ) -> Result<(), MailError> {
     let raw = raw_message(session, folder_path, uid).await?;
+    let parsed = mime::parse_message_with_keys(&raw, keys)?;
+    store.set_body(account_id, folder_path, uid, &parsed)
+}
+
+/// Same as `fetch_body`, assuming `folder_path` is already selected on
+/// `session` so batch preloading avoids a redundant `SELECT` per UID.
+pub async fn fetch_body_selected(
+    session: &mut ImapSession,
+    store: &Store,
+    account_id: &str,
+    folder_path: &str,
+    uid: u32,
+    keys: &PgpKeyring,
+) -> Result<(), MailError> {
+    let raw = fetch_raw_selected(session, uid).await?;
     let parsed = mime::parse_message_with_keys(&raw, keys)?;
     store.set_body(account_id, folder_path, uid, &parsed)
 }

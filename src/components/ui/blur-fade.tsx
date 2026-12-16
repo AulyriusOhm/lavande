@@ -26,15 +26,11 @@ export function BlurFade({
 
   return (
     <motion.div
-      initial={native ? { opacity: 0, y: Math.min(yOffset, 6) } : { opacity: 0, y: yOffset, filter: "blur(8px)" }}
-      animate={
-        native
-          ? { opacity: 1, y: 0 }
-          : { opacity: 1, y: 0, filter: "blur(0px)", transitionEnd: { filter: "none" } }
-      }
+      initial={{ opacity: 0, y: Math.min(yOffset, native ? 6 : 8) }}
+      animate={{ opacity: 1, y: 0 }}
       transition={{
-        delay: native ? Math.min(delay, 0.12) : delay,
-        duration: native ? Math.min(duration, 0.16) : duration,
+        delay: native ? Math.min(delay, 0.12) : Math.min(delay, 0.18),
+        duration: native ? Math.min(duration, 0.16) : Math.min(duration, 0.22),
         ease: [0.22, 1, 0.36, 1],
       }}
       className={cn(className)}

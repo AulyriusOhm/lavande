@@ -243,11 +243,25 @@ export function bodyParagraphs(text: string | null): string[] {
     .filter((paragraph) => paragraph.trim() !== "");
 }
 
-export function messageToMail(message: ApiMessage, records: FolderRecord[]): Mail {
+export function buildFolderRecordIndex(records: FolderRecord[]): Map<string, FolderRecord> {
+  const index = new Map<string, FolderRecord>();
+  for (const record of records) {
+    index.set(`${record.accountId}\u0000${record.path}`, record);
+  }
+  return index;
+}
+
+export function messageToMail(
+  message: ApiMessage,
+  records: FolderRecord[],
+  folderIndex?: ReadonlyMap<string, FolderRecord>,
+): Mail {
   const body = bodyParagraphs(message.body_text);
-  const record = records.find(
-    (entry) => entry.accountId === message.account_id && entry.path === message.folder_path,
-  );
+  const record = folderIndex
+    ? folderIndex.get(`${message.account_id}\u0000${message.folder_path}`)
+    : records.find(
+        (entry) => entry.accountId === message.account_id && entry.path === message.folder_path,
+      );
   const folder = record?.role ?? "other";
   return {
     id: `${message.account_id}:${message.folder_path}:${message.uid}`,
@@ -292,10 +306,15 @@ export function messageToMail(message: ApiMessage, records: FolderRecord[]): Mai
   };
 }
 
-export function threadToMails(thread: ApiThread, records: FolderRecord[]): Mail[] {
-  const list = thread.messages.map((message) => messageToMail(message, records));
+export function threadToMails(
+  thread: ApiThread,
+  records: FolderRecord[],
+  folderIndex?: ReadonlyMap<string, FolderRecord>,
+): Mail[] {
+  const index = folderIndex ?? buildFolderRecordIndex(records);
+  const list = thread.messages.map((message) => messageToMail(message, records, index));
   if (thread.sent_reply) {
-    const reply = messageToMail(thread.sent_reply, records);
+    const reply = messageToMail(thread.sent_reply, records, index);
     if (!list.some((entry) => entry.id === reply.id)) {
       list.push(reply);
     }
@@ -348,19 +367,6 @@ export async function loadMailbox(): Promise<{
   const summaries = await mailApi.accounts();
   const folders = await Promise.all(summaries.map((summary) => mailApi.folders(summary.id)));
   const accounts = summaries.map(toAccount);
-  // Détection Zimbra réelle dès le chargement : un compte à mot de passe n'est
-  // pas forcément Zimbra. Sonde GetInfo en parallèle ; le résultat gate l'UI.
-  await Promise.all(
-    accounts.map(async (account) => {
-      if (account.oauth) return;
-      try {
-        await mailApi.zimbraInfo(account.id);
-        account.zimbra = true;
-      } catch {
-        account.zimbra = false;
-      }
-    }),
-  );
   return {
     accounts,
     folders: folders.flat().map(toFolderRecord),

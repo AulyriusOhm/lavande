@@ -140,6 +140,9 @@ type InboxThreadRowProps = {
   customCategories: readonly CustomCategory[];
   accountById: (id: string) => Account | undefined;
   decisionReady: boolean;
+  swipeLeft: ReturnType<typeof usePrefs>["swipeLeft"];
+  swipeRight: ReturnType<typeof usePrefs>["swipeRight"];
+  teamContext: ReturnType<typeof usePrefs>["teamContext"];
   onOpen: (mail: Mail) => void;
   onToggleStar: (id: string) => void;
   onMailAction: (kind: "delete" | "archive" | "read", mail: Mail) => void;
@@ -163,6 +166,9 @@ const InboxThreadRow = memo(function InboxThreadRow({
   customCategories,
   accountById,
   decisionReady,
+  swipeLeft,
+  swipeRight,
+  teamContext,
   onOpen,
   onToggleStar,
   onMailAction,
@@ -187,6 +193,9 @@ const InboxThreadRow = memo(function InboxThreadRow({
       customCategories={customCategories}
       accountById={accountById}
       decisionReady={decisionReady}
+      swipeLeft={swipeLeft}
+      swipeRight={swipeRight}
+      teamContext={teamContext}
       onOpen={() => onOpen(mail)}
       onToggleStar={() => onToggleStar(mail.id)}
       onDelete={() => onMailAction("delete", mail)}
@@ -251,6 +260,8 @@ export function InboxScreen({
     setMailDensity,
     mailPreview,
     mailPreviewStyle,
+    swipeLeft,
+    swipeRight,
     teamContext,
   } = usePrefs();
   const summaryLabel = currentPeriod(summaryConfig).label;
@@ -1547,7 +1558,7 @@ export function InboxScreen({
         )}
 
         <div
-          key={`${account}:${folder}:${folderPath ?? ""}:${filter}:${isDecisionReady ? 1 : 0}`}
+          key={`${account}:${folder}:${folderPath ?? ""}:${filter}`}
           ref={rowsRef}
           className="mx-[9px] mt-1.5 [contain:layout_style]"
         >
@@ -1555,7 +1566,7 @@ export function InboxScreen({
             {visible.map((thread, index) => (
               <motion.div
                 key={thread.id}
-                layout={reduceMotion || visible.length > 50 ? false : "position"}
+                layout={reduceMotion || visible.length > 25 ? false : "position"}
                 exit={
                   reduceMotion
                     ? { opacity: 0, transition: { duration: 0.08 } }
@@ -1592,6 +1603,9 @@ export function InboxScreen({
                   customCategories={decisionPrefs.customCategories}
                   accountById={accountById}
                   decisionReady={isDecisionReady}
+                  swipeLeft={swipeLeft}
+                  swipeRight={swipeRight}
+                  teamContext={teamContext}
                   onOpen={onOpen}
                   onToggleStar={onToggleStar}
                   onMailAction={onMailAction}

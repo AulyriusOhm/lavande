@@ -8,7 +8,6 @@ import { mailFolderLabel } from "@/lib/mail";
 import type { Account } from "@/lib/accounts";
 import { cn } from "@/lib/utils";
 import { Avatar } from "@/components/ui/primitives";
-import { BlurFade } from "@/components/ui/blur-fade";
 import { PgpBadge } from "@/components/ui/pgp-badge";
 import { SwipeAction, type SwipeActionDef } from "@/components/ui/swipe-action";
 import { ShinyText } from "@/components/ui/animated-text";
@@ -82,6 +81,9 @@ type ThreadRowProps = {
 type ThreadRowStore = {
   accountById: (id: string) => Account | undefined;
   decisionReady: boolean;
+  swipeLeft: SwipeActionId;
+  swipeRight: SwipeActionId;
+  teamContext: ReturnType<typeof usePrefs>["teamContext"];
 };
 
 function ThreadRowView({
@@ -95,7 +97,6 @@ function ThreadRowView({
   onNotSpam,
   onRestore,
   onLongPress,
-  delay = 0,
   showPreview = true,
   showAccount = false,
   showFolder = false,
@@ -108,13 +109,15 @@ function ThreadRowView({
   customCategories = [],
   accountById,
   decisionReady,
+  swipeLeft,
+  swipeRight,
+  teamContext,
 }: ThreadRowProps & ThreadRowStore) {
   const mail = thread.primary;
   const account = accountById(mail.account);
   const senderName = mail.folder === "sent" && mail.to ? `À ${mail.to}` : mail.name;
   const avatarName = mail.folder === "sent" && mail.to ? mail.to : mail.name;
   const unread = thread.unread > 0;
-  const { swipeLeft, swipeRight, teamContext } = usePrefs();
   const reduceMotion = useReducedMotion();
   const tight = density === "compact";
   const avatarSize = tight ? 32 : 39;
@@ -237,15 +240,11 @@ function ThreadRowView({
   const held = useRef(false);
 
   const cancelPress = useCallback(() => {
-    if (press.current) window.clearTimeout(press.current.timer);
+    if (!press.current) return;
+    window.clearTimeout(press.current.timer);
     press.current = null;
+    window.removeEventListener("scroll", cancelPress, true);
   }, []);
-
-  useEffect(() => {
-    if (!onLongPress) return;
-    window.addEventListener("scroll", cancelPress, { capture: true, passive: true });
-    return () => window.removeEventListener("scroll", cancelPress, true);
-  }, [onLongPress, cancelPress]);
 
   useEffect(() => cancelPress, [cancelPress]);
 
@@ -309,7 +308,7 @@ function ThreadRowView({
   };
 
   return (
-    <BlurFade delay={delay} yOffset={14} className="perf-row">
+    <div className="perf-row">
       <SwipeAction leading={leading()} trailing={trailing()} className="rounded-none">
       <div
         role="button"
@@ -338,11 +337,13 @@ function ThreadRowView({
           const { clientX: x, clientY: y } = event;
           const timer = window.setTimeout(() => {
             press.current = null;
+            window.removeEventListener("scroll", cancelPress, true);
             held.current = true;
             haptic("medium");
             onLongPress();
           }, LONG_PRESS_MS);
           press.current = { timer, x, y };
+          window.addEventListener("scroll", cancelPress, { capture: true, passive: true });
         }}
         onPointerMove={(event) => {
           const current = press.current;
@@ -444,19 +445,63 @@ function ThreadRowView({
         </div>
       </div>
       </SwipeAction>
-    </BlurFade>
+    </div>
   );
 }
 
-function ThreadRowWithStore(props: ThreadRowProps) {
+function ThreadRowWithPrefs(
+  props: ThreadRowProps & Pick<ThreadRowStore, "accountById" | "decisionReady"> & Partial<ThreadRowStore>,
+) {
+  const { swipeLeft, swipeRight, teamContext } = usePrefs();
+  return (
+    <ThreadRowView
+      {...props}
+      swipeLeft={props.swipeLeft ?? swipeLeft}
+      swipeRight={props.swipeRight ?? swipeRight}
+      teamContext={props.teamContext ?? teamContext}
+    />
+  );
+}
+
+function ThreadRowWithStore(props: ThreadRowProps & Partial<ThreadRowStore>) {
   const { accountById, isDecisionReady } = useMailStore();
-  return <ThreadRowView {...props} accountById={accountById} decisionReady={isDecisionReady} />;
+  const { swipeLeft, swipeRight, teamContext } = usePrefs();
+  return (
+    <ThreadRowView
+      {...props}
+      accountById={props.accountById ?? accountById}
+      decisionReady={props.decisionReady ?? isDecisionReady}
+      swipeLeft={props.swipeLeft ?? swipeLeft}
+      swipeRight={props.swipeRight ?? swipeRight}
+      teamContext={props.teamContext ?? teamContext}
+    />
+  );
 }
 
 export function ThreadRow(props: ThreadRowProps & Partial<ThreadRowStore>) {
   if (props.accountById && props.decisionReady !== undefined) {
+    if (
+      props.swipeLeft !== undefined &&
+      props.swipeRight !== undefined &&
+      props.teamContext !== undefined
+    ) {
+      return (
+        <ThreadRowView
+          {...props}
+          accountById={props.accountById}
+          decisionReady={props.decisionReady}
+          swipeLeft={props.swipeLeft}
+          swipeRight={props.swipeRight}
+          teamContext={props.teamContext}
+        />
+      );
+    }
     return (
-      <ThreadRowView {...props} accountById={props.accountById} decisionReady={props.decisionReady} />
+      <ThreadRowWithPrefs
+        {...props}
+        accountById={props.accountById}
+        decisionReady={props.decisionReady}
+      />
     );
   }
   return <ThreadRowWithStore {...props} />;

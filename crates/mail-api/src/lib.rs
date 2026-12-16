@@ -35,6 +35,7 @@ use axum::http::{header, HeaderName, HeaderValue, Method};
 use axum::routing::get;
 use axum::{Json, Router};
 use tokio::signal;
+use tower_http::compression::CompressionLayer;
 use tower_http::cors::CorsLayer;
 
 use crate::dto::Health;
@@ -121,6 +122,7 @@ pub fn api_routes(state: Arc<AppState>) -> Router {
 pub fn app(state: Arc<AppState>) -> Router {
     api_routes(Arc::clone(&state))
         .merge(routes::backup::router().with_state(Arc::clone(&state)))
+        .layer(CompressionLayer::new())
         .layer(axum::middleware::from_fn_with_state(
             state,
             auth::require_token,

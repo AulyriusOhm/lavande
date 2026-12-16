@@ -140,5 +140,9 @@ function previewOf(mail: Mail): string {
 }
 
 export function threadOf(mails: Mail[], mail: Mail): Thread | undefined {
-  return buildThreads(mails).find((thread) => thread.messages.some((message) => message.id === mail.id));
+  const key = threadKey(mail);
+  const matching = mails.filter((entry) => threadKey(entry) === key);
+  return buildThreads(matching).find((thread) =>
+    thread.messages.some((message) => message.id === mail.id),
+  );
 }

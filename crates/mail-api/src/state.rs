@@ -31,6 +31,9 @@ pub const BACKUP_CONFIG_FILE: &str = "backup.json";
 pub const CLIENT_SNAPSHOT_FILE: &str = "backup-client-snapshot.json";
 pub const BACKUP_SECRET_ID: &str = "backup:passphrase";
 
+type FileStamp = (std::time::SystemTime, u64);
+type AccountsCache = Option<(Option<FileStamp>, Vec<StoredAccount>)>;
+
 pub struct AppState {
     data_dir: PathBuf,
     store: Store,
@@ -50,6 +53,7 @@ pub struct AppState {
     events: Events,
     pgp: PgpStore,
     public_url: String,
+    accounts_cache: std::sync::RwLock<AccountsCache>,
 }
 
 impl AppState {
@@ -99,6 +103,7 @@ impl AppState {
             events: Events::default(),
             pgp,
             public_url: env_url(),
+            accounts_cache: std::sync::RwLock::new(None),
         };
         state.migrate_inline_secrets().await?;
         Ok(state)
@@ -185,12 +190,44 @@ impl AppState {
         &self.pgp
     }
 
+    fn accounts_file_stamp(&self) -> Option<(std::time::SystemTime, u64)> {
+        let meta = fs::metadata(&self.accounts_path).ok()?;
+        let modified = meta.modified().ok()?;
+        Some((modified, meta.len()))
+    }
+
     /// Accounts without their secrets: listing, duplicate and existence checks.
+    /// Cached in memory and validated against `accounts.json` mtime + size so
+    /// hot API requests avoid re-reading and parsing JSON on every call.
     pub fn stored_accounts(&self) -> Result<Vec<StoredAccount>, ApiError> {
-        config_file::load(&self.accounts_path)
+        let stamp = self.accounts_file_stamp();
+        if let Ok(guard) = self.accounts_cache.read() {
+            if let Some((cached_stamp, cached)) = guard.as_ref() {
+                if *cached_stamp == stamp {
+                    return Ok(cached.clone());
+                }
+            }
+        }
+        let loaded = config_file::load(&self.accounts_path)?;
+        if let Ok(mut guard) = self.accounts_cache.write() {
+            *guard = Some((stamp, loaded.clone()));
+        }
+        Ok(loaded)
     }
 
     pub fn ensure_account(&self, id: &str) -> Result<(), ApiError> {
+        let stamp = self.accounts_file_stamp();
+        if let Ok(guard) = self.accounts_cache.read() {
+            if let Some((cached_stamp, cached)) = guard.as_ref() {
+                if *cached_stamp == stamp {
+                    return if cached.iter().any(|account| account.id == id) {
+                        Ok(())
+                    } else {
+                        Err(ApiError::not_found(format!("compte « {id} » inconnu")))
+                    };
+                }
+            }
+        }
         if self
             .stored_accounts()?
             .iter()

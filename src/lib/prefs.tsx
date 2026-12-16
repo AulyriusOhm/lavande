@@ -1230,9 +1230,28 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
     const nextAt = resolvedEnvironment.nextTransitionAt;
     const delay =
       nextAt !== null ? Math.max(1_000, Math.min(60_000, nextAt - Date.now() + 250)) : 60_000;
-    const timer = window.setTimeout(() => setEnvClock(Date.now()), delay);
+    const checkTransition = () => {
+      const now = Date.now();
+      const next = resolveActiveEnvironment(prefs.environments, prefs.activeEnvironment, new Date(now));
+      if (
+        next.id !== resolvedEnvironment.id ||
+        next.nextTransitionAt !== resolvedEnvironment.nextTransitionAt
+      ) {
+        setEnvClock(now);
+      } else {
+        scheduleNext();
+      }
+    };
+    let timer = 0;
+    const scheduleNext = () => {
+      window.clearTimeout(timer);
+      const wait =
+        nextAt !== null ? Math.max(1_000, Math.min(60_000, nextAt - Date.now() + 250)) : 60_000;
+      timer = window.setTimeout(checkTransition, wait);
+    };
+    timer = window.setTimeout(checkTransition, delay);
     const refresh = () => {
-      if (document.visibilityState !== "hidden") setEnvClock(Date.now());
+      if (document.visibilityState !== "hidden") checkTransition();
     };
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", refresh);
@@ -1241,7 +1260,14 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [scheduleActive, resolvedEnvironment.nextTransitionAt, envClock]);
+  }, [
+    scheduleActive,
+    prefs.environments,
+    prefs.activeEnvironment,
+    resolvedEnvironment.id,
+    resolvedEnvironment.nextTransitionAt,
+    envClock,
+  ]);
 
   useEffect(() => {
     window.dispatchEvent(new Event(ENVIRONMENTS_EVENT));

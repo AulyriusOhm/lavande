@@ -20,5 +20,10 @@ async fn counts(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<Vec<FolderCount>>, ApiError> {
     state.ensure_account(&id)?;
-    Ok(Json(state.store().folder_counts(&id)?))
+    let counts = tokio::task::spawn_blocking(move || state.store().folder_counts(&id))
+        .await
+        .map_err(|error| {
+            ApiError::internal("store", format!("tâche SQLite interrompue : {error}"))
+        })??;
+    Ok(Json(counts))
 }

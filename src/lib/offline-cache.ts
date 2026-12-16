@@ -16,6 +16,7 @@ export type CachedList = {
 
 const INDEX_KEY = "lavande.lists.v1";
 const ENTRY_PREFIX = "lavande.lists.v1.";
+const GEN_KEY = "lavande.lists.v1.gen";
 /** Listes gardées : au-delà, la plus ancienne est oubliée. */
 const MAX_LISTS = 6;
 /** Mails gardés par liste : la fin d'un très gros dossier ne survit pas hors-ligne. */
@@ -56,15 +57,62 @@ function remember(store: Storage, key: string): void {
   store.setItem(INDEX_KEY, JSON.stringify(next.slice(0, MAX_LISTS)));
 }
 
+const pendingWrites = new Map<string, CachedList>();
+let flushScheduled = false;
+let pendingGen = 0;
+
 export function writeListCache(key: string, mails: Mail[]): void {
+  const entry: CachedList = { mails: mails.slice(0, MAX_MAILS).map(light), at: Date.now() };
+  pendingWrites.delete(key);
   const store = storage();
   if (!store) return;
-  const entry: CachedList = { mails: mails.slice(0, MAX_MAILS).map(light), at: Date.now() };
   try {
     store.setItem(ENTRY_PREFIX + key, JSON.stringify(entry));
     remember(store, key);
   } catch {
     /* quota plein : on garde les listes déjà en cache, l'interface en ligne ne change pas */
+  }
+}
+
+function flushPendingWrites(): void {
+  flushScheduled = false;
+  if (pendingWrites.size === 0) return;
+  const batch = [...pendingWrites.entries()];
+  pendingWrites.clear();
+  const store = storage();
+  if (!store || store.getItem(GEN_KEY) !== String(pendingGen)) return;
+  for (const [key, entry] of batch) {
+    try {
+      store.setItem(ENTRY_PREFIX + key, JSON.stringify(entry));
+      remember(store, key);
+    } catch {
+      /* quota plein */
+    }
+  }
+}
+
+/**
+ * Diffère la sérialisation `localStorage` hors du chemin critique de rendu et
+ * fusionne les écritures consécutives sur la même clé.
+ */
+export function scheduleWriteListCache(key: string, mails: Mail[]): void {
+  const store = storage();
+  if (!store) return;
+  const entry: CachedList = { mails: mails.slice(0, MAX_MAILS).map(light), at: Date.now() };
+  pendingGen += 1;
+  try {
+    store.setItem(GEN_KEY, String(pendingGen));
+  } catch {
+    return;
+  }
+  pendingWrites.set(key, entry);
+  if (flushScheduled) return;
+  flushScheduled = true;
+  if (typeof window !== "undefined" && "requestIdleCallback" in window) {
+    (window as Window & { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number })
+      .requestIdleCallback(flushPendingWrites, { timeout: 500 });
+  } else {
+    setTimeout(flushPendingWrites, 120);
   }
 }
 
@@ -79,6 +127,14 @@ function isMail(value: unknown): value is Mail {
 export function readListCache(key: string): CachedList | null {
   const store = storage();
   if (!store) return null;
+  if (pendingWrites.has(key)) {
+    if (store.getItem(GEN_KEY) === String(pendingGen)) {
+      const pending = pendingWrites.get(key);
+      if (pending && pending.mails.length > 0) return pending;
+    } else {
+      pendingWrites.clear();
+    }
+  }
   try {
     const parsed: unknown = JSON.parse(store.getItem(ENTRY_PREFIX + key) ?? "null");
     if (typeof parsed !== "object" || parsed === null) return null;
@@ -94,11 +150,13 @@ export function readListCache(key: string): CachedList | null {
 
 /** Purge toutes les listes en cache (changement de serveur, déconnexion). */
 export function clearListCache(): void {
+  pendingWrites.clear();
   const store = storage();
   if (!store) return;
   try {
     for (const key of indexOf(store)) store.removeItem(ENTRY_PREFIX + key);
     store.removeItem(INDEX_KEY);
+    store.removeItem(GEN_KEY);
   } catch {
     /* stockage indisponible */
   }

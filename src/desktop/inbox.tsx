@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import wave from "@/assets/brise-wave.svg";
 import { ThreadSummary } from "@/components/thread-summary";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
@@ -1199,30 +1199,10 @@ function PreviewLine({
   );
 }
 
-function ThreadRow({
-  thread,
-  selected,
-  checked,
-  decision = null,
-  decisionPending = false,
-  decisionThresholds = DEFAULT_DECISION_THRESHOLDS,
-  customCategories = [],
-  density = "cozy",
-  preview = "ai",
-  previewStyle = "signaux",
-  replyStatus = null,
-  showFolder = false,
-  onOpen,
-  onOpenNewTab,
-  onStar,
-  onRead,
-  onArchive,
-  onDelete,
-  onRestore,
-  onNotSpam,
-  onMenu,
-}: {
+type ThreadRowProps = {
   thread: Thread;
+  index: number;
+  account?: ReturnType<ReturnType<typeof useMailStore>["accountById"]>;
   selected: boolean;
   checked: boolean;
   decision?: MailDecision | null;
@@ -1243,10 +1223,33 @@ function ThreadRow({
   onRestore: () => void;
   onNotSpam: () => void;
   onMenu: (ancre: { x: number; y: number }) => void;
-}) {
+};
+
+const ThreadRow = memo(function ThreadRow({
+  thread,
+  account,
+  selected,
+  checked,
+  decision = null,
+  decisionPending = false,
+  decisionThresholds = DEFAULT_DECISION_THRESHOLDS,
+  customCategories = [],
+  density = "cozy",
+  preview = "ai",
+  previewStyle = "signaux",
+  replyStatus = null,
+  showFolder = false,
+  onOpen,
+  onOpenNewTab,
+  onStar,
+  onRead,
+  onArchive,
+  onDelete,
+  onRestore,
+  onNotSpam,
+  onMenu,
+}: ThreadRowProps) {
   const mail = thread.primary;
-  const { accountById } = useMailStore();
-  const account = accountById(mail.account);
   const name = mail.folder === "sent" && mail.to ? `À ${mail.to}` : mail.name;
   const avatarName = mail.folder === "sent" && mail.to ? mail.to : mail.name;
   const unread = thread.unread > 0;
@@ -1499,7 +1502,21 @@ function ThreadRow({
       </div>
     </div>
   );
-}
+}, (prev, next) =>
+  prev.thread === next.thread &&
+  prev.index === next.index &&
+  prev.account === next.account &&
+  prev.selected === next.selected &&
+  prev.checked === next.checked &&
+  prev.decision === next.decision &&
+  prev.decisionPending === next.decisionPending &&
+  prev.decisionThresholds === next.decisionThresholds &&
+  prev.customCategories === next.customCategories &&
+  prev.density === next.density &&
+  prev.preview === next.preview &&
+  prev.previewStyle === next.previewStyle &&
+  prev.replyStatus === next.replyStatus &&
+  prev.showFolder === next.showFolder);
 
 export function DesktopInbox({
   onOpenSearch,
@@ -2089,6 +2106,24 @@ export function DesktopInbox({
     clearSelection();
     setCursor(index);
     openMessage(thread.primary);
+  };
+  const rowActionsRef = useRef({
+    selectThread,
+    openInNewTab,
+    toggleStar,
+    mailAction,
+    restoreMail,
+    moveToInbox,
+    setMenu,
+  });
+  rowActionsRef.current = {
+    selectThread,
+    openInNewTab,
+    toggleStar,
+    mailAction,
+    restoreMail,
+    moveToInbox,
+    setMenu,
   };
   const unreadThreads = threads.filter((thread) => thread.unread > 0).length;
   const attachmentThreads = threads.filter((thread) => thread.attachments > 0).length;
@@ -3443,7 +3478,7 @@ export function DesktopInbox({
             ) : null}
 
             <div
-              key={`${account}:${folder}:${folderPath ?? ""}:${filter}:${isDecisionReady ? 1 : 0}`}
+              key={`${account}:${folder}:${folderPath ?? ""}:${filter}`}
               className="space-y-1"
             >
               <AnimatePresence initial={false}>
@@ -3462,7 +3497,7 @@ export function DesktopInbox({
                     <motion.div
                       key={thread.id}
                       className="perf-row"
-                      layout={reduceMotion || visible.length > 50 ? false : "position"}
+                      layout={reduceMotion || visible.length > 25 ? false : "position"}
                       exit={
                         reduceMotion
                           ? { opacity: 0, transition: { duration: 0.08 } }
@@ -3479,6 +3514,8 @@ export function DesktopInbox({
                     >
                       <ThreadRow
                         thread={thread}
+                        index={index}
+                        account={accountById(thread.primary.account)}
                         selected={selectedThreadId === thread.id}
                         checked={selectedIds.has(thread.id)}
                         decision={decision}
@@ -3490,15 +3527,15 @@ export function DesktopInbox({
                         previewStyle={prefs.mailPreviewStyle}
                         replyStatus={replyStatusFor(thread)}
                         showFolder={folder === "merged"}
-                        onOpen={(event) => selectThread(thread, index, event)}
-                        onOpenNewTab={() => openInNewTab(thread.primary)}
-                        onStar={() => toggleStar(thread.primary.id)}
-                        onRead={() => mailAction("read", thread.primary)}
-                        onArchive={() => mailAction("archive", thread.primary)}
-                        onDelete={() => mailAction("delete", thread.primary)}
-                        onRestore={() => restoreMail(thread.primary)}
-                        onNotSpam={() => moveToInbox(thread.primary)}
-                        onMenu={({ x, y }) => setMenu({ mail: thread.primary, x, y })}
+                        onOpen={(event) => rowActionsRef.current.selectThread(thread, index, event)}
+                        onOpenNewTab={() => rowActionsRef.current.openInNewTab(thread.primary)}
+                        onStar={() => rowActionsRef.current.toggleStar(thread.primary.id)}
+                        onRead={() => rowActionsRef.current.mailAction("read", thread.primary)}
+                        onArchive={() => rowActionsRef.current.mailAction("archive", thread.primary)}
+                        onDelete={() => rowActionsRef.current.mailAction("delete", thread.primary)}
+                        onRestore={() => rowActionsRef.current.restoreMail(thread.primary)}
+                        onNotSpam={() => rowActionsRef.current.moveToInbox(thread.primary)}
+                        onMenu={({ x, y }) => rowActionsRef.current.setMenu({ mail: thread.primary, x, y })}
                       />
                     </motion.div>
                   );

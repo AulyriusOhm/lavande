@@ -1328,7 +1328,28 @@ async function daemonFetch<T>(
   }
 }
 
+const inFlightGets = new Map<string, Promise<unknown>>();
+
+subscribeConnection((reason) => {
+  if (reason === "change") inFlightGets.clear();
+});
+
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const method = (options.method ?? "GET").toUpperCase();
+  if (method === "GET" && !options.signal) {
+    await connectionReady;
+    const key = `${base()}${path}`;
+    const existing = inFlightGets.get(key);
+    if (existing) return existing as Promise<T>;
+    const pending = daemonFetch(path, options, async (response) => {
+      if (response.status === 204) return undefined as T;
+      return (await response.json()) as T;
+    }).finally(() => {
+      if (inFlightGets.get(key) === pending) inFlightGets.delete(key);
+    });
+    inFlightGets.set(key, pending);
+    return pending;
+  }
   return daemonFetch(path, options, async (response) => {
     if (response.status === 204) return undefined as T;
     return (await response.json()) as T;

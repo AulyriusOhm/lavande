@@ -300,7 +300,7 @@ async fn preload_account_bodies(state: &AppState, config: &AccountConfig, folder
             continue;
         }
         for uid in uids {
-            if let Err(error) = imap::fetch_body(
+            if let Err(error) = imap::fetch_body_selected(
                 &mut session,
                 state.store(),
                 &config.id,
@@ -328,12 +328,17 @@ async fn threads(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<Vec<Thread>>, ApiError> {
     state.ensure_account(&id)?;
-    let limit = paging.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
-    let offset = paging.offset.unwrap_or(0);
-    let threads =
+    let limit = paging.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT) as i64;
+    let offset = paging.offset.unwrap_or(0) as i64;
+    let threads = tokio::task::spawn_blocking(move || {
         state
             .store()
-            .threads_in_folder(&id, &folder_path, limit as i64, offset as i64)?;
+            .threads_in_folder(&id, &folder_path, limit, offset)
+    })
+    .await
+    .map_err(|error| {
+        ApiError::internal("store", format!("tâche SQLite interrompue : {error}"))
+    })??;
     Ok(Json(threads))
 }
 
@@ -345,9 +350,13 @@ async fn thread(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<Thread>, ApiError> {
     state.ensure_account(&id)?;
-    state
-        .store()
-        .thread_full(&id, &thread_id)?
+    let id_clone = id.clone();
+    let thread_id_clone = thread_id.clone();
+    tokio::task::spawn_blocking(move || state.store().thread_full(&id_clone, &thread_id_clone))
+        .await
+        .map_err(|error| {
+            ApiError::internal("store", format!("tâche SQLite interrompue : {error}"))
+        })??
         .map(Json)
         .ok_or_else(|| {
             ApiError::not_found(format!(

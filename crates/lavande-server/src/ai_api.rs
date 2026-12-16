@@ -502,22 +502,18 @@ pub fn scoped_mails(
                         format!("mails de « {id}/{folder} » illisibles : {error}"),
                     )
                 })?;
+            let uids: Vec<u32> = messages.iter().map(|m| m.uid).collect();
+            let folder_decisions =
+                store
+                    .decisions_for_uids(id, &folder, &uids)
+                    .map_err(|error| {
+                        ApiError::internal(
+                            "store",
+                            format!("décisions de « {id}/{folder} » illisibles : {error}"),
+                        )
+                    })?;
+            decisions.extend(folder_decisions);
             for message in &messages {
-                if let Some(decision) =
-                    store
-                        .get_decision(id, &folder, message.uid)
-                        .map_err(|error| {
-                            ApiError::internal(
-                                "store",
-                                format!(
-                                    "décision de « {id}/{folder}/{} » illisible : {error}",
-                                    message.uid
-                                ),
-                            )
-                        })?
-                {
-                    decisions.push(decision);
-                }
                 account_mails.push(summary_mail_for(
                     message,
                     Some(account_email.as_str()),

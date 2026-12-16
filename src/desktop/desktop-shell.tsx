@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { useMailStore } from "@/lib/store";
 import { useGoogleCalendarAutoAttach, useZimbraCalendarAutoAttach } from "@/lib/ics";
@@ -18,10 +18,7 @@ import type { CalendarEvent } from "@/lib/calendar";
 import type { MailSuggestion } from "@/lib/tasks";
 import { DesktopPlanning, NewTaskDialog, type NewTaskDraft } from "@/desktop/planning";
 import { DesktopSettings } from "@/desktop/settings";
-import { PgpScreen } from "@/screens/pgp-screen";
 import { McpApprovalHost } from "@/screens/mcp-screen";
-import { DesktopComposePage } from "@/desktop/compose-page";
-import { DesktopMailPage } from "@/desktop/mail-reader-page";
 import { isComposeWindow } from "@/lib/compose-bus";
 import { isMailWindow, openMailWindowBus } from "@/lib/mail-window-bus";
 import type { Mail } from "@/lib/mail";
@@ -29,11 +26,35 @@ import { isTauriShell } from "@/lib/open-external";
 import { useEscapeLayer } from "@/desktop/escape";
 import { useShortcuts } from "@/lib/shortcuts";
 import { appShortcuts, type MailNavigation } from "@/lib/app-shortcuts";
-import { ShortcutsOverlay } from "@/components/shortcuts-overlay";
+
+const DesktopComposePage = lazy(() =>
+  import("@/desktop/compose-page").then((m) => ({ default: m.DesktopComposePage })),
+);
+const DesktopMailPage = lazy(() =>
+  import("@/desktop/mail-reader-page").then((m) => ({ default: m.DesktopMailPage })),
+);
+const PgpScreen = lazy(() =>
+  import("@/screens/pgp-screen").then((m) => ({ default: m.PgpScreen })),
+);
+const ShortcutsOverlay = lazy(() =>
+  import("@/components/shortcuts-overlay").then((m) => ({ default: m.ShortcutsOverlay })),
+);
 
 export function DesktopApp() {
-  if (isComposeWindow()) return <DesktopComposePage />;
-  if (isMailWindow()) return <DesktopMailPage />;
+  if (isComposeWindow()) {
+    return (
+      <Suspense fallback={null}>
+        <DesktopComposePage />
+      </Suspense>
+    );
+  }
+  if (isMailWindow()) {
+    return (
+      <Suspense fallback={null}>
+        <DesktopMailPage />
+      </Suspense>
+    );
+  }
   return <DesktopMain />;
 }
 
@@ -269,7 +290,7 @@ function DesktopMain() {
       />
       <main className="relative min-h-0 flex-1">
         <div className="h-full min-h-0">
-          {view === "inbox" && (
+          <div className={view === "inbox" ? "h-full min-h-0" : "hidden"}>
             <DesktopInbox
               onOpenSearch={shortcutActions.search}
               navigationRef={mailNav}
@@ -278,7 +299,7 @@ function DesktopMain() {
               onOpenNewTask={openNewTask}
               onOpenNewEvent={openNewEvent}
             />
-          )}
+          </div>
           {view === "calendar" && (
             <DesktopCalendar
               onNewEvent={openNewEvent}
@@ -340,7 +361,9 @@ function DesktopMain() {
               transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
               className="h-[min(760px,100%)] w-[min(900px,100%)] overflow-hidden rounded-[28px] border border-line bg-canvas shadow-[0_44px_96px_-48px_var(--accent)]"
             >
-              <PgpScreen onClose={() => setPgpOpen(false)} />
+              <Suspense fallback={null}>
+                <PgpScreen onClose={() => setPgpOpen(false)} />
+              </Suspense>
             </motion.div>
           </motion.div>
         )}
@@ -369,12 +392,16 @@ function DesktopMain() {
         )}
       </AnimatePresence>
 
-      <ShortcutsOverlay
-        open={helpOpen}
-        onClose={() => setHelpOpen(false)}
-        shortcuts={helpShortcuts}
-        mod={mod}
-      />
+      {helpOpen && (
+        <Suspense fallback={null}>
+          <ShortcutsOverlay
+            open={helpOpen}
+            onClose={() => setHelpOpen(false)}
+            shortcuts={helpShortcuts}
+            mod={mod}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

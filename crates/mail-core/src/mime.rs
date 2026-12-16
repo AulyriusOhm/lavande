@@ -816,7 +816,19 @@ fn open_in_new_tab(cleaned: String) -> String {
 /// `img` is always in the allow-list: its `src` decides, and
 /// `drop_refused_images` has already removed the tags the filter would refuse.
 /// `images` only opens the http(s) sources, for the reader who asked for them.
-fn html_sanitizer(images: bool) -> ammonia::Builder<'static> {
+fn html_sanitizer(images: bool) -> &'static ammonia::Builder<'static> {
+    static WITHOUT_IMAGES: std::sync::OnceLock<ammonia::Builder<'static>> =
+        std::sync::OnceLock::new();
+    static WITH_IMAGES: std::sync::OnceLock<ammonia::Builder<'static>> = std::sync::OnceLock::new();
+    let cell = if images {
+        &WITH_IMAGES
+    } else {
+        &WITHOUT_IMAGES
+    };
+    cell.get_or_init(|| build_html_sanitizer(images))
+}
+
+fn build_html_sanitizer(images: bool) -> ammonia::Builder<'static> {
     let mut tags: HashSet<&str> = HTML_TAGS.into_iter().collect();
     tags.insert("img");
     let attributes = HashMap::from([

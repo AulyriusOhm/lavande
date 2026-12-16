@@ -334,10 +334,40 @@ function parseColor(value: string): Rgb | null {
  * que la feuille de repli laisse transparents) vaut le fond de l'app, donc
  * sombre. La passe n'est appelée qu'en thème sombre.
  */
+const NON_TEXT_TAGS = new Set([
+  "HEAD",
+  "STYLE",
+  "SCRIPT",
+  "META",
+  "LINK",
+  "TITLE",
+  "NOSCRIPT",
+  "IMG",
+  "BR",
+  "HR",
+  "SVG",
+  "PATH",
+  "COL",
+  "COLGROUP",
+  "TR",
+  "TBODY",
+  "THEAD",
+  "TFOOT",
+  "AREA",
+  "BASE",
+  "SOURCE",
+  "TRACK",
+  "WBR",
+  "IFRAME",
+]);
+
 export function liftDarkText(contentDocument: Document) {
   const view = contentDocument.defaultView;
-  if (!view) return;
-  const elements = Array.from(contentDocument.querySelectorAll<HTMLElement>("*"));
+  const root = contentDocument.body ?? contentDocument.documentElement;
+  if (!view || !root) return;
+  const elements = Array.from(root.querySelectorAll<HTMLElement>("*")).filter(
+    (element) => !NON_TEXT_TAGS.has(element.tagName),
+  );
   const texts = elements.map((element) => parseColor(view.getComputedStyle(element).color));
   const backdrops = new Map<Element, boolean>();
 
@@ -594,20 +624,28 @@ export function MailBody({
   useEffect(() => {
     const element = frameRef.current;
     if (!element || typeof ResizeObserver === "undefined") return;
+    let rafId = 0;
     const observer = new ResizeObserver(() => {
       if (element.clientWidth === widthRef.current) return;
       widthRef.current = element.clientWidth;
-      if (element.clientWidth >= MOBILE_WIDTH && fittedRef.current) {
-        fittedRef.current = false;
-        element.srcdoc = frameDocumentRef.current;
-        return;
-      }
-      fitWidth();
-      fitZoom();
-      measure();
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        if (element.clientWidth >= MOBILE_WIDTH && fittedRef.current) {
+          fittedRef.current = false;
+          element.srcdoc = frameDocumentRef.current;
+          return;
+        }
+        fitWidth();
+        fitZoom();
+        measure();
+      });
     });
     observer.observe(element);
-    return () => observer.disconnect();
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
   }, [fitWidth, fitZoom, measure, body]);
 
   if (!body) {

@@ -85,14 +85,29 @@ CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
 CREATE INDEX IF NOT EXISTS idx_messages_folder_date
     ON messages (account_id, folder_path, date DESC);
 
+CREATE INDEX IF NOT EXISTS idx_messages_folder_thread_date
+    ON messages (account_id, folder_path, thread_id, date DESC, uid DESC);
+
+CREATE INDEX IF NOT EXISTS idx_messages_folder_unread
+    ON messages (account_id, folder_path, unread);
+
 CREATE INDEX IF NOT EXISTS idx_messages_thread
     ON messages (account_id, thread_id);
 
 CREATE INDEX IF NOT EXISTS idx_messages_message_id
     ON messages (account_id, message_id);
 
+CREATE INDEX IF NOT EXISTS idx_messages_mid_global
+    ON messages (message_id) WHERE message_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_messages_in_reply_to
+    ON messages (account_id, in_reply_to) WHERE in_reply_to IS NOT NULL;
+
 CREATE INDEX IF NOT EXISTS idx_contacts_last_seen
     ON contacts (last_seen DESC);
+
+CREATE INDEX IF NOT EXISTS idx_contacts_email_last_seen
+    ON contacts (email, last_seen DESC);
 
 CREATE TABLE IF NOT EXISTS mail_decisions (
     account_id TEXT NOT NULL,
@@ -126,6 +141,12 @@ CREATE TABLE IF NOT EXISTS mail_decisions (
 
 CREATE INDEX IF NOT EXISTS idx_decisions_category
     ON mail_decisions (account_id, category, decided_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_decisions_folder_decided
+    ON mail_decisions (account_id, folder_path, decided_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_decisions_source
+    ON mail_decisions (source);
 
 CREATE INDEX IF NOT EXISTS idx_decisions_message_id
     ON mail_decisions (message_id);

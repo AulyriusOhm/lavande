@@ -181,6 +181,12 @@ impl ServerDb {
         conn.pragma_update(None, "foreign_keys", true)
             .map_err(|error| format!("PRAGMA foreign_keys de server.db : {error}"))?;
         let _ = conn.query_row("PRAGMA journal_mode=WAL", [], |row| row.get::<_, String>(0));
+        let _ = conn.execute_batch(
+            "PRAGMA synchronous = NORMAL;
+             PRAGMA temp_store = MEMORY;
+             PRAGMA cache_size = -32000;
+             PRAGMA mmap_size = 134217728;",
+        );
         conn.busy_timeout(Duration::from_secs(5))
             .map_err(|error| format!("busy_timeout de server.db : {error}"))?;
         Ok(Self {

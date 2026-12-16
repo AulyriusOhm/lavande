@@ -531,21 +531,18 @@ pub fn encrypt_bundle_with_kdf(
     kdf: KdfParams,
 ) -> Result<Vec<u8>, ApiError> {
     validate_passphrase(passphrase)?;
-    let json = Zeroizing::new(
-        serde_json::to_vec(bundle).map_err(|error| {
-            ApiError::internal("backup", format!("sérialisation bundle : {error}"))
-        })?,
-    );
+    let json = Zeroizing::new(serde_json::to_vec(bundle).map_err(|error| {
+        ApiError::internal("backup", format!("sérialisation bundle : {error}"))
+    })?);
 
     let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
     encoder
         .write_all(&json)
         .map_err(|error| ApiError::internal("backup", format!("compression bundle : {error}")))?;
-    let compressed = Zeroizing::new(
-        encoder
-            .finish()
-            .map_err(|error| ApiError::internal("backup", format!("finalisation gzip : {error}")))?,
-    );
+    let compressed =
+        Zeroizing::new(encoder.finish().map_err(|error| {
+            ApiError::internal("backup", format!("finalisation gzip : {error}"))
+        })?);
 
     let mut salt = [0u8; SALT_LEN];
     let mut nonce = [0u8; NONCE_LEN];

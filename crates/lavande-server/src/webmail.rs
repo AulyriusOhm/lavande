@@ -21,7 +21,12 @@ pub fn fallback(dir: &Path) -> Option<ServeDir<ServeFile>> {
         );
         return None;
     }
-    Some(ServeDir::new(dir).fallback(ServeFile::new(index)))
+    Some(
+        ServeDir::new(dir)
+            .precompressed_br()
+            .precompressed_gzip()
+            .fallback(ServeFile::new(index)),
+    )
 }
 
 #[cfg(test)]

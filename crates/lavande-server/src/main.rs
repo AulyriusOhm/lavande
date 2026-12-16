@@ -30,6 +30,34 @@ use lavande_server::{
     ai_api, ai_workers, backup, calendar, devices, planning, prefs, push, webmail, widget_api,
 };
 use tokio::net::TcpListener;
+use tower_http::compression::CompressionLayer;
+
+/// Adds long-lived immutable cache headers to Vite's content-hashed `/assets/*`
+/// files and `no-cache` to HTML SPA responses so clients revalidate `index.html`.
+async fn webmail_cache_headers(
+    request: axum::http::Request<axum::body::Body>,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let path = request.uri().path().to_string();
+    let mut response = next.run(request).await;
+    if !response
+        .headers()
+        .contains_key(axum::http::header::CACHE_CONTROL)
+    {
+        if path.starts_with("/assets/") {
+            response.headers_mut().insert(
+                axum::http::header::CACHE_CONTROL,
+                axum::http::HeaderValue::from_static("public, max-age=31536000, immutable"),
+            );
+        } else if !path.starts_with("/api/") && !path.starts_with("/auth/") {
+            response.headers_mut().insert(
+                axum::http::header::CACHE_CONTROL,
+                axum::http::HeaderValue::from_static("no-cache"),
+            );
+        }
+    }
+    response
+}
 
 #[tokio::main]
 async fn main() {
@@ -111,8 +139,11 @@ async fn run() -> Result<(), String> {
         );
     if let Some(webmail) = webmail {
         tracing::info!(dir = %config.webmail_dir.display(), "webmail servi en repli SPA");
-        router = router.fallback_service(webmail);
+        router = router
+            .fallback_service(webmail)
+            .layer(axum::middleware::from_fn(webmail_cache_headers));
     }
+    router = router.layer(CompressionLayer::new());
 
     let listener = TcpListener::bind(&config.bind)
         .await
