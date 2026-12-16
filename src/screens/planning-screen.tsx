@@ -1,12 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useMotionValue, useSpring, useTransform } from "motion/react";
-import { Check, ChevronRight, Columns3, EyeOff, ListChecks, Mail, Plus, Sparkles, UserRound } from "lucide-react";
+import { Check, ChevronRight, Columns3, CornerUpLeft, EyeOff, ListChecks, Mail, Plus, Sparkles, UserRound } from "lucide-react";
 import type { MailSuggestion, Task, TaskState } from "@/lib/tasks";
 import { TASK_STATES, sortTasks, stateMeta } from "@/lib/tasks";
 import { sourceAccountLabel } from "@/lib/accounts";
 import { useMailStore } from "@/lib/store";
 import { usePrefs } from "@/lib/prefs";
 import { columnLabelFor, visibleKanbanStates } from "@/lib/kanban";
+import { useTaskReplyUpdates } from "@/lib/use-task-reply-updates";
 import { cn } from "@/lib/utils";
 import { BlurFade } from "@/components/ui/blur-fade";
 import { SwipeAction } from "@/components/ui/swipe-action";
@@ -59,10 +60,10 @@ export function PlanningScreen({
   const [board, setBoard] = useState(false);
   const [query, setQuery] = useState("");
   const [assigneeFilter, setAssigneeFilter] = useState<string | null>(null);
-  const { accounts, mails, openMessage } = useMailStore();
+  const { accounts, openMessage } = useMailStore();
   const { kanban } = usePrefs();
   const visibleStates = useMemo(() => visibleKanbanStates(kanban), [kanban]);
-  const mailIndex = useMemo(() => new Map(mails.map((mail) => [mail.id, mail])), [mails]);
+  const { mailIndex, updatesByTaskId, updatesList } = useTaskReplyUpdates();
   const [localMoving, setLocalMoving] = useState<Task | null>(null);
   const [headerH, setHeaderH] = useState(0);
   const [edges, setEdges] = useState({ left: false, right: false });
@@ -353,6 +354,27 @@ export function PlanningScreen({
         </div>
 
         <div className={cn(columns ? "mt-2 flex min-h-0 flex-1 flex-col overflow-hidden px-3.5 pb-3" : "mt-3 space-y-1.5 px-4")}>
+          {updatesList.length > 0 ? (
+            <button
+              type="button"
+              data-testid="mobile-planning-reply-banner"
+              onClick={() => {
+                const target = tasks.find((entry) => entry.id === updatesList[0].taskId);
+                if (target) onOpenTask(target);
+              }}
+              className="focus-ring mb-2 flex min-h-11 w-full items-center gap-2.5 rounded-2xl border border-accent-ring/55 bg-accent-soft/40 px-3.5 py-2.5 text-left transition-colors hover:border-accent-ring"
+            >
+              <span className="grid size-7 shrink-0 place-items-center rounded-xl bg-accent/15 text-accent-ink">
+                <CornerUpLeft className="size-3.5" strokeWidth={2.4} />
+              </span>
+              <span className="min-w-0 flex-1 text-[12px] leading-snug font-bold text-ink">
+                {updatesList.length === 1
+                  ? "1 tâche a reçu une réponse par mail"
+                  : `${updatesList.length} tâches ont reçu une réponse par mail`}
+              </span>
+              <ChevronRight className="size-4 shrink-0 text-accent-ink" />
+            </button>
+          ) : null}
           {showSuggestions && suggestions.length > 0 ? (
             <p className="px-1 text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">Suggestions</p>
           ) : null}
@@ -551,6 +573,19 @@ export function PlanningScreen({
                                 <span className="truncate">{task.assignee}</span>
                               </span>
                             ) : null}
+                            {(() => {
+                              const replyUpd = updatesByTaskId.get(task.id);
+                              if (!replyUpd) return null;
+                              return (
+                                <span
+                                  data-testid="mobile-task-reply-pill"
+                                  className="inline-flex max-w-full items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 text-[10.5px] font-bold text-accent-ink"
+                                >
+                                  <CornerUpLeft className="size-2.5 shrink-0" strokeWidth={2.6} />
+                                  <span className="truncate">{replyUpd.badgeLabel}</span>
+                                </span>
+                              );
+                            })()}
                             <button
                               type="button"
                               onClick={(event) => {

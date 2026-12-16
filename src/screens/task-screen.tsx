@@ -9,6 +9,8 @@ import type { Task, TaskState } from "@/lib/tasks";
 import { TASK_STATES, dueToneFor, formatDueDate, stateMeta } from "@/lib/tasks";
 import { cn } from "@/lib/utils";
 import { AssigneePicker } from "@/components/assignee-picker";
+import { TaskReplyCard } from "@/components/task-reply-card";
+import { useTaskReplyUpdates } from "@/lib/use-task-reply-updates";
 import { Avatar, SectionTitle } from "@/components/ui/primitives";
 import { BlurFade } from "@/components/ui/blur-fade";
 import { MeshGlow } from "@/components/ui/backdrops";
@@ -51,6 +53,9 @@ export function TaskScreen({
   const meta = stateMeta(task.state);
   const { accountById } = useMailStore();
   const { environments, kanban } = usePrefs();
+  const { updatesByTaskId, applyReplyState, applyReplyAssignee, dismissReplyUpdate } =
+    useTaskReplyUpdates();
+  const replyUpdate = !suggestion ? (updatesByTaskId.get(task.id) ?? null) : null;
   const done = task.state === "done";
   const subtasks = task.subtasks ?? [];
   const doneCount = subtasks.filter((subtask) => subtask.done).length;
@@ -361,6 +366,23 @@ export function TaskScreen({
             </div>
           </>
         )}
+
+        {replyUpdate ? (
+          <BlurFade delay={0.08} className="mx-4 mt-4">
+            <TaskReplyCard
+              task={task}
+              update={replyUpdate}
+              variant="mobile"
+              onApplyState={(state) => {
+                applyReplyState(task, state, replyUpdate.replyId);
+                onChangeState?.(state);
+              }}
+              onApplyAssignee={(name) => applyReplyAssignee(task, name)}
+              onDismiss={() => dismissReplyUpdate(task, replyUpdate.replyId)}
+              onOpenMail={mail ? onOpenMail : undefined}
+            />
+          </BlurFade>
+        ) : null}
 
         {mail ? (
           <>

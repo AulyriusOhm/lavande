@@ -42,6 +42,7 @@ const TASK_FIELDS = [
   "description",
   "subtasks",
   "mailId",
+  "mailReplyAck",
   "assignee",
   "environment",
 ] as const;
@@ -99,6 +100,7 @@ function projectTask(doc: Doc): Task {
   if (typeof raw.description === "string") task.description = raw.description;
   if (Array.isArray(raw.subtasks)) task.subtasks = projectSubtasks(raw.subtasks);
   if (typeof raw.mailId === "string") task.mailId = raw.mailId;
+  if (typeof raw.mailReplyAck === "string" && raw.mailReplyAck.trim()) task.mailReplyAck = raw.mailReplyAck;
   if (typeof raw.assignee === "string") task.assignee = raw.assignee;
   if (typeof raw.environment === "string" && raw.environment.trim()) task.environment = raw.environment;
   return task;

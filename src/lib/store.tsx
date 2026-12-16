@@ -460,6 +460,7 @@ export type MailStoreValue = {
   summaryLoading: boolean;
   /** Mails analysés par le résumé en cours, retrouvés dans la liste vivante. */
   summaryMails: Mail[];
+  receptionMails: Mail[];
   refreshSummary: (force?: boolean) => Promise<void>;
   /**
    * Transforme une action du résumé en suggestion en attente (jamais une tâche).
@@ -616,7 +617,7 @@ function orderSearchResults(mails: Mail[]): Mail[] {
     .sort((a, b) => (b.timestamp ?? 0) - (a.timestamp ?? 0));
 }
 
-const MailStoreContext = createContext<MailStoreValue | null>(null);
+export const MailStoreContext = createContext<MailStoreValue | null>(null);
 
 export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   const prefs = usePrefs();
@@ -4886,6 +4887,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       summary,
       summaryLoading,
       summaryMails,
+      receptionMails,
       refreshSummary,
       proposeSummaryAction,
       proposeSummaryEvent,
@@ -5014,6 +5016,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       summary,
       summaryLoading,
       summaryMails,
+      receptionMails,
       refreshSummary,
       proposeSummaryAction,
       proposeSummaryEvent,

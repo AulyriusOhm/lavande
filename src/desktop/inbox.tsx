@@ -51,6 +51,8 @@ import {
 } from "lucide-react";
 import type { FolderId, Mail, MailAttachment } from "@/lib/mail";
 import { canReplyAll, folderLabel, mailFolderLabel } from "@/lib/mail";
+import { TaskReplyCard, TaskStatusPill } from "@/components/task-reply-card";
+import { useTaskReplyUpdates } from "@/lib/use-task-reply-updates";
 import { ISO_DAY, currentPeriod, summarySourceLabel, type SummaryRef, type SummaryResult } from "@/lib/summary";
 import { dueToneFor, formatDueDate } from "@/lib/tasks";
 import { downloadAttachment, openAttachment } from "@/lib/attachments";
@@ -2458,6 +2460,15 @@ export function DesktopInbox({
           team: teamContextOf(prefs, mail.account),
         })
       : null;
+  const {
+    updatesByTaskId: taskReplyUpdates,
+    taskForMail,
+    applyReplyState,
+    applyReplyAssignee,
+    dismissReplyUpdate,
+  } = useTaskReplyUpdates();
+  const linkedTask = taskForMail(mail, openThread);
+  const linkedTaskUpdate = linkedTask ? (taskReplyUpdates.get(linkedTask.id) ?? null) : null;
   const leadReply = threadLeadReply(openThread, mail, openReplyStatus);
   const laterDisplay = leadReply ? later.filter((message) => message.id !== leadReply.id) : later;
 
@@ -3796,6 +3807,7 @@ export function DesktopInbox({
                           Répondu
                         </span>
                       ) : null}
+                      {linkedTask ? <TaskStatusPill task={linkedTask} /> : null}
                       {activeFolderSuggestion ? (
                         <button
                           type="button"
@@ -4048,6 +4060,21 @@ export function DesktopInbox({
                 )}
               >
                 <div>
+                  {linkedTask && linkedTaskUpdate && !readOnly ? (
+                    <div className="mb-5">
+                      <TaskReplyCard
+                        task={linkedTask}
+                        update={linkedTaskUpdate}
+                        showTaskTitle
+                        onApplyState={(state) =>
+                          applyReplyState(linkedTask, state, linkedTaskUpdate.replyId)
+                        }
+                        onApplyAssignee={(name) => applyReplyAssignee(linkedTask, name)}
+                        onDismiss={() => dismissReplyUpdate(linkedTask, linkedTaskUpdate.replyId)}
+                      />
+                    </div>
+                  ) : null}
+
                   {leadReply && openReplyStatus ? (
                     <div className="mb-5">
                       <section

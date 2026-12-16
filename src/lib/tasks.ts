@@ -16,6 +16,8 @@ export type Task = {
   description?: string;
   subtasks?: Subtask[];
   mailId?: string;
+  /** Empreinte de la dernière réponse mail acquittée ou ignorée pour cette tâche. */
+  mailReplyAck?: string;
   assignee?: string;
   /** Identifiant d'environnement (ex. `perso`, `work`) ; absent = commun à tous. */
   environment?: string;

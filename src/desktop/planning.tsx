@@ -8,6 +8,7 @@ import {
   ChevronUp,
   Clock,
   Copy,
+  CornerUpLeft,
   EyeOff,
   Columns3,
   ListChecks,
@@ -32,6 +33,9 @@ import {
   taskFromSuggestion,
 } from "@/lib/tasks";
 import { capitalizeFirst } from "@/lib/calendar";
+import { TaskReplyCard } from "@/components/task-reply-card";
+import { useTaskReplyUpdates } from "@/lib/use-task-reply-updates";
+import type { TaskReplyUpdate } from "@/lib/task-reply-updates";
 import { insertAt } from "@/lib/draft";
 import { useMailStore } from "@/lib/store";
 import { ALL_ENVIRONMENTS, environmentToneStyle } from "@/lib/environments";
@@ -121,7 +125,7 @@ export function DesktopPlanning({
   onNewTask?: () => void;
   onOpenSync: () => void;
 }) {
-  const { tasks, setTasks, suggestions, addSuggestion, dismissSuggestion, notify, openMessage, mails, accounts } =
+  const { tasks, setTasks, suggestions, addSuggestion, dismissSuggestion, notify, openMessage, accounts } =
     useMailStore();
   const prefs = usePrefs();
   const { environments, resolvedEnvironment, kanban } = prefs;
@@ -170,10 +174,18 @@ export function DesktopPlanning({
   const activeAssignee =
     assigneeFilter !== null && assignees.includes(assigneeFilter) ? assigneeFilter : null;
   const taskSuggestions = suggestions.filter((suggestion) => suggestion.kind !== "event");
-  const mailIndex = useMemo(() => new Map(mails.map((mail) => [mail.id, mail])), [mails]);
+  const {
+    mailIndex,
+    updatesByTaskId,
+    updatesList,
+    applyReplyState,
+    applyReplyAssignee,
+    dismissReplyUpdate,
+  } = useTaskReplyUpdates();
   const selectedTask = selection?.kind === "task" ? tasks.find((task) => task.id === selection.id) : undefined;
   const selectedSuggestion = selection?.kind === "suggestion" ? selection.suggestion : undefined;
   const linkedMail = selectedTask?.mailId ? (mailIndex.get(selectedTask.mailId) ?? null) : null;
+  const selectedReplyUpdate = selectedTask ? (updatesByTaskId.get(selectedTask.id) ?? null) : null;
   const suggestionMail = selectedSuggestion?.mailId
     ? (mailIndex.get(selectedSuggestion.mailId) ?? null)
     : null;
@@ -365,6 +377,31 @@ export function DesktopPlanning({
           ) : null}
         </div>
       </header>
+
+      {updatesList.length > 0 ? (
+        <div
+          data-testid="planning-reply-banner"
+          className="mx-5 mt-3 flex shrink-0 flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-accent-ring/55 bg-accent-soft/35 px-4 py-2.5"
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="grid size-7 shrink-0 place-items-center rounded-xl bg-accent/15 text-accent-ink">
+              <CornerUpLeft className="size-3.5" strokeWidth={2.4} />
+            </span>
+            <p className="min-w-0 text-[12.5px] leading-snug font-bold text-ink">
+              {updatesList.length === 1
+                ? "1 tâche a reçu une réponse par mail"
+                : `${updatesList.length} tâches ont reçu une réponse par mail`}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSelection({ kind: "task", id: updatesList[0].taskId })}
+            className="focus-ring inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-xl border border-accent-ring/60 bg-surface px-3 py-1 text-[11.5px] font-bold text-accent-ink transition-colors hover:border-accent-ring hover:bg-accent-soft/40"
+          >
+            Examiner
+          </button>
+        </div>
+      ) : null}
 
       {taskSuggestions.length > 0 && suggestionsOpen ? (
         <div className="mt-3.5 flex shrink-0 gap-2.5 overflow-x-auto px-5 pb-1">
@@ -688,6 +725,7 @@ export function DesktopPlanning({
                           ).dot
                         : undefined
                     }
+                    replyUpdate={updatesByTaskId.get(task.id) ?? null}
                     onOpen={() => setSelection({ kind: "task", id: task.id })}
                     onRetreat={prevState ? () => moveWithUndo(task, prevState) : undefined}
                     onAdvance={nextState ? () => moveWithUndo(task, nextState) : undefined}
@@ -728,8 +766,16 @@ export function DesktopPlanning({
           key={selectedTask.id}
           task={selectedTask}
           mail={linkedMail}
+          replyUpdate={selectedReplyUpdate}
           onClose={() => setSelection(null)}
           onStateChange={(state) => changeState(selectedTask.id, state)}
+          onApplyReplyState={(state) => {
+            if (selectedReplyUpdate) applyReplyState(selectedTask, state, selectedReplyUpdate.replyId);
+          }}
+          onApplyReplyAssignee={(name) => applyReplyAssignee(selectedTask, name)}
+          onDismissReplyUpdate={() => {
+            if (selectedReplyUpdate) dismissReplyUpdate(selectedTask, selectedReplyUpdate.replyId);
+          }}
           onPatch={(changes) => patchTask(selectedTask.id, changes)}
           onDuplicate={() => duplicateTask(selectedTask)}
           onDelete={() => removeTask(selectedTask)}
@@ -774,6 +820,7 @@ function TaskCard({
   nextLabel,
   environmentName,
   environmentDot,
+  replyUpdate = null,
   onOpen,
   onRetreat,
   onAdvance,
@@ -790,6 +837,7 @@ function TaskCard({
   nextLabel?: string | null;
   environmentName?: string;
   environmentDot?: string;
+  replyUpdate?: TaskReplyUpdate | null;
   onOpen: () => void;
   onRetreat?: () => void;
   onAdvance?: () => void;
@@ -881,6 +929,15 @@ function TaskCard({
               <span className="inline-flex items-center gap-1 rounded-full bg-surface-2 px-1.5 py-0.5 text-[10px] font-bold text-ink-soft">
                 {environmentDot ? <span className={cn("size-1.5 rounded-full", environmentDot)} /> : null}
                 {environmentName}
+              </span>
+            ) : null}
+            {replyUpdate ? (
+              <span
+                data-testid="task-card-reply-pill"
+                className="inline-flex max-w-full items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 text-[10px] leading-tight font-bold text-accent-ink"
+              >
+                <CornerUpLeft className="size-2.5 shrink-0" strokeWidth={2.6} />
+                <span className="truncate">{replyUpdate.badgeLabel}</span>
               </span>
             ) : null}
             {task.assignee ? (
@@ -987,8 +1044,12 @@ function Panel({
 function TaskDetail({
   task,
   mail,
+  replyUpdate,
   onClose,
   onStateChange,
+  onApplyReplyState,
+  onApplyReplyAssignee,
+  onDismissReplyUpdate,
   onPatch,
   onDuplicate,
   onDelete,
@@ -996,8 +1057,12 @@ function TaskDetail({
 }: {
   task: Task;
   mail: MailType | null;
+  replyUpdate?: TaskReplyUpdate | null;
   onClose: () => void;
   onStateChange: (state: TaskState) => void;
+  onApplyReplyState?: (state: TaskState) => void;
+  onApplyReplyAssignee?: (name: string) => void;
+  onDismissReplyUpdate?: () => void;
   onPatch: (changes: Partial<Task>) => void;
   onDuplicate: () => void;
   onDelete: () => void;
@@ -1065,6 +1130,19 @@ function TaskDetail({
           );
         })}
       </div>
+
+      {replyUpdate && onApplyReplyState && onDismissReplyUpdate ? (
+        <div className="mt-4">
+          <TaskReplyCard
+            task={task}
+            update={replyUpdate}
+            onApplyState={onApplyReplyState}
+            onApplyAssignee={onApplyReplyAssignee}
+            onDismiss={onDismissReplyUpdate}
+            onOpenMail={mail ? () => onOpenMail(mail) : undefined}
+          />
+        </div>
+      ) : null}
 
       {environments.enabled ? (
         <>

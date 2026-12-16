@@ -42,6 +42,8 @@ import {
   threadLeadReply,
   threadReplyStatus,
 } from "@/lib/reply-status";
+import { TaskReplyCard, TaskStatusPill } from "@/components/task-reply-card";
+import { useTaskReplyUpdates } from "@/lib/use-task-reply-updates";
 import { teamContextOf } from "@/lib/team";
 import type { Thread } from "@/lib/threads";
 import { cn } from "@/lib/utils";
@@ -252,6 +254,15 @@ export function MessageScreen({
           selfEmail,
           team: teamContextOf(prefs, mail.account),
         });
+  const {
+    updatesByTaskId: taskReplyUpdates,
+    taskForMail,
+    applyReplyState,
+    applyReplyAssignee,
+    dismissReplyUpdate,
+  } = useTaskReplyUpdates();
+  const linkedTask = taskForMail(mail, thread);
+  const linkedTaskUpdate = linkedTask ? (taskReplyUpdates.get(linkedTask.id) ?? null) : null;
   const leadReply = threadLeadReply(thread, mail, replyStatus);
   const later = leadReply ? rawLater.filter((message) => message.id !== leadReply.id) : rawLater;
   const fetchedLeadRef = useRef<Set<string>>(new Set());
@@ -647,6 +658,7 @@ export function MessageScreen({
                 Répondu
               </span>
             ) : null}
+            {linkedTask ? <TaskStatusPill task={linkedTask} /> : null}
             {thread.attachments > 0 ? (
               <span className="ml-auto inline-flex items-center gap-1 text-accent-ink">
                 <Paperclip className="size-[15px]" />
@@ -668,6 +680,22 @@ export function MessageScreen({
             ) : null}
           </div>
         </div>
+
+        {linkedTask && linkedTaskUpdate && !readOnly ? (
+          <BlurFade delay={0.02} className="shrink-0">
+            <TaskReplyCard
+              task={linkedTask}
+              update={linkedTaskUpdate}
+              variant="mobile"
+              showTaskTitle
+              onApplyState={(state) =>
+                applyReplyState(linkedTask, state, linkedTaskUpdate.replyId)
+              }
+              onApplyAssignee={(name) => applyReplyAssignee(linkedTask, name)}
+              onDismiss={() => dismissReplyUpdate(linkedTask, linkedTaskUpdate.replyId)}
+            />
+          </BlurFade>
+        ) : null}
 
         {leadReply && replyStatus ? (
           <BlurFade delay={0.03} className="shrink-0">
