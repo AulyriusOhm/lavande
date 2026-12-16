@@ -7,6 +7,7 @@ import {
   CalendarPlus,
   ChevronDown,
   ChevronRight,
+  Copy,
   CornerUpLeft,
   CornerUpRight,
   Download,
@@ -55,9 +56,8 @@ import { MessageTags } from "@/components/message-tags";
 import { PgpNotice, PgpStatusBadge } from "@/components/ui/pgp-badge";
 import { InvitationBanner } from "@/components/invitation-banner";
 
-const toolbarIcon = "h-[42px] min-h-0 w-[37px] min-w-0 shrink-0 rounded-[10px] max-[375px]:w-8";
-const toolbarAction =
-  "focus-ring inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-[10px] px-[11px] text-[12.5px] whitespace-nowrap disabled:opacity-40 max-[375px]:gap-[5px] max-[375px]:px-2 max-[375px]:text-[11.5px]";
+const toolbarIcon = "size-11 shrink-0 rounded-xl";
+const dockAction = "focus-row flex h-[68px] min-w-0 flex-1 flex-col items-center justify-center gap-[5px] text-[11px] leading-[15px] font-semibold text-ink-muted hover:text-ink-soft disabled:opacity-40 [&_svg]:size-[22px] [&_svg]:stroke-[1.8]";
 const letter =
   "space-y-[1.08em] text-[14.5px] leading-[1.63] font-[450] tracking-[-0.01em] text-ink [overflow-wrap:anywhere]";
 
@@ -90,6 +90,7 @@ export function MessageScreen({
   onPlan,
   onSchedule,
   onPromptAi,
+  onCopyConversation,
   onSelectionContextMenu,
   onTrustSender,
   onTrustDomain,
@@ -137,6 +138,7 @@ export function MessageScreen({
   onPlan?: (mail: Mail) => void;
   onSchedule?: (mail: Mail) => void;
   onPromptAi?: (mail: Mail) => void;
+  onCopyConversation?: () => void;
   onSelectionContextMenu?: (selection: MailSelectionContext) => void;
   onTrustSender?: (mail: Mail) => void;
   onTrustDomain?: (mail: Mail) => void;
@@ -518,7 +520,7 @@ export function MessageScreen({
 
   return (
     <div className="relative flex h-full flex-col bg-reader-canvas text-[14px] font-medium tracking-[-0.009em] [word-spacing:0.035em]">
-      <header className="flex h-14 shrink-0 items-center gap-1 border-b border-line bg-surface px-2 max-[375px]:gap-[3px] max-[375px]:px-1 [@media(max-height:570px)]:h-11 [&_svg]:size-[18px] max-[375px]:[&_svg]:size-4">
+      <header className="flex h-14 shrink-0 items-center gap-1 border-b border-line bg-surface px-2 [@media(max-height:570px)]:h-11 [&_svg]:size-5">
         <IconButton aria-label="Retour" onClick={onClose} className={cn(toolbarIcon, "mr-0.5")}>
           <ArrowLeft />
         </IconButton>
@@ -528,47 +530,9 @@ export function MessageScreen({
           </p>
         ) : (
           <>
-            <button
-              type="button"
-              onClick={() => (isDraft ? onResume?.(mail) : onReply(mail))}
-              disabled={isDraft && !onResume}
-              className={cn(
-                toolbarAction,
-                "bg-accent bg-linear-[112deg] from-white/18 to-transparent font-[680] text-accent-contrast shadow-[0_3px_10px_color-mix(in_oklab,var(--accent)_26%,transparent)]",
-              )}
-            >
-              {isDraft ? <PenLine /> : <Reply />}
-              {isDraft ? "Reprendre le brouillon" : "Répondre"}
-            </button>
-            {!isDraft && (
-              <button
-                type="button"
-                aria-label="Analyse"
-                onClick={handleAnalyseClick}
-                disabled={!onAnalyse}
-                className={cn(
-                  toolbarAction,
-                  "bg-accent-soft font-semibold text-accent-ink hover:bg-accent-ring",
-                )}
-              >
-                <Sparkles /> Analyse IA
-              </button>
-            )}
-            <div className="flex-1" />
-            {!isDraft && onSchedule && (
-              <IconButton aria-label="+ Agenda" onClick={() => onSchedule(mail)} className={toolbarIcon}>
-                <CalendarPlus />
-              </IconButton>
-            )}
-            {onDelete && (
-              <IconButton
-                aria-label={inTrash ? "Supprimer définitivement" : "Supprimer"}
-                onClick={() => onDelete(mail)}
-                className={cn(toolbarIcon, "text-rose-600 hover:bg-rose-500/10 dark:text-rose-400")}
-              >
-                <Trash2 />
-              </IconButton>
-            )}
+            <span className="min-w-0 flex-1 truncate text-[15px] font-bold tracking-tight text-ink">
+              {mailFolderLabel(folderMail)}
+            </span>
             {(!isDraft || folderAction) && (
               <button
                 ref={moreButton}
@@ -604,6 +568,7 @@ export function MessageScreen({
                 <div className="relative w-60 overflow-y-auto rounded-2xl border border-line bg-surface p-1.5 shadow-lg">
                   {canReplyAll(mail, selfEmail) && action("Répondre à tous", ReplyAll, onReplyAll)}
                   {!isDraft && action("Transférer", Forward, onForward)}
+                  {onCopyConversation && action("Copier la conversation", Copy, onCopyConversation)}
                   {!isDraft && onPromptAi && action("Prompt IA", MessageSquareText, onPromptAi)}
                   {!isDraft && onPlan && action("Planifier", ListTodo, onPlan)}
                   {folderAction}
@@ -635,9 +600,7 @@ export function MessageScreen({
             )}
           </div>
           <div className="mt-[5px] flex flex-wrap items-center gap-2 text-[11px] font-[550] text-ink-muted">
-            <span className="max-w-full truncate rounded-lg bg-accent-soft px-2 py-[3px] font-[680] text-accent-ink">
-              {mailFolderLabel(folderMail)}
-            </span>
+            {readOnly && <span>{mailFolderLabel(folderMail)}</span>}
             {selfEmail && <span className="min-w-0 flex-1 truncate">{selfEmail}</span>}
             {thread.count > 1 && <span>{thread.count} messages</span>}
             {replyStatus ? (
@@ -682,7 +645,7 @@ export function MessageScreen({
         </div>
 
         {linkedTask && linkedTaskUpdate && !readOnly ? (
-          <BlurFade delay={0.02} className="shrink-0">
+          <BlurFade delay={0.02} className="mt-3 shrink-0">
             <TaskReplyCard
               task={linkedTask}
               update={linkedTaskUpdate}
@@ -1067,6 +1030,40 @@ export function MessageScreen({
           {attachmentList(mail)}
         </article>
       </div>
+
+      {!readOnly && !confirmAnalyseInjection && (
+        <footer aria-label="Actions du message" className="flex shrink-0 justify-center border-t border-line bg-surface pb-[max(0px,env(safe-area-inset-bottom,0px)_-_var(--safe-bottom))]">
+          {onDelete && (
+            <button
+              type="button"
+              aria-label={inTrash ? "Supprimer définitivement" : "Supprimer"}
+              onClick={() => onDelete(mail)}
+              className={dockAction}
+            >
+              <Trash2 /> Supprimer
+            </button>
+          )}
+          {!isDraft && (
+            <button type="button" aria-label="Analyse" onClick={handleAnalyseClick} disabled={!onAnalyse} className={dockAction}>
+              <Sparkles /> Analyse IA
+            </button>
+          )}
+          {!isDraft && onSchedule && (
+            <button type="button" aria-label="+ Agenda" onClick={() => onSchedule(mail)} className={dockAction}>
+              <CalendarPlus /> Agenda
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => (isDraft ? onResume?.(mail) : onReply(mail))}
+            disabled={isDraft && !onResume}
+            className={cn(dockAction, "font-[750] text-accent hover:text-accent-ink dark:text-accent-ink [&_svg]:stroke-[2.2]")}
+          >
+            {isDraft ? <PenLine /> : <Reply />}
+            {isDraft ? "Reprendre le brouillon" : "Répondre"}
+          </button>
+        </footer>
+      )}
 
       {!readOnly && confirmAnalyseInjection && (
         <div

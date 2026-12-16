@@ -361,9 +361,12 @@ describe("en-tête du lecteur mobile", () => {
     );
 
     const bar = within(screen.getByRole("banner"));
-    fireEvent.click(bar.getByRole("button", { name: "Répondre" }));
+    expect(bar.queryByRole("button", { name: "Répondre" })).toBeNull();
+    const dock = within(screen.getByRole("contentinfo", { name: "Actions du message" }));
+    fireEvent.click(dock.getByRole("button", { name: "Répondre" }));
     expect(onReply).toHaveBeenCalledWith(mail);
-    fireEvent.click(bar.getByRole("button", { name: "Supprimer" }));
+    expect(bar.queryByRole("button", { name: "Supprimer" })).toBeNull();
+    fireEvent.click(dock.getByRole("button", { name: "Supprimer" }));
     expect(onDelete).toHaveBeenCalledWith(mail);
     fireEvent.click(screen.getByLabelText("Marquer d'une étoile"));
     expect(onToggleStar).toHaveBeenCalledOnce();
@@ -445,11 +448,11 @@ describe("analyse à la demande", () => {
     );
   };
 
-  it("propose Analyse IA à côté de Répondre dans la barre du haut", () => {
+  it("propose Analyse IA à côté de Répondre dans la barre du bas", () => {
     const onAnalyse = vi.fn();
     renderWithAnalyse(MAIL, { onAnalyse });
 
-    const bar = within(screen.getByRole("banner"));
+    const bar = within(screen.getByRole("contentinfo", { name: "Actions du message" }));
     expect(bar.getByText("Répondre")).toBeTruthy();
     fireEvent.click(bar.getByText("Analyse IA"));
 

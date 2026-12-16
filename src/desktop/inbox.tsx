@@ -100,9 +100,9 @@ import { formatTotpCode } from "@/components/totp-popup";
 import { InvitationBanner } from "@/components/invitation-banner";
 import { DesktopEnvironmentBar } from "@/components/environment-bar";
 import { BrandMark } from "@/components/brand-mark";
-import { PGP_STATE, formatKeyDate, keyLabel, keyState, messagePgpStatus, shortFingerprint, type PgpKey } from "@/lib/pgp";
+import { messagePgpStatus } from "@/lib/pgp";
 import { PgpNotice } from "@/components/ui/pgp-badge";
-import { listKeys } from "@/lib/pgp-api";
+import { copyConversation } from "@/lib/copy-conversation";
 import { useInboxPaging } from "@/lib/use-inbox-paging";
 import { useMailStore, type BulkKind } from "@/lib/store";
 import {
@@ -1611,7 +1611,6 @@ export function DesktopInbox({
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [expandedHistory, setExpandedHistory] = useState<string | null>(null);
   const [collapsedPrevious, setCollapsedPrevious] = useState<string[]>([]);
-  const [pgpKeys, setPgpKeys] = useState<PgpKey[] | null>(null);
   const [downloading, setDownloading] = useState<string | null>(null);
   const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
   const [downloadPath, setDownloadPath] = useState<string | null>(null);
@@ -2131,28 +2130,11 @@ export function DesktopInbox({
     decisionPrefs.customCategories,
   ]);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    listKeys(controller.signal)
-      .then((loaded) => {
-        if (!controller.signal.aborted) setPgpKeys(loaded);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setPgpKeys([]);
-      });
-    return () => controller.abort();
-  }, []);
-
   const openById = (id: string) => {
     const mail = mails.find((entry) => entry.id === id) ?? summaryMails.find((entry) => entry.id === id);
     if (mail) openMessage(mail);
     else openMessage(id);
   };
-
-  const myKey = pgpKeys?.find((key) => key.has_secret) ?? null;
-  const pgpState = myKey ? keyState(myKey) : null;
-  const pgpTone: "green" | "amber" | "rose" =
-    pgpState === "expired" ? "amber" : pgpState === "revoked" ? "rose" : "green";
 
   const mail = openMail;
   const selectionAi = useMailSelectionAi({
@@ -2858,9 +2840,9 @@ export function DesktopInbox({
                       setPortraitDrawerOpen(false);
                       openComposer();
                     }}
-                    className="focus-ring flex h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-accent px-2 text-[13px] font-bold text-accent-contrast shadow-md shadow-accent/20 hover:brightness-105"
+                    className="focus-ring flex h-8 min-w-0 items-center justify-center gap-1.5 rounded-lg bg-accent px-2.5 text-[12px] font-semibold text-accent-contrast hover:brightness-105"
                   >
-                    <PenLine className="size-4 shrink-0" />
+                    <PenLine className="size-3.5 shrink-0" />
                     <span className="truncate">Nouveau message</span>
                   </button>
                 )}
@@ -3035,44 +3017,6 @@ export function DesktopInbox({
           <div className="shrink-0 px-2.5 pb-4 pt-2">
             <OutboxBadge />
             <DesktopEnvironmentBar variant="rail" />
-            <div className="border-t border-line px-2.5 pt-2.5">
-              <div className="flex items-center gap-1.5">
-                <Lock className="size-3.5 shrink-0 text-accent-ink" strokeWidth={2.6} />
-                <p className="text-[11px] font-bold text-ink">PGP</p>
-                {myKey && pgpState ? (
-                  <Badge tone={pgpTone} className="ml-auto">
-                    {PGP_STATE[pgpState].label}
-                  </Badge>
-                ) : (
-                  <span className="ml-auto text-[11px] font-semibold text-ink-muted">
-                    {pgpKeys === null ? "Chargement de la clé…" : "Aucune clé PGP"}
-                  </span>
-                )}
-              </div>
-              {myKey && pgpState ? (
-                <>
-                  <p className="mt-1.5 truncate text-[11px] font-semibold text-ink-muted">
-                    {keyLabel(myKey)} ·{" "}
-                    <span className="tabular-nums">{shortFingerprint(myKey.fingerprint)}</span>
-                  </p>
-                  <p className="mt-0.5 text-[11px] font-medium text-ink-muted">
-                    {myKey.expires_at ? `Expire le ${formatKeyDate(myKey.expires_at)}` : "Sans expiration"}
-                  </p>
-                  {pgpState !== "valid" ? (
-                    <p
-                      className={cn(
-                        "mt-1.5 text-[11px] font-semibold",
-                        pgpTone === "amber"
-                          ? "text-amber-700 dark:text-amber-300"
-                          : "text-rose-700 dark:text-rose-300",
-                      )}
-                    >
-                      {PGP_STATE[pgpState].hint}
-                    </p>
-                  ) : null}
-                </>
-              ) : null}
-            </div>
           </div>
         </aside>
 
@@ -3173,11 +3117,6 @@ export function DesktopInbox({
                       </option>
                     ))}
                   </select>
-                ) : null}
-                {myKey && pgpState ? (
-                  <Badge tone={pgpTone} className="self-center">
-                    PGP · {PGP_STATE[pgpState].label}
-                  </Badge>
                 ) : null}
               </div>
             ) : null}
@@ -3845,6 +3784,18 @@ export function DesktopInbox({
                             aria-label="Actions supplémentaires"
                             className="absolute top-10 right-0 z-40 flex w-52 flex-col gap-0.5 rounded-[14px] border border-line bg-surface p-1.5 shadow-[0_14px_36px_-12px_rgba(27,21,35,0.25)]"
                           >
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setReaderMoreOpen(false);
+                                void copyConversation(mail, threadMessages, notify);
+                              }}
+                              className="focus-ring flex items-center gap-2 rounded-[9px] px-2.5 py-2 text-left text-[12px] font-semibold text-ink-soft transition-colors hover:bg-surface-2 hover:text-ink"
+                            >
+                              <Copy className="size-3.5 shrink-0" />
+                              Copier la conversation
+                            </button>
                             {isZimbraAccount(accountById(mail.account)) && mail.source ? (
                               <button
                                 type="button"

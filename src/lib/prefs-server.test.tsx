@@ -85,6 +85,7 @@ const SENT_FIELDS = [
   "folderOrder",
   "hiddenFolders",
   "kanban",
+  "mergedFolders",
   "notifications",
   "perimeters",
   "pgpAccounts",
@@ -166,11 +167,14 @@ describe("préférences · webmail", () => {
 
     act(() => result.current.setSignature("alpha", { html: "<p>moi</p>" }));
     act(() => result.current.setAccountPerimeter("alpha", { mails: false }));
+    const merged = { enabled: true, label: "Tous", folders: ["INBOX", "Informatique"] };
+    act(() => result.current.setMergedFolder("alpha", merged));
     act(() => result.current.setSummary({ mode: "rolling" }));
     await waitFor(() => expect(server.put).toHaveBeenCalledTimes(1), { timeout: 3000 });
 
     const sent = server.put.mock.calls.at(-1)?.[0] as Record<string, unknown>;
     expect(Object.keys(sent).sort()).toEqual(SENT_FIELDS);
+    expect(sent.mergedFolders).toEqual({ alpha: merged });
     expect(sent.signatures).toEqual({ alpha: { html: "<p>moi</p>", enabled: true } });
     expect(sent.perimeters).toEqual({ alpha: { mails: false, calendar: true, contacts: false } });
     expect((sent.summary as Record<string, unknown>).mode).toBe("rolling");

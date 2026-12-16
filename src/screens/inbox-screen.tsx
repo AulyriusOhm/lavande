@@ -876,33 +876,36 @@ export function InboxScreen({
 
       {/* Corps de l'application avec coins arrondis supérieurs (« moustaches ») */}
       <div className="mobile-app-sheet relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        <header className={cn("relative z-10 shrink-0 bg-canvas transition-[padding] duration-150", scrolled ? "pt-0.5" : "pt-2.5")}>
+        <header className={cn("relative z-10 shrink-0 bg-canvas transition-[padding] duration-200 ease-out", scrolled ? "pt-0.5" : "pt-2.5")}>
           <div
             className={cn(
-              "overflow-hidden transition-[max-height,opacity] duration-200 ease-out",
-              scrolled ? "pointer-events-none max-h-0 opacity-0" : "max-h-[82px] opacity-100",
+              "grid transition-[grid-template-rows,opacity] duration-200 ease-out",
+              scrolled ? "grid-rows-[0fr] opacity-0" : "grid-rows-[1fr] opacity-100",
             )}
+            inert={scrolled}
           >
-            <div className="flex items-center gap-2 pr-[14px] pl-[18px]">
-              <h1 className="min-w-0 flex-1 truncate text-[21px] leading-[27px] font-extrabold tracking-[-0.035em] text-ink">
-                {heading}
-              </h1>
-              <button
-                type="button"
-                aria-label="Filtres"
-                aria-expanded={balMenuOpen || filtersOpen}
-                onClick={() => setBalMenuOpen(true)}
-                className="focus-ring grid size-9 shrink-0 place-items-center rounded-full text-ink-soft hover:bg-surface-2 aria-expanded:bg-accent-soft aria-expanded:text-accent-ink"
-              >
-                <SlidersHorizontal className="size-[18px]" strokeWidth={1.8} />
-              </button>
-            </div>
-            <div className="flex h-[30px] items-center px-[18px]">
-              <button type="button" onClick={onOpenAccounts} aria-label="Changer de compte" className="focus-ring flex h-7 min-w-0 items-center gap-1.5 text-[12.5px] font-semibold text-ink-soft">
-                <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
-                <span className="truncate">{current?.label ?? "Tous les comptes"}</span>
-                <ChevronDown className="size-3.5 shrink-0" strokeWidth={1.7} />
-              </button>
+            <div className="min-h-0 overflow-hidden">
+              <div className="flex items-center gap-2 pr-[14px] pl-[18px]">
+                <h1 className="min-w-0 flex-1 truncate text-[21px] leading-[27px] font-extrabold tracking-[-0.035em] text-ink">
+                  {heading}
+                </h1>
+                <button
+                  type="button"
+                  aria-label="Filtres"
+                  aria-expanded={balMenuOpen || filtersOpen}
+                  onClick={() => setBalMenuOpen(true)}
+                  className="focus-ring grid size-9 shrink-0 place-items-center rounded-full text-ink-soft hover:bg-surface-2 aria-expanded:bg-accent-soft aria-expanded:text-accent-ink"
+                >
+                  <SlidersHorizontal className="size-[18px]" strokeWidth={1.8} />
+                </button>
+              </div>
+              <div className="flex h-[30px] items-center px-[18px]">
+                <button type="button" onClick={onOpenAccounts} aria-label="Changer de compte" className="focus-ring flex h-7 min-w-0 items-center gap-1.5 text-[12.5px] font-semibold text-ink-soft">
+                  <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
+                  <span className="truncate">{current?.label ?? "Tous les comptes"}</span>
+                  <ChevronDown className="size-3.5 shrink-0" strokeWidth={1.7} />
+                </button>
+              </div>
             </div>
           </div>
           <div className="flex gap-[18px] overflow-x-auto border-b border-line px-[18px] pt-0.5 no-scrollbar">
@@ -914,6 +917,7 @@ export function InboxScreen({
                 onClick={() => selectFilter(id)}
                 className={cn(
                   "focus-row relative flex shrink-0 items-center gap-1.5 pb-0.5 text-[13px] font-semibold text-ink-muted last:text-[12px] aria-pressed:text-accent dark:aria-pressed:text-accent-ink aria-pressed:after:absolute aria-pressed:after:inset-x-0 aria-pressed:after:bottom-0 aria-pressed:after:h-0.5 aria-pressed:after:rounded-full aria-pressed:after:bg-accent",
+                  "transition-[height] duration-200 ease-out",
                   scrolled ? "h-9" : "h-[42px]",
                 )}
               >

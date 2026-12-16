@@ -36,6 +36,7 @@ import { NewTaskSheet, createTask, type NewTaskDraft } from "@/screens/new-task-
 import { NewEventSheet, type NewEventDraft } from "@/screens/new-event-sheet";
 import { EventDetailSheet } from "@/screens/event-detail-sheet";
 import { SettingsScreen as SettingsView } from "@/screens/settings-screen";
+import { copyConversation } from "@/lib/copy-conversation";
 import { MessageScreen } from "@/screens/message-screen";
 import { ComposeScreen } from "@/screens/compose-screen";
 import { cleanupScope } from "@/lib/cleanup";
@@ -788,6 +789,7 @@ export function PhoneApp({ native }: { native?: boolean }) {
                         openTaskDraft(taskDraftFromMail(mail, undefined, openMailDecision ?? undefined))
                 }
                 onSchedule={readOnly ? undefined : (mail) => openEventDraft(eventDraftFromMail(mail))}
+                onCopyConversation={readOnly ? undefined : () => void copyConversation(openMail, openThread.messages, notify)}
                 onPromptAi={readOnly ? undefined : () => selectionAi.openPrompt()}
                 onSelectionContextMenu={selectionAi.setSelectionMenu}
                 onTrustSender={readOnly ? undefined : (mail) => trustSender(mail.email)}

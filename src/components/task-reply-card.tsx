@@ -1,4 +1,4 @@
-import { Check, CornerUpLeft, ListChecks, Sparkles, UserPlus, X } from "lucide-react";
+import { Check, ChevronRight, CornerUpLeft, ListChecks, Sparkles, UserPlus, X } from "lucide-react";
 import { columnLabelFor } from "@/lib/kanban";
 import { usePrefs } from "@/lib/prefs";
 import type { TaskReplyUpdate } from "@/lib/task-reply-updates";
@@ -101,15 +101,15 @@ export function TaskReplyCard({
       data-task-id={task.id}
       aria-label="Actualisation suggérée de la planification"
       className={cn(
-        "rounded-2xl border border-accent-ring/55 bg-accent-soft/35 p-3.5 sm:p-4",
-        "space-y-3 transition-colors",
+        "space-y-3 rounded-2xl border p-3.5 transition-colors sm:p-4",
+        mobile ? "border-line bg-surface pb-1 sm:pb-1" : "border-accent-ring/55 bg-accent-soft/35",
         className,
       )}
     >
       <div className="flex items-start gap-2.5">
         <span
           aria-hidden
-          className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-xl bg-accent/15 text-accent-ink"
+          className={cn("mt-0.5 grid size-7 shrink-0 place-items-center rounded-xl bg-accent/15 text-accent-ink", mobile && "hidden")}
         >
           {update.aiRefined ? (
             <Sparkles className="size-3.5" strokeWidth={2.4} />
@@ -120,7 +120,7 @@ export function TaskReplyCard({
 
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="inline-flex items-center rounded-full bg-surface px-2 py-0.5 text-[10.5px] leading-tight font-extrabold text-accent-ink shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+            <span className={mobile ? "text-[13px] font-bold text-ink" : "inline-flex items-center rounded-full bg-surface px-2 py-0.5 text-[10.5px] leading-tight font-extrabold text-accent-ink shadow-[0_1px_2px_rgba(0,0,0,0.04)]"}>
               {update.badgeLabel}
             </span>
             {update.replyTime ? (
@@ -143,7 +143,7 @@ export function TaskReplyCard({
           ) : null}
 
           <p className="break-words text-[12.5px] leading-relaxed font-medium text-ink-soft">
-            {update.reason}
+            {mobile && showTaskTitle && !update.aiRefined ? "Mettre à jour le statut de la tâche ?" : update.reason}
           </p>
         </div>
 
@@ -167,10 +167,25 @@ export function TaskReplyCard({
         </p>
       ) : null}
 
-      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+      <div className={mobile ? "flex flex-col" : "flex flex-wrap items-center gap-2 pt-0.5"}>
         {update.suggestedStates.map((targetState, index) => {
           const isPrimary = index === 0;
           const label = columnLabelFor(kanban, targetState);
+          if (mobile) {
+            return (
+              <button
+                key={targetState}
+                type="button"
+                data-testid={isPrimary ? "task-reply-apply-primary" : `task-reply-apply-${targetState}`}
+                onClick={() => onApplyState(targetState)}
+                className="focus-row flex min-h-11 items-center gap-2.5 border-t border-line py-2 text-left text-[13px] font-semibold text-ink active:bg-surface-2"
+              >
+                <span className={cn("size-2 shrink-0 rounded-full", stateMeta(targetState).dot)} />
+                <span className="min-w-0 break-words">{label}</span>
+                <ChevronRight className="ml-auto size-4 shrink-0 text-ink-muted" />
+              </button>
+            );
+          }
           return (
             <button
               key={targetState}

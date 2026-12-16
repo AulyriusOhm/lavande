@@ -104,18 +104,11 @@ describe("Réglages · Sécurité & PGP", () => {
 });
 
 describe("Boîte de réception · panneau PGP", () => {
-  it("affiche la clé secrète quand elle existe", async () => {
+  it("réserve le trousseau aux réglages", () => {
     stubKeys([SECRET]);
     mount(<DesktopInbox onOpenSearch={() => {}} />);
 
-    await waitFor(() => expect(screen.getByText(/Expire le 12\/03\/2028/)).toBeTruthy());
-    expect(screen.getByText(/^Roman ·$/)).toBeTruthy();
-  });
-
-  it("reste discret quand aucune clé n'est disponible", async () => {
-    stubKeys(null);
-    mount(<DesktopInbox onOpenSearch={() => {}} />);
-
-    await waitFor(() => expect(screen.getByText("Aucune clé PGP")).toBeTruthy());
+    expect(screen.queryByText("PGP")).toBeNull();
+    expect(screen.queryByText("Chargement de la clé…")).toBeNull();
   });
 });
