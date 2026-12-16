@@ -20,6 +20,18 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [0.9.18] — 2026-12-16 — Dossiers fusionnés, synchro multi-dossiers et planification liée aux mails
+
+Les dossiers entrants se rafraîchissent désormais automatiquement en arrière-plan, le résumé IA couvre l’ensemble de ta réception et tes tâches de planification suivent les réponses reçues par mail.
+
+### Nouveautés
+- **Dossier fusionné configurable par compte** — Réunis plusieurs dossiers d’un même compte au même endroit (par exemple Réception et Informatique dans un dossier « Tous »), configurable dans *Réglages → Comptes* sur ordinateur et mobile.
+- **Planification liée aux réponses par mail** — Lorsqu’un mail est rattaché à une tâche, son statut s’affiche directement dans l’en-tête du message ; si une réponse arrive ensuite dans le fil, Lavande propose en un clic d’actualiser le statut (avec suggestion IA optionnelle) ou d’assigner la tâche au collègue qui a répondu.
+
+### Améliorations
+- **Rafraîchissement automatique de tous les dossiers entrants** — Les mails routés automatiquement vers d’autres dossiers que la boîte de réception se synchronisent désormais en arrière-plan sur serveur et en local, avec mise à jour en direct et notifications.
+- **Résumé IA multi-dossiers** — Le résumé IA analyse désormais tous les dossiers entrants (ou ceux de ton dossier fusionné) plutôt que la seule boîte de réception principale.
+
 ## [0.9.17] — 2026-12-15 — Défilement continu et mises à jour Android
 
 Les conversations plus anciennes se chargent pendant le défilement. Sur Android, une coupure de réseau ne retarde plus d’une journée la recherche de mises à jour.
