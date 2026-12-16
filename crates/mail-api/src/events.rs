@@ -699,6 +699,11 @@ pub fn spawn_periodic_sync(state: &Arc<AppState>) -> JoinHandle<()> {
     })
 }
 
+/// Plafond de nouveaux messages importés par dossier et par passe de synchro
+/// douce : un dossier géant (ex. 50 000+ alertes) se rattrape progressivement
+/// sans affamer les autres dossiers ni les autres comptes.
+const SOFT_SYNC_MAX_IMPORT_PER_FOLDER: usize = 2_000;
+
 /// Démarre la synchro de fond des dossiers hors réception pour le démon local
 /// (`lavande-maild` / app Tauri) : mêmes garde-fous anti-ban que côté serveur
 /// (une seule session IMAP par compte, pré-contrôle `STATUS` léger).
@@ -846,12 +851,13 @@ async fn soft_sync_cycle(state: &Arc<AppState>, force_full: bool) -> CycleReport
                 }
             }
 
-            match imap::sync_folder(
+            match imap::sync_folder_bounded(
                 &mut session,
                 state.store(),
                 &config.id,
                 &folder_path,
                 &mapping,
+                SOFT_SYNC_MAX_IMPORT_PER_FOLDER,
             )
             .await
             {

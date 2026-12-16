@@ -103,6 +103,17 @@ CREATE INDEX IF NOT EXISTS idx_messages_mid_global
 CREATE INDEX IF NOT EXISTS idx_messages_in_reply_to
     ON messages (account_id, in_reply_to) WHERE in_reply_to IS NOT NULL;
 
+CREATE TABLE IF NOT EXISTS message_references (
+    account_id TEXT NOT NULL,
+    ref_message_id TEXT NOT NULL,
+    folder_path TEXT NOT NULL,
+    uid INTEGER NOT NULL,
+    PRIMARY KEY (account_id, ref_message_id, folder_path, uid)
+) WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_message_references_msg
+    ON message_references (account_id, folder_path, uid);
+
 CREATE INDEX IF NOT EXISTS idx_contacts_last_seen
     ON contacts (last_seen DESC);
 

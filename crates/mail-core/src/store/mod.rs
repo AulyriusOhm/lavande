@@ -2,11 +2,11 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use rusqlite::{params, Connection, OptionalExtension, Row, ToSql};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Row, ToSql};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -15,7 +15,7 @@ use crate::mime::ParsedMessage;
 use crate::model::{Address, AttachmentMeta, Flags, Folder, FolderRole, Message, PgpState, Thread};
 
 const SCHEMA: &str = include_str!("schema.sql");
-const SCHEMA_VERSION: i64 = 13;
+const SCHEMA_VERSION: i64 = 14;
 
 /// Rows reindexed per statement when `migrate` fills the FTS index of a
 /// database written before it existed: a big mailbox must not hold the daemon
@@ -51,9 +51,11 @@ const TOMBSTONE_TTL: Duration = Duration::from_secs(600);
 
 type Tombstones = HashMap<(String, String, u32), Instant>;
 
+#[derive(Clone)]
 pub struct Store {
-    conn: Mutex<Connection>,
-    tombstones: Mutex<Tombstones>,
+    conn: Arc<Mutex<Connection>>,
+    read_conn: Arc<Mutex<Connection>>,
+    tombstones: Arc<Mutex<Tombstones>>,
 }
 
 /// Per-folder message totals, as stored locally.
@@ -122,7 +124,29 @@ fn default_decision_source() -> String {
 
 impl Store {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, MailError> {
-        Self::from_connection(Connection::open(path)?)
+        let path = path.as_ref();
+        let write_conn = Connection::open(path)?;
+        let store = Self::from_connection(write_conn)?;
+        if path != Path::new(":memory:") {
+            if let Ok(reader) = Connection::open_with_flags(
+                path,
+                OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            ) {
+                let _ = reader.execute_batch(
+                    "PRAGMA query_only = ON;
+                     PRAGMA temp_store = MEMORY;
+                     PRAGMA cache_size = -32000;
+                     PRAGMA mmap_size = 268435456;",
+                );
+                let _ = reader.busy_timeout(Duration::from_secs(5));
+                return Ok(Self {
+                    conn: store.conn,
+                    read_conn: Arc::new(Mutex::new(reader)),
+                    tombstones: store.tombstones,
+                });
+            }
+        }
+        Ok(store)
     }
 
     pub fn open_in_memory() -> Result<Self, MailError> {
@@ -139,9 +163,12 @@ impl Store {
              PRAGMA mmap_size = 268435456;",
         );
         conn.busy_timeout(Duration::from_secs(5))?;
+        let conn = Arc::new(Mutex::new(conn));
+        let read_conn = Arc::clone(&conn);
         Ok(Self {
-            conn: Mutex::new(conn),
-            tombstones: Mutex::new(HashMap::new()),
+            conn,
+            read_conn,
+            tombstones: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
@@ -149,6 +176,12 @@ impl Store {
         self.conn
             .lock()
             .map_err(|_| MailError::Lock("verrou de la base locale empoisonné".to_string()))
+    }
+
+    fn read_conn(&self) -> Result<MutexGuard<'_, Connection>, MailError> {
+        self.read_conn
+            .lock()
+            .map_err(|_| MailError::Lock("verrou lecture de la base locale empoisonné".to_string()))
     }
 
     /// Applies pending migrations. Idempotent.
@@ -162,6 +195,9 @@ impl Store {
             backfill_attachment_flags(&conn)?;
             backfill_search_index(&conn)?;
             backfill_contacts(&conn)?;
+            if version < 14 {
+                backfill_message_references(&conn)?;
+            }
             conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
         let healed = heal_reply_threads_on(&conn)?;
@@ -185,7 +221,7 @@ impl Store {
     /// closed. An account the store has never seen is enabled (`accounts.pgp`
     /// defaults to `1`).
     pub fn pgp_enabled(&self, account_id: &str) -> Result<bool, MailError> {
-        let conn = self.conn()?;
+        let conn = self.read_conn()?;
         let stored: Option<i64> = conn
             .query_row(
                 "SELECT pgp FROM accounts WHERE id = ?1",
@@ -246,13 +282,13 @@ impl Store {
     }
 
     pub fn get_folder(&self, account_id: &str, path: &str) -> Result<Option<Folder>, MailError> {
-        let conn = self.conn()?;
+        let conn = self.read_conn()?;
         get_folder_on(&conn, account_id, path)
     }
 
     /// Every folder known for one account, by path.
     pub fn list_folders(&self, account_id: &str) -> Result<Vec<Folder>, MailError> {
-        let conn = self.conn()?;
+        let conn = self.read_conn()?;
         let mut statement = conn.prepare(
             "SELECT account_id, path, name, role, uidvalidity, uidnext, last_sync_at, modseq, \
              delimiter FROM folders WHERE account_id = ?1 ORDER BY path",
@@ -267,7 +303,7 @@ impl Store {
 
     /// Message totals per folder, computed from the local store (no IMAP round-trip).
     pub fn folder_counts(&self, account_id: &str) -> Result<Vec<FolderCount>, MailError> {
-        let conn = self.conn()?;
+        let conn = self.read_conn()?;
         let mut statement = conn.prepare(
             "SELECT folder_path, COUNT(*), COALESCE(SUM(unread), 0) \
              FROM messages WHERE account_id = ?1 GROUP BY folder_path ORDER BY folder_path",
@@ -288,7 +324,7 @@ impl Store {
 
     /// Every account as `(id, label, email)`, in insertion order.
     pub fn list_accounts(&self) -> Result<Vec<(String, String, String)>, MailError> {
-        let conn = self.conn()?;
+        let conn = self.read_conn()?;
         let mut statement = conn.prepare("SELECT id, label, email FROM accounts ORDER BY rowid")?;
         let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
         let mut accounts = Vec::new();
@@ -310,6 +346,10 @@ impl Store {
         )?;
         deleted += tx.execute(
             "DELETE FROM attachments WHERE account_id = ?1",
+            params![account_id],
+        )?;
+        tx.execute(
+            "DELETE FROM message_references WHERE account_id = ?1",
             params![account_id],
         )?;
         deleted += tx.execute(
@@ -396,6 +436,13 @@ impl Store {
                 &message.attachments,
             )?;
         }
+        sync_message_references(
+            &tx,
+            &message.account_id,
+            &message.folder_path,
+            message.uid,
+            &message.references,
+        )?;
         index_message(
             &tx,
             rowid_of(&tx, &message.account_id, &message.folder_path, message.uid)?,
@@ -479,6 +526,13 @@ impl Store {
                         &message.attachments,
                     )?;
                 }
+                sync_message_references(
+                    &tx,
+                    &message.account_id,
+                    &message.folder_path,
+                    message.uid,
+                    &message.references,
+                )?;
                 index_message(
                     &tx,
                     rowid_of(&tx, &message.account_id, &message.folder_path, message.uid)?,
@@ -604,7 +658,7 @@ impl Store {
         folder_path: &str,
         uid: u32,
     ) -> Result<Option<Message>, MailError> {
-        let conn = self.conn()?;
+        let conn = self.read_conn()?;
         let sql = format!(
             "SELECT {MESSAGE_COLUMNS} FROM messages \
              WHERE account_id = ?1 AND folder_path = ?2 AND uid = ?3"
@@ -629,7 +683,7 @@ impl Store {
         account_id: &str,
         folder_path: &str,
     ) -> Result<HashMap<u32, Flags>, MailError> {
-        let conn = self.conn()?;
+        let conn = self.read_conn()?;
         let mut statement = conn.prepare(
             "SELECT uid, unread, starred, answered FROM messages \
              WHERE account_id = ?1 AND folder_path = ?2",
@@ -717,7 +771,7 @@ impl Store {
     /// Inclut aussi les décisions `source = 'rspamd'` afin que les spams
     /// déplacés vers le dossier Spam restent comptabilisés.
     pub fn spam_stats(&self, threshold: f64) -> Result<(u64, u64, u64), MailError> {
-        let conn = self.conn()?;
+        let conn = self.read_conn()?;
         let (msg_scored, msg_spam, msg_phishing): (i64, i64, i64) = conn.query_row(
             "SELECT \
                 COUNT(spam_score), \
@@ -754,7 +808,7 @@ impl Store {
         account_id: &str,
         message_id: &str,
     ) -> Result<Option<(String, u32)>, MailError> {
-        let conn = self.conn()?;
+        let conn = self.read_conn()?;
         let found = conn
             .query_row(
                 "SELECT folder_path, uid FROM messages \
@@ -772,7 +826,7 @@ impl Store {
         account_id: &str,
         message_id: &str,
     ) -> Result<Option<String>, MailError> {
-        let conn = self.conn()?;
+        let conn = self.read_conn()?;
         thread_of_message_on(&conn, account_id, message_id)
     }
 
@@ -964,6 +1018,10 @@ impl Store {
             "DELETE FROM attachments WHERE account_id = ?1 AND folder_path = ?2",
             params![account_id, folder_path],
         )?;
+        tx.execute(
+            "DELETE FROM message_references WHERE account_id = ?1 AND folder_path = ?2",
+            params![account_id, folder_path],
+        )?;
         tx.commit()?;
         Ok(deleted)
     }
@@ -999,6 +1057,10 @@ impl Store {
         )?;
         tx.execute(
             "DELETE FROM attachments WHERE account_id = ?1 AND folder_path = ?2",
+            params![account_id, folder_path],
+        )?;
+        tx.execute(
+            "DELETE FROM message_references WHERE account_id = ?1 AND folder_path = ?2",
             params![account_id, folder_path],
         )?;
         tx.execute(
@@ -1038,7 +1100,7 @@ impl Store {
         limit: i64,
         offset: i64,
     ) -> Result<Vec<Message>, MailError> {
-        let conn = self.conn()?;
+        let conn = self.read_conn()?;
         messages_in_folder_on(&conn, account_id, folder_path, limit, offset)
     }
 
@@ -1050,7 +1112,7 @@ impl Store {
         folder_path: &str,
         limit: usize,
     ) -> Result<Vec<u32>, MailError> {
-        let conn = self.conn()?;
+        let conn = self.read_conn()?;
         let mut statement = conn.prepare(
             "SELECT uid FROM messages \
              WHERE account_id = ?1 AND folder_path = ?2 \
@@ -1069,7 +1131,7 @@ impl Store {
     /// case-insensitive substring of the name or the address, empty for the
     /// whole list.
     pub fn contacts(&self, query: &str, limit: i64) -> Result<Vec<Contact>, MailError> {
-        let conn = self.conn()?;
+        let conn = self.read_conn()?;
         let mut statement = conn.prepare(CONTACTS_SQL)?;
         let rows = statement.query_map(params![like_pattern(query), limit.max(0)], |row| {
             Ok(Contact {
@@ -1148,7 +1210,7 @@ impl Store {
         account_id: &str,
         filter: &SearchFilter<'_>,
     ) -> Result<Vec<Message>, MailError> {
-        let conn = self.conn()?;
+        let conn = self.read_conn()?;
         let matched = fts_query(filter);
         if matched.is_none() && !filter.q.trim().is_empty() {
             return Ok(Vec::new());
@@ -1229,7 +1291,7 @@ impl Store {
         limit: i64,
         offset: i64,
     ) -> Result<Vec<Thread>, MailError> {
-        let conn = self.conn()?;
+        let conn = self.read_conn()?;
         let folder_role = get_folder_on(&conn, account_id, folder_path)?.map(|folder| folder.role);
         let sent = folder_role == Some(FolderRole::Sent);
         let include_sent_replies = !matches!(
@@ -1354,7 +1416,7 @@ impl Store {
         account_id: &str,
         thread_id: &str,
     ) -> Result<Option<Thread>, MailError> {
-        let conn = self.conn()?;
+        let conn = self.read_conn()?;
         let sql = format!(
             "SELECT {MESSAGE_COLUMNS} FROM messages \
              WHERE account_id = ?1 AND thread_id = ?2 ORDER BY date ASC, uid ASC"
@@ -1393,7 +1455,7 @@ impl Store {
 
     /// Total number of cached messages across all accounts and folders.
     pub fn message_count(&self) -> Result<usize, MailError> {
-        let conn = self.conn()?;
+        let conn = self.read_conn()?;
         let count: i64 = conn.query_row("SELECT COUNT(*) FROM messages", [], |row| row.get(0))?;
         Ok(count.max(0) as usize)
     }
@@ -1606,19 +1668,64 @@ fn rethread_on(
     Ok(updated > 0)
 }
 
+fn sync_message_references(
+    conn: &Connection,
+    account_id: &str,
+    folder_path: &str,
+    uid: u32,
+    references: &[String],
+) -> Result<(), MailError> {
+    let mut del = conn.prepare_cached(
+        "DELETE FROM message_references WHERE account_id = ?1 AND folder_path = ?2 AND uid = ?3",
+    )?;
+    del.execute(params![account_id, folder_path, uid])?;
+    if references.is_empty() {
+        return Ok(());
+    }
+    let mut ins = conn.prepare_cached(
+        "INSERT OR IGNORE INTO message_references (account_id, ref_message_id, folder_path, uid) \
+         VALUES (?1, ?2, ?3, ?4)",
+    )?;
+    for reference in references {
+        if !reference.is_empty() {
+            ins.execute(params![account_id, reference, folder_path, uid])?;
+        }
+    }
+    Ok(())
+}
+
+fn backfill_message_references(conn: &Connection) -> Result<(), MailError> {
+    conn.execute(
+        "INSERT OR IGNORE INTO message_references (account_id, ref_message_id, folder_path, uid) \
+         SELECT m.account_id, j.value, m.folder_path, m.uid \
+         FROM messages m, json_each(m.references_json) AS j \
+         WHERE m.references_json IS NOT NULL AND m.references_json <> '[]' \
+           AND j.value IS NOT NULL AND j.value <> ''",
+        [],
+    )?;
+    Ok(())
+}
+
 fn relink_replies_on(
     conn: &Connection,
     account_id: &str,
     message_id: &str,
     thread_id: &str,
 ) -> Result<usize, MailError> {
-    let updated = conn.execute(
-        "UPDATE messages SET thread_id = ?3 WHERE account_id = ?1 \
-         AND (in_reply_to = ?2 OR EXISTS (\
-             SELECT 1 FROM json_each(messages.references_json) WHERE value = ?2)) \
-         AND thread_id IS NOT ?3",
-        params![account_id, message_id, thread_id],
+    let mut by_in_reply_to = conn.prepare_cached(
+        "UPDATE messages SET thread_id = ?3 \
+         WHERE account_id = ?1 AND in_reply_to = ?2 AND thread_id IS NOT ?3",
     )?;
+    let mut updated = by_in_reply_to.execute(params![account_id, message_id, thread_id])?;
+
+    let mut by_reference = conn.prepare_cached(
+        "UPDATE messages SET thread_id = ?3 \
+         WHERE (account_id, folder_path, uid) IN (\
+             SELECT account_id, folder_path, uid FROM message_references \
+             WHERE account_id = ?1 AND ref_message_id = ?2) \
+         AND thread_id IS NOT ?3",
+    )?;
+    updated += by_reference.execute(params![account_id, message_id, thread_id])?;
     Ok(updated)
 }
 
@@ -1792,6 +1899,13 @@ fn delete_messages_on(
     tx.execute(
         &format!(
             "DELETE FROM attachments WHERE account_id = ?1 AND folder_path = ?2 \
+             AND uid IN ({placeholders})"
+        ),
+        values.as_slice(),
+    )?;
+    tx.execute(
+        &format!(
+            "DELETE FROM message_references WHERE account_id = ?1 AND folder_path = ?2 \
              AND uid IN ({placeholders})"
         ),
         values.as_slice(),
@@ -2590,7 +2704,7 @@ impl Store {
         folder_path: &str,
         uid: u32,
     ) -> Result<Option<MailDecision>, MailError> {
-        let conn = self.conn()?;
+        let conn = self.read_conn()?;
         let sql = format!(
             "SELECT {DECISION_COLUMNS} FROM mail_decisions \
              WHERE account_id = ?1 AND folder_path = ?2 AND uid = ?3"
@@ -2615,7 +2729,7 @@ impl Store {
         if uids.is_empty() {
             return Ok(Vec::new());
         }
-        let conn = self.conn()?;
+        let conn = self.read_conn()?;
         let json = serde_json::to_string(uids)?;
         let sql = format!(
             "SELECT {DECISION_COLUMNS} FROM mail_decisions \
@@ -2636,7 +2750,7 @@ impl Store {
         &self,
         message_id: &str,
     ) -> Result<Option<MailDecision>, MailError> {
-        let conn = self.conn()?;
+        let conn = self.read_conn()?;
         let sql = format!(
             "SELECT {DECISION_COLUMNS} FROM mail_decisions \
              WHERE message_id = ?1 ORDER BY decided_at DESC LIMIT 1"
@@ -2652,7 +2766,7 @@ impl Store {
         &self,
         message_id: &str,
     ) -> Result<Option<(String, String, u32)>, MailError> {
-        let conn = self.conn()?;
+        let conn = self.read_conn()?;
         conn.query_row(
             "SELECT account_id, folder_path, uid FROM messages \
              WHERE message_id = ?1 ORDER BY date DESC LIMIT 1",
@@ -2669,7 +2783,7 @@ impl Store {
         folder_path: Option<&str>,
         limit: usize,
     ) -> Result<Vec<MailDecision>, MailError> {
-        let conn = self.conn()?;
+        let conn = self.read_conn()?;
         let bounded = (limit.clamp(1, 2000)) as i64;
         let mut clauses: Vec<&str> = Vec::new();
         let mut values: Vec<Box<dyn ToSql>> = Vec::new();
@@ -3177,5 +3291,97 @@ mod tests {
             .get_decision("perso", "INBOX", 42)
             .expect("empty")
             .is_none());
+    }
+
+    #[test]
+    fn relink_replies_uses_indexed_message_references_without_table_scan() {
+        let store = Store::open_in_memory().expect("open");
+        store.migrate().expect("migrate");
+
+        let conn = store.conn().expect("conn");
+        let plan: Vec<String> = conn
+            .prepare(
+                "EXPLAIN QUERY PLAN \
+                 UPDATE messages SET thread_id = ?3 \
+                 WHERE (account_id, folder_path, uid) IN (\
+                     SELECT account_id, folder_path, uid FROM message_references \
+                     WHERE account_id = ?1 AND ref_message_id = ?2) \
+                 AND thread_id IS NOT ?3",
+            )
+            .expect("prepare")
+            .query_map(params!["perso", "<root@ex>", "thread-root"], |row| {
+                row.get::<_, String>(3)
+            })
+            .expect("query")
+            .collect::<Result<_, _>>()
+            .expect("rows");
+        let joined = plan.join(" | ");
+        assert!(
+            joined.contains("message_references"),
+            "query plan should use message_references index, got: {joined}"
+        );
+        assert!(
+            !joined.contains("SCAN messages"),
+            "query plan must not full-scan messages, got: {joined}"
+        );
+    }
+
+    #[test]
+    fn migration_v14_backfills_message_references_and_relinks_replies() {
+        let store = Store::open_in_memory().expect("open");
+        store.migrate().expect("migrate");
+        {
+            let conn = store.conn().expect("conn");
+            conn.execute(
+                "INSERT INTO messages (account_id, folder_path, uid, uidvalidity, thread_id, \
+                 message_id, in_reply_to, references_json, from_json, to_json, cc_json, subject, \
+                 date, unread, starred, answered, size, pgp, preview) \
+                 VALUES ('perso', 'INBOX', 10, 1, 'old-thread', '<child@ex>', NULL, \
+                 '[\"<root@ex>\",\"<mid@ex>\"]', '{\"name\":null,\"email\":\"a@ex\"}', '[]', '[]', 'Re: Test', \
+                 '2026-01-01T00:00:00Z', 1, 0, 0, 100, 'none', '')",
+                [],
+            )
+            .expect("seed message");
+            conn.execute("DELETE FROM message_references", [])
+                .expect("clear refs");
+            conn.pragma_update(None, "user_version", 13)
+                .expect("set v13");
+        }
+
+        store.migrate().expect("migrate to v14");
+        let updated = store
+            .relink_replies("perso", "<root@ex>", "root-thread")
+            .expect("relink");
+        assert_eq!(updated, 1);
+        let msg = store
+            .get_message("perso", "INBOX", 10)
+            .expect("get")
+            .expect("present");
+        assert_eq!(msg.thread_id, "root-thread");
+    }
+
+    #[test]
+    fn file_store_reads_concurrently_while_write_lock_is_held() {
+        let path = std::env::temp_dir().join(format!(
+            "lavande-store-wal-test-{}-{}.db",
+            std::process::id(),
+            rand::random::<u64>()
+        ));
+        let store = Store::open(&path).expect("open file");
+        store.migrate().expect("migrate");
+        store
+            .upsert_account("perso", "Perso", "me@example.com")
+            .expect("account");
+
+        // Hold the write mutex and verify reads on `read_conn` do not deadlock.
+        let _write_guard = store.conn().expect("write lock");
+        let accounts = store.list_accounts().expect("concurrent read");
+        assert_eq!(accounts.len(), 1);
+        drop(_write_guard);
+        drop(store);
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("db-wal"));
+        let _ = std::fs::remove_file(path.with_extension("db-shm"));
     }
 }

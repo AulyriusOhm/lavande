@@ -156,9 +156,100 @@ pub async fn shutdown_signal() {
     tracing::info!("arrêt demandé");
 }
 
+/// Taille maximale du fichier de log avant rotation (`daemon.log` → `daemon.log.1`).
+const MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
+
+struct RotatingLogWriter {
+    path: PathBuf,
+    inner: std::sync::Mutex<Option<std::fs::File>>,
+}
+
+impl RotatingLogWriter {
+    fn open(log_dir: &std::path::Path) -> Option<Self> {
+        let _ = std::fs::create_dir_all(log_dir);
+        let path = log_dir.join("daemon.log");
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .ok()?;
+        Some(Self {
+            path,
+            inner: std::sync::Mutex::new(Some(file)),
+        })
+    }
+
+    fn write_bytes(&self, buf: &[u8]) {
+        use std::io::Write;
+        let _ = std::io::stderr().write_all(buf);
+        let Ok(mut guard) = self.inner.lock() else {
+            return;
+        };
+        if let Some(file) = guard.as_mut() {
+            let _ = file.write_all(buf);
+            if file.metadata().is_ok_and(|meta| meta.len() >= MAX_LOG_BYTES) {
+                *guard = None;
+                let rotated = self.path.with_extension("log.1");
+                let _ = std::fs::rename(&self.path, &rotated);
+                *guard = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&self.path)
+                    .ok();
+            }
+        }
+    }
+}
+
+struct TeeLogHandle(Arc<RotatingLogWriter>);
+
+impl std::io::Write for TeeLogHandle {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.write_bytes(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn log_level_from_env() -> tracing::Level {
+    match std::env::var("RUST_LOG")
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "trace" => tracing::Level::TRACE,
+        "debug" => tracing::Level::DEBUG,
+        "warn" | "warning" => tracing::Level::WARN,
+        "error" => tracing::Level::ERROR,
+        _ => tracing::Level::INFO,
+    }
+}
+
+/// Initialise `tracing_subscriber` (idempotent) : écrit sur `stderr` et, quand
+/// `log_dir` est fourni, dans `<log_dir>/daemon.log` avec rotation à 5 Mo.
+/// Respecte `RUST_LOG` (`trace|debug|info|warn|error`, `info` par défaut).
+pub fn init_logging(log_dir: Option<&std::path::Path>) {
+    let level = log_level_from_env();
+    if let Some(writer) = log_dir.and_then(RotatingLogWriter::open) {
+        let shared = Arc::new(writer);
+        let _ = tracing_subscriber::fmt()
+            .with_max_level(level)
+            .with_ansi(false)
+            .with_writer(move || TeeLogHandle(Arc::clone(&shared)))
+            .try_init();
+    } else {
+        let _ = tracing_subscriber::fmt().with_max_level(level).try_init();
+    }
+}
+
 /// Binds `bind` and serves the API until the process ends. Used by the daemon
 /// and by the Tauri shell, which embeds the router in the app itself.
 pub async fn serve(bind: &str, data_dir: PathBuf, tls: TlsOptions) -> Result<(), String> {
+    init_logging(Some(&data_dir));
     let state = Arc::new(
         AppState::open(&data_dir, tls)
             .await

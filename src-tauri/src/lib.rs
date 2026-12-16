@@ -452,6 +452,7 @@ pub fn run() {
         .setup(|app| {
             let to_boxed = |error: String| -> Box<dyn std::error::Error> { error.into() };
             let data_dir = app_data_dir(app.handle()).map_err(to_boxed)?;
+            lavande_mail_api::init_logging(Some(&data_dir));
             let connection = connection::load(&data_dir).map_err(to_boxed)?;
             if !connection.uses_embedded_daemon(&data_dir) {
                 println!(

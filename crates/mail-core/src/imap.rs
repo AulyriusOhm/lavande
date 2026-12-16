@@ -413,7 +413,30 @@ pub async fn sync_folder(
     folder_path: &str,
     mapping: &FolderMapping,
 ) -> Result<SyncReport, MailError> {
-    reconcile(session, store, account_id, folder_path, Some(mapping)).await
+    reconcile(session, store, account_id, folder_path, Some(mapping), None).await
+}
+
+/// Like `sync_folder`, but caps how many new messages are imported in a single
+/// pass (newest UIDs first). When the folder still has older messages left to
+/// backfill, `last_sync_at` and `modseq` are left untouched so the next pass
+/// resumes automatically without starving other folders or accounts.
+pub async fn sync_folder_bounded(
+    session: &mut ImapSession,
+    store: &Store,
+    account_id: &str,
+    folder_path: &str,
+    mapping: &FolderMapping,
+    max_import_messages: usize,
+) -> Result<SyncReport, MailError> {
+    reconcile(
+        session,
+        store,
+        account_id,
+        folder_path,
+        Some(mapping),
+        Some(max_import_messages),
+    )
+    .await
 }
 
 /// Brings one folder in step with the server. When the store holds the
@@ -430,6 +453,7 @@ async fn reconcile(
     account_id: &str,
     folder_path: &str,
     mapping: Option<&FolderMapping>,
+    max_import: Option<usize>,
 ) -> Result<SyncReport, MailError> {
     let condstore = condstore_ready(session).await;
     let (mailbox, condstore) = select_folder(session, folder_path, condstore).await?;
@@ -488,7 +512,14 @@ async fn reconcile(
         }
     }
 
-    let local = store.flags_in_folder(account_id, folder_path)?;
+    let local = {
+        let store = store.clone();
+        let account = account_id.to_string();
+        let folder = folder_path.to_string();
+        tokio::task::spawn_blocking(move || store.flags_in_folder(&account, &folder))
+            .await
+            .map_err(|error| MailError::Lock(format!("tâche lecture flags interrompue : {error}")))??
+    };
     let server = server_state(session).await?;
 
     let vanished: Vec<u32> = local
@@ -508,28 +539,52 @@ async fn reconcile(
     changed.sort_unstable_by_key(|(uid, _)| *uid);
     new_uids.sort_unstable_by(|a, b| b.cmp(a));
 
+    let (removed, flags_updated) = {
+        let store = store.clone();
+        let account = account_id.to_string();
+        let folder = folder_path.to_string();
+        tokio::task::spawn_blocking(move || -> Result<(usize, usize), MailError> {
+            let removed = store.delete_messages(&account, &folder, &vanished)?;
+            let flags_updated = store.set_flags_batch(&account, &folder, &changed)?;
+            Ok((removed, flags_updated))
+        })
+        .await
+        .map_err(|error| MailError::Lock(format!("tâche mise à jour flags interrompue : {error}")))??
+    };
+
     let mut report = SyncReport {
         uidvalidity_changed,
         uidnext,
-        removed: store.delete_messages(account_id, folder_path, &vanished)?,
-        flags_updated: store.set_flags_batch(account_id, folder_path, &changed)?,
+        removed,
+        flags_updated,
         ..SyncReport::default()
+    };
+
+    let truncated = match max_import {
+        Some(limit) if new_uids.len() > limit => {
+            new_uids.truncate(limit);
+            true
+        }
+        _ => false,
     };
 
     for batch in new_uids.chunks(IMPORT_BATCH) {
         report.inserted += import_metadata(session, store, &target, batch, &server).await?;
+        tokio::task::yield_now().await;
     }
     report.preview_uids = newest(&new_uids).to_vec();
     report.new_uids = scoring_uids(&new_uids);
 
-    record_sync(
-        store,
-        &target,
-        stored.as_ref(),
-        mapping,
-        uidnext,
-        mailbox.highest_modseq,
-    )?;
+    if !truncated {
+        record_sync(
+            store,
+            &target,
+            stored.as_ref(),
+            mapping,
+            uidnext,
+            mailbox.highest_modseq,
+        )?;
+    }
     Ok(report)
 }
 
@@ -844,19 +899,37 @@ async fn import_metadata(
     server: &HashMap<u32, (Flags, u32)>,
 ) -> Result<usize, MailError> {
     let fetches = fetch_headers(session, uids).await?;
-    let mut batch = Vec::with_capacity(fetches.len());
-    for fetch in fetches {
-        let (Some(uid), Some(raw)) = (fetch.uid, fetch.header()) else {
-            continue;
+    let items: Vec<(Fetch, u32, Flags, u32)> = fetches
+        .into_iter()
+        .filter_map(|fetch| {
+            let uid = fetch.uid?;
+            let (flags, size) = *server.get(&uid)?;
+            Some((fetch, uid, flags, size))
+        })
+        .collect();
+    let store = store.clone();
+    let account_id = target.account_id.to_string();
+    let folder_path = target.folder_path.to_string();
+    let uidvalidity = target.uidvalidity;
+    tokio::task::spawn_blocking(move || {
+        let owned_target = Target {
+            account_id: &account_id,
+            folder_path: &folder_path,
+            uidvalidity,
         };
-        let Some((flags, size)) = server.get(&uid) else {
-            continue;
-        };
-        if let Some(entry) = build_header(store, target, uid, *flags, *size, raw) {
-            batch.push(entry);
+        let mut batch = Vec::with_capacity(items.len());
+        for (fetch, uid, flags, size) in &items {
+            let Some(raw) = fetch.header() else {
+                continue;
+            };
+            if let Some(entry) = build_header(&store, &owned_target, *uid, *flags, *size, raw) {
+                batch.push(entry);
+            }
         }
-    }
-    store.upsert_headers_batch(&batch)
+        store.upsert_headers_batch(&batch)
+    })
+    .await
+    .map_err(|error| MailError::Lock(format!("tâche d'import interrompue : {error}")))?
 }
 
 /// The `uid1,uid2,…` set a `UID FETCH` selector takes.
@@ -891,11 +964,6 @@ pub async fn import_headers(
     if uids.is_empty() {
         return Ok(0);
     }
-    let target = Target {
-        account_id,
-        folder_path,
-        uidvalidity,
-    };
     let fetches: Vec<Fetch> = session
         .uid_fetch(
             uid_selector(uids),
@@ -906,17 +974,31 @@ pub async fn import_headers(
         .try_collect()
         .await
         .map_err(imap_error)?;
-    let mut batch = Vec::with_capacity(fetches.len());
-    for fetch in fetches {
-        let (Some(uid), Some(raw)) = (fetch.uid, fetch.header()) else {
-            continue;
+    let store = store.clone();
+    let account_id = account_id.to_string();
+    let folder_path = folder_path.to_string();
+    tokio::task::spawn_blocking(move || {
+        let owned_target = Target {
+            account_id: &account_id,
+            folder_path: &folder_path,
+            uidvalidity,
         };
-        let size = fetch.size.unwrap_or_default();
-        if let Some(entry) = build_header(store, &target, uid, flags_of(&fetch), size, raw) {
-            batch.push(entry);
+        let mut batch = Vec::with_capacity(fetches.len());
+        for fetch in &fetches {
+            let (Some(uid), Some(raw)) = (fetch.uid, fetch.header()) else {
+                continue;
+            };
+            let size = fetch.size.unwrap_or_default();
+            if let Some(entry) =
+                build_header(&store, &owned_target, uid, flags_of(fetch), size, raw)
+            {
+                batch.push(entry);
+            }
         }
-    }
-    store.upsert_headers_batch(&batch)
+        store.upsert_headers_batch(&batch)
+    })
+    .await
+    .map_err(|error| MailError::Lock(format!("tâche d'import d'en-têtes interrompue : {error}")))?
 }
 
 /// A server-side `SEARCH`, one field per IMAP key: the server matches bodies and
@@ -1370,7 +1452,7 @@ pub async fn move_messages(
     }
     match move_on_server(session, store, account_id, from_path, uids, to_path).await {
         Ok(()) => {
-            reconcile(session, store, account_id, to_path, None).await?;
+            reconcile(session, store, account_id, to_path, None, None).await?;
             Ok(())
         }
         Err(error) => {
@@ -1414,7 +1496,7 @@ async fn undo_drop(
     uids: &[u32],
 ) {
     store.forget_tombstones(account_id, folder_path, uids);
-    let _ = reconcile(session, store, account_id, folder_path, None).await;
+    let _ = reconcile(session, store, account_id, folder_path, None, None).await;
 }
 
 /// The wire half of a move, `drop_locally` included: the rows go once the
@@ -1477,7 +1559,7 @@ pub async fn append_sent(
         .append(folder_path, Some("(\\Seen)"), None, raw)
         .await
         .map_err(imap_error)?;
-    reconcile(session, store, account_id, folder_path, None).await?;
+    reconcile(session, store, account_id, folder_path, None, None).await?;
     Ok(())
 }
 
@@ -1496,7 +1578,7 @@ pub async fn append_draft(
         .append(folder_path, Some("(\\Draft \\Seen)"), None, raw)
         .await
         .map_err(imap_error)?;
-    reconcile(session, store, account_id, folder_path, None).await?;
+    reconcile(session, store, account_id, folder_path, None, None).await?;
     Ok(())
 }
 

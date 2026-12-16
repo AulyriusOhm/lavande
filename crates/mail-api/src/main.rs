@@ -19,9 +19,7 @@ const DEFAULT_BIND: &str = "127.0.0.1:8790";
 
 #[tokio::main]
 async fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    lavande_mail_api::init_logging(data_dir().ok().as_deref());
     if let Err(error) = run().await {
         tracing::error!(error = %error, "lavande-maild s'arrête");
         eprintln!("lavande-maild : {error}");
