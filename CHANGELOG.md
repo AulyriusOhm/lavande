@@ -20,6 +20,22 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [0.9.19] — 2026-12-16 — Lecture à une main et copie des conversations
+
+Sur mobile, les actions courantes restent à portée du pouce. Sur ordinateur comme sur téléphone, tu peux copier tout un échange en texte brut.
+
+### Nouveautés
+- **Copier la conversation** — Dans le menu « Plus d’actions » d’un mail, copie les messages dans l’ordre chronologique avec leurs en-têtes et les noms des pièces jointes.
+
+### Améliorations
+- **Lecture à une main** — Supprimer, Analyse IA, Agenda et Répondre sont regroupés en bas du message, comme dans la barre de navigation de la boîte.
+- **Suivi des tâches sur mobile** — Après une réponse, touche le statut souhaité dans la liste pour mettre à jour la tâche liée au mail.
+- **Nouveau message plus compact** — Sur ordinateur, le bouton d’écriture prend moins de place au-dessus des dossiers.
+- **Barre latérale allégée** — Sur ordinateur, les détails de la clé PGP restent dans les réglages et ne prennent plus de place sous les dossiers.
+
+### Correctifs
+- **Retour en haut de la boîte** — Sur mobile, le bandeau se déplie progressivement au lieu de reprendre sa hauteur d’un coup.
+
 ## [0.9.18] — 2026-12-16 — Dossiers fusionnés, synchro multi-dossiers et planification liée aux mails
 
 Les dossiers entrants se rafraîchissent désormais automatiquement en arrière-plan, le résumé IA couvre l’ensemble de ta réception et tes tâches de planification suivent les réponses reçues par mail.
