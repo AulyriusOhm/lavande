@@ -365,6 +365,44 @@ pub async fn list_folders(
     Ok(folders)
 }
 
+/// Checks whether a folder changed on the server since its last local sync,
+/// using a lightweight `STATUS` command (no `SELECT`, no metadata fetch).
+/// Returns `true` if the folder was never synced, if `UIDVALIDITY`/`UIDNEXT`
+/// moved, or if its message or unread count differs from the local store.
+pub async fn folder_needs_sync(
+    session: &mut ImapSession,
+    store: &Store,
+    account_id: &str,
+    folder_path: &str,
+    local_total: usize,
+    local_unread: usize,
+) -> Result<bool, MailError> {
+    let Some(stored) = store.get_folder(account_id, folder_path)? else {
+        return Ok(true);
+    };
+    if stored.last_sync_at.is_none() {
+        return Ok(true);
+    }
+    let status = session
+        .status(folder_path, "(UIDVALIDITY UIDNEXT MESSAGES UNSEEN)")
+        .await
+        .map_err(imap_error)?;
+    let uidvalidity = uidvalidity_of(&status, account_id)?;
+    let uidnext = uidnext_of(&status, account_id)?;
+    if stored.uidvalidity != uidvalidity || stored.uidnext != uidnext {
+        return Ok(true);
+    }
+    if status.exists as usize != local_total {
+        return Ok(true);
+    }
+    if let Some(unseen) = status.unseen {
+        if unseen as usize != local_unread {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Syncs one folder against the server state. A server that advertises
 /// CONDSTORE gets the incremental pass, every other server — and every
 /// CONDSTORE failure — the full one.

@@ -135,6 +135,7 @@ export function folderTargets(
   accountIds: string[],
   role: FolderId,
   path?: string,
+  mergedFolders?: Record<string, { enabled: boolean; folders: string[] }>,
 ): { accountId: string; path: string }[] {
   if (role === "unified") {
     const seen = new Set<string>();
@@ -142,6 +143,25 @@ export function folderTargets(
     for (const accountId of accountIds) {
       for (const record of records) {
         if (record.accountId !== accountId || !UNIFIED_FOLDERS.includes(record.role)) continue;
+        const key = `${record.accountId}:${record.path}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        targets.push({ accountId, path: record.path });
+      }
+    }
+    return targets;
+  }
+  if (role === "merged") {
+    const seen = new Set<string>();
+    const targets: { accountId: string; path: string }[] = [];
+    for (const accountId of accountIds) {
+      const config = mergedFolders?.[accountId];
+      if (!config || !config.enabled || config.folders.length === 0) continue;
+      for (const wanted of config.folders) {
+        const record = records.find(
+          (entry) => entry.accountId === accountId && entry.path === wanted,
+        );
+        if (!record) continue;
         const key = `${record.accountId}:${record.path}`;
         if (seen.has(key)) continue;
         seen.add(key);

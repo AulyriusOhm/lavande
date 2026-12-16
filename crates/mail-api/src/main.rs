@@ -47,6 +47,7 @@ async fn run() -> Result<(), String> {
     tracing::info!(%address, data = %data_dir.display(), "lavande-maild écoute");
 
     events::watch_all(&state).await;
+    events::spawn_background_folder_sync(&state);
     axum::serve(listener, app(state))
         .with_graceful_shutdown(shutdown_signal())
         .await

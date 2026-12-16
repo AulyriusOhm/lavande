@@ -11,12 +11,14 @@ export type FolderId =
   | "archive"
   | "trash"
   | "other"
-  | "unified";
+  | "unified"
+  | "merged";
 
 /** Libellés par rôle IMAP : le serveur ne renvoie que des rôles. */
 export const FOLDER_LABELS: Record<FolderId, string> = {
   inbox: "Boîte de réception",
   unified: "Boîte unifiée",
+  merged: "Tous",
   sent: "Envoyés",
   drafts: "Brouillons",
   archive: "Archives",

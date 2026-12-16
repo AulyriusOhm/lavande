@@ -135,6 +135,7 @@ import { ZimbraFiltersPanel } from "@/components/zimbra-filters";
 import { ZimbraTagsPanel } from "@/components/zimbra-tags";
 import { hasZimbraAccount } from "@/lib/zimbra";
 import { AiFoldersPicker } from "@/components/ai-folders-picker";
+import { MergedFoldersPicker } from "@/components/merged-folders-picker";
 import { ShortcutList } from "@/components/shortcut-list";
 import { detectModKey } from "@/lib/shortcuts";
 import { requestNotifications } from "@/lib/notify";
@@ -762,6 +763,32 @@ export function SettingsScreen({
               </Row>
             </Card>
           </BlurFade>
+
+          {mode === "api" && accounts.length > 0 ? (
+            <>
+              <SectionTitle hint="ex. Réception + Informatique">Dossier fusionné</SectionTitle>
+              <BlurFade delay={0.08}>
+                <div className="mx-5 space-y-3">
+                  {accounts.map((item) => (
+                    <Card key={item.id} className="overflow-hidden">
+                      <div className="flex items-center gap-2.5 px-3.5 pt-3 pb-1">
+                        <span
+                          className="grid size-7 shrink-0 place-items-center rounded-xl text-[11px] font-black"
+                          style={{ backgroundColor: item.color, color: accentContrast(item.color) }}
+                        >
+                          {item.label[0]}
+                        </span>
+                        <p className="min-w-0 flex-1 truncate text-[12.5px] font-bold text-ink">
+                          {item.label}
+                        </p>
+                      </div>
+                      <MergedFoldersPicker account={item} variant="mobile" />
+                    </Card>
+                  ))}
+                </div>
+              </BlurFade>
+            </>
+          ) : null}
 
           <SectionTitle hint="par compte">Périmètre de synchronisation</SectionTitle>
           <BlurFade delay={0.1}>

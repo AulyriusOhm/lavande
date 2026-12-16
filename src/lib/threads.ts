@@ -73,9 +73,21 @@ export function threadsInFolder(mails: Mail[], folder: FolderId, account?: strin
     (thread) => !account || account === ALL_ACCOUNTS || thread.primary.account === account,
   );
   if (folder === "unified") return unifiedThreads(threads);
+  if (folder === "merged") return mergedThreads(threads);
   return threads
     .filter((thread) => thread.messages.some((message) => message.folder === folder))
     .map((thread) => anchorOn(thread, folder));
+}
+
+function mergedThreads(threads: Thread[]): Thread[] {
+  return threads
+    .map((thread) => ({
+      thread,
+      messages: [...thread.messages].sort((a, b) => (a.timestamp ?? 0) - (b.timestamp ?? 0)),
+    }))
+    .filter((entry) => entry.messages.length > 0)
+    .sort((a, b) => activity(b.messages) - activity(a.messages))
+    .map((entry) => withMessages(entry.thread, entry.messages));
 }
 
 function activity(messages: Mail[]): number {

@@ -130,6 +130,7 @@ type InboxThreadRowProps = {
   thread: Thread;
   delay: number;
   showAccount: boolean;
+  showFolder: boolean;
   density: MailDensity;
   preview: MailPreview;
   previewStyle: MailPreviewStyle;
@@ -152,6 +153,7 @@ const InboxThreadRow = memo(function InboxThreadRow({
   thread,
   delay,
   showAccount,
+  showFolder,
   density,
   preview,
   previewStyle,
@@ -175,6 +177,7 @@ const InboxThreadRow = memo(function InboxThreadRow({
       thread={thread}
       delay={delay}
       showAccount={showAccount}
+      showFolder={showFolder}
       density={density}
       preview={preview}
       previewStyle={previewStyle}
@@ -281,7 +284,7 @@ export function InboxScreen({
   } = useMailStore();
 
   const smartActive = decisionReady(decisionPrefs) || Object.keys(decisions).length > 0;
-  const reception = folder === "inbox" || folder === "unified";
+  const reception = folder === "inbox" || folder === "unified" || folder === "merged";
 
   const [filter, setFilter] = useState<Filter>(() =>
     reception
@@ -1575,6 +1578,7 @@ export function InboxScreen({
                   thread={thread}
                   delay={Math.min(0.4, 0.16 + index * 0.05)}
                   showAccount={account === ALL_ACCOUNTS}
+                  showFolder={folder === "merged"}
                   density={mailDensity}
                   preview={mailPreview}
                   previewStyle={mailPreviewStyle}
@@ -1898,6 +1902,7 @@ export function AccountSwitchSheet({
 const FOLDER_ICONS = {
   inbox: Inbox,
   unified: Layers,
+  merged: Layers,
   sent: Send,
   drafts: PenLine,
   archive: Archive,

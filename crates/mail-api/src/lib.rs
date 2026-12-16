@@ -172,6 +172,7 @@ pub async fn serve(bind: &str, data_dir: PathBuf, tls: TlsOptions) -> Result<(),
         "API mail à l'écoute"
     );
     events::watch_all(&state).await;
+    events::spawn_background_folder_sync(&state);
     backup::spawn_local_scheduler(Arc::clone(&state));
     axum::serve(listener, app(state))
         .await

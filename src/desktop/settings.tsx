@@ -146,6 +146,7 @@ import { INBOX_VIEWS } from "@/lib/triage";
 import { useAiSettingsSource } from "@/components/ai-settings-source";
 import { CategoryManagerSheet, categoryColorStyle } from "@/components/category-manager-sheet";
 import { AiFoldersPicker } from "@/components/ai-folders-picker";
+import { MergedFoldersPicker } from "@/components/merged-folders-picker";
 import { CaldavCollectionPicker } from "@/components/caldav-collection-picker";
 import { ContactsSyncRow } from "@/components/contacts-sync-row";
 import { ZimbraFiltersPanel } from "@/components/zimbra-filters";
@@ -1818,14 +1819,19 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                           </form>
                         ) : null}
                         {mode === "api" && folderPanel === item.id ? (
-                          <AccountFolderPicker
-                            account={item}
-                            selection={folderSelection[item.id] ?? item.syncedFolders ?? null}
-                            onSelection={(next) =>
-                              setFolderSelection((current) => ({ ...current, [item.id]: next }))
-                            }
-                            notify={notify}
-                          />
+                          <div className="space-y-2">
+                            <AccountFolderPicker
+                              account={item}
+                              selection={folderSelection[item.id] ?? item.syncedFolders ?? null}
+                              onSelection={(next) =>
+                                setFolderSelection((current) => ({ ...current, [item.id]: next }))
+                              }
+                              notify={notify}
+                            />
+                            <div className="rounded-2xl border border-line bg-surface-2/40 pb-1.5">
+                              <MergedFoldersPicker account={item} />
+                            </div>
+                          </div>
                         ) : null}
                         {aiPanel === item.id ? (
                           <div className="mt-2 rounded-2xl border border-line bg-surface-2/40 pb-1.5">

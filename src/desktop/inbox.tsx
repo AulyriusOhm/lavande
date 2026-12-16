@@ -50,7 +50,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { FolderId, Mail, MailAttachment } from "@/lib/mail";
-import { canReplyAll, folderLabel } from "@/lib/mail";
+import { canReplyAll, folderLabel, mailFolderLabel } from "@/lib/mail";
 import { ISO_DAY, currentPeriod, summarySourceLabel, type SummaryRef, type SummaryResult } from "@/lib/summary";
 import { dueToneFor, formatDueDate } from "@/lib/tasks";
 import { downloadAttachment, openAttachment } from "@/lib/attachments";
@@ -326,6 +326,7 @@ function useInboxTier(): InboxTier {
 const FOLDER_ICONS: Record<FolderId, LucideIcon> = {
   inbox: Inbox,
   unified: Layers,
+  merged: Layers,
   sent: Forward,
   drafts: PenLine,
   archive: Archive,
@@ -1208,6 +1209,7 @@ function ThreadRow({
   preview = "ai",
   previewStyle = "signaux",
   replyStatus = null,
+  showFolder = false,
   onOpen,
   onOpenNewTab,
   onStar,
@@ -1229,6 +1231,7 @@ function ThreadRow({
   preview?: MailPreview;
   previewStyle?: MailPreviewStyle;
   replyStatus?: ThreadReplyStatus | null;
+  showFolder?: boolean;
   onOpen: (event: React.MouseEvent | null) => void;
   onOpenNewTab?: () => void;
   onStar: () => void;
@@ -1400,6 +1403,14 @@ function ThreadRow({
               {name}
             </p>
             {tight && account ? <Badge tone={accountTone(mail.account)}>{account.label}</Badge> : null}
+            {showFolder && mail.folder !== "inbox" ? (
+              <span
+                data-folder-chip={mail.source?.folderPath ?? mail.folder}
+                className="inline-flex max-w-[140px] shrink-0 items-center rounded-full bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold text-ink-muted"
+              >
+                <span className="truncate">{mailFolderLabel(mail)}</span>
+              </span>
+            ) : null}
             {replyStatus ? (
               <span
                 className={cn(
@@ -1570,7 +1581,7 @@ export function DesktopInbox({
   const smartActive = decisionReady(decisionPrefs) || Object.keys(decisions).length > 0;
   const listPreview: MailPreview =
     prefs.mailPreview === "ai" && !smartActive ? "excerpt" : prefs.mailPreview;
-  const reception = folder === "inbox" || folder === "unified";
+  const reception = folder === "inbox" || folder === "unified" || folder === "merged";
   const [filter, setFilter] = useState<Filter>(() =>
     reception
       ? resolveDefaultFilter(
@@ -3528,6 +3539,7 @@ export function DesktopInbox({
                         preview={listPreview}
                         previewStyle={prefs.mailPreviewStyle}
                         replyStatus={replyStatusFor(thread)}
+                        showFolder={folder === "merged"}
                         onOpen={(event) => selectThread(thread, index, event)}
                         onOpenNewTab={() => openInNewTab(thread.primary)}
                         onStar={() => toggleStar(thread.primary.id)}

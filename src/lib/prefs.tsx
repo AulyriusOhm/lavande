@@ -203,6 +203,8 @@ export type Prefs = {
   hiddenFolders: Record<string, string[]>;
   /** Ordre d'affichage local des dossiers, par compte (chemins IMAP). */
   folderOrder: Record<string, string[]>;
+  /** Dossier fusionné virtuel par compte (ex. « Tous » = Réception + Informatique). */
+  mergedFolders: Record<string, MergedFolderConfig>;
   /** Domaines synchronisés de chaque compte ; un compte absent suit les défauts. */
   perimeters: Record<string, AccountPerimeter>;
   /** Notifications système : nouveaux mails et rappels d'agenda. */
@@ -253,6 +255,7 @@ const DEFAULTS: Prefs = {
   sync: DEFAULT_SYNC,
   hiddenFolders: {},
   folderOrder: {},
+  mergedFolders: {},
   perimeters: {},
   notifications: DEFAULT_NOTIFICATIONS,
   updates: DEFAULT_UPDATES,
@@ -286,6 +289,7 @@ const SERVER_FIELDS = [
   "aiTasks",
   "hiddenFolders",
   "folderOrder",
+  "mergedFolders",
   "perimeters",
   "notifications",
   "environments",
@@ -315,6 +319,7 @@ type PrefsContextValue = Prefs & {
   setSync: (patch: Partial<SyncPrefs>) => void;
   setFolderHidden: (accountId: string, path: string, hidden: boolean) => void;
   setFolderOrder: (accountId: string, paths: string[]) => void;
+  setMergedFolder: (accountId: string, config: MergedFolderConfig | null) => void;
   setAccountPerimeter: (accountId: string, patch: Partial<AccountPerimeter>) => void;
   setNotifications: (patch: Partial<NotificationPrefs>) => void;
   setUpdates: (patch: Partial<UpdatesPrefs>) => void;
@@ -714,6 +719,55 @@ export const asHiddenFolders = asPathLists;
 
 export const asFolderOrder = asPathLists;
 
+export const DEFAULT_MERGED_FOLDER_LABEL = "Tous";
+
+export type MergedFolderConfig = {
+  enabled: boolean;
+  label: string;
+  folders: string[];
+};
+
+export function normalizeMergedFolder(raw: unknown): MergedFolderConfig | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const entry = raw as Record<string, unknown>;
+  const enabled = typeof entry.enabled === "boolean" ? entry.enabled : false;
+  const label =
+    typeof entry.label === "string" && entry.label.trim().length > 0
+      ? entry.label.trim().slice(0, 40)
+      : DEFAULT_MERGED_FOLDER_LABEL;
+  const folders = Array.isArray(entry.folders)
+    ? Array.from(
+        new Set(
+          entry.folders
+            .filter((item): item is string => typeof item === "string")
+            .map((item) => item.trim())
+            .filter(Boolean),
+        ),
+      )
+    : [];
+  return { enabled, label, folders };
+}
+
+export function asMergedFolders(value: unknown): Record<string, MergedFolderConfig> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const result: Record<string, MergedFolderConfig> = {};
+  for (const [accountId, raw] of Object.entries(value)) {
+    const normalized = normalizeMergedFolder(raw);
+    if (normalized) result[accountId] = normalized;
+  }
+  return result;
+}
+
+/** Retourne le dossier fusionné actif d'un compte (activé avec au moins un dossier). */
+export function activeMergedFolder(
+  mergedFolders: Record<string, MergedFolderConfig>,
+  accountId: string,
+): MergedFolderConfig | null {
+  const entry = mergedFolders[accountId];
+  if (!entry || !entry.enabled || entry.folders.length === 0) return null;
+  return entry;
+}
+
 /** Un dossier masqué l'est pour un compte et un chemin IMAP précis. */
 export function isFolderHidden(
   hiddenFolders: Record<string, string[]>,
@@ -794,6 +848,7 @@ function parsePrefs(stored: Record<string, unknown>): Prefs {
     sync: asSync(stored.sync),
     hiddenFolders: asHiddenFolders(stored.hiddenFolders),
     folderOrder: asFolderOrder(stored.folderOrder),
+    mergedFolders: asMergedFolders(stored.mergedFolders),
     perimeters: asPerimeters(stored.perimeters),
     notifications: asNotifications(stored.notifications),
     updates: asUpdates(stored.updates),
@@ -1087,6 +1142,18 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
     [],
   );
 
+  const setMergedFolder = useCallback(
+    (accountId: string, config: MergedFolderConfig | null) =>
+      write((current) => {
+        const mergedFolders = { ...current.mergedFolders };
+        const normalized = config ? normalizeMergedFolder(config) : null;
+        if (!normalized) delete mergedFolders[accountId];
+        else mergedFolders[accountId] = normalized;
+        return { ...current, mergedFolders };
+      }),
+    [],
+  );
+
   const setAccountPerimeter = useCallback(
     (accountId: string, patch: Partial<AccountPerimeter>) =>
       write((current) => ({
@@ -1268,6 +1335,7 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
       setSync,
       setFolderHidden,
       setFolderOrder,
+      setMergedFolder,
       setAccountPerimeter,
       setNotifications,
       setUpdates,
@@ -1306,6 +1374,7 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
       setSync,
       setFolderHidden,
       setFolderOrder,
+      setMergedFolder,
       setAccountPerimeter,
       setNotifications,
       setUpdates,

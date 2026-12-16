@@ -4,6 +4,7 @@ import { Archive, CalendarDays, CornerUpLeft, MailOpen, RotateCcw, ShieldCheck, 
 import { useMailStore } from "@/lib/store";
 import { haptic } from "@/lib/haptics";
 import type { Thread } from "@/lib/threads";
+import { mailFolderLabel } from "@/lib/mail";
 import type { Account } from "@/lib/accounts";
 import { cn } from "@/lib/utils";
 import { Avatar } from "@/components/ui/primitives";
@@ -68,6 +69,7 @@ type ThreadRowProps = {
   delay?: number;
   showPreview?: boolean;
   showAccount?: boolean;
+  showFolder?: boolean;
   density?: MailDensity;
   preview?: MailPreview;
   previewStyle?: MailPreviewStyle;
@@ -96,6 +98,7 @@ function ThreadRowView({
   delay = 0,
   showPreview = true,
   showAccount = false,
+  showFolder = false,
   density = "cozy",
   preview = "ai",
   previewStyle = "signaux",
@@ -420,12 +423,24 @@ function ThreadRowView({
             </button>
             {thirdLine && <div className="mt-[3px] mr-6">{thirdLine}</div>}
           </div>
-          {showAccount && account && (
-            <span data-account-chip={account.id} className="flex items-center gap-[5px] pt-0.5 text-[11px] font-[650] text-ink-muted">
-              <span aria-hidden className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: account.color }} />
-              <span className="truncate" title={account.label}>{account.label}</span>
-            </span>
-          )}
+          {(showAccount && account) || (showFolder && mail.folder !== "inbox") ? (
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              {showAccount && account && (
+                <span data-account-chip={account.id} className="flex items-center gap-[5px] text-[11px] font-[650] text-ink-muted">
+                  <span aria-hidden className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: account.color }} />
+                  <span className="truncate" title={account.label}>{account.label}</span>
+                </span>
+              )}
+              {showFolder && mail.folder !== "inbox" && (
+                <span
+                  data-folder-chip={mail.source?.folderPath ?? mail.folder}
+                  className="inline-flex max-w-[160px] items-center rounded-full bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold text-ink-muted"
+                >
+                  <span className="truncate">{mailFolderLabel(mail)}</span>
+                </span>
+              )}
+            </div>
+          ) : null}
         </div>
       </div>
       </SwipeAction>

@@ -36,6 +36,7 @@ const PER_ACCOUNT_PREF_KEYS = [
   "teamContext",
   "hiddenFolders",
   "folderOrder",
+  "mergedFolders",
   "perimeters",
 ] as const;
 

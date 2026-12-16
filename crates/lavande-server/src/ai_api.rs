@@ -18,7 +18,7 @@
 //! `publish` sont publics pour que les workers assemblent leurs entrées et
 //! écrivent leurs caches exactement comme ces routes, sans les recopier.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -424,6 +424,45 @@ fn shared_mailboxes_from_prefs(state: &ServerState) -> HashSet<String> {
         .collect()
 }
 
+/// Dossiers fusionnés activés par compte (`prefs.mergedFolders`).
+/// Seules les entrées `enabled: true` avec au moins un dossier sont retenues.
+fn merged_folders_from_prefs(state: &ServerState) -> HashMap<String, Vec<String>> {
+    let Ok(Some(stored)) = state.db.prefs() else {
+        return HashMap::new();
+    };
+    let Ok(document) = serde_json::from_str::<Value>(&stored) else {
+        return HashMap::new();
+    };
+    let Some(map) = document.get("mergedFolders").and_then(Value::as_object) else {
+        return HashMap::new();
+    };
+    let mut result = HashMap::new();
+    for (id, entry) in map {
+        let enabled = entry
+            .get("enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if !enabled {
+            continue;
+        }
+        let Some(list) = entry.get("folders").and_then(Value::as_array) else {
+            continue;
+        };
+        let mut seen = HashSet::new();
+        let folders: Vec<String> = list
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .filter(|path| !path.is_empty() && seen.insert((*path).to_string()))
+            .map(str::to_string)
+            .collect();
+        if !folders.is_empty() {
+            result.insert(id.clone(), folders);
+        }
+    }
+    result
+}
+
 pub fn scoped_mails(
     state: &ServerState,
     account: Option<&str>,
@@ -433,6 +472,7 @@ pub fn scoped_mails(
         .list_accounts()
         .map_err(|error| ApiError::internal("store", format!("comptes illisibles : {error}")))?;
     let shared_mailboxes = shared_mailboxes_from_prefs(state);
+    let merged_folders = merged_folders_from_prefs(state);
     let scope = account.map(str::trim).filter(|id| !id.is_empty());
     let selected: Vec<&(String, String, String)> = match scope {
         Some(id) if id != ALL_ACCOUNTS => {
@@ -450,54 +490,102 @@ pub fn scoped_mails(
     let mut mails = Vec::new();
     let mut decisions = Vec::new();
     for (id, _, account_email) in selected {
-        let folder = inbox_folder(store, id)?;
+        let folders = summary_folders(state, store, id, &merged_folders)?;
         let shared = shared_mailboxes.contains(id);
-        let messages = store
-            .messages_in_folder(id, &folder, MAX_MAILS as i64, 0)
-            .map_err(|error| {
-                ApiError::internal(
-                    "store",
-                    format!("mails de « {id}/{folder} » illisibles : {error}"),
-                )
-            })?;
-        for message in &messages {
-            if let Some(decision) =
-                store
-                    .get_decision(id, &folder, message.uid)
-                    .map_err(|error| {
-                        ApiError::internal(
-                            "store",
-                            format!(
-                                "décision de « {id}/{folder}/{} » illisible : {error}",
-                                message.uid
-                            ),
-                        )
-                    })?
-            {
-                decisions.push(decision);
+        let mut account_mails = Vec::new();
+        for folder in folders {
+            let messages = store
+                .messages_in_folder(id, &folder, MAX_MAILS as i64, 0)
+                .map_err(|error| {
+                    ApiError::internal(
+                        "store",
+                        format!("mails de « {id}/{folder} » illisibles : {error}"),
+                    )
+                })?;
+            for message in &messages {
+                if let Some(decision) =
+                    store
+                        .get_decision(id, &folder, message.uid)
+                        .map_err(|error| {
+                            ApiError::internal(
+                                "store",
+                                format!(
+                                    "décision de « {id}/{folder}/{} » illisible : {error}",
+                                    message.uid
+                                ),
+                            )
+                        })?
+                {
+                    decisions.push(decision);
+                }
+                account_mails.push(summary_mail_for(
+                    message,
+                    Some(account_email.as_str()),
+                    shared,
+                ));
             }
-            mails.push(summary_mail_for(
-                message,
-                Some(account_email.as_str()),
-                shared,
-            ));
         }
+        account_mails.sort_by_key(|a| std::cmp::Reverse(a.timestamp));
+        account_mails.truncate(MAX_MAILS);
+        mails.extend(account_mails);
     }
+    mails.sort_by_key(|a| std::cmp::Reverse(a.timestamp));
     Ok((mails, decisions))
 }
 
-fn inbox_folder(store: &Store, account_id: &str) -> Result<String, ApiError> {
-    let folders = store.list_folders(account_id).map_err(|error| {
+/// Dossiers analysés par le résumé IA pour un compte :
+/// 1. Sélection explicite `ai_folders` du compte (si définie) ;
+/// 2. Sinon les dossiers du dossier fusionné activé (`prefs.mergedFolders`) ;
+/// 3. Sinon tous les dossiers entrants (`Inbox` + `Other`, hors Envoyés,
+///    Brouillons, Corbeille, Spam et Archives).
+fn summary_folders(
+    state: &ServerState,
+    store: &Store,
+    account_id: &str,
+    merged: &HashMap<String, Vec<String>>,
+) -> Result<Vec<String>, ApiError> {
+    let known = store.list_folders(account_id).map_err(|error| {
         ApiError::internal(
             "store",
             format!("dossiers de « {account_id} » illisibles : {error}"),
         )
     })?;
-    Ok(folders
+    let known_paths: HashSet<&str> = known.iter().map(|folder| folder.path.as_str()).collect();
+
+    if let Some(configured) = state.mail.ai_folders(account_id).ok().flatten() {
+        if known_paths.is_empty() {
+            return Ok(configured);
+        }
+        return Ok(configured
+            .into_iter()
+            .filter(|path| known_paths.contains(path.as_str()))
+            .collect());
+    }
+
+    if let Some(merged_paths) = merged.get(account_id) {
+        let filtered: Vec<String> = if known_paths.is_empty() {
+            merged_paths.clone()
+        } else {
+            merged_paths
+                .iter()
+                .filter(|path| known_paths.contains(path.as_str()))
+                .cloned()
+                .collect()
+        };
+        if !filtered.is_empty() {
+            return Ok(filtered);
+        }
+    }
+
+    let incoming: Vec<String> = known
         .iter()
-        .find(|folder| folder.role == FolderRole::Inbox)
+        .filter(|folder| matches!(folder.role, FolderRole::Inbox | FolderRole::Other))
         .map(|folder| folder.path.clone())
-        .unwrap_or_else(|| DEFAULT_INBOX.to_string()))
+        .collect();
+    if !incoming.is_empty() {
+        return Ok(incoming);
+    }
+    Ok(vec![DEFAULT_INBOX.to_string()])
 }
 
 fn join_addresses(list: &[lavande_mail::Address]) -> Option<String> {
@@ -1316,5 +1404,147 @@ mod tests {
         };
         assert_eq!(mail_targeting(&shared).kind, MailTargetingKind::Shared);
         assert_ne!(mail_content_hash(&shared), mail_content_hash(&base));
+    }
+
+    #[tokio::test]
+    async fn scoped_mails_couvre_les_dossiers_entrants_et_le_dossier_fusionne() {
+        use crate::db::ServerDb;
+        use crate::state::ServerState;
+        use lavande_mail::model::{Folder, FolderRole, Message};
+        use lavande_mail::tls::TlsOptions;
+        use lavande_mail_api::discovery::DiscoveryEndpoints;
+        use lavande_mail_api::secrets::SecretBackend;
+        use lavande_mail_api::state::AppState;
+        use std::collections::VecDeque;
+        use std::sync::{Arc, Mutex};
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mail = Arc::new(
+            AppState::open_with(
+                dir.path(),
+                TlsOptions::default(),
+                DiscoveryEndpoints::default(),
+                SecretBackend::File,
+            )
+            .await
+            .expect("mail state"),
+        );
+        let db = ServerDb::open(dir.path().join("server.db")).expect("db");
+        db.migrate().expect("migrate");
+        let db = Arc::new(db);
+        let state = ServerState {
+            mail,
+            db,
+            oidc: None,
+            public_url: "http://127.0.0.1:8790".to_string(),
+            webmail: false,
+            ntfy: None,
+            pairing_failures: Mutex::new(VecDeque::new()),
+            local_login_failures: Mutex::new(VecDeque::new()),
+            calendar_refresh_lock: tokio::sync::Mutex::new(()),
+        };
+        let store = state.mail.store();
+        store
+            .upsert_account("zimbra", "Travail", "roman@grenoble.archi.fr")
+            .expect("compte");
+
+        for (path, name, role) in [
+            ("INBOX", "Réception", FolderRole::Inbox),
+            ("Informatique", "Informatique", FolderRole::Other),
+            ("Newsletters", "Newsletters", FolderRole::Other),
+            ("Sent", "Envoyés", FolderRole::Sent),
+            ("Trash", "Corbeille", FolderRole::Trash),
+        ] {
+            store
+                .upsert_folder(&Folder {
+                    account_id: "zimbra".to_string(),
+                    path: path.to_string(),
+                    name: name.to_string(),
+                    role,
+                    uidvalidity: 1,
+                    uidnext: 10,
+                    last_sync_at: None,
+                    modseq: None,
+                    delimiter: Some("/".to_string()),
+                })
+                .expect("dossier");
+        }
+
+        for (folder, uid, subject) in [
+            ("INBOX", 1, "Mail principal"),
+            ("Informatique", 2, "Mail informatique"),
+            ("Newsletters", 3, "Mail newsletter"),
+            ("Sent", 4, "Mail envoyé"),
+            ("Trash", 5, "Mail supprimé"),
+        ] {
+            let msg = Message {
+                account_id: "zimbra".to_string(),
+                folder_path: folder.to_string(),
+                uid,
+                uidvalidity: 1,
+                thread_id: format!("t{uid}"),
+                message_id: Some(format!("<m{uid}@test>")),
+                in_reply_to: None,
+                references: Vec::new(),
+                from: lavande_mail::model::Address {
+                    name: Some("Alice".to_string()),
+                    email: "alice@grenoble.archi.fr".to_string(),
+                },
+                to: Vec::new(),
+                cc: Vec::new(),
+                subject: subject.to_string(),
+                date: Some(chrono::Utc::now()),
+                flags: lavande_mail::model::Flags {
+                    unread: true,
+                    starred: false,
+                    answered: false,
+                },
+                size: 100,
+                pgp: lavande_mail::model::PgpState::None,
+                pgp_detail: None,
+                preview: "Aperçu".to_string(),
+                body_text: None,
+                body_html: None,
+                spam_score: None,
+                spam_action: None,
+                spam_symbols: Vec::new(),
+                attachments: Vec::new(),
+            };
+            store.upsert_message(&msg).expect("message");
+        }
+
+        // Par défaut (aucun ai_folders ni dossier fusionné) : INBOX + Other, hors Sent/Trash.
+        let (default_mails, _) = super::scoped_mails(&state, Some("zimbra")).expect("scoped");
+        let default_subjects: Vec<&str> =
+            default_mails.iter().map(|m| m.subject.as_str()).collect();
+        assert!(default_subjects.contains(&"Mail principal"));
+        assert!(default_subjects.contains(&"Mail informatique"));
+        assert!(default_subjects.contains(&"Mail newsletter"));
+        assert!(!default_subjects.contains(&"Mail envoyé"));
+        assert!(!default_subjects.contains(&"Mail supprimé"));
+
+        // Avec un dossier fusionné activé (INBOX + Informatique) : le résumé suit ce périmètre.
+        state
+            .db
+            .set_prefs(
+                &serde_json::json!({
+                    "mergedFolders": {
+                        "zimbra": {
+                            "enabled": true,
+                            "label": "Tous",
+                            "folders": ["INBOX", "Informatique"]
+                        }
+                    }
+                })
+                .to_string(),
+                1_000,
+            )
+            .expect("prefs");
+
+        let (merged_mails, _) = super::scoped_mails(&state, Some("zimbra")).expect("scoped merged");
+        let merged_subjects: Vec<&str> = merged_mails.iter().map(|m| m.subject.as_str()).collect();
+        assert_eq!(merged_subjects.len(), 2);
+        assert!(merged_subjects.contains(&"Mail principal"));
+        assert!(merged_subjects.contains(&"Mail informatique"));
     }
 }

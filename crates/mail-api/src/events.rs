@@ -640,8 +640,13 @@ pub fn watched_role() -> FolderRole {
 }
 
 /// Rythme de la synchro douce : l'IDLE pousse la réception, le reste des
-/// dossiers se rafraîchit sur ce battement.
-const SOFT_SYNC_INTERVAL: Duration = Duration::from_secs(15 * 60);
+/// dossiers se vérifie par `STATUS` sur ce battement (une seule session IMAP
+/// par compte, sans rafale de logins).
+const SOFT_SYNC_INTERVAL: Duration = Duration::from_secs(90);
+
+/// Tous les N cycles de synchro douce (10 × 90 s = 15 min), une passe complète
+/// réconcilie aussi les changements de drapeaux silencieux (ex. étoile).
+const SOFT_FULL_RECONCILE_EVERY: u64 = 10;
 
 /// Rythme des carnets CardDAV : un annuaire bouge au rythme des effectifs, pas
 /// du courrier.
@@ -656,13 +661,10 @@ struct CycleReport {
 }
 
 /// Démarre les synchros de fond d'un hôte serveur : les dossiers que l'IDLE ne
-/// couvre pas toutes les 15 min, les carnets CardDAV toutes les 6 h. Une seule
-/// tâche pour les deux, et la configuration des comptes est relue à chaque
-/// cycle : un compte supprimé disparaît de lui-même, sans claim ni arrêt de
-/// tâche à propager.
-///
-/// Le démon local ne l'appelle pas : sa veille IDLE et ses synchros à la
-/// demande suffisent.
+/// couvre pas (vérification `STATUS` toutes les 90 s, passe complète toutes les
+/// 15 min) et les carnets CardDAV toutes les 6 h. Une seule tâche pour les deux,
+/// et la configuration des comptes est relue à chaque cycle : un compte supprimé
+/// disparaît de lui-même, sans claim ni arrêt de tâche à propager.
 pub fn spawn_periodic_sync(state: &Arc<AppState>) -> JoinHandle<()> {
     let running = Arc::clone(state);
     tokio::spawn(async move {
@@ -670,13 +672,17 @@ pub fn spawn_periodic_sync(state: &Arc<AppState>) -> JoinHandle<()> {
         // hors réception sont encore vides et les carnets peuvent dater.
         let mut soft = tokio::time::interval(SOFT_SYNC_INTERVAL);
         let mut carddav = tokio::time::interval(CARDAV_INTERVAL);
+        let mut tick_count: u64 = 0;
         loop {
             tokio::select! {
                 _ = soft.tick() => {
-                    let report = soft_sync(&running).await;
+                    let force_full = tick_count.is_multiple_of(SOFT_FULL_RECONCILE_EVERY);
+                    tick_count = tick_count.wrapping_add(1);
+                    let report = soft_sync_cycle(&running, force_full).await;
                     tracing::debug!(
                         folders = report.synced,
                         failures = report.failed,
+                        force_full,
                         "synchro douce terminée"
                     );
                 }
@@ -693,11 +699,42 @@ pub fn spawn_periodic_sync(state: &Arc<AppState>) -> JoinHandle<()> {
     })
 }
 
-/// Une passe de synchro douce : **une seule** session IMAP par compte pour tous
-/// ses dossiers hors réception (zéro rafale de logins). Les comptes marqués
-/// `needs_reauth` sont ignorés, et tout refus d'identifiants stoppe aussitôt le
-/// compte et sa veille IDLE pour éviter tout ban serveur.
+/// Démarre la synchro de fond des dossiers hors réception pour le démon local
+/// (`lavande-maild` / app Tauri) : mêmes garde-fous anti-ban que côté serveur
+/// (une seule session IMAP par compte, pré-contrôle `STATUS` léger).
+pub fn spawn_background_folder_sync(state: &Arc<AppState>) -> JoinHandle<()> {
+    let running = Arc::clone(state);
+    tokio::spawn(async move {
+        let mut soft = tokio::time::interval(SOFT_SYNC_INTERVAL);
+        let mut tick_count: u64 = 0;
+        loop {
+            soft.tick().await;
+            let force_full = tick_count.is_multiple_of(SOFT_FULL_RECONCILE_EVERY);
+            tick_count = tick_count.wrapping_add(1);
+            let report = soft_sync_cycle(&running, force_full).await;
+            tracing::debug!(
+                folders = report.synced,
+                failures = report.failed,
+                force_full,
+                "synchro locale de fond terminée"
+            );
+        }
+    })
+}
+
+/// Une passe de synchro douce complète (point d'entrée conservé pour les tests).
+#[cfg_attr(not(test), allow(dead_code))]
 async fn soft_sync(state: &Arc<AppState>) -> CycleReport {
+    soft_sync_cycle(state, true).await
+}
+
+/// Une passe de synchro douce : **une seule** session IMAP par compte pour tous
+/// ses dossiers hors réception (zéro rafale de logins). En mode léger
+/// (`force_full == false`), un `STATUS` vérifie si le dossier a bougé avant de
+/// lancer `SELECT + sync_folder`. Les comptes marqués `needs_reauth` sont
+/// ignorés, et tout refus d'identifiants stoppe aussitôt le compte et sa veille
+/// IDLE pour éviter tout ban serveur.
+async fn soft_sync_cycle(state: &Arc<AppState>, force_full: bool) -> CycleReport {
     let mut cycle = CycleReport::default();
     let stored = match state.stored_accounts() {
         Ok(accounts) => accounts,
@@ -742,6 +779,13 @@ async fn soft_sync(state: &Arc<AppState>) -> CycleReport {
                 continue;
             }
         };
+        let counts_by_folder: HashMap<String, (usize, usize)> = state
+            .store()
+            .folder_counts(&config.id)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|entry| (entry.path, (entry.total, entry.unread)))
+            .collect();
         let mut session = match imap::connect_with(&config, state.tls()).await {
             Ok(session) => session,
             Err(error) => {
@@ -762,10 +806,46 @@ async fn soft_sync(state: &Arc<AppState>) -> CycleReport {
 
         let mut pending_previews: Vec<(String, Vec<u32>)> = Vec::new();
         let mut pending_scoring: Vec<(String, Vec<u32>)> = Vec::new();
+        let mut changed_reports: Vec<(String, SyncReport, bool)> = Vec::new();
         let mut preload_folders: Vec<String> = Vec::new();
         let mut session_healthy = true;
 
         for folder_path in folders {
+            let had_synced_before = state
+                .store()
+                .get_folder(&config.id, &folder_path)
+                .ok()
+                .flatten()
+                .is_some_and(|folder| folder.last_sync_at.is_some());
+
+            if !force_full {
+                let (local_total, local_unread) = counts_by_folder
+                    .get(&folder_path)
+                    .copied()
+                    .unwrap_or((0, 0));
+                match imap::folder_needs_sync(
+                    &mut session,
+                    state.store(),
+                    &config.id,
+                    &folder_path,
+                    local_total,
+                    local_unread,
+                )
+                .await
+                {
+                    Ok(false) => continue,
+                    Ok(true) => {}
+                    Err(error) => {
+                        tracing::debug!(
+                            account = %config.id,
+                            folder = %folder_path,
+                            %error,
+                            "synchro douce : STATUS impossible, bascule sur sync_folder"
+                        );
+                    }
+                }
+            }
+
             match imap::sync_folder(
                 &mut session,
                 state.store(),
@@ -783,8 +863,10 @@ async fn soft_sync(state: &Arc<AppState>) -> CycleReport {
                     if !report.new_uids.is_empty() {
                         pending_scoring.push((folder_path.clone(), report.new_uids.clone()));
                     }
-                    preload_folders.push(folder_path.clone());
-                    publish_soft_sync(state, &config.id, &folder_path, report);
+                    if report_changed(&report) {
+                        preload_folders.push(folder_path.clone());
+                        changed_reports.push((folder_path.clone(), report, had_synced_before));
+                    }
                 }
                 Err(error) => {
                     cycle.failed += 1;
@@ -856,6 +938,13 @@ async fn soft_sync(state: &Arc<AppState>) -> CycleReport {
             }
         }
 
+        for (folder_path, report, had_synced_before) in changed_reports {
+            if !report.preview_uids.is_empty() {
+                triage_selection_uids(state, &config.id, &folder_path, &report.preview_uids).await;
+            }
+            publish_soft_sync(state, &config, &folder_path, report, had_synced_before);
+        }
+
         if !preload_folders.is_empty() {
             crate::routes::mail::spawn_preload_account_bodies(state, &config, preload_folders);
         }
@@ -882,36 +971,66 @@ fn soft_folders(state: &AppState, account_id: &str) -> Result<Vec<String>, ApiEr
         .collect())
 }
 
-/// Un dossier qui a bougé hors réception s'annonce comme un dossier
-/// synchronisé en direct, mais sans notification : seuls les mails de la
-/// réception en méritent une, et c'est l'IDLE qui les voit arriver.
+/// Indique si un dossier secondaire peut recevoir du courrier entrant (ex.
+/// règle Sieve vers « Informatique ») et donc mériter une notification en cas
+/// de nouvelle arrivée après sa première synchronisation.
+fn is_incoming_folder(store: &Store, account_id: &str, folder_path: &str) -> bool {
+    store
+        .get_folder(account_id, folder_path)
+        .ok()
+        .flatten()
+        .is_some_and(|folder| matches!(folder.role, FolderRole::Inbox | FolderRole::Other))
+}
+
+/// Annonce un dossier rafraîchi par la synchro douce : émet `folder-updated`
+/// pour mettre l'UI à jour en direct, et joint `new_mails` uniquement pour les
+/// dossiers entrants déjà synchronisés (afin d'éviter une tempête de
+/// notifications à l'import initial).
 fn publish_soft_sync(
     state: &Arc<AppState>,
-    account_id: &str,
+    config: &AccountConfig,
     folder_path: &str,
     report: SyncReport,
+    had_synced_before: bool,
 ) {
     if !report_changed(&report) {
         tracing::debug!(
-            account = %account_id,
+            account = %config.id,
             folder = %folder_path,
             "synchro douce sans changement"
         );
         return;
     }
     tracing::info!(
-        account = %account_id,
+        account = %config.id,
         folder = %folder_path,
         inserted = report.inserted,
         removed = report.removed,
         "dossier rafraîchi hors veille"
     );
+    let new_mails = if had_synced_before
+        && !report.preview_uids.is_empty()
+        && is_incoming_folder(state.store(), &config.id, folder_path)
+    {
+        let decision_config = state.decision_config().ok();
+        new_mail_notices_with_config(
+            state.store(),
+            &config.id,
+            &config.label,
+            folder_path,
+            &report.preview_uids,
+            NOTICE_CAP,
+            decision_config.as_ref(),
+        )
+    } else {
+        Vec::new()
+    };
     state.events().publish(Event {
         kind: "folder-updated",
-        account_id: account_id.to_string(),
+        account_id: config.id.clone(),
         folder_path: folder_path.to_string(),
         report: Some(FolderReport::new(folder_path, report)),
-        new_mails: Vec::new(),
+        new_mails,
     });
 }
 
@@ -1635,6 +1754,54 @@ mod tests {
             soft_folders(&state, "perso").expect("dossiers"),
             vec!["Archive".to_string()]
         );
+    }
+
+    #[tokio::test]
+    async fn soft_sync_notifies_incoming_secondary_folders_only_after_initial_sync() {
+        let (_dir, state) = empty_state().await;
+        let config = test_account();
+        state
+            .add_account(
+                &config,
+                &[
+                    folder("INBOX", FolderRole::Inbox),
+                    folder("Informatique", FolderRole::Other),
+                    folder("Sent", FolderRole::Sent),
+                ],
+            )
+            .await
+            .expect("compte");
+
+        assert!(is_incoming_folder(state.store(), "perso", "INBOX"));
+        assert!(is_incoming_folder(state.store(), "perso", "Informatique"));
+        assert!(!is_incoming_folder(state.store(), "perso", "Sent"));
+
+        let mut msg = message(42, "Ticket serveur", Some("Marc"), 1_700_000_000);
+        msg.folder_path = "Informatique".to_string();
+        state.store().upsert_message(&msg).expect("message");
+
+        let mut receiver = state.events().subscribe();
+        let report = SyncReport {
+            inserted: 1,
+            preview_uids: vec![42],
+            ..SyncReport::default()
+        };
+
+        // Import initial : aucune notification pour éviter une rafale sur un dossier déjà peuplé.
+        publish_soft_sync(&state, &config, "Informatique", report.clone(), false);
+        let (_, first) = receiver.try_recv().expect("événement initial");
+        assert!(first.new_mails.is_empty());
+
+        // Arrivée ultérieure dans un dossier entrant : notification jointe.
+        publish_soft_sync(&state, &config, "Informatique", report.clone(), true);
+        let (_, second) = receiver.try_recv().expect("événement arrivée");
+        assert_eq!(second.new_mails.len(), 1);
+        assert_eq!(second.new_mails[0].subject, "Ticket serveur");
+
+        // Dossier Envoyés : jamais de notification même après import initial.
+        publish_soft_sync(&state, &config, "Sent", report, true);
+        let (_, sent_event) = receiver.try_recv().expect("événement sent");
+        assert!(sent_event.new_mails.is_empty());
     }
 
     /// Un état de test sans compte, avec sa configuration à l'intérieur du

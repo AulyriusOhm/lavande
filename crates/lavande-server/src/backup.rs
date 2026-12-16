@@ -50,6 +50,7 @@ const SERVER_PREF_KEYS: &[&str] = &[
     "aiTasks",
     "hiddenFolders",
     "folderOrder",
+    "mergedFolders",
     "perimeters",
     "notifications",
 ];
@@ -61,6 +62,7 @@ const PER_ACCOUNT_PREF_KEYS: &[&str] = &[
     "teamContext",
     "hiddenFolders",
     "folderOrder",
+    "mergedFolders",
     "perimeters",
 ];
 

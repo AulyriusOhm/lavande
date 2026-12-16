@@ -72,6 +72,7 @@ import {
   taskInEnvironment,
 } from "@/lib/environments";
 import {
+  activeMergedFolder,
   activeSignature,
   isFolderHidden,
   notificationsForAccount,
@@ -1373,7 +1374,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
               }
             }
             if (
-              payload.folder_path.toUpperCase() === "INBOX" &&
+              (payload.folder_path.toUpperCase() === "INBOX" || notices.length > 0) &&
               perimeterOf(notifyEnvs.current.perimeters, payload.account_id).mails &&
               notificationsForAccount(notifyPrefs.current, payload.account_id) &&
               shouldNotifyAccountInEnvironment(
@@ -1400,7 +1401,11 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
               }
               // Repli : un démon antérieur à la notification par mail ne pousse
               // pas `new_mails`, et l'arrivée resterait muette.
-              if (notices.length === 0 && inserted > 0) {
+              if (
+                payload.folder_path.toUpperCase() === "INBOX" &&
+                notices.length === 0 &&
+                inserted > 0
+              ) {
                 const label = notifyAccounts.current.find(
                   (entry) => entry.id === payload.account_id,
                 )?.label;
@@ -1467,16 +1472,17 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
           : [],
       folder,
       folderPath ?? undefined,
+      prefs.mergedFolders,
     );
     return folder === "unified"
       ? loaded.filter((target) => !isFolderHidden(prefs.hiddenFolders, target.accountId, target.path))
       : loaded;
-  }, [mode, folderRecords, account, mailAccounts, folder, folderPath, prefs.hiddenFolders]);
+  }, [mode, folderRecords, account, mailAccounts, folder, folderPath, prefs.hiddenFolders, prefs.mergedFolders]);
 
   /**
    * Dossiers dont les mails nourrissent le résumé, les suggestions et le tri
-   * automatique : la sélection du compte, ou la réception (INBOX + dossiers
-   * perso) par défaut. Indépendant du dossier consulté et du compte choisi.
+   * automatique : la sélection explicite `aiFolders` du compte, sinon le dossier
+   * fusionné activé, sinon la réception (INBOX + dossiers perso) par défaut.
    */
   const aiTargets = useMemo(() => {
     if (mode !== "api") return [];
@@ -1484,11 +1490,14 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     const seen = new Set<string>();
     for (const entry of mailAccounts) {
       const wanted = entry.aiFolders;
+      const merged = activeMergedFolder(prefs.mergedFolders, entry.id);
       const records = folderRecords.filter((record) => record.accountId === entry.id);
       const selected =
-        wanted === null || wanted === undefined
-          ? records.filter((record) => RECEPTION_ROLES.includes(record.role))
-          : records.filter((record) => wanted.includes(record.path));
+        wanted !== null && wanted !== undefined
+          ? records.filter((record) => wanted.includes(record.path))
+          : merged
+            ? records.filter((record) => merged.folders.includes(record.path))
+            : records.filter((record) => RECEPTION_ROLES.includes(record.role));
       for (const record of selected) {
         const key = `${entry.id}:${record.path}`;
         if (seen.has(key)) continue;
@@ -1497,7 +1506,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       }
     }
     return next;
-  }, [mode, mailAccounts, folderRecords]);
+  }, [mode, mailAccounts, folderRecords, prefs.mergedFolders]);
 
   // La portée IA se lit à part de la liste affichée : elle couvre les dossiers
   // choisis par le compte, quel que soit le dossier consulté.
@@ -1697,12 +1706,23 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         record.role !== "other" ||
         !isFolderHidden(prefs.hiddenFolders, record.accountId, record.path),
     );
-    if (!all) return optionsOf(visible, account);
+    if (!all) {
+      const own = optionsOf(visible, account);
+      const merged = activeMergedFolder(prefs.mergedFolders, account);
+      if (!merged) return own;
+      const mergedOption: FolderOption = {
+        id: "merged",
+        label: merged.label,
+        path: "merged",
+        delimiter: null,
+      };
+      return [mergedOption, ...own];
+    }
     const options = folderOptionsForAll(visible, mailAccounts.map((entry) => entry.id)).filter(
       (option) => option.id !== "inbox",
     );
     return [unified, ...options];
-  }, [mode, folderRecords, account, mailAccounts, prefs.hiddenFolders]);
+  }, [mode, folderRecords, account, mailAccounts, prefs.hiddenFolders, prefs.mergedFolders]);
 
   const folderOrder = useMemo<string[]>(() => {
     if (mode !== "api" || !account || account === ALL_ACCOUNTS) return NO_FOLDER_ORDER;
@@ -1726,14 +1746,26 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         setFolderState("unified");
         return;
       }
+      const hasMerged = mode === "api" && activeMergedFolder(prefs.mergedFolders, value) !== null;
       setFolderState((current) => {
-        if (current === "unified") return "inbox";
+        if (current === "unified") return hasMerged ? "merged" : "inbox";
+        if (current === "merged") return hasMerged ? "merged" : "inbox";
+        if (current === "inbox" && hasMerged) return "merged";
         if (mode !== "api") return current;
-        return folderPathOf(folderRecords, value, current) ? current : "inbox";
+        return folderPathOf(folderRecords, value, current) ? current : hasMerged ? "merged" : "inbox";
       });
     },
-    [folderRecords, mode],
+    [folderRecords, mode, prefs.mergedFolders],
   );
+
+  /** Repli si le dossier fusionné actif vient d'être désactivé dans les réglages. */
+  useEffect(() => {
+    if (mode !== "api" || folder !== "merged") return;
+    if (!account || account === ALL_ACCOUNTS || !activeMergedFolder(prefs.mergedFolders, account)) {
+      setFolderState("inbox");
+      setFolderPath(null);
+    }
+  }, [account, folder, mode, prefs.mergedFolders]);
 
   /**
    * Repli de sélection : un compte coupé pendant qu'il était ouvert ramène la
@@ -1849,19 +1881,27 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       let total = 0;
       let unread = 0;
       for (const accountId of scopeAccounts) {
-        const paths =
-          mode === "demo"
-            ? roles.map(String)
-            : folderRecords
-                .filter(
-                  (record) => record.accountId === accountId && roles.includes(record.role),
-                )
-                .filter((record) =>
-                  id === "unified"
-                    ? !isFolderHidden(prefs.hiddenFolders, record.accountId, record.path)
-                    : record.role !== "other" || record.path === path,
-                )
-                .map((record) => record.path);
+        let paths: string[];
+        if (mode === "demo") {
+          paths = roles.map(String);
+        } else if (id === "merged") {
+          const merged = activeMergedFolder(prefs.mergedFolders, accountId);
+          const wanted = new Set(merged?.folders ?? []);
+          paths = folderRecords
+            .filter((record) => record.accountId === accountId && wanted.has(record.path))
+            .map((record) => record.path);
+        } else {
+          paths = folderRecords
+            .filter(
+              (record) => record.accountId === accountId && roles.includes(record.role),
+            )
+            .filter((record) =>
+              id === "unified"
+                ? !isFolderHidden(prefs.hiddenFolders, record.accountId, record.path)
+                : record.role !== "other" || record.path === path,
+            )
+            .map((record) => record.path);
+        }
         for (const folderPath of paths) {
           const entry = counts[`${accountId}:${folderPath}`];
           if (entry) {
@@ -1872,7 +1912,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       }
       return { total, unread };
     },
-    [demoCounts, folderCounts, folderRecords, mode, prefs.hiddenFolders],
+    [demoCounts, folderCounts, folderRecords, mode, prefs.hiddenFolders, prefs.mergedFolders],
   );
 
   const folderStats = useCallback(
@@ -1886,13 +1926,25 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   );
 
   const accountUnread = useCallback(
-    (accountId: string) =>
-      statsFor(
-        "inbox",
-        undefined,
-        accountId === ALL_ACCOUNTS ? mailAccounts.map((entry) => entry.id) : [accountId],
-      ).unread,
-    [mailAccounts, statsFor],
+    (accountId: string) => {
+      if (accountId === ALL_ACCOUNTS) {
+        return mailAccounts.reduce(
+          (sum, entry) =>
+            sum +
+            statsFor(
+              activeMergedFolder(prefs.mergedFolders, entry.id) ? "merged" : "inbox",
+              undefined,
+              [entry.id],
+            ).unread,
+          0,
+        );
+      }
+      const role: FolderId = activeMergedFolder(prefs.mergedFolders, accountId)
+        ? "merged"
+        : "inbox";
+      return statsFor(role, undefined, [accountId]).unread;
+    },
+    [mailAccounts, prefs.mergedFolders, statsFor],
   );
 
   const adjustCounts = useCallback(
@@ -1924,10 +1976,16 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   const setFolder = useCallback(
     (value: FolderId, path?: string | null) => {
       if (value === "unified" && account !== ALL_ACCOUNTS) return;
+      if (
+        value === "merged" &&
+        (account === ALL_ACCOUNTS || !activeMergedFolder(prefs.mergedFolders, account))
+      ) {
+        return;
+      }
       setFolderState(value);
       setFolderPath(path ?? null);
     },
-    [account],
+    [account, prefs.mergedFolders],
   );
 
   const loadMore = useCallback(() => {
@@ -3601,6 +3659,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         account === ALL_ACCOUNTS ? mailAccounts.map((entry) => entry.id) : account ? [account] : [],
         role,
         path ?? undefined,
+        prefs.mergedFolders,
       );
       const due = scoped.filter((target) => mailsInPerimeter(target.accountId));
       if (due.length === 0) {
@@ -3616,6 +3675,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       mailsInPerimeter,
       mode,
       notify,
+      prefs.mergedFolders,
       readOnlyBlocked,
       runSync,
     ],
