@@ -20,6 +20,18 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [0.9.20] — 2026-12-16 — Performances générales, chargement instantané et fluidité
+
+Démarrage plus rapide, bascule instantanée entre les vues et les dossiers, échanges réseau compressés et allégés, et synchronisation locale accélérée.
+
+### Améliorations
+- **Affichage instantané des dossiers et messages récents** — Les dossiers déjà consultés s’affichent immédiatement au changement de vue, et les messages récemment ouverts se rouvrent sans attente grâce au cache en mémoire.
+- **Échanges réseau plus légers et compressés** — Les listes de conversations et les résultats de recherche ne transfèrent plus inutilement le contenu complet des messages avant leur ouverture, et les réponses du serveur sont désormais compressées (Brotli et Gzip).
+- **Démarrage et actualisations plus fluides** — L’ouverture de l’application n’attend plus la détection Zimbra, les lectures simultanées d’un même dossier sont regroupées en une seule requête et les rafales de notifications temps réel sont lissées.
+- **Bascule instantanée sur ordinateur** — Passer de la boîte de réception à l’agenda, la planification ou les réglages conserve la boîte prête en mémoire pour un retour immédiat, sans recharger la liste.
+- **Listes et lecture de mails plus réactives** — Réduction des recalculs d’interface sur ordinateur et mobile, suppression des animations coûteuses sur les lignes et redimensionnement plus fluide des messages HTML.
+- **Base locale et synchronisation accélérées** — Les en-têtes et aperçus synchronisés s’enregistrent par lots dans une seule transaction, avec des index dédiés pour accélérer les compteurs de dossiers, les conversations et la recherche.
+
 ## [0.9.19] — 2026-12-16 — Lecture à une main et copie des conversations
 
 Sur mobile, les actions courantes restent à portée du pouce. Sur ordinateur comme sur téléphone, tu peux copier tout un échange en texte brut.
