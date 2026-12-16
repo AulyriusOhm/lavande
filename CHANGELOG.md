@@ -20,6 +20,18 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [0.9.21] — 2026-12-16 — Fin des blocages de synchronisation et réactivité sur gros comptes
+
+L’application reste fluide en permanence, même pendant le rattrapage initial de dossiers contenant des dizaines de milliers de messages.
+
+### Améliorations
+- **Rattrapage progressif des très gros dossiers** — La synchronisation automatique limite le volume importé par passe (les messages les plus récents en premier) afin qu’un dossier volumineux ne retarde pas les autres dossiers ou comptes.
+- **Journalisation locale du démon** — L’application enregistre désormais un journal tournant sur disque pour faciliter le diagnostic en cas d’incident réseau ou de synchronisation.
+
+### Correctifs
+- **Suppression des blocages pendant la synchronisation** — Le rattachement des réponses dans les fils de discussion est désormais indexé, ce qui élimine les gels de plusieurs dizaines de secondes lors de l’import de gros dossiers.
+- **Navigation fluide pendant la synchronisation** — Lire ses dossiers, ouvrir un message ou lancer une recherche ne se bloque plus lorsqu’une synchronisation écrit en arrière-plan.
+
 ## [0.9.20] — 2026-12-16 — Performances générales, chargement instantané et fluidité
 
 Démarrage plus rapide, bascule instantanée entre les vues et les dossiers, échanges réseau compressés et allégés, et synchronisation locale accélérée.
