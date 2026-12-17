@@ -132,11 +132,11 @@ describe("decision (Système 1)", () => {
     const sentBody = JSON.parse(String(init.body)) as Record<string, unknown>;
     expect(sentBody.input).toBe(JSON.stringify({ subject: "Alerte" }));
     expect(sentBody.state).toBeUndefined();
-    expect((sentBody.questions as Record<string, Record<string, unknown>>).level.legend).toEqual({
-      "1": "Faible",
-      "2": "Moyen",
-      "3": "Critique",
-    });
+    expect((sentBody.questions as Record<string, Record<string, unknown>>).level.criteria).toEqual([
+      "Faible",
+      "Moyen",
+      "Critique",
+    ]);
   });
 
   it("détecte le profil de seuils actif et bloque pub/spam/totp/bruit/injection du LLM auto", () => {

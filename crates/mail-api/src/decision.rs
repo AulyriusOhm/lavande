@@ -642,31 +642,10 @@ fn build_request_body(
         Value::String(text) => Value::String(text),
         other => Value::String(serde_json::to_string(&other).unwrap_or_default()),
     };
-    let mut mapped = serde_json::Map::with_capacity(questions.len());
-    for (name, question) in questions {
-        let entry = match question {
-            DecisionQuestion::Score {
-                instructions,
-                criteria,
-            } => {
-                let mut legend = serde_json::Map::with_capacity(criteria.len());
-                for (index, label) in criteria.into_iter().enumerate() {
-                    legend.insert((index + 1).to_string(), Value::String(label));
-                }
-                json!({
-                    "type": "score",
-                    "instructions": instructions,
-                    "legend": Value::Object(legend),
-                })
-            }
-            other => serde_json::to_value(other).unwrap_or(Value::Null),
-        };
-        mapped.insert(name, entry);
-    }
     json!({
         "model": model,
         "input": input,
-        "questions": Value::Object(mapped),
+        "questions": questions,
     })
 }
 
@@ -1572,9 +1551,8 @@ mod tests {
         assert_eq!(body["model"], "gemini-decision-2");
         assert!(body.get("state").is_none());
         assert_eq!(body["input"], r#"{"subject":"Facture"}"#);
-        assert_eq!(body["questions"]["urgency"]["legend"]["1"], "Basse");
-        assert_eq!(body["questions"]["urgency"]["legend"]["2"], "Haute");
-        assert!(body["questions"]["urgency"].get("criteria").is_none());
+        assert_eq!(body["questions"]["urgency"]["criteria"][0], "Basse");
+        assert_eq!(body["questions"]["urgency"]["criteria"][1], "Haute");
 
         let header = auth_header_pair(DecisionAuthHeader::XGoogApiKey, Some("AIza-test"))
             .expect("header")

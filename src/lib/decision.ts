@@ -534,19 +534,7 @@ function buildDirectRequestBody(
     return { model, state, questions };
   }
   const input = typeof state === "string" ? state : JSON.stringify(state);
-  const mapped: Record<string, unknown> = {};
-  for (const [name, q] of Object.entries(questions)) {
-    if (q.type === "score") {
-      const legend: Record<string, string> = {};
-      q.criteria.forEach((label, index) => {
-        legend[String(index + 1)] = label;
-      });
-      mapped[name] = { type: "score", instructions: q.instructions, legend };
-    } else {
-      mapped[name] = q;
-    }
-  }
-  return { model, input, questions: mapped };
+  return { model, input, questions };
 }
 
 /** Parse indifféremment NeuralWatt (`/v1/systemone`), Baseten/vLLM et Jev (`/v1/decide`). */
