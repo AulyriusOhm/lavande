@@ -1552,6 +1552,7 @@ pub async fn append_sent(
             .await
             .map_err(imap_error)?;
         if !existing.is_empty() {
+            reconcile(session, store, account_id, folder_path, None, None).await?;
             return Ok(());
         }
     }

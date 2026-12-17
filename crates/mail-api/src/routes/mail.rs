@@ -1075,48 +1075,72 @@ async fn send(
         "message envoyé"
     );
 
-    // Best effort: the mail is gone, a failing Sent copy or \Answered push
-    // must not turn a successful send into an error.
+    // Best effort en arrière-plan : le mail est déjà parti par SMTP, inutile de
+    // bloquer l'éditeur sur la connexion IMAP, l'APPEND « Envoyés », le
+    // reconcile du dossier Sent et le push \Answered.
+    let answered_target = in_reply_to.as_deref().and_then(|reply_id| {
+        state
+            .store()
+            .find_by_message_id(&id, reply_id)
+            .ok()
+            .flatten()
+    });
+    if let Some((folder_path, uid)) = &answered_target {
+        let _ = state.store().mark_answered(&id, folder_path, *uid);
+    }
     let sent_folder = state
         .store()
         .list_folders(&id)?
         .into_iter()
         .find(|folder| folder.role == FolderRole::Sent);
-    if sent_folder.is_some() || in_reply_to.is_some() {
-        match imap::connect_with(&config, state.tls()).await {
-            Ok(mut session) => {
-                if let Some(folder) = sent_folder {
-                    if let Err(error) = imap::append_sent(
-                        &mut session,
-                        state.store(),
-                        &id,
-                        &folder.path,
-                        &raw,
-                        message_id.as_deref(),
-                    )
-                    .await
-                    {
-                        tracing::warn!(account = %id, %error, "copie vers « Envoyés » impossible");
+    if sent_folder.is_some() || answered_target.is_some() {
+        let state = Arc::clone(&state);
+        tokio::spawn(async move {
+            match imap::connect_with(&config, state.tls()).await {
+                Ok(mut session) => {
+                    if let Some(folder) = sent_folder {
+                        match imap::append_sent(
+                            &mut session,
+                            state.store(),
+                            &id,
+                            &folder.path,
+                            &raw,
+                            message_id.as_deref(),
+                        )
+                        .await
+                        {
+                            Ok(()) => {
+                                state.events().publish(crate::events::Event {
+                                    kind: "folder-updated",
+                                    account_id: id.clone(),
+                                    folder_path: folder.path,
+                                    report: None,
+                                    new_mails: Vec::new(),
+                                });
+                            }
+                            Err(error) => {
+                                tracing::warn!(
+                                    account = %id,
+                                    %error,
+                                    "copie vers « Envoyés » impossible"
+                                );
+                            }
+                        }
                     }
-                }
-                if let Some(reply_id) = &in_reply_to {
-                    if let Ok(Some((folder_path, uid))) =
-                        state.store().find_by_message_id(&id, reply_id)
-                    {
-                        let _ = state.store().mark_answered(&id, &folder_path, uid);
+                    if let Some((folder_path, uid)) = answered_target {
                         if let Err(error) =
                             imap::mark_answered(&mut session, &folder_path, uid).await
                         {
                             tracing::debug!(%error, "\\Answered non poussé");
                         }
                     }
+                    logout(session).await;
                 }
-                logout(session).await;
+                Err(error) => {
+                    tracing::warn!(account = %id, %error, "connexion IMAP après envoi impossible");
+                }
             }
-            Err(error) => {
-                tracing::warn!(account = %id, %error, "connexion IMAP après envoi impossible");
-            }
-        }
+        });
     }
     Ok(StatusCode::NO_CONTENT)
 }
