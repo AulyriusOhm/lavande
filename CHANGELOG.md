@@ -20,6 +20,21 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [0.9.22] — 2026-12-17 — Google Decisions, envoi instantané et fiabilité
+
+Envoi de mails sans attente, arrivée de Google dans les modèles de décision, déclinaison visuelle de la vague Brise et deux correctifs clés sur le statut lu et la reconnexion au démarrage.
+
+### Nouveautés
+- **Google en fournisseur de modèle de décision** — Choisis Google (Gemini Decisions 1 et 2) dans Réglages → IA pour le triage rapide de tes messages sur ordinateur, téléphone et webmail.
+
+### Améliorations
+- **Envoi de mails beaucoup plus rapide** — L’éditeur se ferme dès que le message est accepté par le serveur d’envoi ; la copie dans Envoyés et le marquage de réponse se terminent ensuite en arrière-plan.
+- **Vague Brise déclinée dans l’application** — L’onde visuelle du résumé IA habille désormais aussi l’analyse IA, les suggestions d’agenda et de planification, les actions préparées, la fenêtre de mise à jour, l’accueil et le lecteur vide sur ordinateur.
+
+### Correctifs
+- **Fils de discussion toujours marqués comme lus** — Ouvrir une conversation ou la marquer comme lue met désormais à jour tous les messages non lus du fil dans le dossier, sans qu’un rafraîchissement simultané ne les repasse en non lus.
+- **Reconnexion automatique après mise à jour ou redémarrage** — L’application attend la disponibilité du service local ou distant et reprend toute seule la connexion sans rester bloquée sur le bandeau d’erreur.
+
 ## [0.9.21] — 2026-12-16 — Fin des blocages de synchronisation et réactivité sur gros comptes
 
 L’application reste fluide en permanence, même pendant le rattrapage initial de dossiers contenant des dizaines de milliers de messages.
