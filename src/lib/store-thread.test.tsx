@@ -337,3 +337,198 @@ describe("corps d'un message antérieur", () => {
     expect(hook.result.current.bodyFetching).toBeNull();
   });
 });
+
+describe("marquage lu d'un fil multi-messages et garde anti-retour", () => {
+  it("ouvrir un fil dont le message principal est déjà lu marque les messages antérieurs non lus du même dossier", async () => {
+    const flagCalls: { path: string; body: unknown }[] = [];
+    const older = apiMessage({
+      uid: 1,
+      message_id: "<m1@test.fr>",
+      date: "2026-01-05T09:00:00Z",
+      flags: { unread: true, starred: false, answered: false },
+    });
+    const newer = apiMessage({
+      uid: 3,
+      message_id: "<m3@test.fr>",
+      date: "2026-01-05T11:00:00Z",
+      flags: { unread: false, starred: false, answered: false },
+    });
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://localhost");
+      const path = decodeURIComponent(url.pathname) + url.search;
+      if ((/\/flags$/.test(path) || /\/flags-bulk$/.test(path)) && init?.method === "POST") {
+        flagCalls.push({ path, body: JSON.parse(String(init.body)) });
+        return reply(null, 204);
+      }
+      if (path === "/api/accounts") return reply([apiAccount]);
+      if (path === `/api/accounts/${ACCOUNT}/folders`) {
+        return reply([apiFolder(INBOX, "inbox"), apiFolder(SENT, "sent")]);
+      }
+      if (path.startsWith(`/api/accounts/${ACCOUNT}/folders/${INBOX}/threads`)) {
+        return reply([apiThread([older, newer])]);
+      }
+      if (path === `/api/accounts/${ACCOUNT}/threads/${THREAD}`) {
+        return reply(apiThread([older, newer]));
+      }
+      return reply([]);
+    });
+
+    const hook = mount();
+    await waitFor(() => expect(hook.result.current.mails).toHaveLength(2));
+    const primary = hook.result.current.mails.find((m) => m.source?.uid === 3);
+    if (!primary) throw new Error("primary absent");
+    expect(primary.unread).toBe(false);
+
+    act(() => hook.result.current.openMessage(primary));
+
+    await waitFor(() => expect(hook.result.current.mails.every((m) => !m.unread)).toBe(true));
+    await waitFor(() => expect(flagCalls).toHaveLength(1));
+    expect(flagCalls[0]).toEqual({
+      path: `/api/accounts/${ACCOUNT}/flags`,
+      body: { folder_path: INBOX, uid: 1, unread: false, starred: false },
+    });
+  });
+
+  it("ouvrir un fil avec 2 messages non lus dans le même dossier les marque tous les deux lus via flags-bulk", async () => {
+    const flagCalls: { path: string; body: unknown }[] = [];
+    const older = apiMessage({
+      uid: 1,
+      message_id: "<m1@test.fr>",
+      date: "2026-01-05T09:00:00Z",
+      flags: { unread: true, starred: false, answered: false },
+    });
+    const newer = apiMessage({
+      uid: 3,
+      message_id: "<m3@test.fr>",
+      date: "2026-01-05T11:00:00Z",
+      flags: { unread: true, starred: false, answered: false },
+    });
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://localhost");
+      const path = decodeURIComponent(url.pathname) + url.search;
+      if ((/\/flags$/.test(path) || /\/flags-bulk$/.test(path)) && init?.method === "POST") {
+        flagCalls.push({ path, body: JSON.parse(String(init.body)) });
+        return reply(null, 204);
+      }
+      if (path === "/api/accounts") return reply([apiAccount]);
+      if (path === `/api/accounts/${ACCOUNT}/folders`) {
+        return reply([apiFolder(INBOX, "inbox"), apiFolder(SENT, "sent")]);
+      }
+      if (path.startsWith(`/api/accounts/${ACCOUNT}/folders/${INBOX}/threads`)) {
+        return reply([apiThread([older, newer])]);
+      }
+      if (path === `/api/accounts/${ACCOUNT}/threads/${THREAD}`) {
+        return reply(apiThread([older, newer]));
+      }
+      return reply([]);
+    });
+
+    const hook = mount();
+    await waitFor(() => expect(hook.result.current.mails).toHaveLength(2));
+    const primary = hook.result.current.mails.find((m) => m.source?.uid === 3);
+    if (!primary) throw new Error("primary absent");
+
+    act(() => hook.result.current.openMessage(primary));
+
+    await waitFor(() => expect(hook.result.current.mails.every((m) => !m.unread)).toBe(true));
+    await waitFor(() => expect(flagCalls).toHaveLength(1));
+    expect(flagCalls[0].path).toBe(`/api/accounts/${ACCOUNT}/flags-bulk`);
+    expect((flagCalls[0].body as { uids: number[]; unread: boolean }).uids.sort()).toEqual([1, 3]);
+    expect((flagCalls[0].body as { unread: boolean }).unread).toBe(false);
+  });
+
+  it("mailAction('read') sur un fil dont seul un message antérieur est non lu marque tout le fil lu", async () => {
+    const flagCalls: { path: string; body: unknown }[] = [];
+    const older = apiMessage({
+      uid: 1,
+      message_id: "<m1@test.fr>",
+      date: "2026-01-05T09:00:00Z",
+      flags: { unread: true, starred: false, answered: false },
+    });
+    const newer = apiMessage({
+      uid: 3,
+      message_id: "<m3@test.fr>",
+      date: "2026-01-05T11:00:00Z",
+      flags: { unread: false, starred: false, answered: false },
+    });
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://localhost");
+      const path = decodeURIComponent(url.pathname) + url.search;
+      if (/\/flags$/.test(path) && init?.method === "POST") {
+        flagCalls.push({ path, body: JSON.parse(String(init.body)) });
+        return reply(null, 204);
+      }
+      if (path === "/api/accounts") return reply([apiAccount]);
+      if (path === `/api/accounts/${ACCOUNT}/folders`) {
+        return reply([apiFolder(INBOX, "inbox"), apiFolder(SENT, "sent")]);
+      }
+      if (path.startsWith(`/api/accounts/${ACCOUNT}/folders/${INBOX}/threads`)) {
+        return reply([apiThread([older, newer])]);
+      }
+      return reply([]);
+    });
+
+    const hook = mount();
+    await waitFor(() => expect(hook.result.current.mails).toHaveLength(2));
+    const primary = hook.result.current.mails.find((m) => m.source?.uid === 3);
+    if (!primary) throw new Error("primary absent");
+
+    act(() => hook.result.current.mailAction("read", primary));
+
+    await waitFor(() => expect(hook.result.current.mails.every((m) => !m.unread)).toBe(true));
+    await waitFor(() => expect(flagCalls).toHaveLength(1));
+    expect(flagCalls[0].body).toEqual({
+      folder_path: INBOX,
+      uid: 1,
+      unread: false,
+      starred: false,
+    });
+  });
+
+  it("un rechargement de liste pendant qu'un POST /flags est en vol ne remet jamais le mail en non lu", async () => {
+    let resolveFlags!: () => void;
+    const flagsPending = new Promise<void>((resolve) => {
+      resolveFlags = resolve;
+    });
+    const unreadMsg = apiMessage({
+      uid: 1,
+      flags: { unread: true, starred: false, answered: false },
+    });
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://localhost");
+      const path = decodeURIComponent(url.pathname) + url.search;
+      if (/\/flags$/.test(path) && init?.method === "POST") {
+        await flagsPending;
+        return reply(null, 204);
+      }
+      if (path === "/api/accounts") return reply([apiAccount]);
+      if (path === `/api/accounts/${ACCOUNT}/folders`) {
+        return reply([apiFolder(INBOX, "inbox"), apiFolder(SENT, "sent")]);
+      }
+      if (path.startsWith(`/api/accounts/${ACCOUNT}/folders/${INBOX}/threads`)) {
+        // Simule un serveur qui renvoie encore l'ancien état unread: true
+        return reply([apiThread([unreadMsg])]);
+      }
+      if (path === `/api/accounts/${ACCOUNT}/threads/${THREAD}`) {
+        return reply(apiThread([unreadMsg]));
+      }
+      return reply([]);
+    });
+
+    const hook = mount();
+    await waitFor(() => expect(hook.result.current.mails).toHaveLength(1));
+    expect(hook.result.current.mails[0].unread).toBe(true);
+
+    act(() => hook.result.current.openMessage(hook.result.current.mails[0]));
+    expect(hook.result.current.mails[0].unread).toBe(false);
+
+    // Déclenche un rechargement de liste (aller-retour dossier) pendant que POST /flags est encore en vol
+    act(() => hook.result.current.setFolder("sent"));
+    act(() => hook.result.current.setFolder("inbox"));
+    await waitFor(() => expect(hook.result.current.mails).toHaveLength(1));
+    expect(hook.result.current.mails[0].unread).toBe(false);
+
+    resolveFlags();
+    await waitFor(() => expect(hook.result.current.mails[0].unread).toBe(false));
+  });
+});

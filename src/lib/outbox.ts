@@ -341,6 +341,33 @@ export function isPendingRemoval(accountId: string, folderPath: string, uid: num
   });
 }
 
+/** Retourne les derniers drapeaux en attente dans la file pour ce message, s'il y en a. */
+export function pendingFlagsOf(
+  accountId: string,
+  folderPath: string,
+  uid: number,
+): { unread: boolean; starred: boolean } | null {
+  for (let i = queue.length - 1; i >= 0; i -= 1) {
+    const entry = queue[i];
+    if (entry.accountId !== accountId) continue;
+    if (
+      entry.kind === "flags" &&
+      entry.payload.folder_path === folderPath &&
+      entry.payload.uid === uid
+    ) {
+      return { unread: entry.payload.unread, starred: entry.payload.starred };
+    }
+    if (
+      entry.kind === "bulkFlags" &&
+      entry.payload.folder_path === folderPath &&
+      entry.payload.uids.includes(uid)
+    ) {
+      return { unread: entry.payload.unread, starred: entry.payload.starred };
+    }
+  }
+  return null;
+}
+
 /** Vide la file sans rien envoyer. */
 export function discardOutbox(): void {
   generation += 1;

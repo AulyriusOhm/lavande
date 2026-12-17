@@ -259,4 +259,24 @@ describe("outbox · abonnement du compteur", () => {
 
     expect(counter).not.toHaveBeenCalled();
   });
+
+  it("pendingFlagsOf retrouve les drapeaux en file (simple et groupé) en prenant le dernier", async () => {
+    const outbox = await fresh();
+    expect(outbox.pendingFlagsOf("alpha", "INBOX", 7)).toBeNull();
+    outbox.enqueue({
+      kind: "bulkFlags",
+      accountId: "alpha",
+      payload: { folder_path: "INBOX", uids: [7, 8], unread: false, starred: false },
+    });
+    expect(outbox.pendingFlagsOf("alpha", "INBOX", 7)).toEqual({ unread: false, starred: false });
+    expect(outbox.pendingFlagsOf("alpha", "INBOX", 8)).toEqual({ unread: false, starred: false });
+    expect(outbox.pendingFlagsOf("alpha", "INBOX", 9)).toBeNull();
+    outbox.enqueue({
+      kind: "flags",
+      accountId: "alpha",
+      payload: { folder_path: "INBOX", uid: 7, unread: true, starred: true },
+    });
+    expect(outbox.pendingFlagsOf("alpha", "INBOX", 7)).toEqual({ unread: true, starred: true });
+    expect(outbox.pendingFlagsOf("alpha", "INBOX", 8)).toEqual({ unread: false, starred: false });
+  });
 });

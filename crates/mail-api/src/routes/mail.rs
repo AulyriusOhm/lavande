@@ -7,10 +7,11 @@ use std::sync::{Mutex, OnceLock};
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use lavande_mail::HTML_POLICY_MARKER;
 use lavande_mail::config::{AccountConfig, FolderMapping};
 use lavande_mail::error::MailError;
 use lavande_mail::imap::{self, ImapSession, SyncReport};
@@ -19,7 +20,6 @@ use lavande_mail::model::{Address, Flags, FolderRole, Message, Thread};
 use lavande_mail::pgp;
 use lavande_mail::smtp::{self, OutgoingMessage};
 use lavande_mail::sync as mail_sync;
-use lavande_mail::HTML_POLICY_MARKER;
 use serde::{Deserialize, Serialize};
 
 use crate::calendar_sources::CalendarSource;
@@ -563,19 +563,19 @@ async fn rsvp(
             return Err(ApiError::bad_request(
                 "calendar",
                 "l'organisateur a annulé cet événement : il n'y a plus rien à accepter",
-            ))
+            ));
         }
         Some(method) => {
             return Err(ApiError::bad_request(
                 "calendar",
                 format!("une pièce « {method} » n'est pas une invitation à laquelle répondre"),
-            ))
+            ));
         }
         None => {
             return Err(ApiError::bad_request(
                 "calendar",
                 "cette pièce de calendrier ne nomme aucune méthode",
-            ))
+            ));
         }
     }
 
@@ -758,7 +758,7 @@ async fn mail_reply(
             return Err(ApiError::bad_request(
                 "calendar",
                 format!("réponse « {other} » inconnue"),
-            ))
+            ));
         }
     };
     let ics = itip::reply_ics(invitation, attendee, status)?;
@@ -832,7 +832,9 @@ fn percent_encoded(value: &str) -> String {
     encoded
 }
 
-/// The server is written first: a refused `UID STORE` leaves the store alone.
+/// The local store is updated before the IMAP round-trip so a concurrent list
+/// refresh never restores the stale unread state while `UID STORE` is in
+/// flight; a refused IMAP call rolls the local flags back.
 async fn set_flags(
     Path(id): Path<String>,
     State(state): State<Arc<AppState>>,
@@ -843,18 +845,32 @@ async fn set_flags(
         .store()
         .get_message(&id, &request.folder_path, request.uid)?
         .ok_or_else(|| unknown(&id, &request.folder_path, request.uid))?;
+    let previous = stored.flags;
     let flags = Flags {
         unread: request.unread,
         starred: request.starred,
-        answered: stored.flags.answered,
+        answered: previous.answered,
     };
 
-    let mut session = imap::connect_with(&config, state.tls()).await?;
-    imap::set_flags(&mut session, &request.folder_path, request.uid, &flags).await?;
-    logout(session).await;
     state
         .store()
         .set_flags(&id, &request.folder_path, request.uid, &flags)?;
+
+    let pushed = async {
+        let mut session = imap::connect_with(&config, state.tls()).await?;
+        let outcome =
+            imap::set_flags(&mut session, &request.folder_path, request.uid, &flags).await;
+        logout(session).await;
+        outcome
+    }
+    .await;
+
+    if let Err(error) = pushed {
+        let _ = state
+            .store()
+            .set_flags(&id, &request.folder_path, request.uid, &previous);
+        return Err(error.into());
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -932,11 +948,13 @@ async fn set_flags_bulk(
         starred: request.starred,
         answered: false,
     };
+    let mut previous = Vec::with_capacity(request.uids.len());
     let mut updates = Vec::with_capacity(request.uids.len());
     for uid in &request.uids {
         let known = stored
             .get(uid)
             .ok_or_else(|| unknown(&id, &request.folder_path, *uid))?;
+        previous.push((*uid, *known));
         updates.push((
             *uid,
             Flags {
@@ -946,12 +964,25 @@ async fn set_flags_bulk(
         ));
     }
 
-    let mut session = imap::connect_with(&config, state.tls()).await?;
-    imap::set_flags_many(&mut session, &request.folder_path, &request.uids, &flags).await?;
-    logout(session).await;
     state
         .store()
         .set_flags_batch(&id, &request.folder_path, &updates)?;
+
+    let pushed = async {
+        let mut session = imap::connect_with(&config, state.tls()).await?;
+        let outcome =
+            imap::set_flags_many(&mut session, &request.folder_path, &request.uids, &flags).await;
+        logout(session).await;
+        outcome
+    }
+    .await;
+
+    if let Err(error) = pushed {
+        let _ = state
+            .store()
+            .set_flags_batch(&id, &request.folder_path, &previous);
+        return Err(error.into());
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
