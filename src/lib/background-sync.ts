@@ -1,8 +1,4 @@
-/**
- * Synchronisation de fond Android : relevé périodique des boîtes par le plugin
- * natif `lavandebgsync`. Hors coquille Android, tout répond « non pris en
- * charge » sans charger de plugin.
- */
+/** Synchronisation de fond Android via le plugin natif `lavandebgsync`. */
 import { useEffect } from "react";
 import { isNativeShell } from "@/lib/native";
 import { perimeterOf, type AccountPerimeter } from "@/lib/prefs";
@@ -51,7 +47,7 @@ export async function syncMutedAccounts(
   pushed = key;
 }
 
-/** Le natif suit le périmètre mails de chaque compte (#32), sans bruit. */
+/** Le natif suit le périmètre mails de chaque compte. */
 export function useMutedAccountsSync(
   accounts: { id: string }[],
   perimeters: Record<string, AccountPerimeter>,
@@ -64,11 +60,7 @@ export function useMutedAccountsSync(
 /** Dernier résumé agenda poussé : un même jeu n'est jamais renvoyé. */
 let pushedAgenda: string | null = null;
 
-/**
- * Pousse le résumé agenda au widget natif. Le Rust calcule « prochain / journée
- * libre » (summarize_agenda, testé) à partir des événements du front ; les bornes
- * du jour sont locales. Le widget lit ensuite ce résumé instantanément.
- */
+/** Pousse les événements au plugin natif pour alimenter le widget agenda. */
 export async function syncWidgetAgenda(
   events: CalendarEvent[],
   calendars: CalendarDef[],

@@ -12,11 +12,7 @@ import {
 } from "@/lib/api";
 import { subscribeConnection } from "@/lib/connection";
 
-/**
- * File des mutations mail refusées par le réseau. L'interface a déjà appliqué
- * le changement : rien ne revient en arrière, l'opération est rejouée en
- * backoff exponentiel jusqu'à ce que le serveur l'accepte.
- */
+/** File de rejeu en backoff exponentiel des mutations mail refusées par le réseau. */
 
 /** Charge utile de chaque type d'opération. */
 type OutboxPayloads = {

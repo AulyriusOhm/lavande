@@ -1,10 +1,3 @@
-/**
- * Gestionnaire des étiquettes Zimbra d'un compte : le serveur en est la seule
- * source (création, renommage, couleur, suppression), rien n'est rangé ici.
- * Un message étiqueté porte l'étiquette sur le serveur, quel que soit le
- * client qui l'ouvre.
- */
-
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, Pencil, Plus, RefreshCw, Tag as TagIcon, Trash2 } from "lucide-react";
 import { useZimbraAccount } from "@/components/zimbra-account";

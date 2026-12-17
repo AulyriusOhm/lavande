@@ -1,10 +1,5 @@
-//! Veille IDLE et diffusion des changements au front (SSE).
-//!
-//! Chaque événement reçoit un numéro de séquence monotone et reste un moment
-//! dans un anneau borné : un client qui se reconnecte avec `Last-Event-ID`
-//! rejoue ce qu'il a manqué sans rouvrir de session, et l'anneau ne grandit
-//! jamais (plan §7). Les flux sont aussi étiquetables : c'est par cette
-//! étiquette qu'une révocation d'appareil ferme le sien (plan §5).
+//! Veille IDLE et diffusion SSE (numéros de séquence monotones, anneau borné
+//! pour `Last-Event-ID`, flux étiquetables par appareil pour fermeture à la révocation).
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -32,10 +27,7 @@ const IDLE_WAIT: Duration = Duration::from_secs(540);
 const RECONNECT_DELAY: Duration = Duration::from_secs(30);
 const RECONNECT_DELAY_MAX: Duration = Duration::from_secs(900);
 
-/// Progression du délai de reconnexion : doublement à chaque échec consécutif,
-/// plafonné à 15 min. Une panne serveur ne doit pas se transformer en tempête de
-/// reconnexions — chacune rouvre un TLS et redemande un jeton OAuth, ce que les
-/// serveurs Microsoft finissent par limiter.
+/// Backoff exponentiel de reconnexion, plafonné à 15 min (évite les rafales TLS/OAuth).
 fn next_reconnect_delay(current: Duration) -> Duration {
     (current * 2).min(RECONNECT_DELAY_MAX)
 }
@@ -73,11 +65,7 @@ impl Event {
         }
     }
 
-    /// Nom de la trame SSE. Le courrier et la révocation d'une autorisation
-    /// voyagent sous « mail » : c'est le seul nom auquel le front actuel
-    /// s'abonne, et son type reste dans le JSON. Tout autre type — comptes,
-    /// planning, préférences — porte le sien, que les clients serveur écoutent
-    /// nommément.
+    /// Nom de la trame SSE (`mail` pour courrier/réauth, sinon type dédié).
     pub fn sse_name(&self) -> &'static str {
         match self.kind {
             "folder-updated" | "account-reauth" => "mail",
@@ -185,11 +173,8 @@ fn ai_covers(ai_folders: Option<&[String]>, folder: &Folder) -> bool {
     }
 }
 
-/// Trie en concurrence bornée (max 3 en parallèle, timeout strict) les
-/// `recent_mail_count` derniers messages des dossiers de la sélection IA du
-/// compte lorsque le modèle de décision est prêt. Un dossier hors sélection, une
-/// sélection illisible, une erreur ou un timeout sont silencieux : la synchro et
-/// le SSE ne bloquent jamais.
+/// Trie en concurrence bornée (max 3, timeout strict) les derniers messages
+/// des dossiers sélectionnés pour l'IA. Erreurs et timeouts sont silencieux.
 pub async fn triage_selection_uids(
     state: &Arc<AppState>,
     account_id: &str,
@@ -327,11 +312,8 @@ impl Events {
         (self.sender.subscribe(), cancel)
     }
 
-    /// Ferme les flux de cette étiquette **et** ceux qui viendraient après : le
-    /// canal reste en place avec la valeur `true`. Le retirer laisserait une
-    /// fenêtre — la garde valide le jeton, puis la révocation tombe, puis le
-    /// flux s'abonne — où un appareil révoqué recréerait un canal neuf et
-    /// garderait son flux ouvert jusqu'au redémarrage.
+    /// Ferme les flux de cette étiquette et empêche tout réabonnement ultérieur
+    /// (le canal reste à `true` pour éviter la race validation → révocation → abonnement).
     pub fn close_tag(&self, tag: &str) {
         let tags = self.tags.lock().unwrap_or_else(|error| error.into_inner());
         if let Some(sender) = tags.get(tag) {
@@ -346,10 +328,7 @@ impl Events {
         self.seq.load(Ordering::SeqCst)
     }
 
-    /// Événements postérieurs à `last_id`, du plus ancien au plus récent. Vide
-    /// quand le client est à jour, ou quand sa coupure dépasse l'anneau : un
-    /// rejeu partiel serait pire qu'aucun, le client resynchronise alors par
-    /// l'API.
+    /// Événements postérieurs à `last_id` ; vide si à jour ou si l'écart dépasse l'anneau.
     pub fn replay_after(&self, last_id: u64) -> Vec<(u64, Event)> {
         let ring = self.ring.lock().unwrap_or_else(|error| error.into_inner());
         if ring
@@ -462,12 +441,7 @@ pub fn watch_account(state: &Arc<AppState>, config: AccountConfig) {
     }
 }
 
-/// Arrête la veille d'un compte supprimé : sans cela son veilleur IDLE
-/// reconnecterait indéfiniment sur des identifiants qui n'existent plus.
-///
-/// `abort` ne coupe qu'aux points d'await : les accès rusqlite sont synchrones
-/// et un `spawn_blocking` déjà lancé va à son terme, donc aucune écriture n'est
-/// interrompue au milieu.
+/// Arrête la veille d'un compte (`abort` ne coupe qu'aux points d'await, les écritures SQLite vont à terme).
 pub fn unwatch(state: &AppState, account_id: &str) {
     let Some(handle) = state.events().leave(account_id) else {
         return;
@@ -605,10 +579,7 @@ async fn sync_and_publish(
     }
 }
 
-/// Signale au front que le serveur a refusé les identifiants (jeton OAuth
-/// révoqué ou mot de passe rejeté) : le compte est marqué `needs_reauth` et la
-/// veille se met en pause jusqu'à action de l'utilisateur pour ne jamais
-/// marteler le serveur d'échecs de connexion.
+/// Marque le compte `needs_reauth` et met en pause la veille jusqu'à reconnexion (anti-ban).
 async fn fail_connect(state: &Arc<AppState>, account_id: &str, error: &MailError) {
     if error.is_credential_rejected() {
         let marked = state.mark_reauth_required(account_id).await;
@@ -660,11 +631,8 @@ struct CycleReport {
     failed: usize,
 }
 
-/// Démarre les synchros de fond d'un hôte serveur : les dossiers que l'IDLE ne
-/// couvre pas (vérification `STATUS` toutes les 90 s, passe complète toutes les
-/// 15 min) et les carnets CardDAV toutes les 6 h. Une seule tâche pour les deux,
-/// et la configuration des comptes est relue à chaque cycle : un compte supprimé
-/// disparaît de lui-même, sans claim ni arrêt de tâche à propager.
+/// Démarre les synchros de fond côté serveur : dossiers hors IDLE (`STATUS` 90 s,
+/// passe complète 15 min) et carnets CardDAV (6 h).
 pub fn spawn_periodic_sync(state: &Arc<AppState>) -> JoinHandle<()> {
     let running = Arc::clone(state);
     tokio::spawn(async move {
@@ -733,12 +701,9 @@ async fn soft_sync(state: &Arc<AppState>) -> CycleReport {
     soft_sync_cycle(state, true).await
 }
 
-/// Une passe de synchro douce : **une seule** session IMAP par compte pour tous
-/// ses dossiers hors réception (zéro rafale de logins). En mode léger
-/// (`force_full == false`), un `STATUS` vérifie si le dossier a bougé avant de
-/// lancer `SELECT + sync_folder`. Les comptes marqués `needs_reauth` sont
-/// ignorés, et tout refus d'identifiants stoppe aussitôt le compte et sa veille
-/// IDLE pour éviter tout ban serveur.
+/// Passe de synchro douce : une seule session IMAP par compte pour tous les dossiers
+/// hors réception. En mode léger (`!force_full`), pré-contrôle `STATUS` avant `SELECT`.
+/// Tout refus d'identifiants stoppe le compte et sa veille IDLE (anti-ban).
 async fn soft_sync_cycle(state: &Arc<AppState>, force_full: bool) -> CycleReport {
     let mut cycle = CycleReport::default();
     let stored = match state.stored_accounts() {

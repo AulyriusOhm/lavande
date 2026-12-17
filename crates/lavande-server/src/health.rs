@@ -1,11 +1,5 @@
-//! `/api/health` côté serveur : la sonde de `mail-api` ne dit que la version,
-//! alors qu'un client en mode `remote` doit savoir ce que cet hôte sait faire
-//! (plan §7) avant de choisir ses écrans.
-//!
-//! La réponse remplace celle de `mail-api` : `axum` refuse d'enregistrer deux
-//! handlers GET sur le même chemin (il panique, « Overlapping method route »),
-//! donc `auth::require_session_or_token` répond lui-même avant de laisser la
-//! requête atteindre le routeur — même effet, sans panic au démarrage.
+//! `/api/health` côté serveur : capacités de l'hôte (intercepté par
+//! `auth::require_session_or_token` pour éviter un conflit de route avec `mail-api`).
 
 use serde_json::{json, Value};
 
@@ -24,9 +18,6 @@ pub fn payload(state: &ServerState) -> Value {
             "webmail": state.webmail,
             "oidc": state.oidc.is_some(),
             "local_auth": true,
-            // Les jetons d'appareil et l'appairage existent sur cet hôte : le
-            // client natif choisit l'appairage par code plutôt qu'OIDC sur cette
-            // seule réponse (plan §7).
             "devices": true,
         },
     })

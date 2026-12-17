@@ -10,12 +10,7 @@ import type { SearchFilter } from "@/lib/search-query";
 import type { SummaryPeriodId, SummaryResult } from "@/lib/summary";
 import type { MailSuggestion, Task } from "@/lib/tasks";
 
-/**
- * Client HTTP du démon mail local (`lavande-maild`).
- *
- * Le contrat est celui exposé par `crates/mail-api` : les corps sont les
- * structures de `crates/mail-core/src/model.rs`, sérialisées telles quelles.
- */
+/** Client HTTP du démon mail (`lavande-maild`). */
 
 export type Encryption = "tls" | "start_tls" | "plain";
 
@@ -1029,11 +1024,7 @@ export type ServerCalendarSource = {
 /** Le cache d'agenda tel que `calendar_poller` le tient, ICS compris. */
 export type ServerCalendarCache = { sources: ServerCalendarSource[] };
 
-/**
- * Secrets de la synchronisation E2EE : ils vivent dans le coffre du démon
- * (trousseau système ou fichier chiffré), plus dans le `localStorage` du front.
- * `null` : le coffre n'en a pas encore.
- */
+/** Secrets de synchro E2EE stockés dans le coffre du démon (`null` si absent). */
 export type SyncDeviceKey = { private_key: string | null };
 
 export type SyncAccountToken = { token: string | null };
@@ -1111,43 +1102,24 @@ export class ApiError extends Error {
 
 const inShell = typeof window !== "undefined" && ("isTauri" in window || "__TAURI_INTERNALS__" in window);
 
-/** Dans la coquille Tauri (desktop/mobile) le démon est embarqué sur la boucle locale. */
 const LOCAL_BASE = "http://127.0.0.1:8790/api";
 
-/**
- * Base des appels : le serveur appairé en mode remote, le démon embarqué dans la
- * coquille locale, le proxy du site en webmail. Synchrone : l'appelant a déjà
- * attendu `connectionReady`.
- */
 function base(): string {
   const remote = isRemote() ? remoteServerUrl() : null;
   if (remote !== null) return `${remote}/api`;
   return inShell ? LOCAL_BASE : `${import.meta.env.BASE_URL}api`;
 }
 
-/** Base de l'API une fois le mode connu, pour les flux qui n'utilisent pas `request`. */
 export async function apiBase(): Promise<string> {
   await connectionReady;
   return base();
 }
 
-/**
- * Webmail servi par lavande-server : la session vit dans un cookie OIDC posé
- * par le serveur, le front ne porte aucun jeton. Jamais dans la coquille Tauri.
- */
 export const isWebmail = !inShell && import.meta.env.VITE_WEBMAIL === "1";
-/**
- * Une seule redirection par fenêtre : si /auth/login échoue aussi (OIDC non
- * configuré côté serveur), l'erreur reste affichée au lieu de boucler.
- */
+/** Évite une boucle de redirection si /auth/login échoue aussi (OIDC non configuré). */
 const LOGIN_REDIRECT_WINDOW = 10_000;
 let lastLoginRedirect = 0;
 
-/**
- * Un 401 en webmail = session absente ou expirée : on notifie `WebmailAuthGate`
- * qui affiche l'écran de connexion locale ou redirige vers `/auth/login` si
- * seul OIDC est configuré.
- */
 function loginRedirect(error: ApiError): ApiError {
   if (!isWebmail || error.status !== 401 || error.kind !== "auth") return error;
   const now = Date.now();
@@ -1158,15 +1130,9 @@ function loginRedirect(error: ApiError): ApiError {
 }
 const SHORT_TIMEOUT = 15_000;
 const LONG_TIMEOUT = 180_000;
-/** Le démon borne un appel Copilot à 60 s : la marge laisse la réponse arriver. */
+/** Marge au-dessus de la borne 60 s côté démon pour Copilot. */
 const AI_TIMEOUT = 90_000;
 
-/**
- * Jeton porté par les appels. En remote c'est le jeton d'appareil `lvd_` rendu
- * par l'appairage ; dans la coquille locale, le jeton du démon que la commande
- * Rust lit dans le répertoire de données ; en webmail, rien : le proxy (Vite ou
- * nginx) s'en charge et la session vit dans un cookie.
- */
 let tokenCache: { command: string; token: Promise<string> } | null = null;
 subscribeConnection(() => {
   tokenCache = null;
@@ -1359,7 +1325,6 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   });
 }
 
-/** Même jeton et même enveloppe d'erreur, mais le corps reste binaire. */
 async function requestBlob(path: string, options: RequestOptions = {}): Promise<Blob> {
   return daemonFetch(path, options, (response) => response.blob());
 }
@@ -1367,10 +1332,6 @@ async function requestBlob(path: string, options: RequestOptions = {}): Promise<
 const accountPath = (id: string) => `/accounts/${encodeURIComponent(id)}`;
 
 export const mailApi = {
-  /**
-   * Le webmail parle à lavande-server : seuls ses réglages partent sur
-   * `/api/prefs`, que le démon embarqué ne sert pas. Faux dans la coquille.
-   */
   webmail: isWebmail,
 
   health: () => request<ApiHealth>("/health"),
@@ -1383,7 +1344,6 @@ export const mailApi = {
   createAccount: (input: NewAccount) =>
     request<ApiAccount>("/accounts", { method: "POST", body: input }),
 
-  /** Connexion testée, dossiers listés : rien n'est créé côté démon. */
   previewFolders: (input: NewAccount) =>
     request<ApiFolder[]>("/accounts/preview", { method: "POST", body: input, timeout: LONG_TIMEOUT }),
 
@@ -1391,7 +1351,6 @@ export const mailApi = {
   renameAccount: (id: string, label: string) =>
     request<ApiAccount | void>(accountPath(id), { method: "PATCH", body: { label } }),
 
-  /** Met à jour le mot de passe d'un compte existant après test IMAP côté service. */
   updateAccountPassword: (id: string, password: string, username?: string) =>
     request<ApiAccount>(`${accountPath(id)}/password`, {
       method: "PATCH",
@@ -1406,17 +1365,14 @@ export const mailApi = {
       body: { folders },
     }),
 
-  /** Dossiers analysés par l'IA : `null` = réception (INBOX + dossiers perso), `[]` = aucun. */
+  /** `null` = réception (INBOX + dossiers perso), `[]` = aucun. */
   setAiFolders: (id: string, folders: string[] | null) =>
     request<ApiAccount>(`${accountPath(id)}/ai-folders`, {
       method: "PATCH",
       body: { folders },
     }),
 
-  /**
-   * Interrupteur PGP du compte. Fermé, le démon ne déchiffre plus rien pour lui
-   * et efface de la base ce qui avait été déchiffré de messages chiffrés.
-   */
+  /** Désactivé : efface aussi les corps déjà déchiffrés en base. */
   setAccountPgp: (id: string, enabled: boolean) =>
     request<ApiAccount>(`${accountPath(id)}/pgp`, { method: "PATCH", body: { enabled } }),
 
@@ -1424,13 +1380,11 @@ export const mailApi = {
 
   folders: (id: string) => request<ApiFolder[]>(`${accountPath(id)}/folders`),
 
-  /** Purge le cache local d'un dossier ; le prochain sync le relit sur le serveur. */
   desyncFolder: (id: string, folderPath: string) =>
     request<void>(`${accountPath(id)}/folders/${encodeURIComponent(folderPath)}/local`, {
       method: "DELETE",
     }),
 
-  /** Supprime un dossier personnalisé : le serveur d'abord, le cache local ensuite. */
   deleteFolder: (id: string, folderPath: string) =>
     request<void>(`${accountPath(id)}/folders/${encodeURIComponent(folderPath)}`, {
       method: "DELETE",
@@ -1438,7 +1392,6 @@ export const mailApi = {
 
   folderCounts: (id: string) => request<ApiFolderCount[]>(`${accountPath(id)}/folder-counts`),
 
-  /** Carnet déduit du courrier échangé : `q` filtre le nom ou l'adresse, vide pour tout. */
   contacts: (query = "", limit = 20) =>
     request<ApiContact[]>(`/contacts?q=${encodeURIComponent(query)}&limit=${limit}`),
 
@@ -1454,17 +1407,12 @@ export const mailApi = {
       `${accountPath(id)}/folders/${encodeURIComponent(folderPath)}/threads?limit=${limit}&offset=${offset}`,
     ),
 
-  /**
-   * Les aperçus manquants d'une liste : le démon relit les messages concernés
-   * sur le serveur et ne rend que ceux qu'il a pu remplir.
-   */
   previews: (id: string, folderPath: string, uids: number[]) =>
     request<{ uid: number; preview: string }[]>(
       `${accountPath(id)}/folders/${encodeURIComponent(folderPath)}/previews`,
       { method: "POST", body: { uids }, timeout: LONG_TIMEOUT },
     ),
 
-  /** Le fil complet, tous dossiers du compte confondus : corps compris en base seulement. */
   thread: (id: string, threadId: string) =>
     request<ApiThread>(`${accountPath(id)}/threads/${encodeURIComponent(threadId)}`),
 
@@ -1477,7 +1425,6 @@ export const mailApi = {
       { timeout: LONG_TIMEOUT },
     ),
 
-  /** Lit le carnet CardDAV du compte (annuaire Zimbra) dans la liste des contacts. */
   syncCarddav: (id: string) =>
     request<CarddavSyncReport>(`${accountPath(id)}/carddav/sync`, {
       method: "POST",
@@ -1485,32 +1432,25 @@ export const mailApi = {
       timeout: LONG_TIMEOUT,
     }),
 
-  /** L'invitation iTIP du message (`null` quand il n'en porte pas). */
   invitation: (id: string, folderPath: string, uid: number) =>
     request<Invitation | null>(
       `${accountPath(id)}/folders/${encodeURIComponent(folderPath)}/messages/${uid}/invitation`,
       { timeout: LONG_TIMEOUT },
     ),
 
-  /** Répond à une invitation : CalDAV d'abord, mail à l'organisateur en repli. */
   rsvp: (id: string, folderPath: string, uid: number, status: RsvpStatus) =>
     request<RsvpOutcome>(
       `${accountPath(id)}/folders/${encodeURIComponent(folderPath)}/messages/${uid}/invitation/rsvp`,
       { method: "POST", body: { status }, timeout: LONG_TIMEOUT },
     ),
 
-  /** Les octets d'une pièce jointe : le démon les relit sur le serveur IMAP. */
   attachment: (id: string, folderPath: string, uid: number, index: number) =>
     requestBlob(
       `${accountPath(id)}/folders/${encodeURIComponent(folderPath)}/messages/${uid}/attachments/${index}`,
       { timeout: LONG_TIMEOUT },
     ),
 
-  /**
-   * Le corps HTML relu sur le serveur, images distantes comprises : masquées par
-   * défaut, elles ne s'affichent que sur ce choix explicite. Le service renvoie
-   * un markup ré-assaini (même liste blanche, plus `img` en http(s)).
-   */
+  /** HTML relu et ré-assaini avec `img` http(s) autorisés. */
   htmlImages: (id: string, folderPath: string, uid: number) =>
     request<HtmlImages>(
       `${accountPath(id)}/folders/${encodeURIComponent(folderPath)}/messages/${uid}/html-images`,
@@ -1554,7 +1494,6 @@ export const mailApi = {
       timeout: LONG_TIMEOUT,
     }),
 
-  /** Lecture seule : le démon analyse le fichier ou télécharge l'URL, rien n'est enregistré chez lui. */
   importIcs: (input: IcsImport) =>
     request<ExternalEvent[]>("/calendars/ics", {
       method: "POST",
@@ -1564,7 +1503,6 @@ export const mailApi = {
 
   caldavSources: () => request<CaldavSource[]>("/calendars/caldav/sources"),
 
-  /** Le démon teste la connexion avant de ranger la source ; le mot de passe ne revient jamais. */
   addCaldavSource: (input: CaldavSourceInput) =>
     request<CaldavSource>("/calendars/caldav/sources", {
       method: "POST",
@@ -1572,7 +1510,6 @@ export const mailApi = {
       timeout: LONG_TIMEOUT,
     }),
 
-  /** Agenda d'un compte mail connecté (Zimbra) : le démon lit son CalDAV avec le mot de passe du compte. */
   addCaldavSourceFromAccount: (accountId: string, calendarHref?: string) =>
     request<CaldavSource>("/calendars/caldav/sources/from-account", {
       method: "POST",
@@ -1580,7 +1517,6 @@ export const mailApi = {
       timeout: LONG_TIMEOUT,
     }),
 
-  /** Collections d'un serveur CalDAV : les identifiants passent dans le corps. */
   caldavCollections: (input: { url: string; username: string; password: string }) =>
     request<CaldavCollection[]>("/calendars/caldav/collections", {
       method: "POST",
@@ -1588,19 +1524,17 @@ export const mailApi = {
       timeout: LONG_TIMEOUT,
     }),
 
-  /** Collections du serveur CalDAV d'un compte : le mot de passe reste au coffre. */
   accountCaldavCollections: (id: string) =>
     request<CaldavCollection[]>(`/accounts/${encodeURIComponent(id)}/caldav/collections`, {
       timeout: LONG_TIMEOUT,
     }),
 
-  /** Collections du serveur d'une source déjà rangée, relues avec ses identifiants. */
   sourceCaldavCollections: (id: string) =>
     request<CaldavCollection[]>(`/calendars/caldav/sources/${encodeURIComponent(id)}/collections`, {
       timeout: LONG_TIMEOUT,
     }),
 
-  /** Change la collection d'une source ; `null` relit tous les calendriers découverts. */
+  /** `calendar_href: null` relit tous les calendriers découverts. */
   updateCaldavSource: (id: string, input: { calendar_href: string | null }) =>
     request<CaldavSource>(`/calendars/caldav/sources/${encodeURIComponent(id)}`, {
       method: "PATCH",
@@ -1611,14 +1545,12 @@ export const mailApi = {
   removeCaldavSource: (id: string) =>
     request<void>(`/calendars/caldav/sources/${encodeURIComponent(id)}`, { method: "DELETE" }),
 
-  /** Lecture seule : le démon relit la source avec ses propres identifiants. */
   caldavSourceEvents: (id: string) =>
     request<ExternalEvent[]>(`/calendars/caldav/sources/${encodeURIComponent(id)}/events`, {
       method: "POST",
       timeout: LONG_TIMEOUT,
     }),
 
-  /** Écriture : le démon signe la requête avec les identifiants de son coffre. */
   caldavCreateEvent: (sourceId: string, input: CaldavEventInput) =>
     request<WrittenExternalEvent>(
       `/calendars/caldav/sources/${encodeURIComponent(sourceId)}/events/create`,
@@ -1631,7 +1563,7 @@ export const mailApi = {
       { method: "PUT", body: input, timeout: LONG_TIMEOUT },
     ),
 
-  /** `etag` connu rend la suppression conditionnelle : un serveur qui a bougé répond 412. */
+  /** `etag` rend la suppression conditionnelle (412 si modifié côté serveur). */
   caldavDeleteEvent: (sourceId: string, uid: string, etag?: string) =>
     request<void>(
       `/calendars/caldav/sources/${encodeURIComponent(sourceId)}/events/${encodeURIComponent(uid)}${
@@ -1640,13 +1572,11 @@ export const mailApi = {
       { method: "DELETE", timeout: LONG_TIMEOUT },
     ),
 
-  /** Le compte doit être connecté en OAuth2 Google : aucun identifiant ne passe ici. */
   googleCalendars: (accountId: string) =>
     request<GoogleCalendar[]>(`/calendars/google/${encodeURIComponent(accountId)}/calendars`, {
       timeout: LONG_TIMEOUT,
     }),
 
-  /** Lecture seule : le refresh token du compte reste au démon. */
   googleEvents: (accountId: string, input: GoogleEventsInput) =>
     request<ExternalEvent[]>(`/calendars/google/${encodeURIComponent(accountId)}/events`, {
       method: "POST",
@@ -1654,24 +1584,18 @@ export const mailApi = {
       timeout: LONG_TIMEOUT,
     }),
 
-  /**
-   * En webmail : le cache d'agenda du serveur, lu sans réseau. Ailleurs la route
-   * n'existe pas — le client relit lui-même ses sources.
-   */
+  /** Cache d'agenda serveur (route absente hors mode serveur/webmail). */
   serverCalendarEvents: () => request<ServerCalendarCache>("/calendar/events"),
 
-  /** Relit toutes les sources du serveur maintenant ; le cache est ensuite à relire. */
   serverCalendarRefresh: () =>
     request<{ refreshed: number }>("/calendar/refresh", {
       method: "POST",
       timeout: LONG_TIMEOUT,
     }),
 
-  /** Les définitions que le serveur tient : `[]` sur un serveur neuf. */
   serverCalendarDefinitionsGet: () =>
     request<{ definitions: CalendarDef[]; initialized?: boolean }>("/calendar/definitions"),
 
-  /** Remplace la liste entière : le serveur publie `calendars-updated` s'il l'a changée. */
   serverCalendarDefinitionsPut: (definitions: CalendarDef[]) =>
     request<{ definitions: CalendarDef[] }>("/calendar/definitions", {
       method: "PUT",
@@ -1681,19 +1605,15 @@ export const mailApi = {
   oauthStart: (input: OAuthStartInput) =>
     request<ApiOAuthStart>("/oauth/start", { method: "POST", body: input }),
 
-  /** Même corps que `oauthStart`, sans redirection : le serveur rend le code à saisir. */
   oauthDeviceStart: (input: OAuthStartInput) =>
     request<DeviceStartResponse>("/oauth/device/start", { method: "POST", body: input }),
 
-  /** `done` porte l'identifiant du compte créé par le serveur ; `pending` invite à réessayer. */
   oauthDevicePoll: (session: string) =>
     request<DevicePollResponse>("/oauth/device/poll", { method: "POST", body: { session } }),
 
-  /** Nouveau consentement pour un compte déjà connecté : le refresh token est remplacé. */
   oauthReconnect: (accountId: string) =>
     request<ApiOAuthStart>("/oauth/reconnect", { method: "POST", body: { account_id: accountId } }),
 
-  /** Réautorisation par flux appareil (Microsoft, sans redirect URI). */
   oauthDeviceReconnect: (accountId: string) =>
     request<DeviceStartResponse>("/oauth/device/reconnect", {
       method: "POST",
@@ -1729,35 +1649,25 @@ export const mailApi = {
   copilotStatus: (session: string) =>
     request<ApiCopilotStatus>(`/ai/copilot/status?session=${encodeURIComponent(session)}`),
 
-  /** Jamais de jeton : seulement le drapeau et le login GitHub. */
   copilotSession: () => request<ApiCopilotSession>("/ai/copilot/session"),
 
-  /** Modèles que l'abonnement Copilot du compte connecté peut réellement servir. */
   copilotModels: () => request<ApiCopilotModel[]>("/ai/copilot/models"),
 
   copilotLogout: () => request<{ ok: boolean }>("/ai/copilot/logout", { method: "POST" }),
 
-  /** Réponse au format OpenAI, obtenue par le proxy du démon. */
   aiChat: (input: AiChatInput, signal?: AbortSignal) =>
     request<AiChatReply>("/ai/chat", { method: "POST", body: input, timeout: AI_TIMEOUT, signal }),
 
-  /**
-   * Fournisseur LLM du serveur (Phase 4) : le front webmail n'a ni endpoint ni
-   * clé à tenir, il lit les réglages publics et laisse `ready` faire foi.
-   */
   serverLlmConfig: () => request<ApiPublicLlmConfig>("/ai/llm/config"),
 
   serverLlmPutConfig: (payload: ApiLlmConfigUpdate) =>
     request<ApiPublicLlmConfig>("/ai/llm/config", { method: "PUT", body: payload }),
 
-  /** Test de connexion côté serveur, borné à 20 s ; l'échec revient dans `ok`. */
   serverLlmProbe: () =>
     request<ApiLlmProbeReply>("/ai/llm/probe", { method: "POST", timeout: AI_TIMEOUT }),
 
-  /** Modèles du fournisseur réglé côté serveur ; liste vide quand il n'en propose aucun. */
   serverLlmModels: () => request<ApiLlmModel[]>("/ai/llm/models", { timeout: AI_TIMEOUT }),
 
-  /** Le résumé de la portée demandée : hybrid, LLM, décisions et cache sont côté serveur. */
   serverSummary: (params: ServerSummaryParams = {}) =>
     request<SummaryResult>("/ai/summary", { method: "POST", body: params, timeout: AI_TIMEOUT }),
 
@@ -1768,7 +1678,6 @@ export const mailApi = {
       timeout: AI_TIMEOUT,
     }),
 
-  /** Rédaction d'une réponse en une phrase de consigne : le brouillon revient brut. */
   serverAssist: (params: ServerAssistParams) =>
     request<{ text: string }>("/ai/assist", {
       method: "POST",
@@ -1776,7 +1685,7 @@ export const mailApi = {
       timeout: AI_TIMEOUT,
     }),
 
-  /** `phrase` vaut `null` quand le serveur n'a pas de modèle : le client garde son aperçu. */
+  /** `phrase` vaut `null` quand le serveur n'a pas de modèle. */
   serverDescription: (params: { account: string; folder: string; uid: number }) =>
     request<{ phrase: string | null }>("/ai/description", {
       method: "POST",
@@ -1786,7 +1695,6 @@ export const mailApi = {
 
   serverAiStats: () => request<ApiAiStats>("/ai/stats"),
 
-  /** Choix du mode Nettoyage et expéditeurs protégés : le serveur en est la source. */
   serverCleanupReviews: () => request<CleanupReview[]>("/ai/cleanup/reviews"),
 
   serverPutCleanupReview: (review: CleanupReview) =>
@@ -1805,7 +1713,6 @@ export const mailApi = {
       body: { sender, protected: protectedFlag },
     }),
 
-  /** Configuration du modèle de décision (Système 1) côté démon : la clé reste au trousseau. */
   decisionConfig: () => request<ApiDecisionPublicConfig>("/ai/decision/config"),
 
   saveDecisionConfig: (input: ApiDecisionConfigUpdate) =>
@@ -1868,15 +1775,13 @@ export const mailApi = {
       timeout: LONG_TIMEOUT,
     }),
 
-  /** Sonde Zimbra : GetInfo du serveur. Un échec = le compte n'est pas Zimbra. */
+  /** Sonde Zimbra : un échec indique que le compte n'est pas Zimbra. */
   zimbraInfo: (id: string) =>
     request<unknown>(`${accountPath(id)}/zimbra/info`, { timeout: LONG_TIMEOUT }),
 
-  /** Filtres du serveur Zimbra du compte : le serveur en est la seule source. */
   zimbraFilters: (id: string) =>
     request<ZimbraFilter[]>(`${accountPath(id)}/zimbra/filters`, { timeout: LONG_TIMEOUT }),
 
-  /** Le démon relit la liste, l'amende, puis renvoie la liste entière au serveur. */
   zimbraModifyFilter: (id: string, change: ZimbraFilterChange) =>
     request<void>(`${accountPath(id)}/zimbra/filters`, {
       method: "POST",
@@ -1894,7 +1799,6 @@ export const mailApi = {
       timeout: LONG_TIMEOUT,
     }),
 
-  /** Étiquettes du compte, telles que le serveur les garde. */
   zimbraTags: (id: string) =>
     request<ZimbraTag[]>(`${accountPath(id)}/zimbra/tags`, { timeout: LONG_TIMEOUT }),
 
@@ -1918,14 +1822,12 @@ export const mailApi = {
       timeout: LONG_TIMEOUT,
     }),
 
-  /** Étiquettes d'un message : le démon le retrouve par son `Message-ID`. */
   zimbraMessageTags: (id: string, folder: string, uid: number) =>
     request<ZimbraTag[]>(
       `${accountPath(id)}/zimbra/message-tags?folder=${encodeURIComponent(folder)}&uid=${uid}`,
       { timeout: LONG_TIMEOUT },
     ),
 
-  /** Pose ou retire une étiquette, et rend les étiquettes du message après coup. */
   zimbraTagMessage: (id: string, input: { folder: string; uid: number; tag_id: string; add: boolean }) =>
     request<ZimbraTag[]>(`${accountPath(id)}/zimbra/message-tags`, {
       method: "POST",
@@ -1933,14 +1835,12 @@ export const mailApi = {
       timeout: LONG_TIMEOUT,
     }),
 
-  /** Annuaire de l'entreprise (GAL) : contacts, listes de diffusion, ressources. */
   zimbraGal: (id: string, query: string, limit = 8) =>
     request<ZimbraGalEntry[]>(
       `${accountPath(id)}/zimbra/gal?q=${encodeURIComponent(query)}&limit=${limit}`,
       { timeout: LONG_TIMEOUT },
     ),
 
-  /** Disponibilités des invités : le serveur Zimbra du compte répond pour ses agendas. */
   zimbraFreeBusy: (id: string, input: { emails: string[]; from: number; to: number }) =>
     request<ZimbraFreeBusyUser[]>(`${accountPath(id)}/zimbra/freebusy`, {
       method: "POST",
@@ -1948,35 +1848,25 @@ export const mailApi = {
       timeout: LONG_TIMEOUT,
     }),
 
-  /** Appareils appairés au serveur — la session webmail ne voit que les siens. */
   serverDevices: () => request<{ devices: ServerDevice[] }>("/server/devices"),
 
-  /** Révoque l'appareil ; le serveur ferme aussi son flux SSE. */
   serverRevokeDevice: (id: string) =>
     request<void>(`/server/devices/${encodeURIComponent(id)}`, { method: "DELETE" }),
 
-  /** Code à usage unique, valable trois minutes, à saisir sur PC ou Android. */
   serverPairingCreate: () =>
     request<ServerPairing>("/server/pairing/create", { method: "POST", body: {} }),
 
-  /** Mode et nature de l'authentification de la session courante. */
   serverMe: () => request<ServerMe>("/server/me"),
 
-  /** Réglages partagés entre les appareils de l'utilisateur ; `{}` sur un serveur neuf. */
   serverPrefsGet: () => request<{ prefs: Record<string, unknown> }>("/prefs"),
 
-  /** Remplace le document entier : le dernier client qui écrit gagne, sans fusion partielle. */
+  /** Remplace le document entier (dernier écrivain gagne, sans fusion partielle). */
   serverPrefsPut: (prefs: Record<string, unknown>) =>
     request<{ prefs: Record<string, unknown> }>("/prefs", { method: "PUT", body: { prefs } }),
 
-  /**
-   * Planification (Phase 3 pour les tâches et suggestions, Phase 5 pour les
-   * rendez-vous) : le serveur garde le JSON du front tel quel, le Webmail lit et
-   * écrit donc sa planification sans passer par le moteur CRDT.
-   */
   planningTasks: () => request<{ tasks: Task[] }>("/planning/tasks"),
 
-  /** Corps = tâche entière, `id` du corps égal au chemin (sinon `400 config`). */
+  /** `task.id` doit correspondre au chemin (sinon 400). */
   planningPutTask: (task: Task) =>
     request<{ task: Task }>(`/planning/tasks/${encodeURIComponent(task.id)}`, {
       method: "PUT",
@@ -1986,22 +1876,16 @@ export const mailApi = {
   planningDeleteTask: (id: string) =>
     request<void>(`/planning/tasks/${encodeURIComponent(id)}`, { method: "DELETE" }),
 
-  /** Toutes les suggestions avec leur statut ; le front n'affiche que `pending`. */
   planningSuggestions: () =>
     request<{ suggestions: ServerSuggestion[] }>("/planning/suggestions"),
 
-  /**
-   * Propose une suggestion extraite d'un mail. Sans identifiant `sg:`, le serveur
-   * calcule le sien (dédup par mail et intitulé) et le rend. `restamp` repose
-   * une suggestion encore en attente en tête de liste.
-   */
+  /** Sans id `sg:`, le serveur déduplique par mail/intitulé. `restamp` remonte en tête. */
   planningProposeSuggestion: (suggestion: MailSuggestion, restamp = false) =>
     request<{ created: boolean; id: string }>("/planning/suggestions", {
       method: "POST",
       body: { suggestion, restamp },
     }),
 
-  /** Accepte la suggestion et écrit la tâche qu'elle devient, en une transaction. */
   planningAcceptSuggestion: (id: string, task: Task) =>
     request<{ task: Task }>(`/planning/suggestions/${encodeURIComponent(id)}/accept`, {
       method: "POST",
@@ -2014,7 +1898,6 @@ export const mailApi = {
       body: {},
     }),
 
-  /** Défait la promotion : la tâche `ts:` disparaît, la suggestion redevient à décider. */
   planningUnpromoteSuggestion: (id: string) =>
     request<void>(`/planning/suggestions/${encodeURIComponent(id)}/unpromote`, {
       method: "POST",
@@ -2023,7 +1906,6 @@ export const mailApi = {
 
   planningEvents: () => request<{ events: CalendarEvent[] }>("/planning/events"),
 
-  /** Même contrat que les tâches : rendez-vous entier, `id` du corps égal au chemin. */
   planningPutEvent: (event: CalendarEvent) =>
     request<{ event: CalendarEvent }>(`/planning/events/${encodeURIComponent(event.id)}`, {
       method: "PUT",
@@ -2033,11 +1915,7 @@ export const mailApi = {
   planningDeleteEvent: (id: string) =>
     request<void>(`/planning/events/${encodeURIComponent(id)}`, { method: "DELETE" }),
 
-  /**
-   * `EventSource` ne porte pas d'en-tête : dans la coquille locale, le jeton
-   * passe en query. En remote le flux passe par `subscribeEvents` (fetch
-   * streaming), le jeton reste dans `Authorization`.
-   */
+  /** `EventSource` ne supporte pas d'en-tête : en local le jeton passe en query ; en remote via `Authorization`. */
   eventsUrl: async () => {
     const baseUrl = await apiBase();
     if (isRemote()) return `${baseUrl}/events`;
@@ -2058,7 +1936,6 @@ export const mailApi = {
       timeout: LONG_TIMEOUT,
     }),
 
-  /** Sauvegarde & migration (#106 / #107) — contrat unifié local et serveur. */
   backupInventory: () => request<BackupInventory>("/backup/inventory"),
 
   backupExport: (passphrase: string, scope: BackupScope, client_data?: ClientBackupData) =>
@@ -2140,10 +2017,6 @@ export const mailApi = {
     }),
 };
 
-/**
- * Suit le consentement jusqu'à son issue : le code reçu est échangé, puis la
- * session est réinterrogée. Rend `failed` au bout de cinq minutes sans retour.
- */
 export async function waitForOAuthSession(session: string): Promise<ApiOAuthStatus> {
   for (let attempt = 0; attempt < 200; attempt += 1) {
     const status = await mailApi.oauthStatus(session);

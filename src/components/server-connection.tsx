@@ -28,11 +28,7 @@ type PendingMigration = {
 
 const LOCAL_STATE: ConnectionState = { mode: "local", serverUrl: null, hasToken: false };
 
-/**
- * Le démon embarqué est décidé au démarrage, côté Rust : un changement de mode
- * ne s'applique qu'au lancement suivant. Le plugin de processus relance l'app
- * quand il est là (bureau, Android) ; sinon le message demande de le faire.
- */
+// Le démon embarqué est décidé au démarrage côté Rust : relance l'app si possible.
 async function restartApp(): Promise<boolean> {
   try {
     const { relaunch } = await import("@tauri-apps/plugin-process");
@@ -114,7 +110,6 @@ export function ServerConnection({ variant = "mobile" }: { variant?: "mobile" | 
     setError(null);
     setNotice(null);
     try {
-      // Vérifie si le poste local porte déjà une configuration à migrer (#106).
       let localInventory: BackupInventory | null = null;
       if (typeof redeemPairingCode === "function" && typeof mailApi.backupInventory === "function") {
         localInventory = await mailApi.backupInventory().catch(() => null);

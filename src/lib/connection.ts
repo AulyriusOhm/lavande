@@ -1,10 +1,4 @@
-/**
- * Mode de connexion de la coquille : `local` (démon embarqué sur la boucle
- * locale) ou `remote` (client de `lavande-server`). La coquille Rust fait foi
- * (`connection.json` + `device-token`), le front se contente de la lire au
- * démarrage. Hors coquille il n'y a rien à lire : le mode est local, et le
- * webmail parle au serveur avec son cookie de session.
- */
+/** Mode de connexion de la coquille : `local` (démon embarqué) ou `remote` (`lavande-server`). */
 
 export type ConnectionState = {
   mode: "local" | "remote";
@@ -44,11 +38,7 @@ export function inTauriShell(): boolean {
   return typeof window !== "undefined" && ("isTauri" in window || "__TAURI_INTERNALS__" in window);
 }
 
-/**
- * Le mode fait foi, sauf pour l'état dégradé : un mode remote sans jeton
- * d'appareil n'est pas utilisable et la coquille Rust relance alors le démon
- * local. Le front reste donc en local dans ce cas.
- */
+/** Un mode remote sans jeton d'appareil retombe sur le démon local. */
 function effective(raw: RawConnection): ConnectionState {
   const serverUrl =
     typeof raw.serverUrl === "string" ? raw.serverUrl.trim().replace(/\/+$/, "") : "";
@@ -78,7 +68,7 @@ async function load(): Promise<void> {
   try {
     await readConnection();
   } catch {
-    // Commande absente ou illisible : le mode local reste le défaut historique.
+    // Commande absente ou illisible : repli sur le mode local.
     state = LOCAL;
   }
 }
@@ -191,11 +181,7 @@ async function redeem(serverUrl: string, code: string): Promise<string> {
   }
 }
 
-/**
- * Échange le code d'appairage contre un jeton d'appareil sans encore basculer
- * la coquille en mode remote : permet d'inspecter le serveur et de migrer les
- * données locales (#106) tant que le démon embarqué tourne encore.
- */
+/** Échange le code d'appairage sans encore basculer en remote (permet la migration locale). */
 export async function redeemPairingCode(
   serverUrl: string,
   code: string,
@@ -206,10 +192,7 @@ export async function redeemPairingCode(
   return { serverUrl: url, deviceToken };
 }
 
-/**
- * Enregistre l'URL du serveur et le jeton d'appareil côté coquille Rust.
- * Le mode remote prend effet au démarrage suivant.
- */
+/** Enregistre URL et jeton côté Rust (effectif au redémarrage suivant). */
 export async function commitServerConnection(
   serverUrl: string,
   deviceToken: string,
@@ -223,11 +206,7 @@ export async function commitServerConnection(
   return state;
 }
 
-/**
- * Appaire l'app à `lavande-server` : le code est échangé, puis l'URL et le
- * jeton sont écrits par la coquille Rust. Le mode remote ne prend effet qu'au
- * démarrage suivant (le démon embarqué est décidé là, côté Rust).
- */
+/** Appaire l'app à `lavande-server` (effectif au redémarrage suivant). */
 export async function pairWithServer(serverUrl: string, code: string): Promise<ConnectionState> {
   const { serverUrl: url, deviceToken } = await redeemPairingCode(serverUrl, code);
   return commitServerConnection(url, deviceToken);

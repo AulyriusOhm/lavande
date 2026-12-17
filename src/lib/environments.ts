@@ -1,12 +1,4 @@
-/**
- * Environnements (« Perso », « Travail », ou personnalisés) :
- * isole à la volée les boîtes mail, agendas, tâches de planification et,
- * en option, les notifications des environnements inactifs.
- *
- * Bascule manuelle instantanée ou automatique selon des plages jours/horaires ;
- * un clic manuel pendant une bascule automatique prime jusqu'au prochain
- * changement de plage.
- */
+/** Environnements (« Perso », « Travail », etc.) et bascule manuelle/automatique. */
 
 export const ALL_ENVIRONMENTS = "all";
 
@@ -401,8 +393,6 @@ export function nextScheduleRuleId(existing: readonly EnvironmentScheduleRule[])
   while (taken.has(`rule-${index}`)) index += 1;
   return `rule-${index}`;
 }
-
-/* ── Appartenance & filtrage ──────────────────────────────────────────────── */
 
 /** Un compte mail est visible s'il n'est pas restreint, ou s'il inclut l'environnement actif. */
 export function accountInEnvironment(

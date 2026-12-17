@@ -5,10 +5,6 @@ import type { TaskReplyUpdate } from "@/lib/task-reply-updates";
 import { stateMeta, type Task, type TaskState } from "@/lib/tasks";
 import { cn } from "@/lib/utils";
 
-/**
- * Pilule compacte indiquant dans l'en-tête d'un mail le statut actuel de la
- * tâche de planification qui lui est liée (ex. « Planif · En cours », « Planif · Fait »).
- */
 export function TaskStatusPill({
   task,
   onClick,
@@ -64,11 +60,6 @@ export function TaskStatusPill({
   );
 }
 
-/**
- * Carte de proposition manuelle en 1 clic lorsqu'une réponse par mail a eu lieu
- * après la création d'une tâche liée. Utilisée dans le lecteur de mail (PC/mobile)
- * et dans la fiche détail d'une tâche (PC/mobile).
- */
 export function TaskReplyCard({
   task,
   update,
@@ -83,7 +74,6 @@ export function TaskReplyCard({
   task: Task;
   update: TaskReplyUpdate;
   variant?: "desktop" | "mobile";
-  /** Affiche le titre de la tâche (utile dans le lecteur de mail). */
   showTaskTitle?: boolean;
   onApplyState: (state: TaskState) => void;
   onApplyAssignee?: (assignee: string) => void;

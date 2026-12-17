@@ -16,7 +16,6 @@ const SCOPES = ["Tout", "Non lus", "Fichiers", "Contacts"] as const;
 
 type Scope = (typeof SCOPES)[number];
 
-/** Les scopes qui filtrent la recherche côté démon. */
 const SCOPE_FILTERS: Record<Scope, SearchFilter> = {
   Tout: {},
   "Non lus": { unread: true },

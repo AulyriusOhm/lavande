@@ -1,10 +1,4 @@
-//! PGP/MIME (RFC 3156): sealing outgoing messages and opening received ones.
-//!
-//! A signed message is `multipart/signed` whose first part is the MIME entity
-//! of the body verbatim and whose second part carries the detached signature; an
-//! encrypted message is `multipart/encrypted` whose second part is an armored
-//! OpenPGP message holding that same entity, signed first when the sender asked
-//! for both.
+//! PGP/MIME (RFC 3156): `multipart/signed` and `multipart/encrypted` sealing and opening.
 
 use lettre::address::{Address as EmailAddress, Envelope};
 use lettre::message::header::{self, Headers};

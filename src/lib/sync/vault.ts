@@ -1,15 +1,4 @@
-/**
- * Coffre des secrets de synchronisation : la clé privée de l'appareil (elle
- * déchiffre les documents E2EE) et le jeton de session de chaque compte.
- *
- * - `createDaemonVault` : le coffre du démon local (`/api/sync/secrets…`,
- *   derrière le jeton Bearer), trousseau système ou fichier chiffré — le même
- *   que les identifiants CalDAV.
- * - `createMemoryVault` : en mémoire, pour les tests.
- *
- * `src/lib/sync/storage.ts` ne supprime un secret du `localStorage` qu'une fois
- * le coffre confirmé : un coffre muet laisse le secret sur place.
- */
+/** Coffre des secrets E2EE (clé privée appareil et jetons de compte) : démon local ou mémoire (tests). */
 
 import { mailApi } from "@/lib/api";
 

@@ -102,11 +102,7 @@ function SyncToggle({
   );
 }
 
-/**
- * Webmail et poste appairé : le serveur tient mail, planification et
- * préférences, donc l'appairage CRDT de bout en bout n'a plus d'objet. Seul le
- * mode classique local garde l'interface historique.
- */
+// Appairage CRDT local uniquement : webmail et remote synchronisent via le serveur.
 export function SyncSettings({ variant = "mobile" }: { variant?: "mobile" | "desktop" }) {
   return useServerHoldsData() ? <ServerSyncNote /> : <CrdtSyncSettings variant={variant} />;
 }

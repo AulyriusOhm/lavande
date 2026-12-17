@@ -105,12 +105,7 @@ export function base64Size(data: string): number {
   return Math.floor((data.replace(/=+$/, "").length * 3) / 4);
 }
 
-/**
- * Ce qui survit à un rechargement : le brouillon est écrit dans le
- * `localStorage`, dont le quota ne supporte pas 25 Mo de base64. Au-delà d'un
- * mégaoctet de pièces jointes, elles restent dans la fenêtre ouverte et le
- * texte seul est persisté.
- */
+/** Au-delà de 1 Mo de PJ base64, seul le texte est persisté dans `localStorage` (quota). */
 const PERSISTED_ATTACHMENT_BYTES = 1024 * 1024;
 
 export function persistedDraft(draft: ComposeDraft): ComposeDraft {

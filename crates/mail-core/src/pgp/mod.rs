@@ -149,20 +149,14 @@ impl PgpKey {
     }
 }
 
-/// Default validity of a generated key: two years. Renewing a key means
-/// generating a new one, so the period is long enough not to be a nuisance.
 pub const KEY_LIFETIME: std::time::Duration =
     std::time::Duration::from_secs(2 * 365 * 24 * 60 * 60);
 
-/// Generates an Ed25519 key (certification and signature) with a Curve25519
-/// encryption subkey, valid for [`KEY_LIFETIME`]. No passphrase: the private half
-/// is protected by the secret store.
+/// Generates an Ed25519 + Curve25519 key pair valid for [`KEY_LIFETIME`] (no passphrase).
 pub fn generate_key(name: &str, email: &str) -> Result<PgpKey, MailError> {
     generate_key_with_lifetime(name, email, KEY_LIFETIME)
 }
 
-/// Same as [`generate_key`], with an explicit validity period announced by the
-/// self-signature of the user ID (`KeyExpirationTime`).
 pub fn generate_key_with_lifetime(
     name: &str,
     email: &str,
@@ -202,10 +196,7 @@ pub fn generate_key_with_lifetime(
     })
 }
 
-/// The generator of the `pgp` crate has no expiration parameter: the validity
-/// period of an OpenPGP key is only announced by the self-signatures of its user
-/// IDs, so the freshly generated certificate is re-signed here with a
-/// `KeyExpirationTime` subpacket added to each certification.
+/// Re-signs user ID certifications with `KeyExpirationTime` (the `pgp` generator has no expiration option).
 fn with_lifetime(
     secret: SignedSecretKey,
     lifetime: std::time::Duration,

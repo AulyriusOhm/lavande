@@ -1,9 +1,4 @@
-//! Configuration du serveur headless, entièrement issue de l'environnement :
-//! l'unité systemd n'a pas de ligne de commande à maintenir, et l'exploitant
-//! règle tout par `Environment=`/`LoadCredential=` sans reconstruire le binaire.
-//!
-//! Les résolutions pures sont séparées de `from_env` pour être testables sans
-//! muter l'environnement du processus, que les tests partagent.
+//! Configuration du serveur headless, lue depuis l'environnement.
 
 use std::env;
 use std::fs;
@@ -20,15 +15,14 @@ pub struct Config {
     pub data_dir: PathBuf,
     pub webmail_dir: PathBuf,
     pub tls: TlsOptions,
-    /// `None` = mode Phase 1 exact : seul le jeton du démon ouvre l'API.
+    /// `None` si OIDC est désactivé.
     pub oidc: Option<OidcConfig>,
     /// Base du ntfy des réveils push, `None` quand l'exploitant l'a coupée.
     pub ntfy: Option<String>,
 }
 
-/// Client OIDC confidentiel d'Authentik, plus le verrou mono-utilisateur
-/// (plan §5). `Debug` est volontairement absent : il recopierait
-/// `client_secret` dans le premier journal venu.
+/// Client OIDC confidentiel et verrou mono-utilisateur. `Debug` est omis pour
+/// ne jamais exposer `client_secret` dans les journaux.
 #[derive(Clone)]
 pub struct OidcConfig {
     /// Issuer du fournisseur, normalisé avec son `/` final.
@@ -107,10 +101,8 @@ fn resolve_webmail_dir(webmail: Option<String>, data_dir: &Path) -> PathBuf {
     }
 }
 
-/// OIDC ne s'active que complet : l'exploitant qui n'a posé aucune variable
-/// garde exactement le comportement de la Phase 1 (jeton du démon seul), celui
-/// qui en a posé une partie a fait une faute de frappe, et un OIDC sans
-/// propriétaire ouvrirait le Webmail à tout compte Authentik.
+/// OIDC n'est actif que si toutes les variables requises et un verrou
+/// propriétaire (`owner_email` ou `owner_sub`) sont définis.
 fn resolve_oidc(
     issuer: Option<String>,
     client_id: Option<String>,

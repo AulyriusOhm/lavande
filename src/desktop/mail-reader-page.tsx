@@ -120,7 +120,6 @@ export function DesktopMailPage() {
     }
   }, [mail?.subject]);
 
-  // Charge le corps complet si l'instantané n'avait encore que les en-têtes.
   useEffect(() => {
     if (mode !== "api" || !mail?.source || mail.bodyFetched) return;
     let active = true;

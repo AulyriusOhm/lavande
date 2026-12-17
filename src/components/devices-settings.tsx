@@ -21,7 +21,6 @@ import { Badge, DButton, DIconButton, SectionLabel, Surface } from "@/desktop/ui
 const DAY = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium" });
 const STAMP = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short" });
 
-/** Le serveur date en secondes Unix, l'affichage veut des millisecondes. */
 const toDate = (unix: number) => new Date(unix * 1000);
 
 function formatDay(unix: number): string {
@@ -29,7 +28,6 @@ function formatDay(unix: number): string {
   return Number.isNaN(date.getTime()) ? "—" : DAY.format(date);
 }
 
-/** Activité récente en relatif ; la date exacte au-delà d'un jour. */
 function formatLastSeen(unix: number): string {
   const elapsed = Date.now() - unix * 1000;
   if (!Number.isFinite(elapsed) || elapsed < 0) return formatDay(unix);
@@ -50,7 +48,6 @@ function countdown(seconds: number): string {
   return `${String(minutes).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-/** « ABC123 » se lit mieux espacé : « A B C 1 2 3 ». */
 const spacedCode = (code: string) => code.split("").join(" ");
 
 function Dialog({
@@ -111,10 +108,7 @@ function Dialog({
   );
 }
 
-/**
- * `qrcode` est une dépendance lourde : elle n'entre dans le bundle qu'à
- * l'ouverture de la fenêtre, jamais au chargement du webmail.
- */
+// Import dynamique de `qrcode` pour ne pas alourdir le bundle initial.
 function PairingQr({ payload }: { payload: string }) {
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
@@ -286,7 +280,6 @@ export function DevicesSettings({ variant = "desktop" }: { variant?: "mobile" | 
   const { notify } = useMailStore();
   const touch = variant === "mobile";
 
-  /** `null` : la liste n'a encore rien reçu du serveur. */
   const [devices, setDevices] = useState<ServerDevice[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -326,8 +319,7 @@ export function DevicesSettings({ variant = "desktop" }: { variant?: "mobile" | 
     }
   };
 
-  // Un appareil a pu s'appairer pendant que la fenêtre était ouverte : on relit
-  // la liste à la fermeture plutôt que d'interroger le serveur en boucle.
+  // Relit la liste à la fermeture au cas où un appareil s'est appairé.
   const closePairing = () => {
     setPairing(null);
     setPairingError(null);

@@ -1,7 +1,4 @@
 //! OAuth2 refresh-token exchange and XOAUTH2 authentication payloads.
-//!
-//! Only the refresh flow lives here: the browser consent flow is out of scope,
-//! so a refresh token is assumed to be provisioned by the caller.
 
 use std::time::{Duration, Instant};
 
@@ -9,12 +6,9 @@ use serde::Deserialize;
 
 use crate::error::MailError;
 
-/// Google token endpoint, used when the account config leaves it empty.
 pub const GOOGLE_TOKEN_ENDPOINT: &str = "https://oauth2.googleapis.com/token";
 
 const EXPIRY_MARGIN: u64 = 60;
-
-/// The single OAuth error code that means the refresh token itself is dead.
 const INVALID_GRANT: &str = "invalid_grant";
 
 /// SASL XOAUTH2 initial response: `user=<email>\x01auth=Bearer <token>\x01\x01`.
@@ -136,10 +130,7 @@ impl OAuth2Provider {
     }
 }
 
-/// A refusal only condemns the stored grant when the provider names
-/// `invalid_grant`: a rejected client, a malformed request or a five-hundred
-/// behind a proxy leave the refresh token untouched, so the daemon must not ask
-/// the user for a new consent over them.
+/// Only `invalid_grant` maps to `OAuthRevoked`; other refusals keep the refresh token.
 fn refusal(code: u16, body: &str) -> MailError {
     let readable = || {
         format!(

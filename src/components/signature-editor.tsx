@@ -23,7 +23,6 @@ const ESCAPES: Record<string, string> = {
 
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ESCAPES[char]);
 
-/** Signature de départ : un trait, le nom du compte et son adresse cliquable. */
 export function signatureSeed(account: SignatureAccount): string {
   const email = escapeHtml(account.email);
   return [

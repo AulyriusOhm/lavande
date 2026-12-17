@@ -25,13 +25,8 @@ import {
 } from "@/lib/triage";
 
 /**
- * Moteur de résumé périodique. Le LLM y est traité comme un composant ISOLÉ,
- * sans privilège : il ne reçoit que du contenu mail délimité comme NON FIABLE,
- * n'a aucun outil/action, et sa sortie est une donnée JSON strictement validée
- * et assainie avant tout usage. Une injection de prompt dans un mail ne peut
- * donc qu'altérer un texte de résumé ou une proposition de tâche — jamais
- * exécuter une action, lire un secret, ou créer une tâche sans validation
- * humaine (les tâches passent par le circuit de suggestions de la planification).
+ * Moteur de résumé périodique : le LLM est isolé (contenu mail non fiable,
+ * aucun outil/action, sortie JSON strictement validée et assainie).
  */
 
 export type SummaryPeriodId = "morning" | "midday" | "evening" | "rolling";
@@ -186,11 +181,7 @@ function isGenericAddress(address: string): boolean {
   return GENERIC_LOCAL_PARTS.has(local);
 }
 
-/**
- * Détermine si un mail vise directement l'utilisateur (`direct`), s'il est en
- * copie (`cc`), ou s'il arrive via une boîte partagée / adresse générique /
- * liste de diffusion (`shared`).
- */
+/** Classe un mail en `direct`, `cc` ou `shared` (boîte partagée / générique / liste). */
 export function mailTargeting(
   mail: Pick<SummaryMailInput, "to" | "cc" | "accountEmail" | "sharedMailbox">,
 ): MailTargeting {
@@ -514,11 +505,7 @@ function buildExtractionUpdate(
   };
 }
 
-/**
- * Extraits de tâches : même isolation que le résumé (contenu mail non fiable,
- * sortie JSON validée), et un mailId hors fenêtre est supprimé pour qu'une
- * suggestion ne puisse pas pointer un mail absent de l'analyse.
- */
+/** Extraction de tâches : sortie JSON validée, `mailId` hors fenêtre écarté. */
 export async function suggestTasks(
   config: { windowHours: number },
   llm: LlmConfig,
@@ -612,11 +599,7 @@ export async function suggestTasks(
   }
 }
 
-/**
- * Extraction de rendez-vous : même isolation que les tâches (contenu mail non
- * fiable, sortie JSON validée), et un mailId hors fenêtre est supprimé pour
- * qu'une suggestion ne puisse pas pointer un mail absent de l'analyse.
- */
+/** Extraction de rendez-vous : sortie JSON validée, `mailId` hors fenêtre écarté. */
 export async function suggestEvents(
   config: { windowHours: number },
   llm: LlmConfig,
@@ -730,10 +713,7 @@ export function parseJsonObject(raw: string): Record<string, unknown> {
   return parsed as Record<string, unknown>;
 }
 
-/**
- * Groupe de renvois validé : un id absent des mails analysés est écarté, un id
- * déjà cité dans le groupe aussi, et chaque groupe est borné en nombre.
- */
+/** Valide et déduplique un groupe de renvois contre les ids de mails analysés. */
 function summaryRefs(value: unknown, known: Set<string>, max: number): SummaryRef[] {
   const refs: SummaryRef[] = [];
   const seen = new Set<string>();
@@ -796,11 +776,7 @@ function clock(value: unknown): string {
   return CLOCK.test(time) ? time : "";
 }
 
-/**
- * Rendez-vous validés : une entrée sans titre ou sans jour ISO est écartée, une
- * heure mal formée est vidée. Aucune entrée ne peut donc porter une date non
- * exploitable par l'agenda.
- */
+/** Valide les rendez-vous extraits (titre et date ISO requis, heures mal formées vidées). */
 export function parseEventOutput(raw: string): SummaryEvent[] {
   const parsed = parseJsonObject(raw) as RawEvents;
   const events: SummaryEvent[] = [];
@@ -949,10 +925,7 @@ function storedResult(value: unknown): SummaryResult | null {
   };
 }
 
-/**
- * Résultat conservé pour une portée, une plage et un jeu de mails identiques :
- * un rendu ou un rafraîchissement automatique ne relance pas le modèle.
- */
+/** Cache local par portée, plage et signature de mails. */
 export function readSummaryCache(
   storage: Storage | null | undefined,
   scope: string,
@@ -1004,10 +977,7 @@ export function writeSummaryCache(
 
 const AUTOMATED = /no-?reply|noreply|ne pas r[ée]pondre|notification|newsletter|lettre d'information|liste de diffusion|alerte|automatique/i;
 
-/**
- * Groupes sans modèle : un expéditeur ou un objet automatique va en
- * notifications, le reste en informations. Aucune action devinée.
- */
+/** Repli heuristique sans modèle (notifications vs informations). */
 export function localGroups(mails: SummaryMailInput[]): SummaryGroups {
   const groups: SummaryGroups = { actions: [], infos: [], notifications: [] };
   const seen = new Set<string>();
@@ -1090,10 +1060,7 @@ function decisionSummary(
   };
 }
 
-/**
- * Portée du résumé serveur : une boîte quand tous les mails viennent d'elle,
- * toutes sinon — la forme du champ `account` attendu par la route.
- */
+/** Portée serveur : identifiant de boîte si homogène, sinon toutes. */
 function scopedAccount(mails: SummaryMailInput[]): string | undefined {
   const accounts = new Set<string>();
   for (const mail of mails) {

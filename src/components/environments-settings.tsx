@@ -18,12 +18,6 @@ import { useMailStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { Switch } from "@/components/ui/primitives";
 
-/**
- * Réglages complets des environnements (« Perso », « Travail », personnalisés) :
- * création/renommage/couleurs, affectation des boîtes mail et calendriers,
- * sourdine des notifications et plages de bascule automatique par jours/horaires.
- * Partagé entre PC et Mobile.
- */
 export function EnvironmentsSettings() {
   const {
     environments,
@@ -166,7 +160,6 @@ export function EnvironmentsSettings() {
 
   return (
     <div className="space-y-4">
-      {/* Interrupteur maître */}
       <div className="rounded-3xl border border-line bg-surface p-4">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
@@ -205,7 +198,6 @@ export function EnvironmentsSettings() {
 
       {environments.enabled ? (
         <>
-          {/* Liste des environnements */}
           <div className="rounded-3xl border border-line bg-surface p-4">
             <div className="flex items-center gap-2">
               <Layers className="size-4 text-accent-ink" strokeWidth={2.2} />
@@ -322,7 +314,6 @@ export function EnvironmentsSettings() {
             </div>
           </div>
 
-          {/* Affectation des boîtes mail */}
           <div className="rounded-3xl border border-line bg-surface p-4">
             <div className="flex items-center gap-2">
               <Mail className="size-4 text-accent-ink" strokeWidth={2.2} />
@@ -391,7 +382,6 @@ export function EnvironmentsSettings() {
             )}
           </div>
 
-          {/* Affectation des calendriers */}
           <div className="rounded-3xl border border-line bg-surface p-4">
             <div className="flex items-center gap-2">
               <CalendarDays className="size-4 text-accent-ink" strokeWidth={2.2} />
@@ -471,7 +461,6 @@ export function EnvironmentsSettings() {
             )}
           </div>
 
-          {/* Bascule automatique par jours et horaires */}
           <div className="rounded-3xl border border-line bg-surface p-4">
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">

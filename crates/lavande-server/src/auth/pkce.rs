@@ -43,13 +43,8 @@ pub fn sha256_hex(value: &str) -> String {
         .collect()
 }
 
-/// Garde CSRF des requêtes authentifiées par le cookie (plan §5) : un cookie
-/// `SameSite=Lax` suffit contre un formulaire POST venu d'un autre site, mais
-/// pas contre une redirection de haut niveau ni un navigateur ancien. Le
-/// navigateur du Webmail est donc le seul à pouvoir écrire.
-///
-/// `Sec-Fetch-Site` tranche sans configuration quand il est présent ;
-/// `Origin` sert de repli, comparé à la base publique du service.
+/// Garde CSRF des requêtes authentifiées par cookie : `Sec-Fetch-Site` en priorité,
+/// repli sur `Origin` comparé à `public_url`.
 pub fn csrf_allows(method: &Method, headers: &HeaderMap, public_url: &str) -> bool {
     if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
         return true;

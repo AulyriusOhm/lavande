@@ -1,8 +1,5 @@
-//! Client Rspamd : le verdict anti-spam et phishing d'un message, calculé sur
-//! ses octets RFC 5322 avant tout triage, ainsi que l'apprentissage bayésien
-//! (`/learnspam` / `/learnham`) lors des déplacements vers ou depuis Spam.
-//! Rspamd vit sur la boucle locale, en clair : aucun TLS ni authentification,
-//! et un délai si court qu'un Rspamd muet ne retarde jamais la synchro.
+//! Client Rspamd local (sans TLS) : scoring `/checkv2` sur RFC 5322 brut et
+//! apprentissage bayésien `/learnspam` / `/learnham`. Timeout court pour ne jamais bloquer la synchro.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -749,14 +746,8 @@ pub async fn score_folders_batch(
     }
 }
 
-/// Note les messages que la synchronisation vient d'insérer. Les candidats sont
-/// filtrés en base avant d'ouvrir la session IMAP (déjà scorés, expéditeurs de
-/// confiance, messages trop volumineux exclus), puis lus dans un unique
-/// `SELECT` (`BODY.PEEK[]`, aucun `\Seen` posé) et persistés au fil de l'eau.
-///
-/// Lorsqu'un message présente des symboles de phishing Rspamd, une décision
-/// sécurité `"phishing"` est immédiatement enregistrée en base pour alimenter
-/// le bandeau d'alerte UI et bloquer l'auto-LLM même sans modèle de décision.
+/// Note les messages nouvellement insérés via un unique `SELECT` (`BODY.PEEK[]`, sans `\Seen`).
+/// Enregistre immédiatement une décision `"phishing"` en base si les symboles Rspamd l'indiquent.
 pub async fn score_new_uids(
     state: &AppState,
     config: &AccountConfig,
@@ -769,10 +760,7 @@ pub async fn score_new_uids(
     score_folders_batch(state, config, &[(folder_path.to_string(), uids.to_vec())]).await;
 }
 
-/// Enregistre (ou élève) une décision Rspamd (`category = "spam"` et/ou
-/// `security = "phishing"`) dans le store afin que tous les clients (desktop,
-/// mobile, webmail, briefings serveur) catégorisent le spam et affichent
-/// immédiatement l'alerte phishing.
+/// Enregistre ou élève une décision Rspamd (`category = "spam"` et/ou `security = "phishing"`).
 fn record_rspamd_decision(
     state: &AppState,
     settings: &DecisionConfig,

@@ -33,7 +33,6 @@ const PROMPT_SUGGESTIONS = [
   "Prépare une réponse polie pour décliner",
 ];
 
-/** Menu contextuel au clic droit sur une sélection de texte dans un mail. */
 export function SelectionContextMenu({
   selection,
   readOnly,
@@ -105,7 +104,6 @@ export function SelectionContextMenu({
   );
 }
 
-/** Barre de prompt rapide IA (avec extrait sélectionné optionnel). */
 export function SelectionPromptBar({
   excerpt,
   busy,
@@ -249,7 +247,6 @@ export function SelectionPromptBar({
   );
 }
 
-/** Bandeau discret pendant une extraction IA mono-action (ex. clic droit → + Agenda IA). */
 export function SelectionAiBusyBanner({
   label,
   onCancel,
@@ -277,7 +274,6 @@ export function SelectionAiBusyBanner({
   );
 }
 
-/** Carte récapitulative quand le LLM prépare plusieurs actions à valider. */
 export function AiActionPlanPanel({
   plan,
   appliedIds,

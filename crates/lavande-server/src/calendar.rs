@@ -1,11 +1,6 @@
-//! `/api/calendar` : le cache serveur des agendas externes (plan §6, §7,
-//! Phase 3).
-//!
-//! Le serveur relit CalDAV et Google Calendar toutes les quinze minutes et garde
-//! le dernier état connu dans `server.db` : le widget Android et le Webmail
-//! lisent alors l'agenda sans réseau vers le fournisseur, jamais en IMAP (§8).
-//! Une source en échec n'écrase pas sa ligne — le client lit du cache daté plutôt
-//! qu'un agenda vide, qui lui ferait croire à une journée libre.
+//! `/api/calendar` : cache serveur des agendas externes (CalDAV / Google Calendar),
+//! rafraîchi toutes les 15 min dans `server.db`. Une source en échec conserve sa
+//! dernière version en cache.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;

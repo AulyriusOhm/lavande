@@ -1,26 +1,8 @@
-//! Workers IA de fond (Phase 4c-2) : ce que le serveur fait de lui-même, sans
-//! requête à l'origine.
-//!
-//! Trois workers, quatre travaux, tous lancés après la veille IDLE :
-//!
-//! - l'**extraction** des tâches et rendez-vous des mails récents, sur arrivée de
-//!   courrier (rafale regroupée), avec les moteurs de la Phase 4b et le cache
-//!   d'extractions de la Phase 4c-1 — les suggestions produites passent par la
-//!   déduplication `sg:` de `planning`, donc un même mail relu dix fois n'en
-//!   produit qu'une ;
-//! - la **description** d'un mail en une phrase, sur les mails que le client
-//!   afficherait en mode « Description IA · phrase », mise en cache pour que
-//!   `/api/ai/description` n'appelle pas le modèle deux fois sur le même contenu ;
-//! - le **résumé** de la plage courante, régénéré au changement de plage et après
-//!   une rafale de nouveaux mails — la route de la Phase 4c-1 s'occupant du cache
-//!   par signature, un passage inutile ne coûte rien ;
-//! - la **purge** des caches IA qui vieillissent (30 jours), pour que `server.db`
-//!   ne grossisse pas indéfiniment.
-//!
-//! Rien ici n'écrit de prompt : les moteurs restent `crate::ai`, les entrées
-//! s'assemblent comme dans `ai_api` (`scoped_mails`, `decision_config`,
-//! `ExtractionCache`). Un modèle en échec ou muet est journalisé et la passe
-//! s'arrête là : pas de rejeu, c'est l'événement suivant qui relancera.
+//! Workers IA de fond (lancés après la veille IDLE) :
+//! - extraction des tâches/rendez-vous sur arrivée de courrier (rafale regroupée, déduplication `sg:`) ;
+//! - descriptions IA en une phrase (mises en cache) ;
+//! - résumé de la plage courante (au changement de plage et après rafale) ;
+//! - purge périodique des caches IA (TTL 30 jours).
 
 use std::future::Future;
 use std::sync::Arc;
@@ -89,12 +71,7 @@ pub fn spawn(state: Arc<ServerState>) {
     spawn_cache_purge(state);
 }
 
-// --- extraction et descriptions -------------------------------------------
-
-/// Worker d'extraction : suit le flux interne des événements, regroupe une
-/// rafale d'arrivées puis fait une passe. Un premier passage au démarrage
-/// rattrape ce qui est arrivé pendant l'arrêt du serveur — le cache fait qu'il ne
-/// repayerait presque rien.
+/// Worker d'extraction : regroupe les rafales d'arrivées (premier passage au démarrage).
 pub fn spawn_ai_pipeline(state: Arc<ServerState>) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut receiver = state.mail.events().subscribe();
@@ -292,11 +269,7 @@ async fn bounded<T>(label: &str, call: impl Future<Output = Option<T>>) -> Optio
     }
 }
 
-// --- résumé de fond -------------------------------------------------------
-
-/// Worker du résumé : vérifie la plage courante toutes les minutes et résume
-/// après une rafale d'arrivées. Le premier tour résume tout de suite, pour que le
-/// premier client trouve un résumé à jour.
+/// Worker du résumé : vérifie la plage courante chaque minute et résume après rafale.
 pub fn spawn_summary_scheduler(state: Arc<ServerState>) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut receiver = state.mail.events().subscribe();
@@ -373,10 +346,7 @@ pub async fn summary_pass(state: &ServerState) {
     }
 }
 
-// --- purge des caches -----------------------------------------------------
-
-/// Worker de purge : efface les entrées de cache IA plus vieilles que
-/// [`AI_CACHE_TTL_MS`], toutes les six heures.
+/// Worker de purge : efface les entrées de cache IA plus vieilles que [`AI_CACHE_TTL_MS`].
 pub fn spawn_cache_purge(state: Arc<ServerState>) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(PURGE_INTERVAL);
@@ -398,9 +368,6 @@ pub fn purge_pass(state: &ServerState) {
     }
 }
 
-// --- réglages et conversions ----------------------------------------------
-
-/// Une arrivée de courrier, comme le répartiteur push l'entend.
 fn arrival(event: &Event) -> bool {
     crate::push::mail_arrival(event) && !event.new_mails.is_empty()
 }

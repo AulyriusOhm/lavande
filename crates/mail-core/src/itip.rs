@@ -1,11 +1,4 @@
-//! iTIP invitations (RFC 5546): the `text/calendar` part of a message, the
-//! answer a reader gives it, and the reply that carries that answer.
-//!
-//! The part is read on request only: a message is never parsed for it during a
-//! sync. [`parse`] projects the `VEVENT` onto [`Invitation`], [`set_partstat`]
-//! rewrites one `ATTENDEE` line of the resource a CalDAV server holds, and
-//! [`reply_ics`] builds the `METHOD:REPLY` sent when the account has no calendar
-//! to write the answer into.
+//! iTIP invitations (RFC 5546): parsing `text/calendar` parts, updating `PARTSTAT`, and building `METHOD:REPLY`.
 
 use icalendar::{Calendar, Component, Property};
 use serde::{Deserialize, Serialize};
@@ -112,13 +105,8 @@ pub fn answered(invitation: &Invitation, email: &str, status: &str) -> Invitatio
     answered
 }
 
-/// Sets `PARTSTAT=<status>` on the `ATTENDEE` of `email` and hands back the whole
-/// resource, folding rewritten. `None` when no `ATTENDEE` names that address.
-///
-/// Every other byte the server wrote — `RRULE`, `VALARM`, `X-` properties, the
-/// other guests — is kept as is: rewriting through the agenda contract would drop
-/// what the daemon does not model, and a CalDAV reply must carry the resource the
-/// organizer's server expects.
+/// Rewrites `PARTSTAT=<status>` on `email`'s `ATTENDEE` line in-place (preserving all other
+/// iCalendar properties verbatim for CalDAV round-tripping). Returns `None` if not found.
 pub fn set_partstat(content: &str, email: &str, status: &str) -> Result<Option<String>, MailError> {
     let status = status.trim().to_ascii_uppercase();
     if !PARTSTATS.contains(&status.as_str()) {

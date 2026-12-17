@@ -1,22 +1,7 @@
-//! `/api/ai/*` : l'IA centralisée de la Phase 4c — le résumé, l'analyse d'un
-//! mail, la description et la rédaction de réponse, plus les états que le front
-//! gardait sur le poste (extractions, choix du mode Nettoyage, expéditeurs
-//! protégés) et les compteurs d'usage du modèle.
-//!
-//! Les moteurs restent ceux de la Phase 4b (`crate::ai`) : ces routes ne font
-//! que rassembler leurs entrées depuis `mail.db` et le cache d'agenda, ranger
-//! leurs sorties dans `server.db` et publier les événements SSE. Aucun prompt
-//! n'est écrit ici.
-//!
-//! Ce que le serveur ignore volontairement : le mode démo du front (les moteurs
-//! reçoivent des mails réels ou rien). Les suggestions de tâches et de rendez-vous
-//! (`suggest_tasks`, `suggest_events`) ne sont pas branchées non plus : elles
-//! appartiennent au lot des workers (4c-2), qui publiera `planning-updated`.
-//!
-//! Ce module est aussi l'atelier de ce lot-là : `scoped_mails`, `summary_config`,
-//! `decision_config`, `decision_ready`, `agenda_events`, `ExtractionCache` et
-//! `publish` sont publics pour que les workers assemblent leurs entrées et
-//! écrivent leurs caches exactement comme ces routes, sans les recopier.
+//! `/api/ai/*` : routes IA centralisées (résumé, analyse, description, rédaction,
+//! mode Nettoyage, compteurs d'usage). Assemble les entrées depuis `mail.db` et le
+//! cache d'agenda, délègue aux moteurs de `crate::ai`, persiste dans `server.db`
+//! et publie les événements SSE.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -80,8 +65,6 @@ pub fn router() -> Router<Arc<ServerState>> {
         )
 }
 
-// --- résumé ---------------------------------------------------------------
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SummaryQuery {
@@ -138,9 +121,7 @@ async fn regenerate_summary(
     Ok(Json(serde_json::to_value(result).map_err(serialize_error)?))
 }
 
-/// Résumé d'une portée et de la période courante, cache compris. Public parce
-/// que c'est aussi le point d'entrée d'un worker de la Phase 4c-2 (un passage
-/// périodique n'a pas de requête HTTP à portée de main).
+/// Résumé d'une portée et de la période courante (utilisé par les routes et les workers).
 pub async fn summarize(
     state: &ServerState,
     account: Option<&str>,
@@ -634,8 +615,6 @@ pub fn summary_mail_for(
     }
 }
 
-// --- analyse --------------------------------------------------------------
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AnalyseRequest {
@@ -698,8 +677,6 @@ struct AnalyseContext {
     key: String,
 }
 
-/// Analyse à la demande : le mail, l'agenda du cache et la décision Système 1
-/// sont relus maintenant, puis le moteur de la Phase 4b fait le reste.
 async fn analyse(
     State(state): State<Arc<ServerState>>,
     Json(request): Json<AnalyseRequest>,
@@ -874,8 +851,6 @@ fn source_events(row: &AgendaCacheRow) -> Result<Vec<CalendarEvent>, ApiError> {
         .collect())
 }
 
-// --- assist et description ------------------------------------------------
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AssistBody {
@@ -929,10 +904,7 @@ struct DescriptionBody {
     uid: u32,
 }
 
-/// Description d'un mail en une phrase ; `phrase` vaut `null` quand le modèle
-/// n'est pas configuré ou échoue, et c'est au client de retomber sur son extrait.
-/// Le cache est lu avant tout appel : le worker de fond (Phase 4c-2) a déjà payé
-/// la phrase pour ce contenu.
+/// Description d'un mail en une phrase (lit le cache avant d'appeler le LLM ; `null` si indisponible).
 async fn description(
     State(state): State<Arc<ServerState>>,
     Json(body): Json<DescriptionBody>,
@@ -1028,11 +1000,7 @@ fn body_text(message: &Message) -> String {
         .unwrap_or_else(|| message.preview.clone())
 }
 
-// --- états du front et compteurs -----------------------------------------
-
-/// Jetons consommés par le modèle depuis le démarrage. La valeur est recopiée
-/// dans `ai_stats` en passant : une panne d'écriture ne doit pas priver le client
-/// de son compteur.
+/// Jetons consommés depuis le démarrage (persisté best-effort dans `ai_stats`).
 async fn stats(State(state): State<Arc<ServerState>>) -> Result<Json<Value>, ApiError> {
     let usage = token_usage();
     let value = json!({ "prompt": usage.prompt, "completion": usage.completion });
@@ -1170,12 +1138,8 @@ async fn put_protected_sender(
     ))
 }
 
-// --- outillage ------------------------------------------------------------
-
-/// Réserve d'extractions d'une passe de résumé : elle lit et écrit `server.db` et
-/// retient si quelque chose a été écrit, pour que la route ne publie
-/// `decision-updated` que sur une extraction réelle. Les workers de la Phase 4c-2
-/// s'en servent de la même façon.
+/// Cache d'extractions sur `server.db` : trace si une écriture a eu lieu pour
+/// n'émettre `decision-updated` qu'en cas d'extraction réelle.
 pub struct ExtractionCache<'a> {
     db: &'a ServerDb,
     written: AtomicBool,

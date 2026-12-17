@@ -12,18 +12,13 @@ use std::{
     time::Duration,
 };
 
-/// Sous KDE Wayland, `xdg-open` délègue à `kde-open6` qui échoue après plus de
-/// 250 ms : la fenêtre d'échec par défaut du crate `open` croit alors à un
-/// succès et aucun launcher de secours n'est tenté.
+/// `kde-open6` sous KDE Wayland peut échouer après >250 ms (fenêtre par défaut de `open`).
 #[cfg(target_os = "linux")]
 const LAUNCHER_FAILURE_WINDOW: Duration = Duration::from_secs(5);
 
-/// L'activation de la fenêtre est best-effort : l'URL est déjà ouverte, donc les
-/// appels D-Bus ne doivent jamais retarder la commande plus que ça.
 #[cfg(target_os = "linux")]
 const KWIN_SCRIPT_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Chaque script KWin temporaire a besoin d'un nom de fichier distinct.
 #[cfg(target_os = "linux")]
 static KWIN_SCRIPT_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -41,10 +36,7 @@ pub async fn open_external(app: tauri::AppHandle, url: String) -> Result<(), Str
     launcher_open(app, url).await
 }
 
-/// Le portal `OpenURI` n'est plus une option : sur Fedora récente, ni le backend
-/// GTK ni le backend KDE n'implémentent `org.freedesktop.impl.portal.OpenURI` —
-/// l'appel rend un chemin de Request mais aucun signal `Response` n'arrive jamais
-/// et rien ne s'ouvre. Les launchers du crate `open` sont donc le seul chemin.
+/// Utilise `open` plutôt que le portal `OpenURI` (sans backend sur Fedora récente).
 #[cfg(target_os = "linux")]
 async fn launcher_open(_app: tauri::AppHandle, url: String) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
@@ -57,12 +49,8 @@ async fn launcher_open(_app: tauri::AppHandle, url: String) -> Result<(), String
     Ok(())
 }
 
-/// Sous Wayland, KWin refuse l'activation demandée par le client qui vient de
-/// recevoir le clic (pas de jeton d'activation frais) : l'onglet s'ouvre en
-/// arrière-plan et l'utilisateur conclut que « rien ne se passe ». Le scripting
-/// KWin, lui, passe par le compositeur, qui a le droit d'activer une fenêtre :
-/// un script chargé puis exécuté aussitôt active la fenêtre du navigateur
-/// par défaut. Best-effort complet, tout échec est ignoré (l'URL est ouverte).
+/// Active la fenêtre du navigateur via un script KWin temporaire (Wayland refuse
+/// l'activation client sans jeton frais). Best-effort.
 #[cfg(target_os = "linux")]
 async fn kde_activate_browser() {
     if std::env::var("KDE_FULL_SESSION").as_deref() != Ok("true") {

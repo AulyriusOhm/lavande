@@ -2,18 +2,12 @@ use base64::Engine;
 use std::path::{Path, PathBuf};
 use tauri::Manager;
 
-/// Même plafond que la composition : le démon et le webview échangent les
-/// octets en base64, donc en mémoire à la fois encodés et décodés.
 const MAX_BYTES: usize = 25 * 1024 * 1024;
-
-/// Le base64 porte 4 caractères pour 3 octets : plafonner la chaîne évite de
-/// décoder 100 Mo avant de savoir qu'on les refuse.
 const MAX_BASE64_LEN: usize = MAX_BYTES / 3 * 4 + 4;
 
 const FALLBACK_NAME: &str = "piece-jointe";
 
-/// Extensions qui ne s'ouvrent jamais directement : le double-clic les exécute
-/// (ou lance un script) au lieu de les montrer.
+/// Extensions exécutables/scripts refusées à l'ouverture directe.
 const BLOCKED_EXTENSIONS: &[&str] = &[
     "exe", "bat", "cmd", "msi", "com", "scr", "pif", "hta", "cpl", "msc", "ps1", "psm1", "vbs",
     "vbe", "js", "jse", "wsf", "wsh", "sh", "bash", "zsh", "desktop", "appimage", "apk", "jar",
@@ -79,11 +73,7 @@ fn free_path(dir: &Path, name: &str) -> PathBuf {
     unreachable!("un nom libre existe toujours")
 }
 
-/// Écrit une pièce jointe dans le dossier de téléchargements du poste.
-///
-/// La webview Tauri n'a pas de gestionnaire de téléchargement : une ancre
-/// `download` n'écrit nulle part. Le front envoie donc les octets ici et
-/// reçoit le chemin réel du fichier, seul moyen de l'annoncer puis de l'ouvrir.
+/// Écrit une pièce jointe dans le dossier Téléchargements et renvoie son chemin.
 #[tauri::command]
 pub fn save_attachment(
     app: tauri::AppHandle,
@@ -102,9 +92,7 @@ pub fn save_attachment(
     Ok(path.to_string_lossy().into_owned())
 }
 
-/// Écrit une archive de sauvegarde `.lavande` dans le dossier Téléchargements
-/// en binaire brut (IPC Tauri v2 sans base64 ni plafond arbitraire de taille,
-/// pour supporter des sauvegardes avec un gros cache de mails).
+/// Écrit une archive `.lavande` en binaire brut dans le dossier Téléchargements.
 #[tauri::command]
 pub fn save_backup_file(
     app: tauri::AppHandle,
@@ -136,9 +124,7 @@ pub fn save_backup_file(
     Ok(path.to_string_lossy().into_owned())
 }
 
-/// Ouvre une pièce jointe directement : elle est écrite dans un dossier
-/// temporaire purgeable puis confiée à l'application par défaut du poste.
-/// Les exécutables et scripts sont refusés : les ouvrir les lancerait.
+/// Écrit une pièce jointe en dossier temporaire et l'ouvre (refuse exécutables/scripts).
 #[tauri::command]
 pub fn open_attachment_file(
     app: tauri::AppHandle,

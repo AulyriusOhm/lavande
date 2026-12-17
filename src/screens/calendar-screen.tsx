@@ -36,7 +36,6 @@ import { BlurFade } from "@/components/ui/blur-fade";
 const DATE_FMT = new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "numeric", month: "long" });
 const SHORT_FMT = new Intl.DateTimeFormat("fr-FR", { weekday: "short", day: "numeric", month: "long" });
 
-/** Les tons d'une source relue à son serveur, alignés sur ceux de l'agenda PC. */
 const BADGE_TONE = {
   sky: "border-sky-500/40 text-sky-700 dark:text-sky-300",
   green: "border-emerald-500/40 text-emerald-700 dark:text-emerald-300",
@@ -130,7 +129,6 @@ export function CalendarScreen({
     onSelectedDateChange?.(date);
   };
 
-  /** Une seule source de vérité : les événements locaux et les sources relues à leur serveur. */
   const allEvents = useMemo(() => [...events, ...externalEvents], [events, externalEvents]);
   const cells = useMemo(() => monthGrid(view.year, view.month), [view.year, view.month]);
   const counts = useMemo(() => {

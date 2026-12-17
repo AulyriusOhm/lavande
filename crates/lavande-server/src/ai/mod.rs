@@ -1,11 +1,4 @@
-//! Moteur IA du serveur : portage fidèle de `src/lib/summary.ts` et
-//! `src/lib/analyse.ts` (Phase 4b). Les caches `localStorage` du front ne sont
-//! pas portés — la Phase 4c rangera décisions et extractions dans `server.db` et
-//! branchera ces fonctions sur des routes et des workers.
-//!
-//! Un seul point d'entrée vers le modèle, `chat_text` : la réponse est le JSON
-//! OpenAI brut du démon, dont on ne garde que `choices[0].message.content` —
-//! exactement le texte que les parseurs du front consomment.
+//! Moteur IA du serveur (`chat_text` est le point d'entrée unique vers le LLM).
 
 pub mod analyse;
 pub mod assist;
@@ -61,16 +54,10 @@ pub async fn llm_ready(state: &AppState) -> bool {
     config.is_ready(has_api_key, copilot_connected)
 }
 
-/// Jetons consommés par le modèle depuis le démarrage du processus. `chat_text`
-/// est le seul point d'entrée LLM des fonctions de la Phase 4b : tout l'usage y
-/// passe, et l'accumulation reste un effet de bord de l'appel — la signature
-/// `Option<String>` des moteurs ne change pas.
+/// Jetons consommés depuis le démarrage du processus (cumulés par `chat_text`).
 static PROMPT_TOKENS: AtomicU64 = AtomicU64::new(0);
 static COMPLETION_TOKENS: AtomicU64 = AtomicU64::new(0);
 
-/// Usage cumulé d'un processus. Il n'a pas de sens au-delà : le serveur redémarre
-/// rarement, et un compteur persistant (table `ai_stats`) viendra avec le tableau
-/// de bord plutôt que d'inventer ici une reprise dont personne n'a besoin.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TokenUsage {
     pub prompt: u64,
@@ -84,10 +71,7 @@ pub fn token_usage() -> TokenUsage {
     }
 }
 
-/// Compte les jetons d'une réponse OpenAI et rend ce que cette réponse a coûté.
-/// `usage` est facultatif — un endpoint compatible peut l'omettre, et Copilot ne
-/// le donne pas toujours : une réponse sans `usage` ne compte alors pour rien
-/// plutôt que d'empêcher l'appel.
+/// Cumule les jetons d'une réponse OpenAI (`usage` est optionnel).
 fn record_usage(response: &Value) -> TokenUsage {
     let tokens = |field: &str| {
         response

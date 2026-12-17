@@ -1,18 +1,10 @@
 //! Extracteur déterministe de codes TOTP / OTP / 2FA depuis un email.
-//!
-//! Ne tourne qu'une fois que le modèle de décision a classé un message en
-//! `auth_totp` (ou au-dessus du seuil configuré) : zéro appel LLM, exécution
-//! en quelques microsecondes côté démon Rust pour afficher un popup ou une
-//! notification « Copier le code » immédiatement.
 
 use serde::{Deserialize, Serialize};
 
-/// Code de vérification extrait d'un message et service associé.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TotpMatch {
-    /// Code normalisé sans espaces superflus (ex. `"482917"` ou `"AB49-XZ"`).
     pub code: String,
-    /// Nom lisible du service émetteur (ex. `"GitHub"`, `"Stripe"`).
     pub service: String,
 }
 

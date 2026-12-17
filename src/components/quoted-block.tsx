@@ -3,7 +3,6 @@ import { ChevronDown } from "lucide-react";
 import { sanitizeHtml } from "@/lib/rich-text";
 import { cn } from "@/lib/utils";
 
-/** L'historique cité dans le brouillon : replié, en lecture seule, jamais éditable. */
 export function QuotedBlock({ quoted }: { quoted?: string }) {
   const [open, setOpen] = useState(false);
   if (!quoted?.trim()) return null;

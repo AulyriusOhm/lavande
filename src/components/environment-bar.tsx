@@ -8,12 +8,6 @@ import {
 import { usePrefs } from "@/lib/prefs";
 import { cn } from "@/lib/utils";
 
-/**
- * Sélecteur d'environnement compact (PC) : affiché uniquement lorsque les
- * environnements sont activés. Placé au-dessus du logo Lavande dans le rail
- * gauche (`variant="rail"`) ou dans l'en-tête des autres vues (`variant="inline"`).
- * Si aucune bascule automatique n'est active, aucun indicateur d'horaire n'est affiché.
- */
 export function DesktopEnvironmentBar({
   variant = "rail",
   className,
@@ -119,10 +113,6 @@ export function DesktopEnvironmentBar({
   );
 }
 
-/**
- * Pilule compacte dans l'en-tête (Mobile — proposition 1) : masquée tant que
- * les environnements ne sont pas activés.
- */
 export function MobileEnvironmentPill({ className }: { className?: string }) {
   const {
     environments,

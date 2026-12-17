@@ -87,11 +87,7 @@ function readLocalPlanning(): {
   }
 }
 
-/**
- * Rassemble les données détenues par le navigateur / webview local
- * (`localStorage`) pour compléter les données du démon lors d'un export (#107)
- * ou d'une migration local → serveur (#106).
- */
+/** Collecte les données locales (`localStorage`) pour l'export ou la migration local → serveur. */
 export function collectLocalClientData(): ClientBackupData {
   const storedPrefs = readJsonRecord(PREFS_KEY);
   const storedTheme = readJsonRecord(THEME_KEY);
@@ -244,11 +240,7 @@ function restoreLocalPlanning(
   }
 }
 
-/**
- * Applique la part client renvoyée par un import (`report.client_restore`)
- * dans `localStorage` (préférences, thème, LLM local, définitions d'agenda,
- * planification CRDT locale).
- */
+/** Applique `report.client_restore` dans `localStorage`. */
 export function applyClientRestore(
   restore: ClientBackupData | null | undefined,
   strategy: MergeStrategy,
@@ -324,11 +316,7 @@ export function applyClientRestore(
   }
 }
 
-/**
- * Détermine si ce poste local contient des données configurées qui méritent
- * de proposer l'assistant de migration sélective (#106) lors de la connexion à
- * un serveur Lavande.
- */
+/** Détermine si le poste local contient des données configurées à proposer à la migration. */
 export function hasLocalDataToMigrate(
   inventory: BackupInventory,
   clientData: ClientBackupData,

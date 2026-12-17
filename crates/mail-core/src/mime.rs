@@ -28,9 +28,7 @@ pub(crate) const MAX_INLINE_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 pub(crate) const INLINE_IMAGE_TYPES: [&str; 4] =
     ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
-/// Version marker of the presentation policy, prefixed to the **stored** HTML
-/// bodies: a body without it was sanitized by an earlier policy and is refreshed
-/// on the next read.
+/// Policy version prefix on stored HTML; bodies missing it are re-sanitized on read.
 pub const HTML_POLICY_MARKER: &str = "<!--lavande-html-v2-->";
 
 /// Prefix of a `data:` URL the daemon renders.
@@ -62,10 +60,7 @@ pub struct AttachmentBody {
     pub data: Vec<u8>,
 }
 
-/// Parses a message and, when it is PGP/MIME, verifies its signature and
-/// decrypts its body with the keys of `keyring`. The cleartext body of an
-/// encrypted message replaces the ciphertext; the envelope headers stay those
-/// of the outer message.
+/// Parses a message, verifying/decrypting PGP/MIME with `keyring` (outer envelope headers kept).
 pub fn parse_message_with_keys(
     raw: &[u8],
     keyring: &PgpKeyring,
@@ -91,9 +86,7 @@ pub fn parse_message_with_keys(
     Ok(parsed)
 }
 
-/// Parses what a message fetched by its headers alone carries: the envelope and
-/// the PGP state, with the body, the preview, the attachments and the PGP detail
-/// left empty for `fetch_body` to fill in.
+/// Parses headers only (envelope + PGP state; body/attachments populated later by `fetch_body`).
 pub fn parse_headers(raw: &[u8]) -> Result<ParsedMessage, MailError> {
     let mut parsed = parse_message(raw)?;
     parsed.body_text = None;
@@ -103,21 +96,14 @@ pub fn parse_headers(raw: &[u8]) -> Result<ParsedMessage, MailError> {
     Ok(parsed)
 }
 
-/// Whether a raw header block announces an attachment. A sync only reads
-/// headers: `multipart/mixed` is the one hint a message never opened gives, so
-/// an attachment carried by a `multipart/alternative` stays invisible until the
-/// message is opened and `set_body` writes the real list.
+/// Header-only heuristic (`multipart/mixed`); ground truth is written on `set_body`.
 pub fn announces_attachments(raw: &[u8]) -> bool {
     String::from_utf8_lossy(raw)
         .to_ascii_lowercase()
         .contains("multipart/mixed")
 }
 
-/// Parses the headers of a message and derives an aperçu from the first bytes
-/// of its body: `body_text`, `body_html` and the attachments stay empty, the
-/// body itself is never kept. `snippet` is the raw `BODY[TEXT]` fragment the
-/// server sent, which can be a MIME part of its own; anything that does not
-/// read like prose leaves the aperçu empty.
+/// Parses headers and derives a preview from a `BODY[TEXT]` fragment (body/attachments stay empty).
 pub fn parse_headers_with_snippet(raw: &[u8], snippet: &[u8]) -> Result<ParsedMessage, MailError> {
     let mut parsed = parse_headers(raw)?;
     parsed.preview = snippet_preview(raw, snippet);
@@ -150,9 +136,7 @@ fn snippet_preview(headers: &[u8], snippet: &[u8]) -> String {
     preview_of(&body)
 }
 
-/// The headers followed by the fragment the server sent as the body:
-/// `mail-parser` then decodes the transfer encoding and the charset of the part
-/// the fragment starts with, as it would for the whole message.
+/// Concatenates headers + body snippet so `mail-parser` decodes transfer-encoding and charset.
 fn headers_with_snippet(headers: &[u8], snippet: &[u8]) -> Option<Vec<u8>> {
     let end = headers
         .iter()
@@ -198,10 +182,7 @@ fn clear_body(parsed: &mut ParsedMessage, entity: &[u8]) {
     parsed.preview = inner.preview;
 }
 
-/// The decoded bytes of the `index`-th attachment of a raw message, in the very
-/// order `parse_message` lists them. `None` when the message carries no such
-/// part. A PGP/MIME message is opened first: its attachments live in the
-/// cleartext entity, not in the envelope.
+/// Decoded bytes of attachment `index` (opens PGP/MIME first if encrypted).
 pub fn attachment_body(
     raw: &[u8],
     index: usize,
@@ -217,10 +198,7 @@ pub fn attachment_body(
     }
 }
 
-/// The `text/calendar` part of a raw message, decoded: the invitation iTIP a
-/// message may carry. `application/ics` is read too, the type some producers
-/// write. `None` when the message carries no such part. A PGP/MIME message is
-/// opened first, like [`attachment_body`].
+/// Decoded `text/calendar` or `application/ics` part (opens PGP/MIME first if encrypted).
 pub fn calendar_body(
     raw: &[u8],
     keyring: &PgpKeyring,
@@ -354,10 +332,7 @@ fn text_body_of(message: &mail_parser::Message<'_>, body_html: Option<&str>) -> 
     (!body.is_empty()).then_some(body)
 }
 
-/// Repli texte du HTML assaini : les balises de bloc deviennent des sauts de
-/// ligne (sinon les cellules d'un tableau se collent), les autres disparaissent,
-/// le contenu de `style` et de `script` est ignoré, puis le texte est débarrassé
-/// de ses caractères invisibles et de ses espaces.
+/// Plain-text fallback from sanitized HTML (block tags -> newlines, skips `style`/`script`).
 fn html_to_text(html: &str) -> Option<String> {
     let mut text = String::with_capacity(html.len());
     let mut in_tag = false;
@@ -566,11 +541,7 @@ const HTML_TAGS: [&str; 61] = [
     "address",
 ];
 
-/// The HTML body of a raw message with its remote images kept, ready to render
-/// when the reader asks for them: `sanitize_html_with_images` output. A PGP/MIME
-/// message is opened first, its HTML lives in the cleartext entity. `None` when
-/// the message carries no HTML part, or when its encrypted body cannot be
-/// opened with the keys at hand.
+/// Extracts and sanitizes HTML with remote images enabled (opens PGP/MIME first).
 pub fn html_with_images(raw: &[u8], keyring: &PgpKeyring) -> Result<Option<String>, MailError> {
     let message = parse(raw)?;
     let entity = match pgp_state(&message) {
@@ -588,11 +559,7 @@ pub fn html_with_images(raw: &[u8], keyring: &PgpKeyring) -> Result<Option<Strin
         .and_then(|html| sanitize_html_with_images(&inline_cid_images(&html, &source))))
 }
 
-/// Remplace les `src="cid:…"` d'un corps HTML par l'image de la part qui porte
-/// ce `Content-ID`, en `data:` URL : l'image collée par l'expéditeur s'affiche
-/// sans clic et sans requête. Un `cid:` sans part, un type hors
-/// `INLINE_IMAGE_TYPES` ou une image au-delà de `MAX_INLINE_IMAGE_BYTES` laisse
-/// la balise telle quelle, et le sanitizer la retire alors entièrement.
+/// Rewrites `src="cid:…"` to inline `data:` URLs (unmatched or oversized parts are left for the sanitizer to drop).
 fn inline_cid_images(html: &str, message: &mail_parser::Message<'_>) -> String {
     let mut images: HashMap<&str, String> = HashMap::new();
     for part in &message.parts {
@@ -639,28 +606,13 @@ fn inline_cid_images(html: &str, message: &mail_parser::Message<'_>) -> String {
     out
 }
 
-/// Strips everything a mail can use to break out of the message view and keeps
-/// what makes its design: only the tags of `HTML_TAGS` survive, with `href`
-/// (http/https/mailto only), `title`, `class`, `id` (a `<style>` block selects
-/// on it), `align`, `bgcolor`, the table geometry attributes (`width`,
-/// `height`, `valign`, `cellpadding`, `cellspacing`, `border`) and a `style`
-/// attribute / `<style>` blocks filtered by `sanitize_declarations`. The `style`,
-/// `bgcolor` and `text` of the `<body>` tag come back as an `html,body` rule, the
-/// body element itself being dropped.
-/// `script`/`iframe`/`form`/`on*`/`srcset` and unknown tags lose their tag but
-/// keep their text, remote images (tracking pixels) are dropped, the `data:`
-/// images of `INLINE_IMAGE_TYPES` are kept (the content the sender pasted, not
-/// a pixel that calls home), links get `rel="noopener noreferrer"` and
-/// `target="_blank"`. Returns `None` when no visible text is left.
+/// Sanitizes email HTML (ammonia allow-list + filtered CSS, blocks remote images,
+/// preserves inline `data:` images and `<body>` colors). Returns `None` if empty.
 pub fn sanitize_html(html: &str) -> Option<String> {
     sanitize(html, false)
 }
 
-/// Same allow-list as `sanitize_html`, plus `img` with an absolute http(s)
-/// `src`: the reader opted in for this message, showing its remote images is
-/// what they asked for. `script`, `on*`, `srcset`, `javascript:`/`mailto:`
-/// sources, `data:` links and every `url()` in a CSS value are still dropped,
-/// and the markup is sanitized here, on the server, never on the client.
+/// Like `sanitize_html`, also allowing `<img>` with absolute `http(s)` `src` (CSS `url()` stays blocked).
 pub fn sanitize_html_with_images(html: &str) -> Option<String> {
     sanitize(html, true)
 }
@@ -733,9 +685,7 @@ pub(crate) fn attribute_span(
     None
 }
 
-/// Splits a `data:` image URL into its MIME type and its base64 payload. Only
-/// the types of `INLINE_IMAGE_TYPES` and a payload that cannot leave the
-/// attribute are accepted.
+/// Splits a `data:` image URL into `(mime, base64)` if in `INLINE_IMAGE_TYPES` and attribute-safe.
 pub(crate) fn data_url_parts(src: &str) -> Option<(String, &str)> {
     let (meta, payload) = src.strip_prefix(DATA_PREFIX)?.split_once(',')?;
     let mut fields = meta.split(';');
@@ -752,16 +702,11 @@ pub(crate) fn data_url_parts(src: &str) -> Option<(String, &str)> {
     plain.then_some((mime, payload))
 }
 
-/// `<img>` whose source will be rendered: a `data:` image of
-/// `INLINE_IMAGE_TYPES`, plus the http(s) URLs once the reader asked for the
-/// remote images of this message.
 fn is_image_source(value: &str, images: bool) -> bool {
     data_url_parts(value.trim()).is_some() || (images && is_remote_url(value))
 }
 
-/// Drops the `<img>` the render would refuse anyway: a tracking pixel
-/// (http/https) while the reader has not asked for images, a source that is not
-/// a known `data:` image, a tag without `src`.
+/// Drops `<img>` tags with disallowed or missing `src` before ammonia runs.
 fn drop_refused_images(html: &str, images: bool) -> String {
     let mut out = String::with_capacity(html.len());
     let mut cursor = 0;
@@ -779,10 +724,7 @@ fn drop_refused_images(html: &str, images: bool) -> String {
     out
 }
 
-/// `<https://example.com/x>` n'est pas une balise mais une URL entre chevrons :
-/// le lecteur HTML la prendrait pour une balise inconnue et la supprimerait avec
-/// son texte, le corps garde donc l'URL nue. Les entités `&lt;` ne sont pas
-/// touchées.
+/// Unwraps `<https://...>` autolinks so HTML parsing does not strip them as unknown tags.
 fn unwrap_autolinks(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut rest = html;
@@ -813,9 +755,6 @@ fn open_in_new_tab(cleaned: String) -> String {
     cleaned.replace("<a ", "<a target=\"_blank\" ")
 }
 
-/// `img` is always in the allow-list: its `src` decides, and
-/// `drop_refused_images` has already removed the tags the filter would refuse.
-/// `images` only opens the http(s) sources, for the reader who asked for them.
 fn html_sanitizer(images: bool) -> &'static ammonia::Builder<'static> {
     static WITHOUT_IMAGES: std::sync::OnceLock<ammonia::Builder<'static>> =
         std::sync::OnceLock::new();
@@ -880,12 +819,7 @@ fn build_html_sanitizer(images: bool) -> ammonia::Builder<'static> {
     builder
 }
 
-/// Second line of defence, element by element: an image `src` is a `data:`
-/// image of `INLINE_IMAGE_TYPES` or, for a reader who asked for them, an
-/// absolute http(s) URL; a link never carries a `data:` URL; a `style`
-/// attribute is filtered down to `sanitize_declarations`; the geometry and
-/// presentation attributes are checked against their own grammar (a length, an
-/// enumeration, a colour) and everything else passes untouched.
+/// Per-attribute filter: validates `img[src]`, blocks `data:` links, filters `style` and presentation attrs.
 fn filter_attribute<'a>(
     element: &str,
     attribute: &str,
@@ -946,9 +880,7 @@ fn is_data_url(value: &str) -> bool {
     value.trim_start().to_ascii_lowercase().starts_with("data:")
 }
 
-/// `src` of a remote image: an absolute http(s) URL, nothing else. Ammonia
-/// already refuses unknown schemes, but `mailto:` is allowed for `href` and
-/// must not reach an image.
+/// Absolute `http(s)` URL only (`mailto:` is allowed on `href` but must not reach `img[src]`).
 fn is_remote_url(value: &str) -> bool {
     let head = value.trim_start().to_ascii_lowercase();
     head.starts_with("http://") || head.starts_with("https://")
@@ -1289,10 +1221,8 @@ fn is_denied_value_word(word: &str) -> bool {
         .any(|denied| word.eq_ignore_ascii_case(denied))
 }
 
-/// Re-serializes one token of a declaration value, refusing anything that
-/// executes, binds or fetches. Blocks are walked recursively, so a `url(`
-/// hidden in `image-set()` is refused too. `refuse_strings` is set inside
-/// `image()`/`image-set()`, where a string is a resource the WebView fetches.
+/// Re-serializes a CSS token, rejecting executable/binding/fetching constructs.
+/// `refuse_strings` blocks quoted URLs inside `image()`/`image-set()`.
 fn write_token<'i>(
     token: &Token<'i>,
     input: &mut Parser<'i>,
@@ -1414,9 +1344,7 @@ fn strip_comments(css: &str) -> String {
     out
 }
 
-/// A style rule list: qualified rules keep their selector and their filtered
-/// declarations, `@media` keeps its nested rules, every other at-rule
-/// (`@import`, `@font-face`, `@charset`, `@supports`…) is dropped whole.
+/// Qualified CSS rules and `@media` blocks; all other at-rules (`@import`, `@font-face`, …) are dropped.
 enum StyleRule {
     Block {
         prelude: String,
@@ -1567,9 +1495,7 @@ fn style_rules(input: &mut Parser, depth: usize) -> Vec<StyleRule> {
         .collect()
 }
 
-/// A `<style>` block, filtered rule by rule. The result is prepended to the
-/// cleaned body, so it lands after the client sheet of the document and wins
-/// at equal specificity. Nothing that could close the element survives.
+/// Filters a `<style>` block rule-by-rule (prevents `</style>` breakout).
 fn sanitize_style_block(css: &str) -> String {
     let css = strip_comments(css);
     let mut parser = Parser::new(&css);
@@ -1604,10 +1530,7 @@ fn write_style_rules(rules: &[StyleRule], out: &mut String) {
     }
 }
 
-/// Removes every `<style>` element from the raw markup and returns the
-/// sanitized CSS of each, in document order: ammonia never sees them, and they
-/// are put back at the top of the cleaned body. An unclosed block runs to the end
-/// of the message, exactly as a browser reads it.
+/// Extracts and sanitizes `<style>` blocks before ammonia strips them.
 fn extract_style_blocks(html: &str) -> (String, Vec<String>) {
     let lowered = html.to_ascii_lowercase();
     let mut markup = String::with_capacity(html.len());
@@ -1649,9 +1572,7 @@ fn extract_style_blocks(html: &str) -> (String, Vec<String>) {
     (markup, styles)
 }
 
-/// The `style`, `bgcolor` and `text` of the `<body>` tag, back as the rule
-/// `html,body{…}`: ammonia drops `html`, `head` and `body`, and the background
-/// and text colour of the mail must survive that.
+/// Preserves `<body>` `style`/`bgcolor`/`text` as an `html,body{…}` rule (ammonia strips `<body>`).
 fn body_presentation(html: &str) -> Option<String> {
     let lowered = html.to_ascii_lowercase();
     let mut cursor = 0;
@@ -1767,10 +1688,7 @@ fn visible_text(html: &str) -> String {
     clean_text(&text)
 }
 
-/// Readable form of a body: zero-width and control characters go away,
-/// non-breaking spaces become spaces, decorative separator runs and
-/// bullet-only lines disappear, runs of spaces collapse. Paragraph breaks
-/// survive, one per run of blank lines.
+/// Strips zero-width/control chars, decorative runs, and collapses whitespace while keeping paragraphs.
 fn clean_text(text: &str) -> String {
     let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
     let mut lines: Vec<String> = Vec::new();

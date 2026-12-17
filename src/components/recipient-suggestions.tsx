@@ -10,22 +10,15 @@ export type RecipientField = "to" | "cc" | "cci";
 const LIST_ID = "compose-recipient-suggestions";
 const MAX_SUGGESTIONS = 6;
 
-/** Le fragment en cours de saisie : ce qui suit le dernier séparateur. */
 export function recipientFragment(value: string): string {
   return value.split(/[\s,;]+/).pop() ?? "";
 }
 
-/** Remplace le fragment courant par l'adresse nue, prête pour la suivante. */
 export function withContact(value: string, email: string): string {
   const fragment = recipientFragment(value);
   return `${value.slice(0, value.length - fragment.length)}${email}, `;
 }
 
-/**
- * L'autocomplétion des trois champs de destinataires : un seul mécanisme, le
- * champ actif est celui qui a le focus. Le démon cherche les contacts, la démo
- * se rabat sur les expéditeurs de la boîte.
- */
 export function useRecipientAutocomplete(
   values: Record<RecipientField, string>,
   setValue: (field: RecipientField, value: string) => void,
@@ -107,7 +100,6 @@ export function useRecipientAutocomplete(
   return { field, open, options, active, pick, bind };
 }
 
-/** La liste sous le champ : `nom · adresse`, une cible tactile par contact. */
 export function RecipientSuggestions({
   options,
   active,

@@ -1,9 +1,3 @@
-/**
- * Disponibilités des invités d'un rendez-vous, demandées au serveur Zimbra du
- * compte à mot de passe. Replié par défaut : rien ne part tant que le bloc n'est
- * pas ouvert, et un serveur muet laisse juste sa raison dans le bloc.
- */
-
 import { useState } from "react";
 import { ChevronDown, Users } from "lucide-react";
 import { Badge } from "@/desktop/ui";
@@ -29,7 +23,6 @@ const WEIGHT: Record<GuestStatus, number> = {
   free: 0,
 };
 
-/** Le pire créneau d'un invité sur la plage : occupé l'emporte sur provisoire. */
 export function guestStatus(slots: ZimbraFreeBusySlot[], from: number, to: number): GuestStatus {
   let worst: GuestStatus = "free";
   for (const slot of slots) {
@@ -43,7 +36,6 @@ export function guestStatus(slots: ZimbraFreeBusySlot[], from: number, to: numbe
 const clock = (ms: number) =>
   new Date(ms).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
 
-/** Bornes du rendez-vous en millisecondes ; `null` quand elles n'ont pas de sens. */
 export function eventBounds(
   date: string,
   start?: string,
@@ -70,7 +62,6 @@ export function GuestFreeBusy({
   end,
   readOnly = demoReadOnly || mailMode() !== "api",
 }: {
-  /** Compte Zimbra interrogé ; rien n'est demandé sans lui. */
   accountId?: string | null;
   attendees: string[];
   date: string;

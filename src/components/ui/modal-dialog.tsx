@@ -10,13 +10,7 @@ function focusableInside(container: HTMLElement): HTMLElement[] {
   });
 }
 
-/**
- * Piège le focus clavier dans un conteneur modal/sheet tant qu'il est actif :
- * - mémorise l'élément précédemment focalisé à l'ouverture,
- * - focalise le premier élément focalisable (ou le conteneur lui-même),
- * - boucle Tab / Shift+Tab entre le premier et le dernier élément,
- * - restaure le focus à la fermeture.
- */
+/** Piège le focus clavier (Tab / Shift+Tab) dans la modale et le restaure à la fermeture. */
 export function useFocusTrap(
   containerRef: RefObject<HTMLElement | null>,
   active: boolean,

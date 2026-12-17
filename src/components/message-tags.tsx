@@ -1,10 +1,3 @@
-/**
- * Les étiquettes Zimbra du message ouvert : une pastille par étiquette du
- * serveur, et un bouton qui ouvre le choix (poser, retirer, créer à la volée).
- * Le serveur est la seule source ; un message que Zimbra ne retrouve pas laisse
- * la ligne vide plutôt que d'alerter le lecteur.
- */
-
 import { useEffect, useRef, useState } from "react";
 import { Tag as TagIcon } from "lucide-react";
 import { errorText, mailApi, type ZimbraTag } from "@/lib/api";
@@ -24,9 +17,7 @@ export function MessageTags({
 }: {
   source?: MailSource;
   className?: string;
-  /** Compte Zimbra confirmé : sinon aucune étiquette à lire. */
   zimbra?: boolean;
-  /** Masque le bouton « Étiqueter » inline (piloté depuis le menu ··· du lecteur). */
   hideTrigger?: boolean;
   open?: boolean;
   onOpenChange?: (next: boolean) => void;

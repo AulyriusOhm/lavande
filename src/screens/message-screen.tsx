@@ -101,7 +101,6 @@ export function MessageScreen({
   onToggleStar: () => void;
   onReply: (mail: Mail) => void;
   onForward?: (mail: Mail) => void;
-  /** Analyse à la demande du mail ouvert. */
   onAnalyse?: (mail: Mail) => void;
   onResume?: (mail: Mail) => void;
   onArchive?: (mail: Mail) => void;
@@ -109,29 +108,17 @@ export function MessageScreen({
   onNotSpam?: (mail: Mail) => void;
   onRestore?: (mail: Mail) => void;
   onOpenPgp?: () => void;
-  /** Lit le corps d'un message antérieur déplié, resté en-têtes seuls. */
   onFetchBody?: (mail: Mail) => void;
-  /** Réponse à tous depuis un message du fil, pas forcément le dernier. */
   onReplyAll?: (mail: Mail) => void;
-  /** Ouvre un autre message du fil dans ce lecteur. */
   onOpen?: (mail: Mail) => void;
-  /** Clic droit ou appui long sur l'en-tête d'un message : menu de ce message. */
   onOpenMenu?: (mail: Mail) => void;
-  /** Adresse du compte : elle ne compte pas comme un autre destinataire. */
   selfEmail?: string;
-  /** Compte Zimbra confirmé : sinon pas d'étiquettes sur ce lecteur. */
   accountZimbra?: boolean;
-  /** Message dont le corps est en cours de lecture sur le serveur. */
   bodyFetching?: string | null;
-  /** Démo vitrine : le lecteur affiche, il ne modifie rien. */
   readOnly?: boolean;
-  /** Décision Système 1 associée au mail ouvert (sécurité & suggestion de dossier). */
   decision?: MailDecision | null;
-  /** Dossiers personnalisés disponibles pour le rangement assisté. */
   customFolders?: { path: string; label: string }[];
-  /** Déplace le mail vers le dossier choisi par l'utilisateur. */
   onMoveToFolder?: (mail: Mail, folderPath: string) => void;
-  /** Résout une suggestion de dossier à la demande si absente de `decision`. */
   onSuggestFolder?: (
     mail: Mail,
   ) => Promise<{ folderPath: string; folderLabel: string; confidence: number } | null>;
@@ -174,8 +161,7 @@ export function MessageScreen({
   const folderThreshold = securityThresholds.folder;
   const trustedDomain = senderDomain(mail.email);
 
-  // L'approbation passe par le store (onTrustSender/onTrustDomain) : lui seul
-  // relit la config serveur avant d'ajouter, sans écraser la whitelist (#100).
+  // Passe par le store pour relire la config serveur sans écraser la whitelist.
   const handleTrustSender = () => onTrustSender?.(mail);
   const handleTrustDomain = () => onTrustDomain?.(mail);
 
@@ -241,8 +227,6 @@ export function MessageScreen({
     onAnalyse(mail);
   };
   const bodyLoading = bodyFetching === mail.id;
-  /* Le fil est chronologique : ce qui précède le message ouvert est antérieur,
-     ce qui le suit est postérieur. */
   const openIndex = thread.messages.findIndex((message) => message.id === mail.id);
   const earlier =
     openIndex >= 0
@@ -376,7 +360,6 @@ export function MessageScreen({
   const pressTimer = useRef(0);
   const menuFired = useRef(false);
 
-  /* Clic droit ou appui long sur l'en-tête : le menu du message, pas du fil. */
   const menuHandlers = (message: Mail) => ({
     onContextMenu: (event: React.MouseEvent) => {
       event.preventDefault();

@@ -30,12 +30,9 @@ export function MailContextMenu({
   onDetach,
 }: {
   mail: Mail;
-  /** Position du clic droit : sans ancre, le panneau s'affiche en feuille mobile. */
   ancre?: { x: number; y: number };
   onClose: () => void;
-  /** Ouvre le mail dans un nouvel onglet du lecteur PC. */
   onOpenNewTab?: (mail: Mail) => void;
-  /** Ouvre le mail dans une fenêtre séparée sur PC. */
   onDetach?: (mail: Mail) => void;
 }) {
   const {

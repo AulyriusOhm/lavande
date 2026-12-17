@@ -1,11 +1,3 @@
-/**
- * Bannière d'invitation agenda (iTIP) : un message qui porte une pièce
- * `text/calendar` affiche l'événement et les trois réponses possibles. La
- * réponse part par le calendrier CalDAV du compte (le serveur relaie à
- * l'organisateur) ou, faute d'agenda, par un `METHOD:REPLY` que le démon envoie.
- * Un événement annulé se lit sans bouton : rien n'est jamais supprimé tout seul.
- */
-
 import { useEffect, useState } from "react";
 import { AlertTriangle, CalendarClock, Check, CircleHelp, Reply, X } from "lucide-react";
 import { errorText, mailApi, type Invitation, type RsvpStatus } from "@/lib/api";
@@ -33,7 +25,6 @@ const ANSWERS: { status: RsvpStatus; label: string; icon: typeof Check }[] = [
   { status: "DECLINED", label: "Refuser", icon: X },
 ];
 
-/** La pièce du message qui porte l'invitation, `undefined` quand il n'y en a pas. */
 export function calendarAttachment(attachments: MailAttachment[] = []): MailAttachment | undefined {
   return attachments.find((file) => {
     const mime = (file.mime ?? "").split(";")[0]?.trim().toLowerCase();
@@ -64,7 +55,6 @@ export function InvitationBanner({
   folderPath: string;
   uid: number;
   attachments?: MailAttachment[];
-  /** Adresse du compte : elle désigne l'invité dont le statut est affiché. */
   selfEmail?: string;
   variant?: "desktop" | "mobile";
   readOnly?: boolean;

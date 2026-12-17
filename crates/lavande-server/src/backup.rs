@@ -455,9 +455,7 @@ fn publish_event(mail: &lavande_mail_api::state::AppState, kind: &'static str) {
     });
 }
 
-// ---------------------------------------------------------------------------
 // Handlers HTTP serveur
-// ---------------------------------------------------------------------------
 
 async fn inventory(State(state): State<Arc<ServerState>>) -> Result<Json<Value>, ApiError> {
     let server_data = load_server_client_data(&state)?;

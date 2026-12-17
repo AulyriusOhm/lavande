@@ -1,10 +1,3 @@
-/**
- * Choix de la collection CalDAV d'une source : celle que le serveur annonce,
- * ou le chemin explicite d'un calendrier partagé (`/dav/<email>/Calendar/`).
- * Le composant ne connaît pas les identifiants : l'appelant fournit `load`, qui
- * interroge le démon avec le mot de passe du compte ou celui du coffre.
- */
-
 import { useState } from "react";
 import { CalendarDays } from "lucide-react";
 import { DButton, TextInput } from "@/desktop/ui";
@@ -25,7 +18,6 @@ export function CaldavCollectionPicker({
   href: string;
   onChoose: (href: string) => void;
   label?: string;
-  /** Libellé du champ de chemin, pour distinguer deux sélecteurs d'un écran. */
   pathLabel?: string;
   placeholder?: string;
   disabled?: boolean;

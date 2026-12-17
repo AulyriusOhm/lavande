@@ -163,9 +163,7 @@ impl Oidc {
         }
     }
 
-    /// Verrou mono-utilisateur (plan §5). `owner_sub` prime sur `owner_email` :
-    /// le `sub` ne change pas quand l'adresse change, et il n'est jamais
-    /// revendiqué par un autre compte (`sub_mode=hashed_user_id`).
+    /// Verrou mono-utilisateur : `owner_sub` prime sur `owner_email`.
     pub fn is_owner(&self, identity: &Identity) -> bool {
         if let Some(owner_sub) = &self.config.owner_sub {
             return identity.sub == *owner_sub;

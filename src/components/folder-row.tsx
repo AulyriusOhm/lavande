@@ -9,10 +9,6 @@ const SHAPES = {
   mobile: "rounded-2xl px-3 py-2.5 text-[12.5px]",
 } as const;
 
-/**
- * Enveloppe une ligne de dossier personnalisé : chaque action n'apparaît que si
- * elle est permise, et la suppression demande confirmation avec le nom écrit.
- */
 export function FolderRow({
   label,
   onDelete,
@@ -133,10 +129,6 @@ function RowAction({
   );
 }
 
-/**
- * Dossiers masqués : un lien discret compte les dossiers retirés de la liste et
- * les révèle en lecture, le masquage se règle dans les réglages.
- */
 export function HiddenFoldersRail({
   count,
   variant = "desktop",

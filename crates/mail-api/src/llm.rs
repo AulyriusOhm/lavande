@@ -117,9 +117,7 @@ pub struct UpdateLlmConfig {
     pub clear_api_key: bool,
 }
 
-/// Corps de `/api/ai/chat`, sur-ensemble du `ChatRequest` Copilot historique :
-/// `messages` (forme brute OpenAI) reste honoré tel quel, `system` + `user`
-/// laissent le serveur composer le dialogue.
+/// Corps de `/api/ai/chat` : accepte `messages` (forme brute OpenAI) ou `system` + `user`.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct LlmChatRequest {
     #[serde(default)]
@@ -177,9 +175,7 @@ fn read(path: &Path) -> Result<Option<LlmConfig>, ApiError> {
     }
 }
 
-/// Config telle qu'écrite, `None` tant que `llm.json` n'existe pas : le chat
-/// distingue « rien de configuré » (le proxy Copilot historique répond) de
-/// « fournisseur custom choisi ».
+/// Config telle qu'écrite, `None` tant que `llm.json` n'existe pas (fallback sur Copilot).
 fn saved(state: &AppState) -> Result<Option<LlmConfig>, ApiError> {
     read(state.llm_path())
 }
@@ -354,9 +350,7 @@ pub async fn chat(state: &AppState, request: LlmChatRequest) -> Result<Value, Ap
     let stored = saved(state)?;
     let provider = match request.provider {
         Some(provider) => provider,
-        // Sans `llm.json`, le front historique n'envoie que `{model, messages,
-        // temperature}` et attend le proxy Copilot — y compris son 409 « connecte
-        // ton compte » quand aucun compte GitHub n'est branché.
+        // Sans `llm.json`, repli sur Copilot par défaut.
         None => stored
             .as_ref()
             .map_or(LlmProvider::Copilot, |config| config.provider),

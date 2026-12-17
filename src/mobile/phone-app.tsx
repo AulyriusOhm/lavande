@@ -474,7 +474,6 @@ export function PhoneApp({ native }: { native?: boolean }) {
   const detailConflict = Boolean(
     eventDetail && conflictingIds([...events, ...externalEvents]).has(eventDetail.id),
   );
-  /** Un événement CalDAV s'écrit chez le démon ; un calendrier local garde le store. */
   const updateEvent = useCallback(
     async (next: CalendarEvent): Promise<string | null> => {
       const def = next.caldav

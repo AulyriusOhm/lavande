@@ -166,13 +166,11 @@ const monthCells = (year: number, month: number) => {
   return Array.from({ length: 42 }, (_, index) => addDaysISO(start, index));
 };
 
-/** Un événement ICS sans heure (journée entière) n'a ni début ni fin : on le dit. */
 const timeRange = (event: CalendarEvent) => {
   if (!event.start) return "Journée entière";
   return event.end ? `${event.start} → ${event.end}` : event.start;
 };
 
-/** Une famille de sources externes : compte des événements et relecture à la demande. */
 function ExternalRefreshRow({
   label,
   refreshLabel,
@@ -935,7 +933,6 @@ function DayPanel({
   onConfirmDelete: () => void;
   onCancelDelete: () => void;
   onOpenMail?: () => void;
-  /** Compte Zimbra interrogé pour les disponibilités des invités. */
   freeBusyAccount?: string | null;
 }) {
   const tone = detail ? toneOfEvent(detail, calendars) : 0;
@@ -1092,7 +1089,7 @@ function DayPanel({
           hint={
             hasFilters
               ? "Aucun événement ne correspond aux filtres."
-              : "Aucun rendez-vous ce jour-là. Ajoutez-en un d'un clic."
+              : "Aucun rendez-vous ce jour-là."
           }
           className="py-6"
         />
@@ -1760,7 +1757,6 @@ function NewEventForm({
 
   useEscapeLayer(true, onClose);
 
-  /** Un événement CalDAV s'écrit chez le démon ; un calendrier local garde le store. */
   const caldavDef = event?.caldav
     ? calendars.find((def) => caldavSourceIdOf(def) === event.caldav?.sourceId)
     : calendars.find((def) => def.name === calendar && isCaldavCalendar(def));

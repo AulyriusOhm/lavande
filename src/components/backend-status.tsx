@@ -172,7 +172,6 @@ export function BackendLoading() {
   );
 }
 
-/** Démo vitrine : la coquille est navigable, rien ne s'écrit, rien ne part. */
 export function ReadOnlyBanner({ variant = "mobile" }: { variant?: "mobile" | "desktop" }) {
   const { readOnly } = useMailStore();
   if (!readOnly) return null;

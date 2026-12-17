@@ -1,18 +1,6 @@
-//! `/api/planning` : tâches, suggestions et rendez-vous de la planification,
-//! centralisés pour que le PC, le Webmail et Android lisent la même liste
-//! (plan §7, Phase 3 puis 5).
-//!
-//! Le contenu d'une tâche, d'une suggestion ou d'un rendez-vous est le JSON du
-//! client, stocké tel quel : l'interface l'écrit et le relit, et le serveur ne
-//! valide que ce dont il a besoin pour trier, dédupliquer et promouvoir (`id`,
-//! `state`, `status`). Une
-//! colonne par champ imposerait une migration de `server.db` à chaque réglage
-//! ajouté côté front, pour un serveur qui ne lit jamais ces champs.
-//!
-//! La déduplication des suggestions est le miroir exact de
-//! `src/lib/sync/merge.ts` : deux propositions identiques extraites du même mail
-//! doivent produire le même identifiant des deux côtés, sinon un client verrait
-//! deux fois la même suggestion après un aller-retour par le serveur.
+//! `/api/planning` : tâches, suggestions et rendez-vous synchronisés entre clients.
+//! Le JSON client est stocké tel quel (seuls `id`, `state`, `status` sont indexés).
+//! La déduplication des suggestions reflète `src/lib/sync/merge.ts`.
 
 use std::sync::Arc;
 
@@ -246,10 +234,8 @@ async fn propose(
     }
 }
 
-/// Insère une suggestion produite ailleurs qu'une route — les workers IA de fond
-/// — une seule fois par identifiant de déduplication : un mail relu dix fois ne
-/// produit pas dix suggestions. L'identifiant `sg:` est calculé ici, comme pour la
-/// route, et recopié dans le JSON stocké. Rend `true` quand la ligne est nouvelle.
+/// Insère une suggestion (idempotent par identifiant de déduplication `sg:`).
+/// Retourne `true` si la ligne est nouvelle.
 pub(crate) fn insert_suggestion(db: &ServerDb, suggestion: &mut Value) -> Result<bool, ApiError> {
     let id = suggestion_id(suggestion)?;
     suggestion["id"] = Value::String(id.clone());
@@ -319,10 +305,7 @@ async fn dismiss(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Défait une promotion : la tâche créée par l'acceptation disparaît et la
-/// suggestion redevient une décision à prendre. L'identifiant de la tâche se
-/// déduit de celui de la suggestion (`ts:` + la partie après `sg:`), comme côté
-/// client, donc rien ne dépend de ce que le client avait envoyé.
+/// Annule la promotion d'une suggestion (supprime la tâche `ts:` associée et remet la suggestion en attente).
 async fn unpromote(
     State(state): State<Arc<ServerState>>,
     Path(id): Path<String>,
@@ -374,14 +357,8 @@ fn checked_task(body: &Value) -> Result<CheckedTask, ApiError> {
     })
 }
 
-/// Identifiant d'un rendez-vous validé, prêt à être stocké.
-///
-/// Le corps passe par le miroir `CalendarEvent` de `ai::types` : jour, heures et
-/// intitulé sont exigés avant d'atteindre `server.db`, et un rendez-vous écrit
-/// par une version du front qui ne les enverrait pas est refusé ici plutôt que
-/// de casser l'agenda à la relecture. Le JSON stocké reste celui du client,
-/// sans passage par la structure : les champs que le serveur ne connaît pas (la
-/// liaison CalDAV, par exemple) survivent au `PUT`.
+/// Valide un rendez-vous via `CalendarEvent` sans altérer le JSON client d'origine
+/// (préserve les champs inconnus comme la liaison CalDAV).
 fn checked_event(body: &Value) -> Result<String, ApiError> {
     let event: CalendarEvent = serde_json::from_value(body.clone()).map_err(|error| {
         ApiError::bad_request(

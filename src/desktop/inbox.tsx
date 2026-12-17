@@ -239,7 +239,6 @@ const SUMMARY_CHIP_DONE =
 const SUMMARY_SUBJECT =
   "focus-ring min-w-0 max-w-full truncate text-left text-[12px] leading-[1.35] font-bold text-accent-ink underline decoration-[1.5px] underline-offset-2 transition-colors duration-200 hover:text-accent";
 
-/** Heure courte d'un mail résumé : horodatage réel, sinon libellé déjà formaté. */
 function summaryClock(mail: Mail): string {
   return typeof mail.timestamp === "number" ? clockOf(mail.timestamp) : mail.time;
 }
@@ -262,7 +261,6 @@ const PORTRAIT_LIST_DEFAULT = 300;
 const PORTRAIT_LIST_MIN = 140;
 const PORTRAIT_READER_MIN = 220;
 
-/** Bornes des colonnes dossiers et liste, et largeur minimale gardée au lecteur. */
 const SPLITTER_WIDTH = 8;
 const RAIL_MIN = 160;
 const RAIL_MAX = 480;
@@ -472,7 +470,6 @@ export function MorningSummary({
   encrypted: number;
   demo: boolean;
   summary: SummaryResult | null;
-  /** Mails réellement analysés : index vivant des lignes du briefing. */
   mails: Mail[];
   loading: boolean;
   decisions?: DecisionLookup;
@@ -2459,8 +2456,6 @@ export function DesktopInbox({
     }
   }, [mail, selectedThreadId, focusRow]);
 
-  /* Le fil est chronologique : ce qui précède le message ouvert est antérieur,
-     ce qui le suit est postérieur — un message plus récent n'est pas un antérieur. */
   const threadMessages = openThread?.messages ?? [];
   const openIndex = mail ? threadMessages.findIndex((message) => message.id === mail.id) : -1;
   const earlier =

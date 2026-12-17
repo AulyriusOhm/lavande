@@ -77,14 +77,9 @@ function opencodeSession(): string {
 }
 
 /**
- * Webmail : le serveur garde `llm.json` et la clé du coffre, la disponibilité du
- * modèle se lit donc chez lui. `llmReady` reste SYNCHRONE — des dizaines
- * d'appelants l'évaluent pendant un rendu, et une promesse les casserait — donc
- * ce drapeau est mémorisé : première évaluation (paresseuse, sans bloquer),
- * puis `refreshServerLlmReady()` après un changement de réglages. Tant qu'il est
- * inconnu (route muette, serveur qui démarre) on retente au plus toutes les 30 s.
- * `null` = pas encore su, on retombe alors sur le modèle réglé dans le front. Le
- * serveur reste l'autorité : un chat non prêt échoue proprement de son côté.
+ * `llmReady` doit rester synchrone (appelé pendant le rendu). En mode serveur/webmail,
+ * la disponibilité est mémorisée paresseusement et rafraîchie par `refreshServerLlmReady()`
+ * (nouvel essai au plus toutes les 30 s tant que l'état est inconnu).
  */
 let serverReady: boolean | null = null;
 let serverReadyAt = 0;

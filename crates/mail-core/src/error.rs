@@ -38,8 +38,6 @@ pub enum MailError {
     Smtp(String),
     #[error("oauth error: {0}")]
     OAuth(String),
-    /// The provider revoked the grant itself (`invalid_grant`): no retry can
-    /// succeed, only a new consent produces a refresh token that works.
     #[error("oauth authorization expired: {0}")]
     OAuthRevoked(String),
     #[error("tls error: {0}")]
@@ -47,13 +45,8 @@ pub enum MailError {
 }
 
 impl MailError {
-    /// `true` lorsque le serveur a explicitement refusé les identifiants (mot
-    /// de passe invalide ou jeton OAuth révoqué) et qu'une nouvelle tentative
-    /// automatique avec le même secret n'a aucune chance d'aboutir — et risque
-    /// au contraire de déclencher un blocage anti-bruteforce (fail2ban/Zimbra).
-    ///
-    /// Les refus passagers liés à la charge ou au throttling (ex. Microsoft
-    /// « User is authenticated but not connected. ») restent exclus.
+    /// `true` sur refus explicite des identifiants (hors throttling/surcharge passagère
+    /// comme Microsoft « User is authenticated but not connected. »).
     pub fn is_credential_rejected(&self) -> bool {
         match self {
             MailError::OAuthRevoked(_) => true,

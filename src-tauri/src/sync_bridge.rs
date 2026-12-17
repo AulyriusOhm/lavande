@@ -1,8 +1,4 @@
-//! Pont JNI du widget Android : `LavandeSyncWorker` (WorkManager) appelle
-//! `BackgroundSyncLib.syncNow` depuis un processus sans activité ni WebView.
-//! Le worker ouvre donc sa propre instance du démon — même base SQLite que
-//! l'app, connexions distinctes — et rend le résumé en JSON ; le filtrage des
-//! comptes muets et le rendu se font côté Kotlin.
+//! Pont JNI du widget Android (`BackgroundSyncLib.syncNow` appelé par WorkManager).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -15,21 +11,14 @@ use lavande_mail::tls::TlsOptions;
 use lavande_mail_api::state::AppState;
 use lavande_mail_api::widget;
 
-/// Le widget ne rend que le premier mail (`LavandeWidgetProvider`), les autres
-/// servent aux notifications par mail de `LavandeSyncWorker`.
 const MAIL_LIMIT: usize = 10;
 
 fn error_json(message: &str) -> String {
     serde_json::json!({ "error": message }).to_string()
 }
 
-/// Entrée JNI de `BackgroundSyncLib.syncNow` : rend `{"summary":…}` ou
-/// `{"error":…}`. Aucune panique ni exception ne traverse la frontière FFI.
-///
-/// `BackgroundSyncLib` est un `object` Kotlin : `external fun` y est une méthode
-/// d'instance, le second argument JNI est donc l'instance du singleton (un
-/// `jobject`), jamais un `jclass`. Une déclaration `JClass` compilerait mais
-/// mentirait sur le type reçu.
+/// Entrée JNI de `BackgroundSyncLib.syncNow` : rend `{"summary":…}` ou `{"error":…}`.
+/// `BackgroundSyncLib` est un `object` Kotlin : le 2e argument JNI est l'instance (`JObject`), pas `JClass`.
 #[no_mangle]
 pub extern "system" fn Java_mail_lavande_app_BackgroundSyncLib_syncNow<'local>(
     mut env: JNIEnv<'local>,

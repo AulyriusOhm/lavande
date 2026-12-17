@@ -1,10 +1,6 @@
-//! Authentification du Webmail (plan §5) : Authorization Code + PKCE contre
-//! Authentik, session par cookie `HttpOnly`, et repli sur le jeton du démon pour
-//! les clients PC/Android de la Phase 1.
-//!
-//! Aucun secret ne transite par le navigateur : le `client_secret` et les jetons
-//! restent ici, le cookie ne porte qu'un aléa de 32 octets dont `server.db` ne
-//! connaît que le condensat.
+//! Authentification du Webmail (Authorization Code + PKCE, session par cookie
+//! `HttpOnly` portant un aléa de 32 octets stocké sous forme de condensat),
+//! jetons d'appareil (`lvd_…`) et jeton du démon.
 
 pub mod local;
 mod oidc;
@@ -40,8 +36,7 @@ pub const SESSION_COOKIE: &str = "lavande_session";
 /// l'utilisateur, et la révocation reste possible par `/auth/logout`.
 const SESSION_TTL: i64 = 30 * 24 * 3600;
 
-/// Préfixe des jetons d'appareil (plan §5) : il les distingue du jeton du démon
-/// au premier octet venu, sans table ni devinette.
+/// Préfixe des jetons d'appareil (les distingue du jeton du démon).
 pub const DEVICE_TOKEN_PREFIX: &str = "lvd_";
 
 /// Au-delà de ce délai, la dernière activité d'un appareil est réécrite. Une
@@ -364,9 +359,7 @@ fn unconfigured() -> Response {
     )
 }
 
-/// 302 explicite plutôt que `Redirect::to` (303) : la spécification du flux
-/// (plan §5) et les clients qui suivent la redirection attendent un `302 Found`,
-/// et un navigateur traite les deux de la même façon de toute manière.
+/// `302 Found` explicite (plutôt que `303` de `Redirect::to`).
 fn redirect(location: &str) -> Response {
     (
         StatusCode::FOUND,

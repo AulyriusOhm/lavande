@@ -10,28 +10,15 @@ import { subscribeEvents } from "@/lib/sse";
 import { fromApiDecisionConfig, toApiDecisionConfig } from "@/lib/triage";
 
 /**
- * Source des réglages IA pour les deux écrans Réglages (PC et mobile) : mêmes
- * champs et même rendu, seule l'origine des valeurs change.
- *
- * Mode classique et démo : rien ne bouge, les réglages vivent dans les
- * préférences de l'appareil (`prefs.llm`, `prefs.decision`) et le démon local
- * garde sa propre copie de la config décision.
- *
- * Webmail et poste appairé (mode remote) : le serveur fait foi
- * (`/api/ai/llm/config`, `/api/ai/decision/config`) — c'est lui qui appelle le
- * modèle. Il garde la clé API au coffre et ne la renvoie jamais : l'écran
- * n'affiche qu'un drapeau, la saisie reste un brouillon qui part au prochain
- * enregistrement.
+ * Source des réglages IA partagée (PC/mobile) : préférences locales en mode classique/démo,
+ * serveur (`/api/ai/*`) en webmail ou poste appairé (clé API jamais renvoyée au front).
  */
 
-/** Le PUT attend la fin d'une rafale de frappe : une requête par caractère serait du bruit. */
 const SERVER_AI_DELAY = 350;
 
 export type AiSettingsSource = {
-  /** Webmail : les valeurs viennent du serveur et les écritures y retournent. */
   webmail: boolean;
   llm: LlmConfig;
-  /** Une clé est enregistrée côté serveur ; sa valeur n'est jamais connue du front. */
   llmHasKey: boolean;
   patchLlm: (patch: Partial<LlmConfig>) => void;
   clearLlmKey: () => void;
@@ -40,16 +27,13 @@ export type AiSettingsSource = {
 };
 
 type Options = {
-  /** Réglages de l'appareil, seuls utilisés hors webmail. */
   llm: LlmConfig;
   setLlm: (patch: Partial<LlmConfig>) => void;
   decision: DecisionConfig;
   setDecision: (patch: Partial<DecisionConfig>) => void;
-  /** Le démon local tient sa copie de la config décision (mode API hors webmail). */
   daemon: boolean;
 };
 
-/** Réglages publics du serveur : la clé API n'en fait pas partie. */
 const llmFromServer = (config: ApiLlmConfig): LlmConfig => ({
   endpoint: config.endpoint,
   model: config.model,
@@ -65,7 +49,6 @@ const llmToServer = (config: LlmConfig): ApiLlmConfig => ({
   copilotClientId: config.copilotClientId ?? "",
 });
 
-/** Ce que le serveur attend pour un PUT : la config entière, la clé à part. */
 const llmPutPayload = (config: LlmConfig, clearKey: boolean) => ({
   config: llmToServer(config),
   ...(config.apiKey.trim() ? { api_key: config.apiKey.trim() } : {}),
@@ -80,24 +63,21 @@ export function useAiSettingsSource({
   daemon,
 }: Options): AiSettingsSource {
   const webmail = aiServerMode();
-  /** Copie serveur en cours d'édition : `null` tant que le serveur n'a pas répondu. */
   const [remoteLlm, setRemoteLlm] = useState<LlmConfig | null>(null);
   const [llmHasKey, setLlmHasKey] = useState(false);
   const [llmClear, setLlmClear] = useState(false);
-  /** Éditions et dernières écritures confirmées : un écart vaut « à envoyer ». */
   const [llmVersion, setLlmVersion] = useState(0);
   const [llmSavedVersion, setLlmSavedVersion] = useState(0);
   const [remoteDecision, setRemoteDecision] = useState<DecisionConfig | null>(null);
   const [decisionVersion, setDecisionVersion] = useState(0);
   const [decisionSavedVersion, setDecisionSavedVersion] = useState(0);
-  /** Saisie non encore partie : un document reçu par SSE ne l'écrase pas. */
+  // Évite qu'un événement SSE écrase une saisie locale non encore envoyée.
   const pending = useRef({ llm: false, decision: false });
   pending.current = {
     llm: llmVersion !== llmSavedVersion,
     decision: decisionVersion !== decisionSavedVersion,
   };
 
-  // Le serveur fait foi : ses réglages remplacent ceux de l'appareil au montage.
   useEffect(() => {
     if (!webmail) return;
     let alive = true;
@@ -129,9 +109,6 @@ export function useAiSettingsSource({
     };
   }, [webmail]);
 
-  // Le serveur peut réécrire sa config (autre appareil, route serveur) : les deux
-  // routes préviennent par SSE et l'écran relit. Une saisie en cours garde la main,
-  // elle repart par le PUT et le prochain événement la remplacera.
   useEffect(() => {
     if (!webmail) return;
     let stream: { close: () => void } | null = null;
@@ -184,7 +161,6 @@ export function useAiSettingsSource({
     };
   }, [webmail]);
 
-  // Hors webmail, seul le drapeau de clé du démon local se relit.
   useEffect(() => {
     if (webmail || !daemon) return;
     let alive = true;
@@ -209,7 +185,6 @@ export function useAiSettingsSource({
         .serverLlmPutConfig(llmPutPayload(config, clear))
         .then((saved) => {
           setLlmHasKey(saved.has_api_key);
-          // Seule la clé réellement envoyée disparaît du brouillon.
           setRemoteLlm((current) =>
             current === null || current.apiKey === "" || current.apiKey !== config.apiKey
               ? current
@@ -217,7 +192,6 @@ export function useAiSettingsSource({
           );
           if (clear) setLlmClear(false);
           setLlmSavedVersion(version);
-          // `llmReady` est un drapeau mémorisé : il se relit après chaque écriture.
           void refreshServerLlmReady();
         })
         .catch((error: unknown) => {

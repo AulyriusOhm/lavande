@@ -199,11 +199,7 @@ export function hasAnyDecision(lookup: DecisionLookup | undefined): boolean {
   return Object.keys(lookup).length > 0;
 }
 
-/**
- * Retrouve la décision d'un mail par `accountId:folderPath:uid` (ou `mail.id`),
- * puis par `messageId` normalisé (permettant à un mobile sans clé API d'hériter
- * automatiquement des décisions calculées par le PC).
- */
+/** Retrouve la décision par `accountId:folderPath:uid` puis par `messageId` normalisé. */
 export function triageDecisionFor(
   mail: Pick<TriageMailRef, "id" | "source" | "messageId">,
   decisionsByKey: Map<string, MailDecision> | Record<string, MailDecision>,
@@ -327,10 +323,7 @@ function authSourceText(input: AuthLinkSource): string {
   return [...(obj.body ?? []), obj.html ?? "", obj.preview ?? "", obj.snippet ?? ""].join("\n");
 }
 
-/**
- * Extrait un lien HTTPS de vérification / connexion depuis le contenu d'un mail,
- * en excluant tout lien de désinscription (`unsubscribe`).
- */
+/** Extrait un lien HTTPS de vérification/connexion en excluant `unsubscribe`. */
 export function extractAuthLink(input: AuthLinkSource): string | null {
   const text = authSourceText(input);
   if (!text) return null;
@@ -380,10 +373,7 @@ export type SummaryDecisionMeta = {
   noiseTag: "Pub" | "Spam" | "Code expiré" | null;
 };
 
-/**
- * Extrait les métadonnées d'action rapide (sécurité, TOTP, urgence,
- * catégorie personnalisée et dossier suggéré) pour l'affichage du Résumé.
- */
+/** Métadonnées d'action rapide pour l'affichage du Résumé. */
 export function summaryDecisionMeta(
   mail: Pick<TriageMailRef, "id" | "source" | "body" | "html" | "preview" | "snippet"> & {
     folderName?: string;
@@ -454,14 +444,7 @@ export function summaryDecisionMeta(
   };
 }
 
-/**
- * Filtre strictement les mails avant tout envoi automatique au LLM Système 2 :
- * - Exclut les catégories bruyantes (`NOISE_CATEGORIES`) et prompt_injection (>= security).
- * - Garde pour `"tasks"` uniquement `hasTask >= thresholds.llmEscalate`.
- * - Garde pour `"events"` uniquement `hasEvent >= thresholds.llmEscalate`.
- * - Garde pour `"summary"` important, info, catégories custom non exclues,
- *   ou `needsReply >= thresholds.category` / `urgency >= 1.5`, triés par urgence décroissante.
- */
+/** Filtre les mails avant envoi au LLM Système 2 (exclut `NOISE_CATEGORIES` et `prompt_injection`). */
 export function filterMailsForLlm<T extends TriageMailRef>(
   mails: readonly T[],
   decisions: DecisionLookup,
@@ -578,7 +561,7 @@ const CATEGORY_TAGS: Record<string, string> = {
   ...TAG_LABELS,
 };
 
-/** Libellé FR d'un tag de puce fine : taxonomie, sinon catégorie historique, sinon id. */
+/** Libellé FR d'un tag de puce fine. */
 export function inboxTagLabel(tag: string): string {
   return CATEGORY_TAGS[tag] ?? tag;
 }
@@ -788,12 +771,7 @@ export type InboxSmartCounts = {
   custom: Record<string, number>;
 };
 
-/**
- * Compteurs des puces de la boîte de réception, calculés une seule fois pour PC
- * (`inbox.tsx`) et mobile (`inbox-screen.tsx`) : priorité (hors bruit par nature),
- * réponse attendue, volume par catégorie, par groupe et par catégorie custom.
- * Passer une liste vide donne les compteurs à zéro (vue intelligente inactive).
- */
+/** Compteurs des puces de la boîte de réception (PC et mobile). */
 export function inboxSmartCounts<T>(
   threads: readonly T[],
   decisionFor: (thread: T) => MailDecision | undefined,
@@ -858,7 +836,7 @@ export function inboxChipEntries(counts: InboxSmartCounts): InboxChipEntry[] {
   ];
 }
 
-/** Tags adressables par un filtre `tag:<catégorie>` (taxonomie + catégories historiques). */
+/** Tags adressables par un filtre `tag:<catégorie>`. */
 export const INBOX_FILTER_TAGS: ReadonlySet<string> = new Set([
   ...Object.keys(TAG_LABELS),
   "important",
@@ -1027,13 +1005,7 @@ export function toApiDecisionConfig(
   };
 }
 
-/**
- * File de triage bornée côté front : en mode API, trie au plus `limit` mails
- * récents (le réglage « mails récents analysés », 10 à 200) non encore en
- * cache, met à jour IndexedDB, émet les stats de décision et publie chaque
- * décision sur le canal E2EE `ai` si actif. Sans limite explicite, le défaut
- * `MAX_RECENT_TRIAGE` s'applique.
- */
+/** File de triage bornée (au plus `limit` mails récents non en cache, défaut `MAX_RECENT_TRIAGE`). */
 export async function triageRecentMails(options: TriageRecentOptions): Promise<MailDecision[]> {
   const cap =
     typeof options.limit === "number"

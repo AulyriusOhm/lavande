@@ -1,12 +1,4 @@
-/**
- * Mises à jour de l'application.
- *
- * Deux backends : le plugin `updater` (bureau) et le plugin natif
- * `lavandeupdater` (Android : APK téléchargé puis confié à PackageInstaller).
- * Dans un navigateur ou sous les tests, tout répond « non pris en charge » sans
- * jamais charger un plugin. Les états et les transitions vivent dans des
- * fonctions pures, pilotées par un `UpdaterBackend` qu'un test peut remplacer.
- */
+/** Mises à jour de l'application (plugin `updater` bureau et `lavandeupdater` Android). */
 import { useSyncExternalStore } from "react";
 import packageJson from "../../package.json";
 import { isNativeShell, shellLayout } from "@/lib/native";
@@ -390,12 +382,7 @@ export function configureUpdaterSchedule(next: UpdatesPrefs) {
 const unsupportedCheck = () => Promise.resolve<PendingUpdate | null>(null);
 const unsupportedInstall = () => Promise.resolve();
 
-/**
- * État de la mise à jour pour l'UI, partagé par tous les consommateurs : une
- * vérification lancée depuis les réglages se voit dans la popup, et
- * réciproquement. La vérification de fond suit la fréquence des réglages et
- * n'affiche jamais d'erreur réseau.
- */
+/** État partagé des mises à jour pour l'UI et la vérification périodique de fond. */
 export function useUpdater() {
   const state = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 

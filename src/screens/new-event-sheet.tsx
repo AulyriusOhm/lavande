@@ -27,7 +27,6 @@ const DATE_FMT = new Intl.DateTimeFormat("fr-FR", { weekday: "short", day: "nume
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-/** Créneau prérempli par une suggestion issue d'un mail. */
 export type NewEventDraft = EventDraft;
 
 export function addMinutes(time: string, minutes: number) {

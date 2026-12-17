@@ -1,12 +1,5 @@
-//! Réveil push des appareils (plan §6, §8, Phase 3).
-//!
-//! Quand un mail mérite une notification — la décision du triage le dit, ou il
-//! porte un code TOTP — le serveur publie un ping ntfy **sans contenu** vers le
-//! topic de chaque appareil inscrit, et l'appareil ouvre `/api/widget/summary`.
-//! Le ping ne dit donc rien du mail : ni sujet, ni expéditeur, ni expéditeur du
-//! sujet. C'est ce qui permet de faire passer le réveil par un ntfy en LAN sans
-//! authentification (`deploy/lavande-server/README.md`) : tout ce qu'un ping
-//! apprend, c'est qu'il y a du nouveau.
+//! Réveil push des appareils via ntfy : publie un ping sans contenu (`wake`) sur
+//! le topic de chaque appareil inscrit, qui interroge ensuite `/api/widget/summary`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -93,11 +86,7 @@ pub fn spawn_dispatcher(state: Arc<ServerState>) -> Option<JoinHandle<()>> {
     }))
 }
 
-/// Types qui portent une arrivée de courrier : `mail` (le type du plan serveur) et
-/// `folder-updated` (celui de la veille historique, que `Event::sse_name` publie
-/// lui aussi sous la trame « mail »). Les deux sont suivis pour que le réveil ne
-/// dépende pas du nom interne choisi par la veille. Les workers IA de fond
-/// (Phase 4c-2) partagent la même définition de l'arrivée.
+/// Événements signalant une arrivée de courrier (partagé avec les workers IA).
 pub(crate) fn mail_arrival(event: &Event) -> bool {
     matches!(event.kind, "mail" | "folder-updated")
 }

@@ -1,25 +1,6 @@
-//! CalDAV client (RFC 4791): discovery, events and writes.
-//!
-//! Discovery walks `current-user-principal`, then `calendar-home-set`, then
-//! lists the collections whose `resourcetype` carries `calendar`; a server
-//! handing out a calendar URL directly is used as that single collection. A URL
-//! that answers nothing is retried on `<host>/dav/`, where Zimbra publishes its
-//! CalDAV tree.
-//! Events come from a `calendar-query` REPORT listing the resources, each one
-//! fetched and parsed by [`crate::ics::parse_events`]; a server refusing the
-//! REPORT falls back to a `PROPFIND` listing of the collection.
-//!
-//! A write is one resource per event (`<collection>/<uid>.ics`): a `PUT`
-//! carrying the iCalendar of [`crate::ics::event_ics`], guarded by
-//! `If-None-Match: *` on creation and `If-Match` on update or deletion, so a
-//! stale ETag is refused by the server instead of silently overwritten.
-//!
-//! Credentials travel in a Basic header only: they never enter a URL, a log
-//! line or an error message.
-//!
-//! The server URL is caller supplied and fetched as is: like the ICS import,
-//! the LAN stays reachable (self-hosted servers are the use case). Only `http`
-//! and `https` are accepted and an URL carrying credentials is refused.
+//! CalDAV client (RFC 4791): discovery (with `<host>/dav/` fallback for Zimbra),
+//! `calendar-query` / `PROPFIND` event sync, and conditional `PUT`/`DELETE` (`If-Match`/`If-None-Match`).
+//! Credentials travel in Basic auth headers only; LAN HTTP(S) URLs are allowed, URLs with credentials are rejected.
 
 use std::time::Duration;
 
@@ -149,10 +130,7 @@ impl CaldavClient {
         &self.username
     }
 
-    /// Calendars of the account, or the single collection the URL points at.
-    ///
-    /// A URL that is not the CalDAV tree (a Zimbra web root, say) is retried on
-    /// `<host>/dav/` before giving up.
+    /// Discovers calendar collections (falls back to `<host>/dav/` for Zimbra).
     pub async fn discover(&self) -> Result<Vec<CalendarCollection>, MailError> {
         if let Some(collections) = self.discover_at(&self.base).await? {
             return Ok(collections);
@@ -200,11 +178,7 @@ impl CaldavClient {
         (root != self.base).then_some(root)
     }
 
-    /// Every `VEVENT` of `calendar_href`, or of every discovered calendar.
-    ///
-    /// A resource that answers badly or does not parse is skipped and traced at
-    /// debug level: one broken event must not blank the agenda. Transport and
-    /// authentication failures are raised.
+    /// Fetches `VEVENT`s for `calendar_href` (or all discovered calendars); skips unparseable resources.
     pub async fn events(
         &self,
         calendar_href: Option<&str>,
@@ -253,11 +227,7 @@ impl CaldavClient {
         Ok(events)
     }
 
-    /// Writes `event` into `collection_href` as `<collection>/<uid>.ics`.
-    ///
-    /// Without `etag` the resource must not exist yet (`If-None-Match: *`);
-    /// with one the write is conditional (`If-Match`). Returns the ETag the
-    /// server announced in its answer, when it sends one.
+    /// Writes `<collection>/<uid>.ics` (`If-None-Match: *` on create, `If-Match` on update); returns new ETag.
     pub async fn put_event(
         &self,
         collection_href: &str,
@@ -289,12 +259,7 @@ impl CaldavClient {
         }
     }
 
-    /// Raw resource of `<collection>/<uid>.ics` and its ETag, `None` when the
-    /// server holds no such resource.
-    ///
-    /// An invitation is answered on the resource the server keeps: what the
-    /// agenda contract does not model (`RRULE`, `VALARM`, `X-` properties) must
-    /// survive the write, so the caller edits the text and hands it back.
+    /// Fetches raw `<collection>/<uid>.ics` and its ETag (used to preserve unmodeled properties on iTIP replies).
     pub async fn get_raw(
         &self,
         collection_href: &str,

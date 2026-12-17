@@ -45,12 +45,9 @@ const DARK: Palette = {
 
 const DEFAULT_ACCENT = "#8b7cf6";
 const HEX = /^#[0-9a-f]{3,8}$/i;
-/** Plafond de sécurité contre un HTML pathologique ; assez haut pour éviter tout scroll interne sur un mail normal ou long. */
 const MAX_HEIGHT = 32_000;
 const MOBILE_WIDTH = 720;
-/** Agrandissement maximal du document mail sur un panneau large (ultrawide). */
 const MAX_ZOOM = 1.8;
-/** En dessous de ce facteur, le gain ne vaut pas la mise à l'échelle. */
 const ZOOM_DEADBAND = 1.05;
 
 const UNIT_PX: Record<string, number> = {
@@ -78,15 +75,7 @@ function themeSnapshot(): Theme {
   return { dark: root.classList.contains("dark"), accent: HEX.test(accent) ? accent : DEFAULT_ACCENT };
 }
 
-/** Feuille de repli du document mail : la palette de DESIGN.md pour le contenu
- *  que le mail ne style pas lui-même, sans dépendre du CSS de l'app (l'iframe a
- *  son propre document). Aucune règle de mise en page au-dessus de 720px : les
- *  bordures de cellules, les marges de paragraphes et la largeur des tables
- *  appartiennent au mail. En dessous, la feuille ne pose que des aides neutres
- *  (`box-sizing`, `html` et `body` à 100%, cellules `nowrap` autorisées à
- *  replier, images sans hauteur figée) : aucune règle `!important` n'écrase le
- *  design de l'expéditeur. Les largeurs absolues qui débordent vraiment sont
- *  neutralisées à la source par `fitMailWidth`. */
+/** Feuille de repli injectée dans le `<head>` de l'iframe (contenu non stylé par le mail). */
 export function mailStyles({ dark, accent }: Theme) {
   const palette = dark ? DARK : LIGHT;
   return `@font-face{font-family:"Plus Jakarta Sans";font-style:normal;font-weight:300 800;font-display:swap;src:url("${jakartaFont}") format("woff2")}
@@ -132,15 +121,7 @@ export function mailDocument(body: string, theme: Theme) {
 </html>`;
 }
 
-/**
- * Sous 720px, neutralise **à la source** les contraintes de largeur que le mail
- * impose et que notre feuille de repli ne cherche plus à battre :
- * `body{width:600px}` ou `.wrap{min-width:600px}` réinjectés en tête du body,
- * styles inline et attributs `width` de table, de cellule et d'image. Une
- * largeur absolue plus large que le cadre passe à `100%`, une largeur minimale
- * à `0` ; couleurs, polices, marges et remplissages ne sont jamais touchés, le
- * mail garde son identité.
- */
+/** Sous 720px, neutralise les largeurs absolues qui dépassent le cadre (`width` → `100%`, `min-width` → `0`). */
 export function fitMailWidth(contentDocument: Document, available: number) {
   if (!(available > 0) || available >= MOBILE_WIDTH) return;
 
@@ -190,12 +171,6 @@ export function fitMailWidth(contentDocument: Document, available: number) {
   }
 }
 
-/**
- * Facteur d'agrandissement du document mail pour la largeur disponible : jamais
- * de réduction (plancher 1), plafond à 1,8 pour que le texte reste lisible quand
- * un mail de 600px laisserait vide la moitié d'un écran ultrawide. Sous le
- * deadband de 1,05 le gain est invisible : on garde le rendu natif.
- */
 export function mailZoomScale(available: number, design: number): number {
   if (!(available > 0) || !(design > 0)) return 1;
   const scale = Math.min(available / design, MAX_ZOOM);
@@ -203,23 +178,8 @@ export function mailZoomScale(available: number, design: number): number {
 }
 
 /**
- * Sur un panneau plus large que le design du mail (ultrawide à 3440px, lettre
- * d'info large de 600px), le document est mis à l'échelle pour occuper la
- * largeur disponible au lieu de laisser des marges vides : proportions et design
- * intacts, seule la taille de rendu change.
- *
- * La largeur naturelle du design est relevée à zoom 1 : tout `zoom` est retiré,
- * les largeurs de `body` et de `html` passent à `max-content` le temps de lire
- * `body.scrollWidth`, puis les largeurs d'origine sont restaurées telles quelles
- * (une largeur inline du mail, `body{width:600px}`, survit à la mesure). Le
- * facteur vient de `mailZoomScale` : plafond 1,8, deadband 1,05. La propriété
- * CSS `zoom` met le **layout** à l'échelle (et non une transformation visuelle),
- * donc la hauteur relue ensuite par `measure()` via
- * `documentElement.scrollHeight` suit le facteur — d'où l'ordre `fitMailWidth`,
- * `fitMailZoom`, `measure`. Un mail déjà fluide (`width:100%`) a un design proche
- * de la largeur disponible : il n'est pas agrandi. Sous 720px rien n'est zoomé,
- * le rendu reste gouverné par `fitMailWidth`. Les tables centrées (`margin:auto`)
- * restent centrées dans l'espace zoomé.
+ * Met à l'échelle les mails étroits sur panneau large via CSS `zoom` (affecte le layout,
+ * donc `measure()` suit : garder l'ordre `fitMailWidth` → `fitMailZoom` → `measure`).
  */
 export function fitMailZoom(contentDocument: Document, available: number) {
   const body = contentDocument.body;
@@ -248,13 +208,9 @@ export function fitMailZoom(contentDocument: Document, available: number) {
 
 type Rgb = { r: number; g: number; b: number; a: number };
 
-/** En deçà de cette luminance relative (WCAG), un texte est noir. */
 const BLACK_TEXT_LUMINANCE = 0.12;
-/** En deçà, un texte est sombre : noir sur le fond sombre de l'app. */
 const DARK_TEXT_LUMINANCE = 0.42;
-/** Au-delà, un fond est clair : le texte sombre posé dessus reste lisible. */
 const LIGHT_BACKDROP_LUMINANCE = 0.5;
-/** Un fond plus transparent que ça laisse voir celui du dessous. */
 const OPAQUE_BACKDROP_ALPHA = 0.5;
 
 const COLOR_NAMES: Record<string, string> = {
@@ -289,7 +245,6 @@ const COLOR_NAMES: Record<string, string> = {
   magenta: "#ff00ff",
 };
 
-/** Luminance relative WCAG : 0 pour le noir, 1 pour le blanc. */
 function relativeLuminance({ r, g, b }: Rgb): number {
   const linear = (channel: number) => {
     const value = channel / 255;
@@ -306,7 +261,6 @@ function hexColor(digits: string): Rgb | null {
   return { r: byte(0), g: byte(2), b: byte(4), a: full.length === 8 ? byte(6) / 255 : 1 };
 }
 
-/** `#hex` (3, 4, 6, 8), `rgb()`/`rgba()`, quelques noms CSS ; le reste rend `null`. */
 function parseColor(value: string): Rgb | null {
   const text = value.trim().toLowerCase();
   const hex = COLOR_NAMES[text] ?? (text.startsWith("#") ? text : null);
@@ -325,15 +279,6 @@ function parseColor(value: string): Rgb | null {
   return hexColor(hex.slice(1));
 }
 
-/**
- * Thème sombre : un mail qui impose son texte en noir (style inline ou règle
- * d'un bloc `<style>`) reste noir sur le fond sombre de l'app, donc illisible.
- * Ces couleurs remontent vers la palette claire — mais seulement là où le fond
- * effectif derrière l'élément est sombre : un encadré au fond jaune garde son
- * texte noir. Un fond introuvable (aucun ancêtre opaque jusqu'à `html`/`body`,
- * que la feuille de repli laisse transparents) vaut le fond de l'app, donc
- * sombre. La passe n'est appelée qu'en thème sombre.
- */
 const NON_TEXT_TAGS = new Set([
   "HEAD",
   "STYLE",
@@ -361,6 +306,7 @@ const NON_TEXT_TAGS = new Set([
   "IFRAME",
 ]);
 
+/** En thème sombre, éclaircit les textes sombres posés sur fond sombre (laisse intacts ceux sur fond clair). */
 export function liftDarkText(contentDocument: Document) {
   const view = contentDocument.defaultView;
   const root = contentDocument.body ?? contentDocument.documentElement;
@@ -398,33 +344,9 @@ export function liftDarkText(contentDocument: Document) {
 }
 
 /**
- * Corps du message : le HTML est **déjà assaini côté service** (liste blanche
- * stricte, styles filtrés, images de tracking retirées, liens `noopener`), on ne
- * fait donc que le rendre — dans une iframe `srcdoc` sandboxée, sans fuite de
- * styles vers l'app. `allow-scripts` est requis : sans lui, WebKitGTK (coquille
- * Linux) refuse d'exécuter dans le document du cadre le listener de clic posé
- * par le parent, et les liens ne partent jamais (mesuré ; Chromium l'exécute).
- * Le mail n'a de toute façon aucun script à lui : l'assainissement ammonia en
- * amont les exclut tous, et la sandbox verrouille le reste (navigation du haut,
- * formulaires, plugins).
- * La feuille injectée est un simple **repli**, placée dans le `<head>` : le mail garde sa propre mise en
- * page (styles inline, blocs `<style>` réinjectés en tête du body, attributs de
- * table) et notre palette ne sert qu'au contenu non stylé — le rendu fidèle
- * prime, y compris en thème sombre (sauf sous 720px, où la feuille ramène
- * tables et images à la largeur de l'écran et où `fitMailWidth` neutralise dans
- * le document les largeurs absolues que le mail impose). Sur un panneau plus
- * large que le design du mail, `fitMailZoom` met le document à l'échelle (plafond
- * 1,8, deadband 1,05) pour occuper la largeur disponible sans toucher à sa mise
- * en page. Une fois le cadre chargé, `liftDarkText` y remonte en thème sombre les
- * textes restés sombres sur le fond de l'app. Les liens sont interceptés côté parent (listener en capture
- * sur le document du cadre) et remis au navigateur du système, la base
- * `target="_blank"` ne restant qu'un repli. Sans HTML, on retombe sur les paragraphes texte.
- *
- * Les images distantes restent masquées par défaut : le bandeau ne fait que
- * demander au service de relire ce message-ci, jamais d'office, et le markup qui
- * revient est assaini à nouveau là-bas. `encrypted` ne sert qu'à ce rachat : un
- * message chiffré d'un compte dont l'interrupteur PGP est fermé est refusé, un
- * message en clair passe.
+ * Rendu du HTML déjà assaini côté service (ammonia) dans une iframe `srcdoc` sandboxée.
+ * `allow-scripts` est requis pour que WebKitGTK exécute le listener de clic posé par le parent ;
+ * la CSP (`script-src 'none'`) et l'assainissement en amont bloquent tout script du mail.
  */
 export type MailSelectionContext = {
   text: string;
@@ -445,9 +367,7 @@ export function MailBody({
   paragraphs: string[];
   source?: MailSource;
   encrypted?: boolean;
-  /** Adresse de l'expéditeur : base de l'autorisation d'images par expéditeur. */
   senderEmail?: string;
-  /** Clic droit sur une sélection de texte dans le corps du mail (HTML ou brut). */
   onSelectionContextMenu?: (selection: MailSelectionContext) => void;
   className?: string;
 }) {

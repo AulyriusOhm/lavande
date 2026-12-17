@@ -232,9 +232,7 @@ fn body_of(message: &OutgoingMessage) -> Result<Body, MailError> {
     })
 }
 
-/// `text/plain` and the HTML body. Inline images make the HTML branch a
-/// `multipart/related`: the markup is the root part, each image a `cid:` part
-/// the reader renders in place.
+/// `multipart/alternative` with `text/plain` and HTML (wrapped in `multipart/related` if inline `cid:` images exist).
 fn alternative(text: &str, html: &str, images: &[InlineImage]) -> Result<MultiPart, MailError> {
     let plain = SinglePart::plain(text.to_string());
     if images.is_empty() {
@@ -257,11 +255,7 @@ fn inline_part(image: &InlineImage) -> Result<SinglePart, MailError> {
     Ok(Attachment::new_inline(image.content_id.clone()).body(image.data.clone(), content_type))
 }
 
-/// Sanitizes the outgoing body with the reception allow-list, keeping the
-/// `data:` images the composer pasted: that allow-list drops every `img`, so
-/// each inline image is set aside behind a text placeholder, then restored as
-/// canonical markup once the rest is clean. `None` when nothing readable is
-/// left.
+/// Sanitizes outgoing HTML while preserving pasted `data:` images across the allow-list pass.
 pub fn sanitize_outgoing_html(html: &str) -> Option<String> {
     let mut markup = String::with_capacity(html.len());
     let mut images: Vec<String> = Vec::new();
@@ -291,10 +285,7 @@ pub fn sanitize_outgoing_html(html: &str) -> Option<String> {
     )
 }
 
-/// Turns the `data:` images of the body into MIME parts: every `src` becomes
-/// `cid:<Content-ID>`. A type outside `INLINE_IMAGE_TYPES` or an undecodable
-/// payload stays as it is; an image over `MAX_INLINE_IMAGE_BYTES` is dropped
-/// from the body, tag and all.
+/// Replaces `data:` image `src` attributes with `cid:` MIME parts; drops images over `MAX_INLINE_IMAGE_BYTES`.
 fn lift_inline_images(html: &str) -> (String, Vec<InlineImage>) {
     let mut out = String::with_capacity(html.len());
     let mut images = Vec::new();
@@ -333,9 +324,7 @@ fn attachment_part(attachment: &OutgoingAttachment) -> Result<SinglePart, MailEr
     Ok(Attachment::new(attachment.filename.clone()).body(attachment.data.clone(), content_type))
 }
 
-/// The `<img src="data:…">` tags of a body, in document order. Only the `src`
-/// values `data_url_parts` accepts are returned: a remote image is not an
-/// inline one and belongs to neither pass.
+/// `<img src="data:…">` tags accepted by `data_url_parts`, in document order.
 fn body_images(html: &str) -> Vec<BodyImage> {
     let lower = html.to_ascii_lowercase();
     image_tags(html)

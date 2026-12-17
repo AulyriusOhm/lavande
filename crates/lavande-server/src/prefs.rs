@@ -1,11 +1,4 @@
-//! `/api/prefs` : les préférences de l'utilisateur, stockées une fois pour tous
-//! ses clients (plan §7, Phase 3).
-//!
-//! Le document est du JSON à schéma libre : le client décide ce qui vit côté
-//! serveur et ce qui reste sur l'appareil (réglages d'affichage, chemins
-//! locaux), le serveur ne fait que garder l'objet qu'on lui confie. Valider des
-//! clés ici obligerait à redéployer l'hôte à chaque préférence ajoutée dans
-//! l'interface.
+//! `/api/prefs` : préférences utilisateur (JSON à schéma libre, synchronisées entre clients).
 
 use std::sync::Arc;
 

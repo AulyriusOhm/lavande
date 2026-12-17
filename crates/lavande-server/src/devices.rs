@@ -1,11 +1,5 @@
-//! Appareils et appairage (plan §5, Phase 2b) : le Webmail ou le démon émet un
-//! code court, un client natif l'échange contre un jeton `lvd_…` qu'il garde
-//! dans son coffre, et le Webmail peut révoquer cet appareil — ce qui ferme son
-//! flux SSE dans la seconde.
-//!
-//! Ces routes vivent à côté de l'API de `mail-api`, derrière la même garde :
-//! c'est elle qui pose le `AuthContext` lu ici, et l'`StreamTag` que la
-//! révocation ferme.
+//! Appareils et appairage par code court : échange contre un jeton `lvd_…` et
+//! révocation avec fermeture immédiate du flux SSE (`StreamTag`).
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

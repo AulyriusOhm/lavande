@@ -1,16 +1,5 @@
-//! Zimbra SOAP client, JSON flavour: login, generic call, `GetInfo`, the server
-//! filter rules and the out-of-office answer.
-//!
-//! Zimbra serves every operation on one endpoint, `/service/soap`: the `Body`
-//! names the operation and its namespace, the `AuthResponse` hands out the
-//! `authToken` reused in the `Header.context` of the following calls. Both sides
-//! speak JSON (`fmt=json`), so no XML is built or parsed here.
-//!
-//! The endpoint is the mail server of the account (`https://<hôte IMAP>/service/soap`):
-//! the password travels in the `AuthRequest` body only, never in a URL, a log
-//! line or an error message, and the token is not printed either. A token the
-//! server no longer accepts is negotiated again once, then the refusal is
-//! reported.
+//! Zimbra JSON SOAP client (`/service/soap`, `fmt=json`): auth, `GetInfo`, filter rules, and OOO.
+//! Password/token are never logged; expired tokens are re-negotiated once.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -51,10 +40,7 @@ const VACATION_PREFS: [&str; 4] = [
     "zimbraPrefOutOfOfficeUntilDate",
 ];
 
-/// Codes the server sends when the presented token is missing, expired or
-/// refused: only a new `AuthRequest` can answer them. The server prefixes them
-/// with the namespace of the component refusing (`account.AUTH_FAILED`,
-/// `service.AUTH_REQUIRED`), so only the last segment is compared.
+/// Auth fault suffixes (Zimbra prefixes them with namespace, e.g. `account.AUTH_FAILED`).
 const AUTH_CODES: [&str; 3] = ["AUTH_FAILED", "AUTH_EXPIRED", "AUTH_REQUIRED"];
 
 /// `AuthResponse`: the token every later call presents and the lifetime the
@@ -76,9 +62,7 @@ impl std::fmt::Debug for AuthToken {
     }
 }
 
-/// `authToken` as the server renders it: a string, a `{"_content"}` object, or
-/// a list of either — the token is then the first element. Answers the token
-/// itself, or a serde error naming the property.
+/// Deserializes `authToken` from a string, `{"_content"}` object, or array of either.
 fn token_of_answer<'de, D>(deserializer: D) -> Result<String, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -289,9 +273,7 @@ pub enum FilterAction {
     Redirect { address: String },
 }
 
-/// One server filter rule. `read_only` marks a rule holding something this
-/// client does not model (a nested rule, a notification action, an attribute
-/// it cannot write back): it is shown as is and never rebuilt.
+/// Server filter rule (`read_only` marks rules with unmodeled constructs kept verbatim).
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct FilterRule {
     pub name: String,
@@ -439,9 +421,7 @@ impl SoapClient {
         self.call(operation).await.map(|_| ())
     }
 
-    /// One operation: `operation` is the `Body` (`{"GetInfoRequest": {...}}`)
-    /// and the whole `Body` of the answer comes back. A token the server refused
-    /// is renewed once before the call is replayed.
+    /// Sends a SOAP `Body` operation; renews `authToken` once on auth fault.
     async fn call(&self, operation: Value) -> Result<Value, MailError> {
         let token = match self.cached_token() {
             Some(token) => token,
@@ -486,10 +466,7 @@ impl SoapClient {
         .await
     }
 
-    /// Prefs the caller names, as the server spells them.
-    ///
-    /// The server answers the requested list (`pref`) or the account map
-    /// (`_attrs`), whatever it was asked: both are read.
+    /// Reads named account prefs from either `pref` list or `_attrs` map.
     pub async fn get_prefs(&self, names: &[&str]) -> Result<HashMap<String, String>, MailError> {
         let pref: Vec<Value> = names.iter().map(|name| json!({"name": name})).collect();
         let answer: Value = self

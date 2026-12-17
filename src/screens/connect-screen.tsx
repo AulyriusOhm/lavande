@@ -67,12 +67,7 @@ const OAUTH_PROVIDERS: { value: OAuthProvider; label: string }[] = [
   { value: "microsoft", label: "Microsoft" },
 ];
 
-/**
- * `true` pour une redirection loopback HTTP (`127.0.0.1`, `localhost`, `[::1]`).
- * Le client Google embarqué dans Lavande est de type « Application de bureau » :
- * Google refuse toute redirection HTTPS avec ce client (« Accès bloqué : la
- * demande de cette appli n'est pas valide »).
- */
+/** Le client Google embarqué (« Application de bureau ») refuse les redirections HTTPS : loopback HTTP uniquement. */
 export function isLoopbackRedirect(uri: string): boolean {
   try {
     const parsed = new URL(uri);
@@ -144,7 +139,6 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const clockText = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 
-/** Code affiché pendant le device flow : aucune redirection, l'utilisateur recopie le code. */
 type DeviceCode = { userCode: string; verificationUri: string; expiresAt: number };
 
 type ProviderPresetId = "gmail" | "microsoft" | "ovh" | "icloud" | "other";
@@ -168,7 +162,7 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
   {
     id: "gmail",
     name: "Google / Gmail",
-    subtitle: "Connexion OAuth2 en 1 clic",
+    subtitle: "Connexion OAuth2",
     label: "Gmail",
     imapHost: "imap.gmail.com",
     imapPort: 993,
@@ -335,7 +329,6 @@ export function ConnectScreen({
   }, []);
   const [discovery, setDiscovery] = useState<{ tone: "ok" | "none"; text: string } | null>(null);
 
-  // Quitter l'écran arrête le suivi du code : la boucle de polling rend la main.
   useEffect(
     () => () => {
       deviceRun.current += 1;
@@ -440,7 +433,6 @@ export function ConnectScreen({
     .join(" et ");
   const manualNames = manualProviders.map((entry) => entry.label).join(" et ");
 
-  /** Les deux flux OAuth ont besoin de l'adresse ; Google et Microsoft ont des serveurs par défaut. */
   const oauthProblem = (provider: OAuthProvider) => {
     if (!email.trim().includes("@")) return "Renseigne d'abord l'adresse e-mail.";
     if (provider === "custom" && (!imapHost.trim() || !smtpHost.trim())) {
@@ -449,7 +441,6 @@ export function ConnectScreen({
     return null;
   };
 
-  /** Corps commun aux deux flux : mêmes champs, seul l'échange final diffère. */
   const oauthInput = (provider: OAuthProvider): OAuthStartInput => {
     const address = email.trim();
     const defaults = provider === "google" || provider === "microsoft" ? OAUTH_DEFAULTS[provider] : null;
@@ -489,7 +480,6 @@ export function ConnectScreen({
     };
   };
 
-  /** Une fois OAuth validé, charge les dossiers du compte pour l'étape de configuration (#96). */
   const enterOAuthConfigure = async (accountId: string) => {
     const address = email.trim();
     const found = await mailApi.folders(accountId).catch(() => [] as ApiFolder[]);
@@ -556,7 +546,6 @@ export function ConnectScreen({
     }
   };
 
-  /** Interrompt le suivi du code : annulation, échec, sortie de l'écran. */
   const stopDeviceFlow = () => {
     deviceRun.current += 1;
     setDevice(null);
@@ -575,11 +564,6 @@ export function ConnectScreen({
     );
   };
 
-  /**
-   * Microsoft sans redirection : le serveur ouvre la session du device flow et
-   * rend le code à recopier ; le front suit l'intervalle imposé jusqu'à ce que
-   * le compte soit créé, refusé ou que le code expire.
-   */
   const startDeviceOAuth = async () => {
     const problem = oauthProblem("microsoft");
     if (problem) {
@@ -1173,7 +1157,7 @@ export function ConnectScreen({
                 <p className="mt-1 text-[11px] leading-relaxed font-medium text-ink-muted">
                   {manualProviders.length === 0
                     ? "Connecte Gmail ou Outlook sans mot de passe : le consentement s'ouvre dans ton navigateur (ou par code pour Microsoft)."
-                    : `Le consentement s'ouvre dans ton navigateur. ${embeddedNames ? `${embeddedNames} : prêt en un clic. ` : ""}${manualNames} : saisis ton identifiant d'application ci-dessous (et le secret si requis).`}
+                    : `Le consentement s'ouvre dans ton navigateur. ${embeddedNames ? `${embeddedNames} : prêt sans configuration. ` : ""}${manualNames} : saisis ton identifiant d'application ci-dessous (et le secret si requis).`}
                 </p>
                 {manualProviders.map((entry) => (
                   <div key={entry.value}>

@@ -270,11 +270,7 @@ const DEFAULTS: Prefs = {
   kanban: DEFAULT_KANBAN,
 };
 
-/**
- * Réglages qui suivent l'utilisateur d'un appareil à l'autre : en webmail ils
- * vivent sur le serveur (`/api/prefs`), ailleurs dans le stockage local. Tout le
- * reste — gestes, MCP, affichage, modèle local — reste sur l'appareil.
- */
+/** Champs synchronisés sur le serveur (`/api/prefs`) ; le reste demeure local à l'appareil. */
 const SERVER_FIELDS = [
   "pgpEncrypt",
   "pgpSign",
@@ -802,10 +798,7 @@ export function accountPgp(
   return { enabled: true, encrypt: prefs.pgpEncrypt, sign: prefs.pgpSign };
 }
 
-/**
- * PGP effectif d'un compte : l'interrupteur maître coupe chiffrement, signature
- * et déchiffrement. Point de passage unique de la composition et de la réception.
- */
+/** PGP effectif d'un compte : l'interrupteur maître coupe chiffrement, signature et déchiffrement. */
 export function resolvePgp(
   prefs: Pick<Prefs, "pgpEncrypt" | "pgpSign" | "pgpAccounts">,
   accountId: string | null | undefined,
@@ -899,11 +892,7 @@ function serverSlice(prefs: Prefs): Record<string, unknown> {
   return Object.fromEntries(SERVER_FIELDS.map((field) => [field, prefs[field]]));
 }
 
-/**
- * Fusionne un document serveur dans l'état courant : chaque champ repasse par la
- * validation de la lecture, un réglage absent ou illisible garde sa valeur
- * locale, et les champs de l'appareil ne bougent pas.
- */
+/** Fusionne un document serveur validé dans l'état courant sans toucher aux champs locaux. */
 function withServerFields(current: Prefs, incoming: Record<string, unknown>): Prefs {
   const parsed = parsePrefs({ ...current, ...incoming });
   return Object.assign({ ...current }, serverSlice(parsed));
@@ -922,11 +911,7 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
   }, [prefs]);
 
-  /**
-   * Remontée au serveur : seul un changement local la déclenche, et seulement
-   * si la part serveur a bougé. Un document reçu par SSE ne repart donc jamais.
-   * Vrai en webmail et en remote (poste appairé) : le serveur tient les préfs.
-   */
+  /** Remontée serveur uniquement sur changement local de la part synchronisée (évite la boucle SSE). */
   useEffect(() => {
     if (!mailApi.webmail && !isRemote()) return;
     const document = serverSlice(prefs);
@@ -945,10 +930,7 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
     return () => window.clearTimeout(timer);
   }, [prefs]);
 
-  /**
-   * Le serveur fait foi, un autre appareil peut avoir changé les réglages :
-   * vrai en webmail, et en remote pour un poste appairé.
-   */
+  /** Vrai en webmail et en remote (poste appairé) où le serveur fait foi. */
   useEffect(() => {
     let stream: { close: () => void } | null = null;
     let closed = false;

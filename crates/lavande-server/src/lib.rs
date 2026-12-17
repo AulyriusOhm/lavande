@@ -1,7 +1,4 @@
-//! Bibliothèque de l'hôte serveur : l'arbre des modules vit ici pour que le
-//! binaire (`main.rs`, réduit au démarrage) et les tests d'intégration
-//! partagent le même code — un binaire seul ne s'importe pas. C'est aussi ce
-//! que la Phase 4c branchera sur les routes et les workers.
+//! Bibliothèque de l'hôte serveur (partagée entre le binaire et les tests d'intégration).
 
 pub mod ai;
 pub mod ai_api;

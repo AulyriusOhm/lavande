@@ -1,10 +1,3 @@
-/**
- * Filtres et message d'absence d'un compte Zimbra. Le serveur est la seule
- * source : la section ne range rien, elle lit (`GetFilterRules`/`GetPrefs`),
- * envoie une modification et réaffiche ce que le serveur répond. Une règle que
- * le démon ne sait pas réécrire s'affiche en lecture seule, avec sa raison.
- */
-
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, Mail, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { ToggleRow } from "@/components/ui/primitives";
@@ -99,7 +92,6 @@ function actionLabel(action: ZimbraFilterAction): string {
   }
 }
 
-/** Le résumé d'une règle : ses conditions, puis ce qu'elle fait. */
 export function filterSummary(rule: ZimbraFilter): string {
   if (rule.read_only) return "règle avancée · à modifier dans l'interface Zimbra";
   const conditions = rule.tests.map(testLabel).join(rule.condition === "allof" ? " et " : " ou ");

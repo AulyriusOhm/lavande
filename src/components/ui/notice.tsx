@@ -14,7 +14,6 @@ const MAX_DURATION = 10_000;
 const COMFORT_CHARS = 48;
 const MS_PER_EXTRA_CHAR = 80;
 
-/** Un message long reste affiché plus longtemps : 4,2 s pour un court, 10 s au maximum. */
 export function noticeDuration(message: string, base = BASE_DURATION): number {
   const extra = Math.max(0, message.length - COMFORT_CHARS) * MS_PER_EXTRA_CHAR;
   const cap = Math.max(base, MAX_DURATION);

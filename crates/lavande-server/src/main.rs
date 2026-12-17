@@ -1,17 +1,4 @@
-//! `lavande-server` : l'hôte headless 24/7 d'une boîte Lavande, qui rend les
-//! clients PC/Android et le Webmail « fins » — une seule connexion IDLE, un
-//! seul index FTS5, aucune donnée de compte chez le client (plan §1).
-//!
-//! La Phase 2a livre l'authentification : OIDC Authentik + cookie de session
-//! pour le Webmail, jeton du démon conservé pour les clients, `/api/health`
-//! enrichi. La Phase 2b y ajoute les jetons d'appareil (`lvd_…`), l'appairage par
-//! code court et leur révocation. La Phase 3 centralise la planification, les
-//! préférences, le cache d'agenda et le réveil push, et lance les workers qui les
-//! tiennent à jour. L'IA centralisée reste la Phase 4.
-//!
-//! L'arbre des modules vit dans `lib.rs` : les tests d'intégration et la
-//! Phase 4c consomment `lavande_server::ai`, que seul un crate de bibliothèque
-//! peut exposer.
+//! `lavande-server` : hôte headless 24/7 pour les clients Lavande et le Webmail.
 
 use std::process;
 use std::sync::Arc;
@@ -113,11 +100,7 @@ async fn run() -> Result<(), String> {
         calendar_refresh_lock: tokio::sync::Mutex::new(()),
     });
 
-    // Deux étages : `/auth/*` hors authentification (c'est le point d'entrée),
-    // puis l'API de `mail-api` et les routes du serveur — appareils, planification,
-    // préférences, agenda, widget, IA — derrière la session du Webmail, un jeton
-    // d'appareil ou le jeton du démon, avec le CORS que la coquille Tauri en mode
-    // `remote` exige.
+    // `/auth/*` est public ; le reste est protégé par session Webmail, jeton d'appareil ou jeton démon.
     let mut router = auth::router()
         .with_state(Arc::clone(&server))
         .layer(cors())
@@ -163,9 +146,6 @@ async fn run() -> Result<(), String> {
     );
 
     events::watch_all(&mail).await;
-    // Les workers de la Phase 3 : cache d'agenda relu toutes les quinze minutes
-    // (premier passage immédiat), réveil push des appareils inscrits, et la
-    // synchro douce périodique des dossiers et des carnets côté démon.
     calendar::spawn_poller(Arc::clone(&server));
     match push::spawn_dispatcher(Arc::clone(&server)) {
         Some(_) => tracing::info!(
@@ -175,9 +155,6 @@ async fn run() -> Result<(), String> {
         None => tracing::info!("réveil push désactivé (LAVANDE_NTFY_URL vide)"),
     }
     events::spawn_periodic_sync(&mail);
-    // Les workers IA de fond de la Phase 4c-2 : extraction des tâches et
-    // rendez-vous des mails récents, descriptions, résumé de la plage courante
-    // et purge des caches IA. Comme les précédents, ils vivent avec le serveur.
     ai_workers::spawn(Arc::clone(&server));
     backup::spawn_scheduler(Arc::clone(&server));
     tracing::info!(

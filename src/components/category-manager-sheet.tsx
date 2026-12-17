@@ -122,7 +122,6 @@ export type CategoryManagerSheetProps = {
   open: boolean;
   onClose: () => void;
   onRetriage?: () => Promise<void> | void;
-  /** Lance automatiquement la proposition de catégories par l'IA à l'ouverture (#102). */
   autoSuggest?: boolean;
 };
 

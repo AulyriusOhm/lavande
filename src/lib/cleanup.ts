@@ -14,13 +14,7 @@ import {
 } from "@/lib/decision-db";
 import type { FolderId, Mail } from "@/lib/mail";
 
-/**
- * Logique pure du mode Nettoyage / Tinder de mails (« Inbox Detox »).
- *
- * Règle d'or absolue : aucune suppression automatique n'est jamais déclenchée
- * ici. Ce module ne fait que sélectionner les candidats éligibles et formuler
- * des raisons humaines pour l'interface sous contrôle explicite de l'utilisateur.
- */
+/** Sélection déterministe des candidats au nettoyage (aucune suppression automatique). */
 
 export type CleanupFilter = "all" | "promo" | "old_totp" | "notifications";
 export type CleanupCardKind = Exclude<CleanupFilter, "all">;

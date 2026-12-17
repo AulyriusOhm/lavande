@@ -1,14 +1,4 @@
-/**
- * Planification du Webmail : les tâches, les suggestions et les rendez-vous sont
- * tenus par `lavande-server` (`/api/planning/*`), relus par SSE
- * (`planning-updated`) — le moteur CRDT chiffré n'est pas instancié ici.
- *
- * L'interface rendue est exactement `PlanningValue`, la même que celle du mode
- * classique : les écrans (kanban, agenda, analyse, mobile) ne savent pas d'où
- * viennent les données. Le serveur garde le JSON du front tel quel, donc une
- * tâche modifiée repart entière en `PUT` ; la comparaison champ à champ évite
- * seulement d'écrire celles qui n'ont pas bougé.
- */
+/** Planification côté serveur (`/api/planning/*` + SSE `planning-updated`), même contrat `PlanningValue`. */
 
 import {
   useCallback,
@@ -61,12 +51,7 @@ const SERVER_SYNC_STATE: SyncState = {
   status: {},
 };
 
-/**
- * Le moteur E2E n'est pas monté en Webmail : les écrans qui lisent son état
- * (décisions locales, réglages) voient un appareil vierge et sans compte, et une
- * action de synchronisation chiffrée échoue franchement au lieu de faire
- * semblant d'aboutir.
- */
+/** Stub de synchronisation E2E inactif côté serveur/webmail. */
 function createServerEngine(status: () => SyncStatus): SyncEngine {
   const refuse = (): never => {
     throw new Error(NO_E2E);
@@ -96,12 +81,7 @@ function createServerEngine(status: () => SyncStatus): SyncEngine {
   };
 }
 
-/**
- * Deux versions d'une même tâche (ou d'un rendez-vous) : la comparaison est
- * faite champ à champ sur l'union des clés, parce que comparer le JSON brut
- * dépendrait de l'ordre des clés, que les copies par étalement ne préservent pas
- * toujours — deux objets identiques déclencheraient alors un `PUT` inutile.
- */
+/** Comparaison champ à champ indépendante de l'ordre des clés (évite des PUT inutiles). */
 function changed(before: Task | CalendarEvent, after: Task | CalendarEvent): boolean {
   const left = before as Record<string, unknown>;
   const right = after as Record<string, unknown>;
@@ -159,11 +139,7 @@ export function ServerPlanningProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  /**
-   * Écriture côté serveur : l'état local est déjà à jour (l'interface ne doit pas
-   * attendre le réseau), et la relecture qui suit remet l'état d'aplomb — y
-   * compris les modifications faites depuis un autre appareil.
-   */
+  /** Écriture serveur optimiste suivie d'une relecture. */
   const write = useCallback(
     (action: () => Promise<unknown>) => {
       generation.current += 1;
@@ -246,10 +222,7 @@ export function ServerPlanningProvider({ children }: { children: ReactNode }) {
     [write],
   );
 
-  /** « Ajouter à la planif » : le serveur crée la tâche et accepte la suggestion
-   * d'une seule écriture. Une suggestion jamais passée par le serveur (analyse
-   * faite dans le navigateur) est d'abord proposée : son identifiant `sg:` est le
-   * sien, et la tâche promue s'en déduit. */
+  /** Crée la tâche et accepte la suggestion (propose d'abord si l'id `sg:` n'existe pas côté serveur). */
   const addSuggestion = useCallback(
     (suggestion: MailSuggestion, environment?: string) => {
       if (demoReadOnly) return;

@@ -1,8 +1,4 @@
-//! Mode de connexion de la coquille : `local` (démon embarqué sur la boucle
-//! locale) ou `remote` (client de `lavande-server`). L'état tient en deux
-//! fichiers du répertoire de données, partagés avec le démon :
-//! `connection.json` pour le mode et l'URL du serveur, `device-token` pour le
-//! jeton d'appareil `lvd_…` (0600, jamais journalisé).
+//! Mode de connexion (`local` ou `remote`), persisté dans `connection.json` et `device-token` (0600).
 
 use std::fs;
 use std::io::ErrorKind;
@@ -16,8 +12,6 @@ use lavande_mail_api::private_file;
 pub const CONNECTION_FILE: &str = "connection.json";
 pub const DEVICE_TOKEN_FILE: &str = "device-token";
 
-/// Préfixe des jetons d'appareil émis par `lavande-server` (`lvd_` + 32 octets
-/// en hexadécimal, soit 68 caractères).
 const DEVICE_TOKEN_PREFIX: &str = "lvd_";
 const DEVICE_TOKEN_HEX_LEN: usize = 64;
 
@@ -28,7 +22,6 @@ pub enum Mode {
     Remote,
 }
 
-/// Contenu de `connection.json` : le mode, et l'URL du serveur en remote.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Connection {
     pub mode: Mode,
@@ -44,9 +37,7 @@ impl Connection {
         }
     }
 
-    /// Le démon embarqué ne sert que le mode local : un mode remote annoncé
-    /// sans jeton d'appareil n'est pas utilisable, on garde alors le démon pour
-    /// que l'app reste fonctionnelle.
+    /// Un mode remote sans jeton d'appareil retombe sur le démon embarqué.
     pub fn uses_embedded_daemon(&self, data_dir: &Path) -> bool {
         self.mode == Mode::Local || !has_token(data_dir)
     }
@@ -56,8 +47,7 @@ fn path_of(data_dir: &Path, name: &str) -> std::path::PathBuf {
     data_dir.join(name)
 }
 
-/// Lit `connection.json` ; absent, le mode est local (comportement historique).
-/// Un fichier illisible est une erreur : le mode ne doit jamais être deviné.
+/// Lit `connection.json` (`Mode::Local` si absent ; erreur si illisible).
 pub fn load(data_dir: &Path) -> Result<Connection, String> {
     let path = path_of(data_dir, CONNECTION_FILE);
     let raw = match fs::read_to_string(&path) {
@@ -70,9 +60,7 @@ pub fn load(data_dir: &Path) -> Result<Connection, String> {
     serde_json::from_str(&raw).map_err(|error| format!("{} illisible : {error}", path.display()))
 }
 
-/// Bascule en mode remote : écrit le jeton d'appareil puis l'URL du serveur,
-/// tous deux atomiques et privés (`0600`). Le jeton d'abord : une écriture
-/// interrompue laisse le mode local, jamais un remote sans jeton.
+/// Bascule en mode remote (`device-token` écrit en premier en `0600`, puis `connection.json`).
 pub fn store(data_dir: &Path, server_url: &str, device_token: &str) -> Result<(), String> {
     let server_url = normalize_server_url(server_url)?;
     let device_token = validate_device_token(device_token)?;
@@ -90,8 +78,6 @@ pub fn store(data_dir: &Path, server_url: &str, device_token: &str) -> Result<()
         .map_err(|error| error.to_string())
 }
 
-/// Repasse en mode local : les deux fichiers disparaissent, le démon embarqué
-/// sera relancé au prochain démarrage.
 pub fn disconnect(data_dir: &Path) -> Result<(), String> {
     for name in [CONNECTION_FILE, DEVICE_TOKEN_FILE] {
         let path = path_of(data_dir, name);
@@ -104,12 +90,10 @@ pub fn disconnect(data_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Vrai quand un jeton d'appareil non vide est présent.
 pub fn has_token(data_dir: &Path) -> bool {
     read_token(data_dir).is_some()
 }
 
-/// Jeton d'appareil du serveur ; erreur s'il est absent ou vide.
 pub fn device_token(data_dir: &Path) -> Result<String, String> {
     read_token(data_dir)
         .ok_or_else(|| "aucun jeton d'appareil : l'app n'est pas appairée à un serveur".to_string())
@@ -121,8 +105,6 @@ fn read_token(data_dir: &Path) -> Option<String> {
     (!token.is_empty()).then(|| token.to_string())
 }
 
-/// Base HTTP(S) du serveur, sans slash final : `https://lavande.exemple` et
-/// non `https://lavande.exemple/`.
 fn normalize_server_url(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
     let url = Url::parse(trimmed).map_err(|error| format!("URL serveur invalide : {error}"))?;

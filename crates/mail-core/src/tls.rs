@@ -1,5 +1,4 @@
-//! Extra trust roots for TLS endpoints: a test server today, an enterprise
-//! certificate authority later.
+//! Extra PEM trust roots for TLS endpoints.
 
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::CertificateDer;

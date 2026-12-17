@@ -12,10 +12,6 @@ const SHAPES = {
   mobile: "px-2.5 py-2 text-[12.5px]",
 } as const;
 
-/**
- * Dossier fusionné configurable par compte (ex. « Tous » = Réception + Informatique).
- * Stocké dans `prefs.mergedFolders` (synchronisé PC, mobile et webmail).
- */
 export function MergedFoldersPicker({
   account,
   variant = "desktop",

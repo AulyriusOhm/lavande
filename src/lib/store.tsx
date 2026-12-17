@@ -258,11 +258,7 @@ function previewKeyOf(accountId: string, folderPath: string, uid: number): strin
 
 type PreviewGroup = { accountId: string; folderPath: string; uids: number[] };
 
-/**
- * Les mails de la liste qui attendent encore leur aperçu, groupés par dossier
- * et bornés aux 50 plus récents : les UIDs déjà demandés une fois sont laissés
- * de côté, un serveur muet ne doit pas être réinterrogé à chaque rendu.
- */
+/** Mails sans aperçu groupés par dossier (max 50), en ignorant les UIDs déjà demandés. */
 function pendingPreviews(mails: Mail[], attempted: Set<string>): PreviewGroup[] {
   const groups = new Map<string, PreviewGroup>();
   const newestFirst = [...mails].sort((left, right) => (right.timestamp ?? 0) - (left.timestamp ?? 0));
@@ -328,11 +324,7 @@ const tokensOf = (value: string): string[] =>
     .split(/[^a-z0-9]+/)
     .filter((token) => token.length > 1);
 
-/**
- * Même mail, même échéance et intitulé proche (égal, contenu, ou 60 % de mots
- * communs) : une action reformulée par le modèle ne devient pas une seconde
- * suggestion.
- */
+/** Même mail, même échéance et intitulé proche (égal, contenu ou >= 60 % de mots communs). */
 function nearDuplicate(existing: DuplicateCandidate[], candidate: DuplicateCandidate): boolean {
   if (!candidate.mailId) return false;
   const title = normalize(candidate.title);
@@ -761,14 +753,11 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   const taskRunning = useRef(false);
   const eventRun = useRef<string | null>(null);
   const eventRunning = useRef(false);
-  // Garde anti-réapparition (#97) : empêche un GET /threads déclenché par une
-  // suppression précédente (ou SSE) de réafficher un mail dont la suppression
-  // est encore en vol ou en file outbox.
+  // Empêche un GET /threads ou SSE de réafficher un mail dont la suppression est en vol ou en outbox.
   const inFlightRemovalsRef = useRef<Map<string, number>>(new Map());
   const mutationEpochRef = useRef(0);
   const removedAtEpochRef = useRef<Map<string, number>>(new Map());
-  // Garde anti-retour de drapeaux : empêche un GET /threads ou cache chaud
-  // antérieur d'écraser un changement lu/non-lu ou étoile encore en vol.
+  // Empêche un GET /threads ou cache antérieur d'écraser un changement de drapeau encore en vol.
   type FlagPatch = { unread?: boolean; starred?: boolean };
   const inFlightFlagsRef = useRef<Map<string, { count: number; patch: FlagPatch }>>(new Map());
   const flagsAtEpochRef = useRef<Map<string, { epoch: number; patch: FlagPatch }>>(new Map());
@@ -1053,11 +1042,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     if (mode === "api") void bootstrap();
   }, [bootstrap, mode]);
 
-  /**
-   * Relit les drapeaux des comptes sans toucher aux dossiers ni recharger une
-   * boîte : la liste garde son identité quand rien n'a bougé, sinon elle est
-   * remplacée (libellé, connexion expirée). Un refus laisse l'état en place.
-   */
+  /** Relit les drapeaux des comptes en conservant l'identité du tableau si rien n'a changé. */
   const refreshAccounts = useCallback(async () => {
     try {
       const summaries = await mailApi.accounts();
@@ -1573,11 +1558,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       : loaded;
   }, [mode, folderRecords, account, mailAccounts, folder, folderPath, prefs.hiddenFolders, prefs.mergedFolders]);
 
-  /**
-   * Dossiers dont les mails nourrissent le résumé, les suggestions et le tri
-   * automatique : la sélection explicite `aiFolders` du compte, sinon le dossier
-   * fusionné activé, sinon la réception (INBOX + dossiers perso) par défaut.
-   */
+  /** Priorité : `aiFolders` explicite, sinon dossier fusionné activé, sinon réception par défaut. */
   const aiTargets = useMemo(() => {
     if (mode !== "api") return [];
     const next: { accountId: string; path: string }[] = [];
@@ -1941,11 +1922,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     setUnreadBadge(unread);
   }, [mode, folderCounts, folderRecords, mailAccounts]);
 
-  // Première visite d'un dossier : synchro automatique en arrière-plan, pour ne
-  // pas avoir à cliquer sur « Synchroniser ». Une seule fois par portée
-  // (compte + dossier) ; revision recharge ensuite fils et compteurs. En boîte
-  // unifiée, seule la réception est auto-synchronisée : le démarrage reste léger,
-  // les autres dossiers suivent à leur première visite ou via « Synchroniser ».
+  // Auto-sync à la première visite d'un dossier (uniquement réception en boîte unifiée).
   const autoSyncedRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (mode !== "api" || !mailSyncOn || phase !== "ready" || isComposeWindow()) return;
@@ -2113,19 +2090,13 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     setPages(pages + 1);
   }, [hasMore, threadsLoading, pages]);
 
-  /**
-   * Rejeu des mutations que le réseau a refusées : leur issue rafraîchit liste et
-   * compteurs, jamais ce que l'interface a déjà montré.
-   */
+  /** Rejeu des mutations en outbox : rafraîchit liste et compteurs sans écraser l'UI optimiste. */
   useEffect(() => {
     if (mode !== "api") return;
     return startOutbox(() => setRevision((value) => value + 1));
   }, [mode]);
 
-  /**
-   * Mutation optimiste : l'interface a déjà appliqué le changement, un refus du
-   * réseau ne le défait jamais — l'opération part dans l'outbox et sera rejouée.
-   */
+  /** Mutation optimiste : un refus réseau met l'opération en outbox sans annuler l'UI. */
   const flagWrites = useRef(new Map<string, Promise<void>>());
   const commit = useCallback(
     (job: OutboxJob, onSent?: () => void, onSettled?: () => void) => {
@@ -2586,12 +2557,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
 
   const closeMessage = useCallback(() => setOpenMail(null), []);
 
-  /**
-   * Cible d'une notification Android : compte autorisé, message retrouvé dans
-   * la liste ou lu dans son fil côté démon même s'il n'est pas en cache. Un
-   * compte désactivé (périmètre mails), retiré ou différent est refusé avant
-   * toute lecture réseau.
-   */
+  /** Ouvre le mail d'une notification Android, en vérifiant que le compte est actif. */
   const openNotificationTarget = useCallback(
     async (target: NotificationOpenTarget): Promise<boolean> => {
       if (target.kind !== "mail") return false;
@@ -3147,11 +3113,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     setDraftSource(null);
   }, []);
 
-  /**
-   * La reprise a été enregistrée ou envoyée : l'ancien brouillon serveur est
-   * supprimé pour ne pas laisser de doublon. Rien n'est supprimé avant, pour
-   * qu'un abandon ou une fermeture laisse l'original intact.
-   */
+  /** Supprime l'ancien brouillon serveur uniquement après réenregistrement ou envoi. */
   const forgetDraftSource = useCallback(
     (source: MailSource | null) => {
       const demoId = resumedDraftId.current;
@@ -3175,10 +3137,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     resetForwardState();
   }, [resetDraftSource, resetForwardState, setComposeDraft]);
 
-  /**
-   * Reprise d'un brouillon : le lecteur n'a rien à y faire, le corps revient
-   * dans l'éditeur avec sa signature déjà écrite (`includeSignature: false`).
-   */
+  /** Reprise d'un brouillon : signature déjà présente (`includeSignature: false`). */
   const resumeDraft = useCallback(
     (mail: Mail) => {
       if (readOnlyBlocked()) return;
@@ -3437,10 +3396,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     [accountById, composeDetached, composeDraft, notify, pgpPrefs, readOnlyBlocked, resetDraftSource],
   );
 
-  /**
-   * « Répondre à ce message » depuis le brouillon : seule la cible change, le
-   * corps, les pièces jointes et le compte déjà choisis restent en place.
-   */
+  /** Change la cible de réponse d'un brouillon en conservant corps, PJ et compte. */
   const setReplyTarget = useCallback(
     (mail: Mail, all = false) => {
       if (readOnlyBlocked()) return;
@@ -3458,11 +3414,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     [accountById, composeDetached, composeDraft, readOnlyBlocked, replyTo],
   );
 
-  /**
-   * Réponse pré-remplie par l'IA (Prompt IA / Analyse) : si un brouillon non
-   * vide est déjà ouvert ou réduit, il est enregistré dans le dossier
-   * Brouillons avant d'être remplacé immédiatement par la réponse générée.
-   */
+  /** Réponse pré-remplie par l'IA : sauvegarde d'abord un éventuel brouillon non vide. */
   const openReplyWithBody = useCallback(
     (mail: Mail, body: string, all = false) => {
       if (readOnlyBlocked()) return;
@@ -4183,11 +4135,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       });
   }, [account, accounts, bootstrap, mode, notify, readOnlyBlocked, removeTarget]);
 
-  /**
-   * Rejoue le consentement du compte : le démon remplace le refresh token, le
-   * compte et sa copie locale restent en place. Les comptes Microsoft passent par
-   * le flux appareil (sans redirect URI), les autres par Authorization Code.
-   */
+  /** Rejoue le consentement OAuth2 (flux appareil pour Microsoft, Authorization Code sinon). */
   const reconnectAccount = useCallback(
     async (target: Pick<Account, "id" | "label">) => {
       if (readOnlyBlocked()) return;
@@ -4264,10 +4212,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     [bootstrap, dismissReauthAlert, accounts, notify, readOnlyBlocked],
   );
 
-  /**
-   * Supprime un dossier personnalisé : le serveur d'abord, le cache local
-   * ensuite. Un refus du serveur laisse le dossier et ses messages en place.
-   */
+  /** Supprime un dossier personnalisé (serveur d'abord, puis cache local). */
   const deleteFolder = useCallback(
     async (path: string, label: string, accountId?: string) => {
       if (readOnlyBlocked()) return false;
@@ -4311,10 +4256,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     [account, folder, folderPath, folderRecords, mailAccounts, mode, notify, readOnlyBlocked, setFolder],
   );
 
-  /**
-   * Masque un dossier de la liste du compte courant : rien ne quitte le serveur,
-   * seul le réglage local change. Un dossier ouvert repart sur la réception.
-   */
+  /** Masque un dossier localement sans toucher au serveur. */
   const hideFolder = useCallback(
     (path: string) => {
       if (readOnlyBlocked()) return;
@@ -4428,11 +4370,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     [accountById, prefs],
   );
 
-  /**
-   * Transforme des tâches extraites en SUGGESTIONS en attente de validation.
-   * Dédup par mail + intitulé, puis par proximité d'intitulé à échéance égale :
-   * une même action ne devient jamais deux suggestions.
-   */
+  /** Dédup par mail + intitulé puis proximité d'intitulé à échéance égale. */
   const proposeTasks = useCallback(
     (proposed: SummaryTask[], byId: Map<string, Mail>, label: string): number => {
       const known = new Set([
@@ -4503,12 +4441,6 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   );
 
 
-  /**
-   * Recalcule le résumé de la plage courante pour la boîte sélectionnée. Le
-   * modèle n'est sollicité qu'une fois par portée, plage et jeu de mails : le
-   * résultat est conservé sur le poste, et seul « Régénérer » force un nouveau
-   * passage. En démo, jamais de réseau.
-   */
   const refreshSummary = useCallback(
     async (force = false) => {
       if (!prefs.summary.enabled) {
@@ -4607,12 +4539,6 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     ],
   );
 
-  /**
-   * Propose des tâches extraites des mails de la fenêtre configurée. Le LLM n'est
-   * sollicité qu'une fois par contenu de fenêtre (signature window+mails, gardée
-   * en mémoire puis sur le poste) et uniquement sur les mails qualifiés par le
-   * modèle de décision (`hasTask >= llmEscalate`, hors bruit et prompt injection).
-   */
   const refreshTaskSuggestions = useCallback(async () => {
     const config = prefs.aiTasks;
     if (!config.enabled || !prefs.planningEnabled) {
@@ -4689,11 +4615,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     refreshTaskSuggestionsRef.current = refreshTaskSuggestions;
   }, [refreshTaskSuggestions]);
 
-  /**
-   * Dédup par mail + intitulé + jour, puis par proximité d'intitulé au même
-   * jour : un même rendez-vous ne devient jamais deux suggestions, ni ne double
-   * un événement déjà présent à l'agenda.
-   */
+  /** Dédup par mail + intitulé + jour puis proximité d'intitulé (suggestions et événements existants). */
   const proposeEvents = useCallback(
     (proposed: SummaryEvent[], byId: Map<string, Mail>, label: string, explicit = false): number => {
       const key = (mailId: string, title: string, date: string) => `${mailId}:${normalize(title)}:${date}`;
@@ -4751,7 +4673,6 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     [planning],
   );
 
-  /** Un rendez-vous du briefing : une suggestion d'agenda en attente, passée par le même circuit de dédup. */
   const proposeSummaryEvent = useCallback(
     (ref: SummaryRef): "added" | "existing" => {
       const mail = inboxIndex.get(ref.mailId);
@@ -4779,11 +4700,6 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     [inboxIndex, proposeEvents, summary?.period.label],
   );
 
-  /**
-   * Propose des rendez-vous extraits des mails de la fenêtre. Même signature de
-   * cache que les tâches (fenêtre + mails) : un seul appel par contenu, jamais
-   * en démo, et aucune création automatique d'événement.
-   */
   const refreshEventSuggestions = useCallback(async () => {
     const config = prefs.aiTasks;
     if (!config.enabled || !config.events || !prefs.calendarEnabled) {
@@ -4850,11 +4766,6 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     teamContextFor,
   ]);
 
-  /**
-   * Analyse du mail ouvert, à la demande : rien ne tourne tant que
-   * l'utilisateur ne clique pas, et le cache de l'analyse évite un second
-   * passage sur un contenu inchangé. En démo, jamais de réseau.
-   */
   const runAnalyse = useCallback(
     async (mail: Mail, force = false) => {
       if (analyseRunning.current) return;

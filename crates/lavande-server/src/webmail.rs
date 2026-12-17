@@ -1,17 +1,11 @@
-//! Le bundle Webmail (SPA React de `npm run build:webmail`) servi tel quel.
-//!
-//! Le serveur ne pose aucun en-tête de sécurité : c'est nginx qui termine le
-//! TLS et impose HSTS/CSP (plan §9), et dupliquer ces réglages ici ferait
-//! diverger deux configurations pour la même réponse.
+//! Service statique du bundle Webmail (SPA React). TLS et en-têtes HSTS/CSP
+//! sont gérés par le reverse proxy.
 
 use std::path::Path;
 
 use tower_http::services::{ServeDir, ServeFile};
 
-/// Sert `dir` avec repli SPA : le routeur du front vit dans le navigateur, donc
-/// toute route inconnue (`/inbox/42`, un lien profond partagé) doit rendre
-/// `index.html` plutôt qu'un 404. `None` quand le bundle n'est pas installé :
-/// l'hôte sert alors l'API seule, ce qui reste un déploiement valide.
+/// Sert `dir` avec repli SPA vers `index.html`, ou `None` si le bundle est absent.
 pub fn fallback(dir: &Path) -> Option<ServeDir<ServeFile>> {
     let index = dir.join("index.html");
     if !index.is_file() {

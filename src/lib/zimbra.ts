@@ -1,9 +1,4 @@
-/**
- * Zimbra du compte mail : le démon lit son CalDAV (l'agenda, rangé comme source)
- * et son CardDAV (l'annuaire, rangé dans la liste des contacts), Basic avec le
- * mot de passe du compte. Le front ne connaît que l'identifiant de la source,
- * jamais un identifiant DAV.
- */
+/** Helpers Zimbra (CalDAV/CardDAV gérés côté démon avec le mot de passe du compte). */
 
 import { useEffect, useRef } from "react";
 import { mailApi, type ApiAccount, type CaldavSource } from "@/lib/api";
@@ -11,21 +6,13 @@ import type { Account } from "@/lib/accounts";
 import type { CalendarDef } from "@/lib/calendars";
 import { demoReadOnly } from "@/lib/mail-backend";
 
-/**
- * Un compte est Zimbra si la sonde GetInfo l'a confirmé (`zimbra === true`).
- * À défaut de sonde (démo, compte pas encore sondé), repli sur « mot de passe » :
- * un compte OAuth n'est jamais Zimbra.
- */
+/** Vrai si la sonde GetInfo a confirmé Zimbra (ou repli mot de passe si pas encore sondé). */
 export function isZimbraAccount(account: Account | undefined): boolean {
   if (!account) return false;
   return account.zimbra ?? !account.oauth;
 }
 
-/**
- * Le compte dont les réglages Zimbra vivent sur le serveur : celui qui est
- * ouvert s'il est Zimbra, sinon l'unique compte Zimbra du produit. Deux
- * serveurs possibles = rien, plutôt qu'un serveur au hasard.
- */
+/** Compte Zimbra actif, sinon l'unique compte Zimbra connecté (`null` si ambigu). */
 export function zimbraAccountOf(accounts: Account[], current = ""): Account | null {
   const zimbra = accounts.filter(isZimbraAccount);
   const opened = zimbra.find((account) => account.id === current);
@@ -96,11 +83,7 @@ export async function syncAccountContacts(accountId: string): Promise<string> {
   return contactsReport(report);
 }
 
-/**
- * Premier carnet lu à l'ouverture d'un compte : le démon découvre le CardDAV du
- * compte avec son mot de passe. Un échec (compte OAuth, serveur muet, pas de
- * DAV) reste silencieux et vaut un essai, comme l'agenda du compte.
- */
+/** Synchronise le carnet CardDAV du compte une fois au premier démarrage (garde locale). */
 export function useZimbraContactsAutoSync(): void {
   const done = useRef(false);
   useEffect(() => {

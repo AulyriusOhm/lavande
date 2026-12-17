@@ -1,9 +1,4 @@
-//! État partagé de l'hôte serveur : le routeur de `mail-api` reste maître de
-//! son propre `AppState`, et le serveur y ajoute ce qui n'existe qu'ici (base
-//! `server.db`, client OIDC, base publique, présence du bundle Webmail).
-//!
-//! Séparer les deux plutôt que gonfler `AppState` garde `lavande-maild` et la
-//! coquille Tauri sur un état qui ne connaît ni session ni Authentik.
+//! État partagé de l'hôte serveur (complète `AppState` de `mail-api`).
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -17,8 +12,7 @@ use crate::db::ServerDb;
 pub struct ServerState {
     pub mail: Arc<AppState>,
     pub db: Arc<ServerDb>,
-    /// `None` quand l'exploitant n'a pas configuré OIDC : l'API reste alors
-    /// ouverte au seul jeton du démon (comportement Phase 1).
+    /// `None` si OIDC n'est pas configuré (accès par jeton du démon ou auth locale).
     pub oidc: Option<Oidc>,
     /// Base publique du service (`LAVANDE_MAIL_PUBLIC_URL`) : elle porte le
     /// `redirect_uri` OIDC et l'origine admise par la garde CSRF.

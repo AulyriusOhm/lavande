@@ -1,10 +1,5 @@
-//! `/api/events`: flux SSE des changements détectés par la veille IDLE.
-//!
-//! Chaque trame porte son numéro de séquence, et un client qui revient avec
-//! `Last-Event-ID` rejoue d'abord ce qu'il a manqué (plan §7). Un flux étiqueté
-//! (`StreamTag`, posé par la garde du serveur pour un jeton d'appareil) se ferme
-//! dès que son étiquette est close : c'est ainsi qu'une révocation coupe le
-//! client immédiatement (plan §5).
+//! `/api/events` : flux SSE des changements détectés par la veille IDLE.
+//! Supporte `Last-Event-ID` (rejeu depuis l'anneau) et la fermeture immédiate par `StreamTag` (révocation d'appareil).
 
 use std::collections::VecDeque;
 use std::convert::Infallible;

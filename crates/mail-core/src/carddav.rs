@@ -1,20 +1,6 @@
-//! CardDAV address book of a mail account (RFC 6352).
-//!
-//! The context is the one the server announces on `/.well-known/carddav`
-//! (RFC 6764) when it announces one, the base URL the client was given
-//! otherwise. From there the address books are discovered the way a calendar
-//! client finds its collections — `current-user-principal`, then
-//! `addressbook-home-set`, then the collections announcing an `addressbook`
-//! resource type — and `<base>/<email>/Contacts`, the collection Zimbra
-//! exposes, is the last resort when the discovery answers nothing.
-//!
-//! Cards are read with [`parse_card`], a deliberately small vCard reader: the
-//! display name (`FN`) and the address (`EMAIL`) are what the contact list of
-//! the agenda needs; a card too broken to yield an address is skipped and
-//! counted, never fatal.
-//!
-//! Credentials travel in a Basic header only: they never enter a URL, a log line
-//! or an error message, and the client has no `Debug`.
+//! CardDAV client (RFC 6352 / RFC 6764): `/.well-known/carddav` discovery with
+//! `<base>/<email>/Contacts` Zimbra fallback, vCard 3.0/4.0 `FN`/`EMAIL` parsing.
+//! Credentials travel in Basic auth headers only (`CarddavClient` has no `Debug`).
 
 use std::time::Duration;
 
@@ -258,11 +244,7 @@ impl CarddavClient {
         Ok(books)
     }
 
-    /// vCards of one collection, in the order the server lists them.
-    ///
-    /// The members are listed with a `PROPFIND` of the collection — Zimbra
-    /// answers 400 to an `addressbook-query` report — then read in batches with
-    /// an `addressbook-multiget` report.
+    /// Fetches vCards via `PROPFIND` + batched `addressbook-multiget` (Zimbra returns 400 to `addressbook-query`).
     async fn cards(&self, collection: &Url) -> Result<Vec<String>, MailError> {
         let answer = self.propfind(collection, "1", MEMBERS_QUERY).await?;
         ensure_authorized(&answer, collection)?;
@@ -418,12 +400,7 @@ fn principal_of(answer: &Answer, base: &Url) -> Result<Option<Url>, MailError> {
         .transpose()
 }
 
-/// One vCard, read for what the contact list needs: the display name and the
-/// address. `None` when the card yields no usable address.
-///
-/// Version 3.0 and 4.0 are read alike, a folded line (leading blank) and a
-/// quoted-printable soft line break (`=` ending the line) are joined back, and
-/// the first `EMAIL` announcing `TYPE=INTERNET` wins over the plain first one.
+/// Parses vCard 3.0/4.0 (`FN` + `EMAIL`, preferring `TYPE=INTERNET`); unfolds folded and QP lines.
 pub fn parse_card(card: &str) -> Option<Contact> {
     let mut name: Option<String> = None;
     let mut emails: Vec<String> = Vec::new();

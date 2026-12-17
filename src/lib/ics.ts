@@ -1,11 +1,4 @@
-/**
- * Sources externes lues à leur serveur : les événements analysés par le démon
- * sont rangés à part des calendriers locaux, qui vivent dans le planning
- * synchronisé. Une source CalDAV s'écrit en plus par le démon, avec les
- * identifiants de son coffre ; ICS et Google restent en lecture seule.
- * Supprimer une source jette ses événements ; aucun événement externe ne
- * remonte dans le store de planification.
- */
+/** Cache des calendriers externes (ICS, CalDAV, Google), séparé du planning local synchronisé. */
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -70,10 +63,7 @@ export type IcsState = {
 
 export const EMPTY_ICS_STATE: IcsState = { events: {}, synced: {} };
 
-/**
- * Identifiant d'une entrée externe : le `uid` de la série et, pour une occurrence
- * développée, son créneau — sans quoi toutes les occurrences se confondraient.
- */
+/** Identifiant externe : `uid` + créneau pour distinguer les occurrences d'une série. */
 export function externalEventId(
   kind: ExternalKind,
   calendarId: string,
@@ -165,10 +155,7 @@ export function dropIcsCalendar(state: IcsState, id: string): IcsState {
   return { events, synced };
 }
 
-/**
- * Le démon a écrit l'événement : le cache de la source prend sa version serveur.
- * Une écriture vise la SÉRIE : ses occurrences en cache sont périmées.
- */
+/** Met à jour le cache après écriture serveur (remplace toutes les occurrences de la série). */
 export function upsertIcsCalendarEvent(state: IcsState, id: string, event: CalendarEvent): IcsState {
   const series = event.caldav?.uid;
   const list = (state.events[id] ?? []).filter(
@@ -178,10 +165,7 @@ export function upsertIcsCalendarEvent(state: IcsState, id: string, event: Calen
   return { ...state, events: { ...state.events, [id]: events.slice(0, ICS_MAX_EVENTS) } };
 }
 
-/**
- * Retire un événement du cache ; une écriture CalDAV vise la série, dont toutes
- * les occurrences partent en même temps.
- */
+/** Retire un événement (et toutes les occurrences de sa série) du cache. */
 export function removeIcsCalendarEvent(state: IcsState, id: string, eventId: string): IcsState {
   const list = state.events[id];
   if (!list) return state;
@@ -213,11 +197,7 @@ function externalTtl(def: CalendarDef): number | null {
   return icsUrlOf(def) ? ICS_REFRESH_MS : null;
 }
 
-/**
- * L'identifiant d'un calendrier dans le cache d'agenda du serveur : celui de la
- * source CalDAV rangée, la clé des calendriers Google, ou `ics:<id>` pour un
- * abonnement que le serveur relit lui-même. `null` pour un calendrier local.
- */
+/** Clé d'un calendrier dans le cache serveur (`null` pour un calendrier local). */
 export function serverSourceIdOf(def: CalendarDef): string | null {
   const ref = googleRefOf(def);
   if (ref) return `google:${ref.accountId}:${ref.calendarId}`;
@@ -231,11 +211,7 @@ function externalKindOf(def: CalendarDef): ExternalKind {
   return isCaldavCalendar(def) ? "caldav" : "ics";
 }
 
-/**
- * Le cache d'agenda du serveur vers l'état local : chaque calendrier CalDAV,
- * Google ou ICS reprend les événements de sa source et sa date de relecture,
- * comme si le client venait de l'interroger.
- */
+/** Hydrate le cache local à partir du cache d'agenda serveur. */
 export function serverCalendarState(
   state: IcsState,
   calendars: CalendarDef[],
@@ -257,10 +233,7 @@ export function serverCalendarState(
   return next;
 }
 
-/**
- * Premiers événements d'un calendrier qu'on vient d'attacher : le serveur relit
- * son cache en webmail et en remote, le client interroge la source lui-même ailleurs.
- */
+/** Charge les premiers événements d'un calendrier nouvellement attaché. */
 async function primeCalendar(def: CalendarDef, state: IcsState): Promise<IcsState> {
   if (!calendarServerMode()) {
     return setIcsCalendarEvents(state, def.id, await fetchExternalCalendar(def));
@@ -611,13 +584,7 @@ export function useExternalCalendarRefresh(
   return { ics, setIcs, syncing, refresh };
 }
 
-/**
- * Auto-ajout de l'agenda Google à la connexion d'un compte : au démarrage de la
- * coquille, attache le calendrier principal de chaque compte Google qui n'a aucun
- * calendrier dans l'agenda. Monté dans l'app (pas dans le refresh des sources,
- * testé séparément). Garde persistante par compte : pas de réajout après
- * suppression ; un échec de lecture n'est pas marqué (réessai au prochain démarrage).
- */
+/** Attache une fois le calendrier principal des comptes Google connectés (garde persistante anti-réajout). */
 export function useGoogleCalendarAutoAttach(notify: (message: string) => void): void {
   const done = useRef(false);
   useEffect(() => {
@@ -680,12 +647,7 @@ export function useGoogleCalendarAutoAttach(notify: (message: string) => void): 
   }, [notify]);
 }
 
-/**
- * Auto-ajout de l'agenda Zimbra à la connexion d'un compte : le démon lit le
- * CalDAV du compte avec son mot de passe et range la source. Un échec (compte
- * OAuth, serveur muet, pas de DAV) reste silencieux et vaut un essai : le compte
- * est marqué comme Google, pour ne pas réessayer à chaque démarrage.
- */
+/** Attache une fois l'agenda CalDAV des comptes Zimbra connectés (garde persistante par compte). */
 export function useZimbraCalendarAutoAttach(notify: (message: string) => void): void {
   const done = useRef(false);
   useEffect(() => {

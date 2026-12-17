@@ -1,23 +1,6 @@
-//! iCalendar import and export (RFC 5545).
-//!
-//! The parsed calendar is projected onto [`ExternalEvent`]: only what the
-//! agenda displays leaves the daemon. `VEVENT` are read; `VTODO` and `VJOURNAL`
-//! are ignored, `VTIMEZONE` is kept as the fallback for a `TZID` chrono-tz does
-//! not know.
-//!
-//! A recurring event (`RRULE`, `RDATE`, `EXDATE`) comes out as one
-//! [`ExternalEvent`] per occurrence inside a bounded window — one month back, a
-//! year ahead — sharing the `UID` of the series and carrying a
-//! `recurrence_id`. `RECURRENCE-ID` replaces the occurrence it names. A rule the
-//! daemon cannot read leaves the series as one entry, flagged `recurring`.
-//!
-//! Times are the wall clock of the event's zone: a `TZID` chrono-tz knows (IANA
-//! names and a short table of Windows aliases) expands the series across DST;
-//! otherwise the `VTIMEZONE` offset, then the wall clock as written, keeps the
-//! visibility right. The `TZID` (or `"UTC"` for a `Z` value) travels with the
-//! event so the caller can decide. [`event_ics`] writes the opposite way: one
-//! `VEVENT` per resource, whole-day or floating local clock, never a
-//! `recurrence_id`.
+//! iCalendar import and export (RFC 5545), projected onto [`ExternalEvent`].
+//! Expands recurrences (`RRULE`/`RDATE`/`EXDATE`/`RECURRENCE-ID`) over a bounded window
+//! using IANA/Windows `TZID`s or `VTIMEZONE` fallbacks.
 
 use std::borrow::Cow;
 use std::str::FromStr;
@@ -93,9 +76,7 @@ pub struct ExternalEvent {
     pub source: Option<String>,
 }
 
-/// Parses a calendar resource, with the guards every caller shares: an empty
-/// payload, one past [`MAX_ICS_BYTES`], a byte-order mark and names written in
-/// any case.
+/// Parses a calendar with size, BOM, and case-normalization guards.
 pub(crate) fn calendar_of(content: &str) -> Result<Calendar, MailError> {
     if content.trim().is_empty() {
         return Err(MailError::Calendar("calendrier vide".to_string()));
@@ -115,10 +96,7 @@ pub(crate) fn written(event: &Event) -> Option<ExternalEvent> {
     Some(project(event, slot(event)?, None, None))
 }
 
-/// Reads every `VEVENT` of `content`. `source` is copied onto each event.
-///
-/// A recurring series is expanded over the window around today; each occurrence
-/// comes out as its own [`ExternalEvent`], carrying the `UID` of the series.
+/// Parses `VEVENT`s from `content`, expanding recurring series over the current window.
 pub fn parse_events(content: &str, source: Option<&str>) -> Result<Vec<ExternalEvent>, MailError> {
     parse_events_within(content, source, Window::around(Utc::now().date_naive()))
 }
@@ -176,15 +154,8 @@ pub fn event_uid(existing: Option<&str>) -> String {
     }
 }
 
-/// iCalendar resource of one event: a `VCALENDAR` holding a single `VEVENT`.
-///
-/// `event.uid` must be set, the caller writes the same `UID` into the resource
-/// URL. An event without `start` is written whole-day (`VALUE=DATE`, `DTEND`
-/// on the next day); a timed event is written as a floating local clock, the
-/// daemon having no timezone of its own. A timed event without `end` lasts one
-/// hour. `attendees` turns the resource into an invitation: the `ORGANIZER` and
-/// the guests are written, and the CalDAV server schedules the mail itself
-/// (RFC 6638).
+/// Serializes one `VEVENT` into a `VCALENDAR` (`event.uid` required; whole-day or floating local time;
+/// defaults to 1h when `end` is absent; writes `ORGANIZER`/`ATTENDEE` for RFC 6638 scheduling).
 pub fn event_ics(event: &ExternalEvent) -> Result<String, MailError> {
     let mut entry = vevent(event)?;
     if let Some(attendees) = guests(event) {
@@ -858,11 +829,7 @@ struct Stamp {
     timezone: Option<String>,
 }
 
-/// Property and component names are case-insensitive (RFC 5545, 3.1) but the
-/// parser compares them verbatim: names are uppercased before parsing, values
-/// stay untouched — except the name carried by `BEGIN`/`END`, which is a
-/// component name. A folded value continues on a line starting with a space or
-/// a tab and is left alone.
+/// Uppercases property/component names (RFC 5545 §3.1) for case-sensitive parsing, leaving values and folded lines intact.
 fn normalized_names(content: &str) -> Cow<'_, str> {
     let mut changed = false;
     let mut normalized = String::with_capacity(content.len());

@@ -145,7 +145,6 @@ export function BackupSettings({ variant = "desktop" }: { variant?: "mobile" | "
   const [loading, setLoading] = useState(!isDemo);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Export manuel
   const [exportScope, setExportScope] = useState<BackupScope>(DEFAULT_BACKUP_SCOPE);
   const [exportAccountIds, setExportAccountIds] = useState<string[] | null>(null);
   const [exportPass, setExportPass] = useState("");
@@ -154,7 +153,6 @@ export function BackupSettings({ variant = "desktop" }: { variant?: "mobile" | "
   const [exportNotice, setExportNotice] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
 
-  // Import / restauration
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [importSource, setImportSource] = useState<
     { kind: "file"; name: string; base64: string } | { kind: "stored"; filename: string } | null
@@ -168,7 +166,6 @@ export function BackupSettings({ variant = "desktop" }: { variant?: "mobile" | "
   const [importError, setImportError] = useState<string | null>(null);
   const [importReport, setImportReport] = useState<BackupImportReport | null>(null);
 
-  // Sauvegarde automatique planifiée
   const [scheduleDraft, setScheduleDraft] = useState<BackupScheduleConfig | null>(null);
   const [schedulePass, setSchedulePass] = useState("");
   const [scheduleBusy, setScheduleBusy] = useState<"save" | "run" | null>(null);
@@ -485,7 +482,6 @@ export function BackupSettings({ variant = "desktop" }: { variant?: "mobile" | "
         </p>
       ) : null}
 
-      {/* 1. Export manuel chiffré */}
       <Surface className="space-y-3 p-3.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
@@ -643,7 +639,6 @@ export function BackupSettings({ variant = "desktop" }: { variant?: "mobile" | "
         ) : null}
       </Surface>
 
-      {/* 2. Import / restauration sélective */}
       <Surface className="space-y-3 p-3.5">
         <div className="flex items-center gap-1.5">
           <Upload className="size-3.5 text-ink-muted" />
@@ -887,7 +882,6 @@ export function BackupSettings({ variant = "desktop" }: { variant?: "mobile" | "
         {importReport ? <ImportReportSummary report={importReport} /> : null}
       </Surface>
 
-      {/* 3. Sauvegarde automatique planifiée */}
       <Surface className="space-y-3 p-3.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
@@ -1072,7 +1066,6 @@ export function BackupSettings({ variant = "desktop" }: { variant?: "mobile" | "
           </p>
         ) : null}
 
-        {/* Liste des archives stockées */}
         <div className="space-y-2 border-t border-line/60 pt-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-1.5">

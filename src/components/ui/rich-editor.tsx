@@ -62,15 +62,12 @@ function ToolButton({
 
 const Divider = () => <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-line" />;
 
-/** Plafond d'une image collée : au-delà, l'envoi SMTP devient un calvaire. */
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 
-/** Types que le démon sait transporter en image inline (`cid:`). */
 const INLINE_IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
 const megabyte = (bytes: number) => (bytes / (1024 * 1024)).toFixed(1).replace(".", ",");
 
-/** Les fichiers image d'un presse-papier ou d'un dépôt, jamais le texte. */
 function imageFiles(data: DataTransfer | null): File[] {
   if (!data) return [];
   const files = Array.from(data.files ?? []).filter((file) => file.type.startsWith("image/"));
@@ -90,7 +87,6 @@ function readAsDataUrl(file: File): Promise<string | null> {
   });
 }
 
-/** Insère les images collées une à une, dans l'ordre reçu, et rapporte les refus. */
 async function insertImages(
   editor: Editor,
   files: File[],

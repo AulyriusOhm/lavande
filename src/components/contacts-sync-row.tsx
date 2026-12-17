@@ -1,10 +1,3 @@
-/**
- * Ligne « Contacts » d'un compte dans les réglages : le carnet CardDAV (annuaire
- * Zimbra) se lit à la demande, et les adresses remontent par la liste de
- * contacts que la saisie interroge déjà. Rien à régler ici, un bouton et une
- * notice honnête sur ce qui a été lu.
- */
-
 import { useState } from "react";
 import { RefreshCw, Users } from "lucide-react";
 import { errorText } from "@/lib/api";

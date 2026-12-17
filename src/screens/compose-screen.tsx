@@ -100,7 +100,6 @@ export function ComposeScreen({
   headerActions?: ReactNode;
   onHeaderPointerDown?: (event: React.PointerEvent<HTMLDivElement>) => void;
   onHeaderDoubleClick?: (event: React.MouseEvent<HTMLDivElement>) => void;
-  /** Réorienter le brouillon vers un autre message ; à défaut, le store s'en charge. */
   onRetarget?: (mail: Mail) => void;
   variant?: "mobile" | "desktop";
 }) {

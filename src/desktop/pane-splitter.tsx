@@ -1,7 +1,6 @@
 import { useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 
-/** Pas des flèches du clavier, en pixels. */
 const KEY_STEP = 16;
 
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
@@ -18,7 +17,6 @@ type PaneSplitterProps = {
   onDraggingChange?: (dragging: boolean) => void;
 };
 
-/** Poignée entre deux panneaux (verticale entre colonnes ou horizontale entre lignes) : glisser, flèches, double-clic pour revenir au défaut. */
 export function PaneSplitter({
   label,
   value,

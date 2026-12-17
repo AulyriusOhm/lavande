@@ -26,7 +26,6 @@ export function EventDetailSheet({
   onEdit?: (event: CalendarEvent) => void;
   onDelete?: (event: CalendarEvent) => Promise<void>;
   onOpenMail?: () => void;
-  /** Compte Zimbra interrogé pour les disponibilités des invités. */
   freeBusyAccount?: string | null;
 }) {
   const [calendars] = useCalendars();

@@ -1,12 +1,6 @@
 /**
- * Flux d'événements du serveur, un seul point d'entrée pour les écrans.
- *
- * En local et en webmail, `EventSource` fait le travail (comportement
- * historique, jeton du démon en query ou cookie de session). En mode remote il
- * ne convient plus : il ne porte pas d'en-tête, et le serveur n'accepte le
- * jeton d'appareil `lvd_` que dans `Authorization`. On lit donc le corps en
- * streaming et on rejoue `Last-Event-ID` à chaque reconnexion, ce qui rend au
- * client les trames perdues pendant la coupure.
+ * Flux SSE du serveur : `EventSource` en local/webmail, fetch streaming avec
+ * `Authorization` et `Last-Event-ID` en mode remote (`EventSource` ne porte pas d'en-tête).
  */
 import { apiBase, apiToken, errorText, mailApi } from "@/lib/api";
 import { connectionReady, isRemote, subscribeConnection } from "@/lib/connection";
@@ -279,12 +273,7 @@ subscribeConnection((reason) => {
   shared = null;
 });
 
-/**
- * Abonne `handlers` aux événements du serveur. Les noms `open` et `error`
- * signalent l'état du lien comme le fait `EventSource` ; `data` est alors vide.
- * Le mode n'est connu qu'une fois `connectionReady` résolue : l'abonnement est
- * donc différé d'un microtour, jamais perdu.
- */
+/** Abonne `handlers` au flux SSE (`open`/`error` signalent l'état du lien). */
 export function subscribeEvents({
   handlers,
   lastEventId,

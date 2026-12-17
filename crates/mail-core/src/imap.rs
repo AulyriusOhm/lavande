@@ -1,7 +1,4 @@
 //! IMAP transport: TLS (implicit or STARTTLS), folder listing and folder sync.
-//!
-//! Every network operation takes an already authenticated session: the caller
-//! opens and closes it, there is no pool and no automatic reconnection.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
@@ -48,17 +45,12 @@ pub struct SyncReport {
     pub uidnext: u32,
     /// Uids dont l'aperçu reste à charger, du plus récent au plus ancien.
     pub preview_uids: Vec<u32>,
-    /// Uids insérés par cette synchronisation, du plus récent au plus ancien
-    /// et plafonnés à `SCORING_BATCH` : ce que le scoring anti-spam a à
-    /// récupérer et à noter.
+    /// Inserted UIDs (newest first, capped at `SCORING_BATCH`) for anti-spam scoring.
     pub new_uids: Vec<u32>,
 }
 
 const IMPORT_BATCH: usize = 500;
 
-/// Combien de messages insérés une synchronisation laisse au scoring anti-spam :
-/// une première synchronisation d'un gros dossier ne doit pas déclencher un
-/// fetch RFC 5322 par message.
 const SCORING_BATCH: usize = 200;
 
 /// Combien des messages les plus récents d'un dossier reçoivent un aperçu dès
@@ -69,9 +61,6 @@ const SNIPPET_BATCH: usize = 50;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Une coupure réseau passagère vaut une seule seconde tentative : une opération
-/// demandée par l'utilisateur (suppression, déplacement) ne doit pas échouer sur
-/// un incident d'une seconde.
 const CONNECT_RETRY_DELAY: Duration = Duration::from_millis(1500);
 
 /// SASL PLAIN responder: empty authzid, authcid then password.
@@ -102,10 +91,7 @@ pub async fn connect(cfg: &AccountConfig) -> Result<ImapSession, MailError> {
     connect_with(cfg, &TlsOptions::default()).await
 }
 
-/// Échec d'établissement d'une session : `transport` dit si c'est un incident
-/// de réseau passager, le seul cas qui vaut une seconde tentative. Un certificat
-/// refusé, un protocole non négociable ou une authentification rejetée donnent
-/// exactement le même échec au coup suivant.
+/// `transport` distinguishes transient network errors (retried once) from TLS/auth failures.
 struct ConnectFailure {
     error: MailError,
     transport: bool,
@@ -126,9 +112,7 @@ impl From<MailError> for ConnectFailure {
     }
 }
 
-/// Une connexion IMAP par compte à la fois : Microsoft throttle les tentatives
-/// d'authentification simultanées (« User is authenticated but not connected. »).
-/// Le verrou ne tient que le temps d'établir la session, pas de la garder ouverte.
+/// Serializes IMAP handshakes per account (Microsoft throttles concurrent logins).
 fn connect_gate(account: &str) -> Arc<tokio::sync::Mutex<()>> {
     static GATES: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
     let gates = GATES.get_or_init(|| Mutex::new(HashMap::new()));
@@ -149,10 +133,8 @@ fn auth_failure(message: String) -> ConnectFailure {
     }
 }
 
-/// Repli `AUTHENTICATE PLAIN` → `LOGIN` uniquement lorsque le serveur rejette
-/// le mécanisme SASL lui-même (`BAD` ou mécanisme non pris en charge), jamais
-/// sur un `NO` d'identifiants refusés — sinon chaque mauvais mot de passe
-/// compterait double auprès des protections anti-bruteforce (Zimbra/fail2ban).
+/// Fallback `AUTHENTICATE PLAIN` -> `LOGIN` only when SASL itself is rejected (`BAD`),
+/// never on credential `NO` (avoids double-counting against Zimbra/fail2ban).
 fn should_fallback_to_login(error: &Error) -> bool {
     match error {
         Error::Bad(_) => true,
@@ -176,9 +158,7 @@ fn should_fallback_to_login(error: &Error) -> bool {
     }
 }
 
-/// Opens a TLS connection and authenticates. Implicit TLS and STARTTLS both
-/// end up as a `TlsStream<TcpStream>` session. Un incident de transport est
-/// retenté une fois, après un court délai.
+/// Opens a TLS/STARTTLS session and authenticates (retries once on transport error).
 pub async fn connect_with(
     cfg: &AccountConfig,
     tls_options: &TlsOptions,
@@ -308,9 +288,7 @@ async fn connect_once(
     }
 }
 
-/// Display name of a folder: the leaf of its `path`, decoded out of the
-/// modified UTF-7 servers label mailboxes with. The `path` stays raw, it is
-/// what the IMAP commands take.
+/// Decoded modified UTF-7 leaf name for display (`path` stays raw for IMAP commands).
 fn folder_label(path: &str) -> String {
     utf7::decode_modified_utf7(config::leaf_name(path))
 }
@@ -365,10 +343,7 @@ pub async fn list_folders(
     Ok(folders)
 }
 
-/// Checks whether a folder changed on the server since its last local sync,
-/// using a lightweight `STATUS` command (no `SELECT`, no metadata fetch).
-/// Returns `true` if the folder was never synced, if `UIDVALIDITY`/`UIDNEXT`
-/// moved, or if its message or unread count differs from the local store.
+/// Lightweight `STATUS` check for folder changes (UIDVALIDITY, UIDNEXT, message/unread counts).
 pub async fn folder_needs_sync(
     session: &mut ImapSession,
     store: &Store,
@@ -403,9 +378,7 @@ pub async fn folder_needs_sync(
     Ok(false)
 }
 
-/// Syncs one folder against the server state. A server that advertises
-/// CONDSTORE gets the incremental pass, every other server — and every
-/// CONDSTORE failure — the full one.
+/// Syncs one folder (incremental CONDSTORE when supported, full pass otherwise).
 pub async fn sync_folder(
     session: &mut ImapSession,
     store: &Store,
@@ -416,10 +389,7 @@ pub async fn sync_folder(
     reconcile(session, store, account_id, folder_path, Some(mapping), None).await
 }
 
-/// Like `sync_folder`, but caps how many new messages are imported in a single
-/// pass (newest UIDs first). When the folder still has older messages left to
-/// backfill, `last_sync_at` and `modseq` are left untouched so the next pass
-/// resumes automatically without starving other folders or accounts.
+/// Bounded folder sync (newest UIDs first). Leaves `last_sync_at`/`modseq` untouched while older messages remain.
 pub async fn sync_folder_bounded(
     session: &mut ImapSession,
     store: &Store,
@@ -439,14 +409,8 @@ pub async fn sync_folder_bounded(
     .await
 }
 
-/// Brings one folder in step with the server. When the store holds the
-/// `HIGHESTMODSEQ` of the mailbox, a `CHANGEDSINCE` fetch is enough to see the
-/// new messages and the flag changes; anything the server refuses, and any
-/// mailbox whose counts do not add up (a message vanished), falls back to the
-/// full pass: one metadata pass decides what vanished, what changed flags and
-/// what is new, then the metadata of the new uids is imported in batches — no
-/// body is ever downloaded here, `fetch_body` pulls one when a message is
-/// opened. `mapping` only names the role of a folder the store has never seen.
+/// Reconciles one folder (metadata only; bodies are fetched on demand via `fetch_body`).
+/// Tries `CHANGEDSINCE` when `HIGHESTMODSEQ` is known, falling back to a full UID pass.
 async fn reconcile(
     session: &mut ImapSession,
     store: &Store,
@@ -588,10 +552,7 @@ async fn reconcile(
     Ok(report)
 }
 
-/// Writes the folder row a finished sync leaves behind. `modseq` is the
-/// `HIGHESTMODSEQ` read by the `SELECT` of this sync, never one read later: a
-/// change the server made in between is fetched again next time instead of
-/// being skipped.
+/// Persists folder sync state using `HIGHESTMODSEQ` from the initial `SELECT` (never a later one).
 fn record_sync(
     store: &Store,
     target: &Target<'_>,
@@ -618,9 +579,7 @@ fn record_sync(
     })
 }
 
-/// Whether the server can serve a `CHANGEDSINCE` refresh. A probe that fails is
-/// a server without CONDSTORE as far as the sync is concerned: the full pass is
-/// the one path that cannot lose anything.
+/// Probes `CONDSTORE` capability; failures fall back to full sync.
 async fn condstore_ready(session: &mut ImapSession) -> bool {
     // Incremental pass not yet validated against a real CONDSTORE server: it is
     // opt-in (LAVANDE_MAIL_CONDSTORE=1) until then; the full pass is the safe default.
@@ -650,14 +609,7 @@ pub async fn supports_condstore(session: &mut ImapSession) -> Result<bool, MailE
     Ok(capabilities.has_str("CONDSTORE") || capabilities.has_str("QRESYNC"))
 }
 
-/// RFC 5161 `ENABLE CONDSTORE`, which only means the server also sends the
-/// `MODSEQ` of its unsolicited flag updates — this sync never reads those, it
-/// takes `HIGHESTMODSEQ` from `SELECT` and asks for `CHANGEDSINCE` itself. So a
-/// server without `ENABLE`, and a server that refuses the command, lose
-/// nothing: both are logged and the sync carries on.
-///
-/// RFC 5161 only allows `ENABLE` outside a selected mailbox: this must be
-/// called once on a fresh session, before the first `SELECT`.
+/// Best-effort RFC 5161 `ENABLE CONDSTORE`; must be called once before the first `SELECT`.
 pub async fn enable_condstore(session: &mut ImapSession) {
     let capabilities = match session.capabilities().await {
         Ok(capabilities) => capabilities,
@@ -676,9 +628,7 @@ pub async fn enable_condstore(session: &mut ImapSession) {
     }
 }
 
-/// Selects the mailbox, asking for `HIGHESTMODSEQ` when `condstore` is set. A
-/// server that refuses the parameter leaves no mailbox selected, so the plain
-/// `SELECT` that follows puts the session back where the full pass expects it.
+/// Selects the mailbox with `CONDSTORE`, falling back to plain `SELECT` if rejected.
 async fn select_folder(
     session: &mut ImapSession,
     folder_path: &str,
@@ -696,10 +646,7 @@ async fn select_folder(
     Ok((mailbox, false))
 }
 
-/// The modseq an incremental pass may resume from: `None` when the store never
-/// completed a full pass of the folder, and `None` when the mailbox came back
-/// with another `UIDVALIDITY` (the old uids, and so the old modseq, mean
-/// nothing).
+/// Returns the stored modseq if the folder completed a sync under the same `UIDVALIDITY`.
 fn resumable_modseq(stored: Option<&Folder>, uidvalidity_changed: bool) -> Option<u64> {
     if uidvalidity_changed {
         return None;
@@ -707,9 +654,6 @@ fn resumable_modseq(stored: Option<&Folder>, uidvalidity_changed: bool) -> Optio
     stored.and_then(|folder| folder.modseq)
 }
 
-/// One `CHANGEDSINCE` pass: the server answers the messages it touched since
-/// `baseline` only, so the flag updates, the metadata of the new uids and the
-/// `None` the caller turns into a full pass are all decided by `diff_since`.
 async fn incremental(
     session: &mut ImapSession,
     store: &Store,
@@ -748,11 +692,7 @@ struct IncrementalPlan {
     changed: Vec<(u32, Flags)>,
 }
 
-/// What a `CHANGEDSINCE` answer means for the local folder: `None` when the
-/// counts cannot be reconciled, which happens as soon as a message vanished
-/// since the last sync — `CHANGEDSINCE` does not report an expunge, and running
-/// on would leave a ghost row behind. The caller then runs the full pass, which
-/// names the vanished uids through `UID FETCH 1:*`.
+/// Reconciles `CHANGEDSINCE` results; returns `None` if counts diverge (expunges require a full pass).
 fn diff_since(
     local: &HashMap<u32, Flags>,
     touched: &HashMap<u32, (Flags, u32)>,
@@ -774,9 +714,7 @@ fn diff_since(
         .then_some(IncrementalPlan { new_uids, changed })
 }
 
-/// `UID FETCH 1:* (UID FLAGS RFC822.SIZE) (CHANGEDSINCE <modseq>)`: the touched
-/// messages only, in the shape `server_state` returns. The data items are the
-/// ones of the full pass, so `import_metadata` reads the same map either way.
+/// `UID FETCH 1:* (UID FLAGS RFC822.SIZE) (CHANGEDSINCE <modseq>)`.
 async fn changes_since(
     session: &mut ImapSession,
     baseline: u64,
@@ -791,9 +729,7 @@ async fn changes_since(
     Ok(by_uid(&fetches))
 }
 
-/// The fetch modifiers of RFC 7162, which async-imap passes through verbatim
-/// after the data items: a misplaced parenthesis is a `BAD` from the server, not
-/// a silent miss, but it is also the one wire detail this crate spells itself.
+/// RFC 7162 fetch query passed verbatim to `async-imap`.
 fn changes_since_query(baseline: u64) -> String {
     format!("(UID FLAGS RFC822.SIZE) (CHANGEDSINCE {baseline})")
 }
@@ -887,10 +823,7 @@ fn build_header(
     Some((message, mime::announces_attachments(raw)))
 }
 
-/// Reads and stores the metadata of `uids` only: `BODY.PEEK[HEADER]`, never the
-/// body. The body, the preview and the attachments arrive with `fetch_body`
-/// when the message is opened. A uid the server answers without headers is
-/// skipped, not fatal.
+/// Imports `BODY.PEEK[HEADER]` metadata for `uids` (skips UIDs missing headers).
 async fn import_metadata(
     session: &mut ImapSession,
     store: &Store,
@@ -950,9 +883,7 @@ async fn fetch_headers(session: &mut ImapSession, uids: &[u32]) -> Result<Vec<Fe
         .map_err(imap_error)
 }
 
-/// Imports the headers of `uids` a server-side search just found, with the flags
-/// the same fetch carries: `UID FETCH … (UID FLAGS RFC822.SIZE BODY.PEEK[HEADER])`, never a
-/// body. Same contract as the sync import: envelope, flags and threading only.
+/// Imports headers and flags for `uids` returned by a server-side search.
 pub async fn import_headers(
     session: &mut ImapSession,
     store: &Store,
@@ -1001,10 +932,7 @@ pub async fn import_headers(
     .map_err(|error| MailError::Lock(format!("tâche d'import d'en-têtes interrompue : {error}")))?
 }
 
-/// A server-side `SEARCH`, one field per IMAP key: the server matches bodies and
-/// headers, which the local store cannot do for a message whose body was never
-/// downloaded. `text` becomes `TEXT`, the rest map one-to-one onto the keys of
-/// RFC 3501. Empty: `ALL`.
+/// RFC 3501 server-side `SEARCH` criteria (`ALL` when empty).
 #[derive(Clone, Debug, Default)]
 pub struct SearchCriteria<'a> {
     pub text: Option<&'a str>,
@@ -1118,13 +1046,8 @@ fn scoring_uids(uids: &[u32]) -> Vec<u32> {
     uids[..uids.len().min(SCORING_BATCH)].to_vec()
 }
 
-/// Fills the aperçu of `uids` from the first kilobyte of their body, which is
-/// never stored: the body itself still arrives with `fetch_body`. Best-effort
-/// by design — a server that refuses the partial fetch, or answers it in a
-/// shape this client cannot read, leaves the aperçus empty and the sync that
-/// already wrote the headers untouched.
-/// Retourne `true` si la session IMAP reste saine et réutilisable, `false` si
-/// le fetch partiel a échoué (la réponse pouvant avoir désaligné le flux).
+/// Best-effort preview fetch (first KB of body, not persisted as full body).
+/// Returns `false` if a partial-fetch error may have desynced the IMAP stream.
 async fn import_previews(
     session: &mut ImapSession,
     store: &Store,
@@ -1174,10 +1097,7 @@ async fn import_previews(
     true
 }
 
-/// Lit les aperçus sur une session déjà authentifiée dont le dossier `folder_path`
-/// est sélectionné : évite d'ouvrir une nouvelle connexion TLS + LOGIN à chaque
-/// dossier synchronisé. Retourne `false` si la session a rencontré une erreur de
-/// lecture et ne doit plus être réutilisée.
+/// Fetches previews on an already-selected session; returns `false` if the stream may be desynced.
 pub async fn fetch_previews_selected(
     session: &mut ImapSession,
     store: &Store,
@@ -1250,9 +1170,7 @@ pub async fn fetch_body_selected(
     store.set_body(account_id, folder_path, uid, &parsed)
 }
 
-/// Re-reads one attachment. The bytes are never stored: they come from the
-/// server on demand. `index` is the position `mime::parse_message` lists the
-/// part at, which is what the stored `AttachmentMeta` rows carry.
+/// Fetches one attachment on demand by its `mime::parse_message` index.
 pub async fn fetch_attachment(
     session: &mut ImapSession,
     folder_path: &str,
@@ -1276,11 +1194,7 @@ pub async fn fetch_calendar_part(
     mime::calendar_body(&raw, keys)
 }
 
-/// Re-reads one message and hands back its HTML with the remote images kept,
-/// sanitized by `mime::sanitize_html_with_images`. The markup is never stored:
-/// it only exists for a reader who asked for the images of this message.
-/// `None` when the message has no HTML part, or when its encrypted body cannot
-/// be opened.
+/// Fetches and sanitizes HTML with remote images enabled (on demand, not persisted).
 pub async fn fetch_html_with_images(
     session: &mut ImapSession,
     folder_path: &str,
@@ -1295,9 +1209,7 @@ pub async fn fetch_html_with_images(
 /// `\Seen`, un message lu pour le scorer ou pour ses images reste non lu.
 const RAW_QUERY: &str = "(BODY.PEEK[])";
 
-/// Les octets RFC 5322 d'un message, tels que le serveur les détient. Le
-/// scoring en a besoin à la demande : le store ne garde ni le brut ni les
-/// en-têtes complets.
+/// Fetches raw RFC 5322 bytes on demand (`BODY.PEEK[]`).
 pub async fn fetch_raw(
     session: &mut ImapSession,
     folder_path: &str,
@@ -1306,9 +1218,7 @@ pub async fn fetch_raw(
     raw_message(session, folder_path, uid).await
 }
 
-/// Les octets RFC 5322 d'un message dans le dossier déjà sélectionné sur la
-/// session (`BODY.PEEK[]`, ne pose pas `\Seen`). Évite un `SELECT` par message
-/// lors d'un parcours en lot.
+/// Fetches raw RFC 5322 bytes (`BODY.PEEK[]`) in the currently selected folder.
 pub async fn fetch_raw_selected(session: &mut ImapSession, uid: u32) -> Result<Vec<u8>, MailError> {
     let fetches: Vec<Fetch> = session
         .uid_fetch(uid.to_string(), RAW_QUERY)
@@ -1382,9 +1292,7 @@ pub async fn set_flags(
     set_flags_many(session, folder_path, &[uid], flags).await
 }
 
-/// Same flags on many messages, in one `UID STORE` per direction: the selector
-/// carries every uid, so the server sees two commands whatever the selection
-/// holds. An empty selection is a no-op and never touches the connection.
+/// Applies flags to `uids` in at most two `UID STORE` commands (add/remove).
 pub async fn set_flags_many(
     session: &mut ImapSession,
     folder_path: &str,
@@ -1431,14 +1339,8 @@ pub async fn move_message(
     move_messages(session, store, account_id, from_path, &[uid], to_path).await
 }
 
-/// `UID MOVE` when the server has the capability, `UID COPY` + `\Deleted` +
-/// `UID EXPUNGE` otherwise; the fallback needs `UIDPLUS` and is refused before
-/// the copy when the server does not announce it. One command per step carries
-/// every uid. The source rows are dropped **before** the command (see
-/// `drop_locally`), so the list the front reads while the connection and the
-/// move are in flight no longer holds the message; a command the server refuses
-/// puts the rows back, and the destination is reconciled so it carries the uids
-/// the server actually gave the messages.
+/// Moves `uids` via `UID MOVE` (or `UID COPY` + `\Deleted` + `UID EXPUNGE`, requiring `UIDPLUS`).
+/// Drops local rows before the command (tombstoned) and restores on refusal; reconciles destination.
 pub async fn move_messages(
     session: &mut ImapSession,
     store: &Store,
@@ -1462,12 +1364,7 @@ pub async fn move_messages(
     }
 }
 
-/// Drops `uids` from `folder_path` before the server command: a sync that wakes
-/// up in the middle of the round trip would otherwise serve the message back to
-/// the front, which shows a list it read while the row still existed. The
-/// tombstones keep the import paths away for `TOMBSTONE_TTL`, long enough for an
-/// asynchronous server to converge. Idempotent: calling it again refreshes the
-/// tombstones and deletes no row.
+/// Optimistically deletes and tombstones `uids` before a server move/expunge (idempotent).
 pub fn drop_locally(
     store: &Store,
     account_id: &str,
@@ -1484,10 +1381,7 @@ pub fn drop_locally(
     Ok(())
 }
 
-/// Puts back the rows `drop_locally` removed when the server command did not go
-/// through: the tombstones go first, since an import skips a tombstoned uid,
-/// then a best-effort reconcile re-reads the source. A dead session leaves the
-/// rows to the next sync — this path never masks the error the caller reports.
+/// Clears tombstones and best-effort reconciles the source folder after a refused server command.
 async fn undo_drop(
     store: &Store,
     session: &mut ImapSession,
@@ -1499,9 +1393,6 @@ async fn undo_drop(
     let _ = reconcile(session, store, account_id, folder_path, None, None).await;
 }
 
-/// The wire half of a move, `drop_locally` included: the rows go once the
-/// server has answered for `MOVE`/`UIDPLUS`, so a refusal leaves them where they
-/// were.
 async fn move_on_server(
     session: &mut ImapSession,
     store: &Store,
@@ -1534,9 +1425,7 @@ async fn move_on_server(
     Ok(())
 }
 
-/// APPENDs a sent message to the Sent folder unless the server already holds
-/// that `Message-ID` (some providers archive SMTP submissions themselves),
-/// then reconciles so the copy is visible immediately.
+/// APPENDs a sent copy to Sent (deduplicated by `Message-ID`), then reconciles.
 pub async fn append_sent(
     session: &mut ImapSession,
     store: &Store,
@@ -1564,9 +1453,7 @@ pub async fn append_sent(
     Ok(())
 }
 
-/// APPENDs a draft to the Drafts folder with the `\Draft` flag, then reconciles
-/// so the copy is visible immediately. Unlike a sent copy, a draft is not
-/// deduplicated by Message-ID: saving again creates a new draft revision.
+/// APPENDs a draft (`\Draft`, not deduplicated) to Drafts, then reconciles.
 pub async fn append_draft(
     session: &mut ImapSession,
     store: &Store,
@@ -1604,17 +1491,8 @@ pub async fn delete_message(
     delete_messages_many(session, store, account_id, folder_path, &[uid]).await
 }
 
-/// Drops the messages from the server and from the store, one `UID STORE` and
-/// one `UID EXPUNGE` for the whole selection. The store rows are dropped even
-/// when they were already gone: the server is the source of truth and a missing
-/// row must not turn a successful expunge into an error. They are dropped
-/// **before** the `\Deleted` mark (see `drop_locally`), so a list read while the
-/// expunge is in flight no longer holds the message; a refused expunge puts them
-/// back.
-///
-/// `UIDPLUS` is required and checked before `\Deleted` is set: without it the
-/// only expunge available is folder-wide and would destroy every message
-/// another client already flagged, so the call refuses and changes nothing.
+/// Permanently deletes `uids` (`UID STORE \Deleted` + `UID EXPUNGE`).
+/// Requires `UIDPLUS` (checked before flagging) to avoid folder-wide `EXPUNGE`.
 pub async fn delete_messages_many(
     session: &mut ImapSession,
     store: &Store,
@@ -1654,12 +1532,7 @@ async fn delete_on_server(
     Ok(())
 }
 
-/// Empties a folder on the server and in the store, returning how many messages
-/// the server reported expunged. Emptying the folder is precisely the intent, so
-/// the folder-wide `EXPUNGE` fallback is used here; the local rows are cleared
-/// without trusting the uids known locally, since a never-synced folder is
-/// emptied on the server too. The uids the server lists are tombstoned before
-/// the expunge, which covers the ones the store never saw.
+/// Empties a folder on server and store (allows folder-wide `EXPUNGE`); returns expunged count.
 pub async fn empty_folder(
     session: &mut ImapSession,
     store: &Store,
@@ -1705,9 +1578,7 @@ async fn supports_uidplus(session: &mut ImapSession) -> Result<bool, MailError> 
     Ok(capabilities.has_str("UIDPLUS"))
 }
 
-/// Expunges and returns the number of `EXPUNGE` responses the server sent: that
-/// count, not the local row count, is what the folder actually lost. `Strict`
-/// refuses without `UIDPLUS`; `FolderWide` accepts the folder-wide `EXPUNGE`.
+/// Expunges and returns the server's `EXPUNGE` count (`Strict` requires `UIDPLUS`).
 async fn expunge(
     session: &mut ImapSession,
     range: &str,

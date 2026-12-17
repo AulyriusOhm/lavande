@@ -3,15 +3,7 @@ import { openBlob, saveBlob } from "@/lib/download";
 import type { Mail, MailAttachment } from "@/lib/mail";
 import { isNativeShell } from "@/lib/native";
 
-/**
- * Récupère les octets d'une pièce jointe puis les enregistre sur l'appareil.
- *
- * Rend le message d'état à afficher et le chemin réel du fichier écrit, quand
- * il y en a un : les deux écrans de lecture (mobile et bureau) téléchargent de
- * la même façon et n'ont que la mise en page à gérer. Sur Android le fichier
- * n'est pas « téléchargé » mais aussitôt ouvert ; sur le poste, le chemin
- * permet d'ouvrir le dossier qui le contient.
- */
+/** Télécharge une pièce jointe et renvoie le message d'état + chemin local si disponible. */
 export async function downloadAttachment(
   mail: Mail,
   file: MailAttachment,
@@ -34,12 +26,7 @@ export async function downloadAttachment(
   }
 }
 
-/**
- * Récupère les octets d'une pièce jointe puis l'ouvre directement : dossier
- * temporaire + application par défaut sur le poste, plugin Android, ancre en
- * navigateur. Le chemin rendu est celui du fichier temporaire, pas un
- * téléchargement à aller chercher.
- */
+/** Télécharge une pièce jointe puis l'ouvre directement (temporaire bureau, plugin Android, ancre web). */
 export async function openAttachment(
   mail: Mail,
   file: MailAttachment,

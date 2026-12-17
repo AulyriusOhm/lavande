@@ -4,11 +4,6 @@ import { usePrefs } from "@/lib/prefs";
 import { TeamDatalist } from "@/components/team-datalist";
 import { cn } from "@/lib/utils";
 
-/**
- * Champ d'assignation d'une tâche : saisie libre (avec datalist) + puces
- * cliquables en 1 clic pour « Personne », « Moi » (identité de Moi et mon équipe)
- * et chaque membre de l'équipe.
- */
 export function AssigneePicker({
   id,
   listId,

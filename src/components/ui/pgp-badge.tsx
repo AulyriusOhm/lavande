@@ -4,7 +4,6 @@ import type { PgpState } from "@/lib/mail";
 import { messagePgpStatus, type PgpMessageStatus } from "@/lib/pgp";
 import { cn } from "@/lib/utils";
 
-/** Badge d'un message décrit par son statut PGP (`messagePgpStatus`). */
 export function PgpStatusBadge({
   status,
   compact = false,
@@ -61,7 +60,6 @@ export function PgpStatusBadge({
   );
 }
 
-/** Variante `state` + `detail` : seul `state` est nécessaire dans les listes. */
 export function PgpBadge({
   state,
   detail,
@@ -78,7 +76,6 @@ export function PgpBadge({
   return <PgpStatusBadge status={status} compact={compact} className={className} />;
 }
 
-/** Bandeau de lecture : chiffrement, signature, signataire et erreur éventuelle. */
 export function PgpNotice({ status, className }: { status: PgpMessageStatus; className?: string }) {
   const invalid = status.verification === "invalid";
   const encrypted = status.state === "encrypted";

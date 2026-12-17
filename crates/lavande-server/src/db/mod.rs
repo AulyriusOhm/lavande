@@ -1,9 +1,5 @@
-//! `server.db` : l'état propre au serveur (événements, sessions, appareils et
-//! appairage, puis planification et caches IA des phases suivantes).
-//!
-//! Base séparée de `mail.db` parce que les deux n'ont ni la même durée de vie
-//! ni le même coût de reprise : `mail.db` se reconstruit en resynchronisant
-//! IMAP, `server.db` porte des états qu'aucun serveur distant ne rendrait.
+//! `server.db` : état propre au serveur (sessions, appareils, planification,
+//! préférences, cache agenda et caches IA), séparé de `mail.db` qui se reconstruit depuis IMAP.
 
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
@@ -83,11 +79,8 @@ pub struct LocalAuthRow {
     pub updated_at: i64,
 }
 
-/// Appareil appairé (plan §5). `revoked_at` est `None` tant que le jeton ouvre
-/// l'API : la ligne survit à la révocation pour que la liste des appareils dise
-/// ce qui a été appairé, et pas seulement ce qui marche encore. `push_topic` est
-/// le canal ntfy que l'appareil écoute pour son réveil (Phase 3) : `None` = pas
-/// de push, ce qui est le cas d'un PC ou d'un onglet Webmail.
+/// Appareil appairé (`revoked_at` est `None` tant qu'il est actif ; `push_topic`
+/// est le canal ntfy éventuel).
 pub struct Device {
     pub id: String,
     pub name: String,
@@ -1358,13 +1351,8 @@ fn suggestion_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SuggestionRow> {
     })
 }
 
-/// La réserve d'extractions du moteur lit `server.db` directement : le résumé
-/// hybride (`SummaryHybridOptions.llm_cache`) n'a donc rien à savoir de SQLite,
-/// et la Phase 4c-2 réutilisera cette implémentation pour ses workers.
-///
-/// Les deux méthodes du trait sont synchrones et sans `Result` : une écriture qui
-/// échoue est journalisée et la passe continue avec ses résultats en mémoire —
-/// perdre un cache coûte des jetons, jamais le résumé déjà calculé.
+/// Implémentation SQLite du cache d'extractions LLM (best-effort : une erreur est
+/// journalisée sans faire échouer le résumé).
 impl LlmExtractionStore for ServerDb {
     fn get(&self, mail_key: &str) -> Option<LlmExtraction> {
         match self.llm_extraction(mail_key) {
@@ -1891,8 +1879,6 @@ mod tests {
         assert_eq!(version(&reopened), MIGRATIONS.len() as i64);
         assert!(has_events_table(&reopened));
     }
-
-    // --- caches IA (Phase 4c) ---------------------------------------------
 
     fn extraction(mail_key: &str, content_hash: &str, reason: Option<&str>) -> LlmExtraction {
         LlmExtraction {

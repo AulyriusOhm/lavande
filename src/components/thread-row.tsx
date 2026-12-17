@@ -39,11 +39,7 @@ import { categoryColorStyle } from "@/components/category-manager-sheet";
 const LONG_PRESS_MS = 500;
 const LONG_PRESS_SLOP = 10;
 
-/**
- * Badge du tag de la taxonomie (13 tags + résiduel « notification »), teinté par
- * le groupe du tag. Les catégories historiques (important, info, auth_totp, promo,
- * spam) n'ont pas de libellé dans `TAG_LABELS` : pas de badge, comportement inchangé.
- */
+// Les catégories historiques hors `TAG_LABELS` n'affichent pas de badge.
 function tagBadge(category: string): { label: string; className: string } | null {
   const label = TAG_LABELS[category];
   if (!label) return null;

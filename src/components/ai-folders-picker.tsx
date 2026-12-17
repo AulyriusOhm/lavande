@@ -11,11 +11,7 @@ const SHAPES = {
   mobile: "px-2.5 py-2 text-[12.5px]",
 } as const;
 
-/**
- * Dossiers dont les mails nourrissent le résumé, les suggestions de tâches et de
- * rendez-vous et le tri automatique. `null` = la réception (INBOX + dossiers
- * perso), `[]` = aucun : chaque changement part aussitôt au service.
- */
+/** `null` = réception (INBOX + dossiers perso), `[]` = aucun. */
 export function AiFoldersPicker({
   account,
   variant = "desktop",

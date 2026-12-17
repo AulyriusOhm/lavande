@@ -4,15 +4,7 @@ import { subscribeConnection } from "@/lib/connection";
 import type { MailDecision } from "@/lib/decision";
 import { fromApiDecision, toApiDecision } from "@/lib/triage";
 
-/**
- * Miroir local haute capacité des décisions Système 1 (IndexedDB, avec repli
- * mémoire transparent en environnement de test ou webview sans IndexedDB).
- *
- * Stocke :
- * - `decisions` : décisions de triage par mail (lecture 0 ms au scroll / filtrage)
- * - `cleanup_reviews` : choix humains du mode Nettoyage / Tinder (`kept` / `trashed` / `archived`)
- * - `protected_senders` : expéditeurs explicitement protégés par l'utilisateur
- */
+/** Miroir local des décisions Système 1, choix Nettoyage et expéditeurs protégés (IndexedDB + repli mémoire). */
 
 export type CleanupAction = "kept" | "trashed" | "archived";
 
@@ -398,15 +390,7 @@ export function createIndexedDecisionDb(dbName = DB_NAME): DecisionCacheStore {
   };
 }
 
-/**
- * Version webmail : le serveur tient le cache (décisions du Système 1, choix du
- * mode Nettoyage, expéditeurs protégés) et ses workers l'écrivent. Ce client
- * relit donc les routes `/ai/*` au lieu d'IndexedDB et leur renvoie ce qu'il
- * calcule lui-même — import de décisions, choix de nettoyage, protection d'une
- * adresse. Les extractions LLM n'ont pas de route : elles servent le résumé et
- * le pipeline côté serveur, d'où un `getLlmExtraction` toujours vide et des
- * écritures sans effet, plutôt qu'un cache fantôme propre à cet appareil.
- */
+/** Version serveur/webmail : lit et écrit `/ai/*` (extractions LLM gérées côté serveur). */
 export function createServerDecisionDb(): DecisionCacheStore {
   /** Une lecture par nature ; toute écriture l'invalide, le serveur faisant foi. */
   let decisions: Promise<Map<string, StoredDecisionRecord>> | null = null;

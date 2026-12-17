@@ -10,10 +10,8 @@ fn fnv1a64(data: &[u8]) -> u64 {
     hash
 }
 
-/// Thread id for a message: first `References` identifier, else
-/// `In-Reply-To`, else its own `Message-ID`, else the normalized subject. The
-/// account id is part of the hashed material, so two accounts never share a
-/// thread; a reply and the message it references share one.
+/// Account-scoped thread id: first `References` id, else `In-Reply-To`,
+/// else `Message-ID`, else normalized subject.
 pub fn thread_id(
     account_id: &str,
     subject: &str,

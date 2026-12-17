@@ -20,11 +20,6 @@ function chronological(mails: Mail[]): Mail[] {
   return [...mails].sort((a, b) => (a.timestamp ?? 0) - (b.timestamp ?? 0));
 }
 
-/**
- * Le fil complet d'un brouillon, en lecture seule et replié : la rédaction
- * n'affiche plus une longue citation mais la conversation, tous dossiers du
- * compte confondus. Sans fil disponible, la citation classique prend le relais.
- */
 export function ConversationPanel({
   draft,
   mode,
@@ -35,9 +30,7 @@ export function ConversationPanel({
   draft: ComposeDraft;
   mode: MailMode;
   records: FolderRecord[];
-  /** Réoriente le brouillon vers ce message, corps saisi conservé. */
   onRetarget?: (mail: Mail) => void;
-  /** Démo vitrine : la conversation se lit, elle ne se réoriente pas. */
   readOnly?: boolean;
 }) {
   const { account, threadId } = draft;
@@ -100,7 +93,6 @@ export function ConversationPanel({
     if (!isOpen) readBody(mail);
   };
 
-  /* Le brouillon vise un message précis : sa ligne s'ouvre et se signale. */
   const targetId = draft.replyTargetId;
   useEffect(() => {
     if (!targetId) return;

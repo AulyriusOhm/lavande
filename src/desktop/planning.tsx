@@ -110,7 +110,6 @@ function orderColumnTasks(list: Task[], mode: SortMode): Task[] {
   if (mode === "progress") {
     return copy.sort((a, b) => (b.progress ?? -1) - (a.progress ?? -1));
   }
-  // mode === "due"
   return copy.sort((a, b) => {
     const da = a.dueDate ?? "9999-12-31";
     const db = b.dueDate ?? "9999-12-31";

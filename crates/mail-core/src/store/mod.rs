@@ -17,9 +17,6 @@ use crate::model::{Address, AttachmentMeta, Flags, Folder, FolderRole, Message, 
 const SCHEMA: &str = include_str!("schema.sql");
 const SCHEMA_VERSION: i64 = 14;
 
-/// Rows reindexed per statement when `migrate` fills the FTS index of a
-/// database written before it existed: a big mailbox must not hold the daemon
-/// (or the Android widget) at startup.
 const REINDEX_BATCH: i64 = 5000;
 
 /// The rows `evict_bodies_before` empties: selected for reindexing and updated
@@ -32,21 +29,14 @@ const MESSAGE_COLUMNS: &str = "account_id, folder_path, uid, uidvalidity, thread
      in_reply_to, references_json, from_json, to_json, cc_json, subject, date, unread, starred, \
      answered, size, pgp, preview, body_text, body_html, pgp_detail, spam_score, spam_action, \
      spam_symbols";
-/// Same column shape as `MESSAGE_COLUMNS`, omitting `body_text` and `body_html`
-/// so list and search queries avoid reading SQLite overflow pages and sending
-/// megabytes of HTML over HTTP before a message is actually opened.
+/// Like `MESSAGE_COLUMNS` without `body_text`/`body_html` (avoids SQLite overflow pages in lists/search).
 const MESSAGE_SUMMARY_COLUMNS: &str =
     "account_id, folder_path, uid, uidvalidity, thread_id, message_id, \
      in_reply_to, references_json, from_json, to_json, cc_json, subject, date, unread, starred, \
      answered, size, pgp, preview, NULL AS body_text, NULL AS body_html, pgp_detail, spam_score, \
      spam_action, spam_symbols";
 
-/// How long a uid the store just dropped stays tombstoned. Exchange applies a
-/// `MOVE` asynchronously: the IDLE watcher of the source folder wakes on the
-/// move and resyncs while the server still lists the old uid, which would
-/// re-import the message the user just moved away. Ten minutes cover that
-/// convergence delay; past it a uid the server still lists is imported again,
-/// because the move did not persist.
+/// Tombstone TTL for dropped UIDs: covers Exchange async `MOVE` convergence delay.
 const TOMBSTONE_TTL: Duration = Duration::from_secs(600);
 
 type Tombstones = HashMap<(String, String, u32), Instant>;
@@ -217,9 +207,7 @@ impl Store {
         Ok(())
     }
 
-    /// Interrupteur PGP of an account: `false` keeps its encrypted bodies
-    /// closed. An account the store has never seen is enabled (`accounts.pgp`
-    /// defaults to `1`).
+    /// Returns whether PGP decryption is enabled for `account_id` (defaults to `true`).
     pub fn pgp_enabled(&self, account_id: &str) -> Result<bool, MailError> {
         let conn = self.read_conn()?;
         let stored: Option<i64> = conn
@@ -244,10 +232,7 @@ impl Store {
         )
     }
 
-    /// Drops what was decrypted from encrypted messages: the body, the preview
-    /// derived from it and the PGP detail. `fetch_body` fills the body again
-    /// once the account allows decryption. Returns how many messages were
-    /// closed.
+    /// Clears decrypted bodies, previews, and PGP details for `account_id`; returns affected count.
     pub fn close_encrypted_bodies(&self, account_id: &str) -> Result<usize, MailError> {
         let conn = self.conn()?;
         Ok(conn.execute(
@@ -361,19 +346,12 @@ impl Store {
         Ok(deleted)
     }
 
-    /// Inserts a message and its attachments, or refreshes the envelope and the
-    /// flags of a known one. Idempotent per `(account_id, folder_path, uid)`.
-    /// A re-sync carries headers only: it never overwrites the body, the
-    /// aperçu or the PGP detail `set_body` wrote, and it leaves the stored
-    /// attachments alone when it brings none.
+    /// Upserts a message by `(account_id, folder_path, uid)`, preserving existing body/preview/PGP/attachments.
     pub fn upsert_message(&self, message: &Message) -> Result<(), MailError> {
         self.upsert_message_with_attachment(message, !message.attachments.is_empty())
     }
 
-    /// Same write, with the attachment flag the caller read from the headers it
-    /// imported: a sync never parses a body, so `multipart/mixed` announced in
-    /// the headers is the only hint a message never opened can give. The flag
-    /// only ever goes up here; `set_body` overwrites it with the truth.
+    /// Like `upsert_message`, with a header-level `has_attachments` hint (only raised here; `set_body` sets ground truth).
     pub fn upsert_message_with_attachment(
         &self,
         message: &Message,
@@ -460,9 +438,7 @@ impl Store {
         Ok(())
     }
 
-    /// Inserts a batch of imported headers, aligns parent/reply threads, and
-    /// updates FTS + contacts inside a **single** SQLite transaction so a
-    /// 500-message IMAP batch commits once instead of 500 times.
+    /// Batch header upsert + thread alignment + FTS/contacts in a single SQLite transaction.
     pub fn upsert_headers_batch(&self, items: &[(Message, bool)]) -> Result<usize, MailError> {
         if items.is_empty() {
             return Ok(0);
@@ -620,10 +596,7 @@ impl Store {
         Ok(())
     }
 
-    /// Drops the bodies loaded before `cutoff` (an RFC 3339 instant), keeping
-    /// the aperçu and the drafts, and never touching a starred message: opening
-    /// the message again re-reads its body from the server. Returns how many
-    /// messages were emptied.
+    /// Evicts cached bodies loaded before `cutoff` (RFC 3339), keeping previews, drafts, and starred messages.
     pub fn evict_bodies_before(&self, account_id: &str, cutoff: &str) -> Result<usize, MailError> {
         let conn = self.conn()?;
         let tx = conn.unchecked_transaction()?;
@@ -706,9 +679,7 @@ impl Store {
         Ok(by_uid)
     }
 
-    /// User-driven flag change: only `unread` and `starred` are written.
-    /// `answered` belongs to the server sync and must survive a concurrent
-    /// read-modify-write.
+    /// Updates `unread`/`starred` only (`answered` is owned by server sync).
     pub fn set_flags(
         &self,
         account_id: &str,
@@ -725,10 +696,7 @@ impl Store {
         require_one(updated, "message")
     }
 
-    /// Verdict Rspamd d'un message, écrit après son insertion : l'upsert d'une
-    /// resynchronisation ne touche jamais ces colonnes, le score survit donc à
-    /// un re-sync. Le score et l'action sont écrits ensemble, jamais l'un sans
-    /// l'autre.
+    /// Persists Rspamd score/action/symbols atomically (untouched by subsequent sync upserts).
     pub fn set_spam_score(
         &self,
         account_id: &str,
@@ -893,9 +861,7 @@ impl Store {
         Ok(updated)
     }
 
-    /// Fills the body of a message back in, once `fetch_body` has read the whole
-    /// message: the body, the preview derived from it, the attachments and the
-    /// PGP state all come from the same parse, so they land in one write.
+    /// Persists parsed body, preview, attachments, and PGP state in one write.
     pub fn set_body(
         &self,
         account_id: &str,
@@ -932,10 +898,7 @@ impl Store {
         Ok(())
     }
 
-    /// Remembers that `uid` was just dropped from `folder_path`: the import
-    /// paths skip it until the tombstone expires, so a resync that still sees
-    /// the uid on the server does not bring the message back. Memory only, so a
-    /// restart of the daemon forgets every tombstone.
+    /// Marks `uid` as recently dropped in memory (`TOMBSTONE_TTL`) so resync skips it.
     pub fn tombstone_uid(&self, account_id: &str, folder_path: &str, uid: u32) {
         let now = Instant::now();
         if let Some(mut tombstones) = self.live_tombstones(now) {
@@ -943,9 +906,7 @@ impl Store {
         }
     }
 
-    /// Forgets the tombstones of `uids`, so a later import can store them
-    /// again: the row of a local drop that had to be undone goes back through
-    /// the sync, which skips a tombstoned uid. An unknown uid is a no-op.
+    /// Clears tombstones for `uids` so a subsequent sync can re-import them.
     pub fn forget_tombstones(&self, account_id: &str, folder_path: &str, uids: &[u32]) {
         let Some(mut tombstones) = self.live_tombstones(Instant::now()) else {
             return;
@@ -1026,9 +987,7 @@ impl Store {
         Ok(deleted)
     }
 
-    /// Local desync: forgets the messages stored for a folder and clears its
-    /// sync baseline, so the next pass fetches the folder again from the
-    /// server.
+    /// Clears a folder's cached messages and sync baseline so the next sync reloads it.
     pub fn reset_folder(&self, account_id: &str, folder_path: &str) -> Result<usize, MailError> {
         let deleted = self.clear_folder(account_id, folder_path)?;
         let conn = self.conn()?;
@@ -1040,9 +999,7 @@ impl Store {
         Ok(deleted)
     }
 
-    /// Drops a folder row and everything stored under it in one transaction;
-    /// returns how many messages went with it. The folder is not recreated by
-    /// the next sync: its row is gone.
+    /// Deletes a folder and all its messages in one transaction; returns removed message count.
     pub fn delete_folder(&self, account_id: &str, folder_path: &str) -> Result<usize, MailError> {
         let conn = self.conn()?;
         let tx = conn.unchecked_transaction()?;
@@ -1083,10 +1040,7 @@ impl Store {
         relink_replies_on(&conn, account_id, message_id, thread_id)
     }
 
-    /// Aligns every stored reply whose parent lives in another thread, and
-    /// drags the replies of each realigned message along. A reply imported
-    /// before its parent, a split left by an older schema: one pass heals what
-    /// is stored. Idempotent; returns how many replies were realigned.
+    /// Realigns stored replies whose parent is in another thread (idempotent); returns moved count.
     pub fn heal_reply_threads(&self) -> Result<usize, MailError> {
         let conn = self.conn()?;
         heal_reply_threads_on(&conn)
@@ -1125,11 +1079,7 @@ impl Store {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
-    /// The contact list, every account merged: the counters of an address add
-    /// up, the most recent name that is not empty wins, `last_seen` is the
-    /// latest. The accounts' own addresses never come back. `query` is a
-    /// case-insensitive substring of the name or the address, empty for the
-    /// whole list.
+    /// Merged contact list across accounts (excludes own addresses; `query` matches name/email).
     pub fn contacts(&self, query: &str, limit: i64) -> Result<Vec<Contact>, MailError> {
         let conn = self.read_conn()?;
         let mut statement = conn.prepare(CONTACTS_SQL)?;
@@ -1149,15 +1099,7 @@ impl Store {
         Ok(contacts)
     }
 
-    /// Replaces the address book entries of one account with `contacts`, the
-    /// addresses a CardDAV sync just read, stamped `seen_at`.
-    ///
-    /// A row the mailbox wrote (`source = 'mail'`) is never touched. A directory
-    /// row keeps its counters when the mailbox wrote to it, and keeps its name
-    /// when the card carries none. The directory rows no message ever wrote are
-    /// dropped first and rewritten from `contacts`, which is what makes the sync
-    /// a mirror: a card the server no longer lists is gone. `seen_at` dates the
-    /// entries and sorts the list.
+    /// Mirrors CardDAV directory contacts for `account_id`, preserving `source = 'mail'` rows and counters.
     pub fn sync_directory_contacts(
         &self,
         account_id: &str,
@@ -1201,10 +1143,7 @@ impl Store {
         )
     }
 
-    /// The full search: a free-text query, the structured filters, a page. The
-    /// text goes through the FTS index when it holds at least one word, and the
-    /// filters are plain SQL on `messages`. An empty query with filters is a
-    /// filtered listing, with nothing at all an unfiltered one.
+    /// Combined FTS5 + SQL structured search (returns filtered/unfiltered listing when `q` is empty).
     pub fn search(
         &self,
         account_id: &str,
@@ -1280,10 +1219,7 @@ impl Store {
         Ok(messages)
     }
 
-    /// Threads of a folder, newest activity first, paginated in SQL: only the
-    /// requested page of threads is loaded. `limit <= 0` returns everything.
-    /// `unread`, `preview` and `participants` are computed on the folder's
-    /// messages only.
+    /// Paginated threads in a folder, newest activity first (`limit <= 0` returns all).
     pub fn threads_in_folder(
         &self,
         account_id: &str,
@@ -1406,11 +1342,7 @@ impl Store {
         Ok(threads)
     }
 
-    /// Every message of one thread, whatever its folder: the reader's
-    /// conversation view. The aggregate is the one of `threads_in_folder`
-    /// (newest first, `primary` = most recent), read like the inbox: sender
-    /// prefix and participants. Bodies come from the base only, the lazy body
-    /// contract is untouched.
+    /// Loads every message of a thread across all folders (conversation view; preserves lazy bodies).
     pub fn thread_full(
         &self,
         account_id: &str,
@@ -1583,9 +1515,7 @@ impl Store {
     }
 }
 
-/// Aggregates one thread's messages, newest first, around its most recent
-/// message. `sent` is the role of the folder the thread is listed in: a sent
-/// listing shows no sender prefix and no participants.
+/// Aggregates a thread's messages (newest first); omits sender prefix/participants for Sent listings.
 fn build_thread(
     account_id: &str,
     id: String,
@@ -2053,11 +1983,7 @@ impl MessageRow {
     }
 }
 
-/// What a search looks for. `q` is free text, matched against the subject, the
-/// correspondents and the body; `from`, `to` and `subject` narrow one field
-/// each; `after` and `before` are RFC 3339 instants, `after` inclusive,
-/// `before` exclusive. Every field is optional: no query and no filter lists the
-/// account newest first.
+/// Search parameters (`after` inclusive, `before` exclusive, RFC 3339).
 #[derive(Clone, Debug, Default)]
 pub struct SearchFilter<'a> {
     pub q: &'a str,
@@ -2074,10 +2000,7 @@ pub struct SearchFilter<'a> {
     pub offset: i64,
 }
 
-/// The FTS5 expression of the text part of a search, `None` when there is no
-/// word to match. Every word is quoted and taken as a prefix, so no character
-/// the user types can reach the query grammar: a query made of punctuation
-/// alone (`%`, `"`, `(`) simply has nothing to look for.
+/// Builds a quoted-prefix FTS5 query so user punctuation cannot inject FTS5 syntax.
 fn fts_query(filter: &SearchFilter<'_>) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     if let Some(tokens) = match_tokens(filter.q) {
@@ -2112,10 +2035,7 @@ fn match_tokens(text: &str) -> Option<String> {
     Some(tokens.join(" AND "))
 }
 
-/// Rewrites the index entry of one message from the row it points at: the only
-/// place the FTS table is written, so every write path indexes the same
-/// columns. `body` is indexed only while the message still holds one — an
-/// evicted body must stop matching.
+/// Rewrites the FTS5 row for `rowid` (single write path; evicted bodies stop matching).
 fn index_message(conn: &Connection, rowid: i64) -> Result<(), MailError> {
     conn.execute("DELETE FROM messages_fts WHERE rowid = ?1", params![rowid])?;
     let row = conn
@@ -2244,9 +2164,6 @@ fn backfill_search_index(conn: &Connection) -> Result<(), MailError> {
     }
 }
 
-/// The merged contact list: one row per address, counters added up, the name
-/// of the most recent message that carried one, own addresses left out. The
-/// pattern is `%%` when the query is empty, which matches every address.
 const CONTACTS_SQL: &str = "\
      SELECT contacts.email, \
      (SELECT name FROM contacts AS named WHERE named.email = contacts.email \
@@ -2263,9 +2180,6 @@ const CONTACTS_SQL: &str = "\
      MAX(contacts.last_seen) DESC, contacts.email \
      LIMIT ?2";
 
-/// One address book entry: no counter, the sync instant as `last_seen` so the
-/// list sorts by recency. A row the mailbox already owns is left alone, name
-/// included.
 const DIRECTORY_CONTACT: &str = "\
      INSERT INTO contacts (account_id, email, name, received, sent, first_seen, last_seen, source) \
      VALUES (?1, ?2, ?3, 0, 0, ?4, ?4, 'carddav') \
@@ -2274,17 +2188,13 @@ const DIRECTORY_CONTACT: &str = "\
      last_seen = excluded.last_seen \
      WHERE contacts.source = 'carddav'";
 
-/// Drops the directory rows the mailbox never wrote to: the sync rewrites them
-/// from the cards the server holds now, so a card the server dropped is gone.
-/// Rows the mailbox has traded mail with keep their counters and stay.
+/// Drops untouched directory rows before re-mirroring CardDAV entries.
 const SWEEP_DIRECTORY_CONTACTS: &str = "\
      DELETE FROM contacts \
      WHERE account_id = ?1 AND source = 'carddav' \
      AND received = 0 AND sent = 0";
 
-/// One message's contribution to a contact: a counter, the name it carried and
-/// the instant it was sent. The name only moves forward with `last_seen`, so an
-/// old message re-imported later never brings back an outdated spelling.
+/// Upserts a mail contact; name only advances when `last_seen` moves forward.
 const BUMP_CONTACT: &str = "\
      INSERT INTO contacts (account_id, email, name, received, sent, first_seen, last_seen, source) \
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 'mail') \
@@ -2302,9 +2212,7 @@ const BUMP_CONTACT: &str = "\
          WHEN excluded.last_seen IS NULL THEN contacts.last_seen \
          ELSE MAX(contacts.last_seen, excluded.last_seen) END";
 
-/// Writes one message into the contact list: the sender of a received message,
-/// the recipients (and copies) of a sent one. A folder the store does not know
-/// (tests seeding messages by hand) and a folder the list ignores write nothing.
+/// Records sender (received) or recipients (sent) into `contacts`; ignores drafts/spam/trash.
 fn collect_contacts(
     conn: &Connection,
     account_id: &str,
@@ -2341,10 +2249,6 @@ fn collect_contacts(
     Ok(())
 }
 
-/// Whether a message of this folder feeds the list, and the address of the
-/// account itself. `None` when the folder or the account is unknown here, and
-/// for the folders whose mail is not correspondence (brouillons, spam,
-/// corbeille).
 fn contact_scope(
     conn: &Connection,
     account_id: &str,
@@ -2378,11 +2282,7 @@ fn contact_scope(
     Ok(Some((received, own)))
 }
 
-/// Fills the contact list of a mailbox written before it existed, rowid batch
-/// after rowid batch, with the rules of `collect_contacts`. The counters are
-/// rebuilt, never added to what the table holds: `migrate` guards the call with
-/// `user_version`, and a rebuild interrupted by a crash leaves the table as it
-/// was. Contacts another source will bring (a CardDAV address book) stay.
+/// Rebuilds mail contacts in rowid batches during migration (preserves CardDAV entries).
 fn backfill_contacts(conn: &Connection) -> Result<(), MailError> {
     let tx = conn.unchecked_transaction()?;
     let conn = &tx;
@@ -2480,9 +2380,7 @@ fn to_json_option<T: Serialize>(value: &Option<T>) -> Result<Option<String>, Mai
     value.as_ref().map(to_json).transpose()
 }
 
-/// Adds the columns a database created by an older schema misses. The rows of
-/// a database that predates them keep `NULL` there, which a folder reads back
-/// as `modseq: None` — the next sync of that folder is the full pass.
+/// Adds columns introduced in newer schemas (left `NULL` for existing rows).
 fn add_missing_columns(conn: &Connection) -> Result<(), MailError> {
     if !column_exists(conn, "messages", "pgp_detail")? {
         conn.execute("ALTER TABLE messages ADD COLUMN pgp_detail TEXT", [])?;

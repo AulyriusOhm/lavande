@@ -12,25 +12,17 @@ import {
 } from "@/lib/local-auth";
 import { AUTH_REQUIRED_EVENT } from "@/components/webmail-auth-gate";
 
-/**
- * Carte Réglages → Sécurité pour la gestion du compte propriétaire local
- * (mot de passe maître + double authentification TOTP + déconnexion).
- * Ne s'affiche que si l'authentification locale est active sur le serveur
- * (totalement invisible sur une instance OIDC-only).
- */
 export function LocalAuthSettings() {
   const [info, setInfo] = useState<LocalAuthInfo | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Changement de mot de passe
   const [showPassForm, setShowPassForm] = useState(false);
   const [currentPass, setCurrentPass] = useState("");
   const [newPass, setNewPass] = useState("");
   const [confirmPass, setConfirmPass] = useState("");
   const [busyPass, setBusyPass] = useState(false);
 
-  // Configuration / désactivation TOTP
   const [totpSetup, setTotpSetup] = useState<TotpSetupPayload | null>(null);
   const [totpQr, setTotpQr] = useState<string | null>(null);
   const [totpCode, setTotpCode] = useState("");

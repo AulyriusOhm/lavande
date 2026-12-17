@@ -2,7 +2,6 @@ import { useSyncExternalStore } from "react";
 import { pendingCount, subscribeOutbox } from "@/lib/outbox";
 import { cn } from "@/lib/utils";
 
-/** Pastille du rail : combien d'actions mail attendent leur rejeu. Rien quand la file est vide. */
 export function OutboxBadge({ className }: { className?: string }) {
   const pending = useSyncExternalStore(subscribeOutbox, pendingCount);
 

@@ -27,13 +27,6 @@ function parseMailId(mailId: string): { accountId: string; folderPath: string; u
   return { accountId, folderPath, uid };
 }
 
-/**
- * Hook partagé entre le lecteur de mail (PC/mobile) et la Planification (PC/mobile) :
- * - Combine `receptionMails` + `mails` (+ résolution paresseuse des mails liés hors page)
- * - Détecte instantanément les réponses postérieures aux mails liés aux tâches ouvertes
- * - Enrichit en arrière-plan via LLM (optionnel, 100 % consultatif) le bouton recommandé
- * - Fournit les actions manuelles en 1 clic (avec toast Annuler)
- */
 const EMPTY_TASKS: Task[] = [];
 const EMPTY_MAILS: Mail[] = [];
 const EMPTY_ACCOUNTS: import("@/lib/accounts").Account[] = [];

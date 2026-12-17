@@ -1,6 +1,5 @@
 //! Format de bundle partagé (`LavandeBundle`), chiffrement d'archive (`.lavande`)
-//! et sauvegarde automatique planifiée — socle commun aux tickets #106 (migration
-//! sélective local → serveur) et #107 (sauvegarde complète chiffrée).
+//! et sauvegarde automatique planifiée.
 //!
 //! Format binaire `.lavande` (v1) :
 //! - `0..4`   : magie `LVBK`
@@ -481,9 +480,7 @@ pub struct BackupFileInfo {
     pub created_at: String,
 }
 
-// ---------------------------------------------------------------------------
 // Chiffrement / déchiffrement d'archive `.lavande`
-// ---------------------------------------------------------------------------
 
 pub fn validate_passphrase(passphrase: &str) -> Result<(), ApiError> {
     if passphrase.chars().count() < MIN_PASSPHRASE_LEN {
@@ -657,9 +654,7 @@ pub fn decrypt_bundle(archive: &[u8], passphrase: &str) -> Result<LavandeBundle,
     Ok(bundle)
 }
 
-// ---------------------------------------------------------------------------
 // Détection fournisseur OAuth & besoin de ré-authentification
-// ---------------------------------------------------------------------------
 
 pub fn oauth_provider_name(token_endpoint: &str) -> Option<&'static str> {
     let lower = token_endpoint.to_ascii_lowercase();
@@ -692,8 +687,7 @@ pub fn account_auth_summary(
 }
 
 /// Détermine si un compte importé devra être ré-authentifié sur cette instance
-/// (typiquement Google OAuth migré d'un poste local vers un serveur HTTPS dont
-/// le client ID Web diffère, cf. #95 / #106).
+/// (typiquement Google OAuth migré entre poste local et serveur HTTPS).
 pub fn evaluate_target_reauth(
     bundled: &BundledAccount,
     source_kind: BundleSource,
@@ -764,9 +758,7 @@ pub fn evaluate_target_reauth(
     }
 }
 
-// ---------------------------------------------------------------------------
 // Inventaire, inspection, collecte & import sur `AppState`
-// ---------------------------------------------------------------------------
 
 pub async fn daemon_inventory(
     state: &AppState,
@@ -1115,7 +1107,7 @@ pub async fn apply_daemon_bundle(
         }
     }
 
-    // 2. Comptes mail + secrets + détection ré-auth OAuth (#95 / #106).
+    // 2. Comptes mail + secrets + détection ré-auth OAuth.
     if scope.accounts {
         if let Some(bundled_accounts) = &bundle.sections.accounts {
             let mut accounts = state.stored_accounts()?;
@@ -1134,7 +1126,7 @@ pub async fn apply_daemon_bundle(
                 }
 
                 let mut incoming = bundled.account.clone();
-                // Nettoie tout secret inline hérité par précaution.
+                // Retire tout secret inline par précaution.
                 let _ = incoming.take_secrets();
 
                 let (needs_reauth, reason, target_client_id) =
@@ -1424,9 +1416,7 @@ fn merge_decision_config(mut current: DecisionConfig, incoming: &DecisionConfig)
     current.normalized()
 }
 
-// ---------------------------------------------------------------------------
 // Persistance de la configuration planifiée & cliché client local
-// ---------------------------------------------------------------------------
 
 pub fn load_schedule(path: &Path) -> Result<BackupScheduleConfig, ApiError> {
     match fs::read(path) {
@@ -1490,9 +1480,7 @@ pub fn save_client_snapshot(path: &Path, mut snapshot: ClientBackupData) -> Resu
     private_file::write_private(path, &bytes)
 }
 
-// ---------------------------------------------------------------------------
 // Gestion des fichiers d'archives sur disque (liste, lecture, rotation)
-// ---------------------------------------------------------------------------
 
 pub fn validate_backup_filename(name: &str) -> Result<String, ApiError> {
     let trimmed = name.trim();

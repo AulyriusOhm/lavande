@@ -1,11 +1,5 @@
-//! `/api/widget/summary` : le résumé que lit le widget Android d'écran
-//! d'accueil (plan §7, §8, Phase 3).
-//!
-//! Lecture seule et sans réseau : store SQLite déjà synchronisé plus le cache
-//! d'agenda local, jamais d'IMAP ni d'appel au fournisseur. C'est le contrat du
-//! réveil push — l'appareil ouvre cette route dans la seconde qui suit le ping
-//! et affiche un résumé, ce qui suppose une réponse bien en dessous des deux
-//! secondes annoncées au plan §8.
+//! `/api/widget/summary` : résumé lecture seule sans réseau (store SQLite + cache
+//! d'agenda local) pour le widget Android et le réveil push.
 
 use std::sync::Arc;
 
@@ -66,12 +60,7 @@ fn decision_config(state: &ServerState) -> DecisionConfig {
     }
 }
 
-/// `should_notify` d'un mail, calculé comme le publie la veille IDLE
-/// (`events::new_mail_notices_with_config`) : la décision du store, le spam
-/// neutralisé si le réglage le demande, puis le filtre de notification. Le widget
-/// répond donc la même chose que le flux SSE pour le même mail, et `None` quand
-/// aucun triage ne l'a encore examiné. La décision se retrouve par `Message-ID` :
-/// le résumé ne porte que des fils, il n'a plus le dossier ni l'uid du message.
+/// Calcule `should_notify` comme la veille IDLE (retrouve la décision par `Message-ID`).
 fn should_notify(store: &Store, config: &DecisionConfig, mail: &WidgetMail) -> Option<bool> {
     // Un mail déjà lu ne notifie jamais, cohérent avec `widget::summarize`.
     if !mail.unread {

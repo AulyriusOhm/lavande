@@ -849,7 +849,6 @@ export function InboxScreen({
 
   return (
     <div className="relative flex h-full flex-col bg-topbar-bg tracking-[-0.009em]">
-      {/* Bandeau topbar Lavande / Orchidée détaché par les moustaches du corps */}
       <div className="relative z-10 shrink-0 bg-topbar-bg pt-2 pb-2">
         <div className="flex h-10 items-center gap-2 pr-[14px] pl-2.5">
           <button type="button" aria-label="Ouvrir les dossiers" onClick={onOpenFolders} className="focus-ring grid size-9 shrink-0 place-items-center rounded-xl text-ink-soft">
@@ -885,7 +884,6 @@ export function InboxScreen({
         </div>
       </div>
 
-      {/* Corps de l'application avec coins arrondis supérieurs (« moustaches ») */}
       <div className="mobile-app-sheet relative flex min-h-0 flex-1 flex-col overflow-hidden">
         <header className={cn("relative z-10 shrink-0 bg-canvas transition-[padding] duration-200 ease-out", scrolled ? "pt-0.5" : "pt-2.5")}>
           <div

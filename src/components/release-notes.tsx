@@ -79,10 +79,6 @@ function InlineFormatted({ text }: { text: string }) {
   );
 }
 
-/**
- * Affiche les catégories de notes de version en cartes séparées (Style A) :
- * pastille colorée sémantique, compteur et séparation nette entre chaque tâche.
- */
 export function ReleaseNotesGroups({
   groups,
   summary,
@@ -161,10 +157,6 @@ export function ReleaseNotesGroups({
 const DEFAULT_VISIBLE = 5;
 const LOAD_STEP = 15;
 
-/**
- * Accordéon intégré d'historique des versions pour *Réglages → Mise à jour*
- * (PC, mobile et webmail). La version installée est ouverte par défaut.
- */
 export function ReleaseHistory({
   installedVersion,
   releases = RELEASE_HISTORY,

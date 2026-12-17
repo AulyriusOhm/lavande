@@ -423,7 +423,6 @@ export function CleanupScreen({
       aria-label="Mode nettoyage de boîte"
       className="flex h-full min-h-0 flex-col bg-reader-canvas text-ink"
     >
-      {/* En-tête */}
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-surface/85 px-4 py-3 backdrop-blur-md md:px-6">
         <div className="flex min-w-0 items-center gap-2">
           <IconButton onClick={onClose} aria-label="Retour à la boîte">
@@ -446,7 +445,6 @@ export function CleanupScreen({
           </div>
         </div>
 
-        {/* Bascule Individuel vs Par expéditeur */}
         <div
           role="group"
           aria-label="Mode d'affichage du nettoyage"
@@ -483,7 +481,6 @@ export function CleanupScreen({
         </div>
       </header>
 
-      {/* Puces de filtre */}
       <div className="flex items-center gap-2 overflow-x-auto border-b border-line/70 px-4 py-2.5 md:px-6">
         {FILTERS.map((item) => {
           const active = filter === item.id;
@@ -508,9 +505,7 @@ export function CleanupScreen({
         })}
       </div>
 
-      {/* Corps principal */}
       <div className="flex min-h-0 flex-1 flex-col items-center justify-between gap-4 overflow-y-auto px-4 py-5 md:px-6">
-        {/* Bandeau d'erreur ou de proposition de protection */}
         <div className="w-full max-w-lg space-y-2">
           {errorMessage ? (
             <div
@@ -550,7 +545,6 @@ export function CleanupScreen({
           ) : null}
         </div>
 
-        {/* Zone carte swipable ou état vide */}
         {hasCurrentItem ? (
           <div className="relative flex w-full max-w-lg flex-1 flex-col items-center justify-center">
             <div className="mb-2 flex w-full items-center justify-between px-1 text-[11.5px] font-semibold text-ink-muted">
@@ -583,7 +577,6 @@ export function CleanupScreen({
               </div>
             )}
             <div className="relative w-full">
-              {/* Carte suivante en arrière-plan pour la profondeur */}
               {remainingCount > 1 ? (
                 <div
                   aria-hidden
@@ -602,7 +595,6 @@ export function CleanupScreen({
                 onDragEnd={handleDragEnd}
                 className="relative cursor-grab touch-none active:cursor-grabbing"
               >
-                {/* Timbres directionnels pendant le swipe */}
                 <motion.div
                   aria-hidden
                   style={{ opacity: trashBadgeOpacity }}
@@ -681,7 +673,6 @@ export function CleanupScreen({
           </Card>
         )}
 
-        {/* Barre d'actions + Undo */}
         <footer className="flex w-full max-w-lg flex-col gap-3">
           {confirmation && confirmation.group === currentGroup ? (
             <div role="alertdialog" aria-label="Confirmer le nettoyage" className="space-y-3 rounded-2xl border border-line bg-surface p-4 text-sm">

@@ -114,7 +114,6 @@ export function AntispamSettings({ decision, onUpdate }: Props) {
 
   return (
     <div className="space-y-3">
-      {/* Carte d'état en direct + compteurs */}
       <div className="rounded-2xl border border-line bg-surface p-4 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
@@ -197,7 +196,6 @@ export function AntispamSettings({ decision, onUpdate }: Props) {
           </p>
         )}
 
-        {/* Compteurs + état contrôleur */}
         <div className="mt-3 grid grid-cols-3 gap-2">
           <div className="rounded-xl border border-line/70 bg-surface-2/60 px-3 py-2">
             <p className="text-[10.5px] font-semibold text-ink-muted">Mails analysés</p>
@@ -244,7 +242,6 @@ export function AntispamSettings({ decision, onUpdate }: Props) {
         )}
       </div>
 
-      {/* Chaîne de traitement étape par étape */}
       <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-xs">
         <div className="border-b border-line px-3.5 py-2.5">
           <p className="text-[11px] font-bold tracking-[0.12em] text-ink-muted uppercase">
@@ -313,7 +310,6 @@ export function AntispamSettings({ decision, onUpdate }: Props) {
         </div>
       </div>
 
-      {/* Sensibilité & adresse du démon */}
       <div className="rounded-2xl border border-line bg-surface p-4 shadow-xs">
         <div className="flex items-center gap-2">
           <SlidersHorizontal className="size-4 text-ink-soft" />
@@ -391,7 +387,6 @@ export function AntispamSettings({ decision, onUpdate }: Props) {
         </div>
       </div>
 
-      {/* Expéditeurs & domaines de confiance */}
       <div className="rounded-2xl border border-line bg-surface p-4 shadow-xs">
         <TrustedWhitelistSection
           trustedSenders={decision.trustedSenders}

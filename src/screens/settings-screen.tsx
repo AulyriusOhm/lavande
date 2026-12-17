@@ -2049,7 +2049,7 @@ export function SettingsScreen({
                 <ToggleRow
                   icon={<KeyRound className="size-4" />}
                   label="Popup TOTP instantané"
-                  hint="Affiche les codes de vérification dès réception pour les copier en un clic"
+                  hint="Affiche les codes de vérification dès réception pour les copier"
                   checked={decision.totpPopup}
                   onChange={(value) => updateDecision({ totpPopup: value })}
                 />

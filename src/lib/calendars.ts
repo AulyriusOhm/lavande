@@ -29,7 +29,7 @@ export type CalendarSource =
   /** Un calendrier d'un compte Google connecté, relu par le démon avec son refresh token. */
   | { kind: "google"; accountId: string; calendarId: string };
 
-/** `source` absent : calendrier local, comme avant l'arrivée des sources ICS. */
+/** `source` absent : calendrier local. */
 export type CalendarDef = { id: string; name: string; tone: number; source?: CalendarSource };
 
 export function isIcsCalendar(def: CalendarDef): boolean {
@@ -240,11 +240,7 @@ export function useCalendarDefinitions(): [CalendarDef[], (next: CalendarDef[]) 
   return [calendars, setCalendars];
 }
 
-/**
- * Les définitions suivent le serveur en webmail et en remote : le localStorage
- * reste un cache local, le serveur fait foi. Monté une seule fois dans l'app ;
- * le mode classique ne parle jamais au serveur.
- */
+/** Synchronise les définitions de calendriers avec le serveur en webmail et remote. */
 export function useCalendarServerSync(): void {
   const [definitions, setDefinitions] = useCalendarDefinitions();
   /** Dernier document connu du serveur : ce qui lui a été envoyé, ou ce qu'il a rendu. */
@@ -260,10 +256,7 @@ export function useCalendarServerSync(): void {
     });
   }, []);
 
-  /**
-   * Remontée au serveur : seul un changement local la déclenche, et seulement
-   * si la liste a bougé. Un document reçu par SSE ne repart donc jamais.
-   */
+  /** Remonte uniquement les changements locaux (évite la boucle SSE). */
   useEffect(() => {
     if (!calendarServerMode()) return;
     const serialized = JSON.stringify(definitions);
@@ -279,10 +272,7 @@ export function useCalendarServerSync(): void {
     return () => window.clearTimeout(timer);
   }, [definitions, push]);
 
-  /**
-   * Le serveur fait foi, un autre appareil peut avoir changé les calendriers :
-   * `calendars-updated` relit son document.
-   */
+  /** Relit les définitions serveur sur `calendars-updated`. */
   useEffect(() => {
     let stream: { close: () => void } | null = null;
     let closed = false;

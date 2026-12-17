@@ -1,14 +1,6 @@
-//! Moteur de résumé périodique, porté de `src/lib/summary.ts`. Le LLM y est
-//! traité comme un composant ISOLÉ, sans privilège : il ne reçoit que du contenu
-//! mail délimité comme NON FIABLE, n'a aucun outil, et sa sortie est une donnée
-//! JSON strictement validée et assainie avant tout usage. Une injection de prompt
-//! dans un mail ne peut donc qu'altérer un texte de résumé ou une proposition de
-//! tâche — jamais exécuter une action ni créer une tâche sans validation humaine.
-//!
-//! Le cache local du front (`readSummaryCache` / `writeSummaryCache`) n'est pas
-//! porté : la Phase 4c rangera les extractions dans `server.db`. Le comptage des
-//! appels évités (`recordLlmSaved`) non plus : il n'alimente qu'un tableau de
-//! bord côté client.
+//! Moteur de résumé périodique. Le LLM est isolé et sans outil : entrée délimitée
+//! comme NON FIABLE, sortie JSON strictement validée et assainie (aucune action
+//! ni création de tâche sans validation humaine).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
@@ -1467,8 +1459,7 @@ pub async fn suggest_events(
     Some(cached_events.into_iter().chain(fresh_events).collect())
 }
 
-/// Décision Système 1 d'un mail, règles de confiance appliquées : ce que la
-/// Phase 4c lira en base pour alimenter les suggestions.
+/// Décision Système 1 d'un mail, règles de confiance appliquées.
 pub fn trusted_decision(
     mail: &SummaryMailInput,
     index: &DecisionIndex,

@@ -1,12 +1,6 @@
-//! Analyse à la demande d'un mail, portée de `src/lib/analyse.ts` : tâches avec
-//! destinataire, rendez-vous proposés, conflits d'agenda et créneaux libres. Le
-//! LLM reste un composant isolé : il ne reçoit que du contenu délimité comme NON
-//! FIABLE et sa sortie est validée champ par champ. Les conflits et les créneaux
-//! sont calculés ici, de façon déterministe — le modèle ne décide jamais d'un
-//! chevauchement.
-//!
-//! Le cache local du front (`ANALYSE_CACHE_KEY`) n'est pas porté : la Phase 4c
-//! rangera les analyses dans `server.db`.
+//! Analyse à la demande d'un mail : tâches, rendez-vous proposés, conflits
+//! d'agenda et créneaux libres. Le LLM reste isolé (entrée délimitée NON FIABLE,
+//! sortie validée champ par champ) ; conflits et créneaux sont calculés de façon déterministe.
 
 use chrono::TimeZone;
 use serde::{Deserialize, Serialize};

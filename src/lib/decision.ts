@@ -2,13 +2,7 @@ import { isTauriShell } from "@/lib/open-external";
 import { READ_ONLY_NOTICE, demoReadOnly } from "@/lib/mail-backend";
 import { endpointHost } from "@/lib/ai-stats";
 
-/**
- * Modèle de décision (Système 1) : triage, filtrage, scoring, routage et
- * sécurité en une seule passe avant (SystemOne / Jev).
- *
- * Strictement segmenté du LLM conversationnel (`llm.ts`) : configuration,
- * fournisseur, clé API et statistiques dédiés.
- */
+/** Modèle de décision (Système 1) : triage, scoring, routage et sécurité. */
 
 export type DecisionProvider = "neuralwatt" | "baseten" | "jev" | "google" | "custom";
 export type DecisionProtocol = "systemone" | "jev" | "google";
@@ -348,12 +342,7 @@ export function decisionDomain(config: Pick<DecisionConfig, "endpoint">): string
   return endpointHost(config.endpoint);
 }
 
-/**
- * Catégories bruyantes : jamais transmises automatiquement au LLM, repliées dans
- * les notifications du résumé, exclues de la priorité et candidates au nettoyage.
- * Le résiduel `notification` n'en fait plus partie : il suit ses scores (urgence,
- * réponse attendue, score de nettoyage) au lieu d'une sourdine systématique.
- */
+/** Catégories bruyantes : exclues du LLM auto, de la priorité, et candidates au nettoyage. */
 export const NOISE_CATEGORIES = new Set([
   "promo",
   "spam",
@@ -399,7 +388,7 @@ export function isNoiseCategory(category: string): boolean {
   return NOISE_CATEGORIES.has(category);
 }
 
-/** Les 13 tags de décision réglables un par un pour les notifications (#90). */
+/** Les 13 tags de décision réglables un par un pour les notifications. */
 export const NOTIFIABLE_TAGS = [
   "order_confirmation",
   "login_alert",
@@ -442,11 +431,7 @@ export function matchesCustomCategory(category: string, customId: string): boole
   return category === `custom:${customId}` || category === customId;
 }
 
-/**
- * Un mail exclu de la priorité est un bruit par nature (tag de `NOISE_CATEGORIES`)
- * ou une catégorie custom dont l'utilisateur a coupé la priorité. Source unique
- * PC/mobile : `inbox.tsx` et `inbox-screen.tsx` importent ce helper.
- */
+/** Exclu de la priorité : bruit (`NOISE_CATEGORIES`) ou catégorie custom sans priorité. */
 export function isExcludedFromPriority(
   decision: MailDecision | undefined,
   customCategories: readonly CustomCategory[],
@@ -458,13 +443,8 @@ export function isExcludedFromPriority(
 }
 
 /**
- * Rapatrie en `info` une décision `spam` enregistrée quand la catégorisation spam
- * était active : sans cela, les libellés déjà stockés continuent de couper
- * notifications, résumé et nettoyage, et les faux positifs restent muets. La
- * probabilité `spam` est renommée `info` (une valeur `info` existante est gardée).
- * Rien n'est réécrit en base : réactiver la catégorisation rend les libellés d'origine.
- * Rend la décision inchangée (même référence) hors du cas concerné, pour que
- * `mergeDecisions` continue d'ignorer les éléments sans changement.
+ * Reclasse en `info` une décision `spam` stockée lorsque la catégorisation spam est coupée,
+ * sans modifier la base. Renvoie la même référence hors du cas concerné (invariant `mergeDecisions`).
  */
 export function withoutSpamCategory(
   decision: MailDecision,

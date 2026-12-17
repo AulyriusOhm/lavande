@@ -8,10 +8,7 @@ pub mod open_external;
 #[cfg(target_os = "android")]
 pub mod sync_bridge;
 
-/// Poignées des plugins Kotlin. Une commande Kotlin n'est joignable depuis le
-/// JS que par une commande Rust qui la relaie : `PluginManager.runCommand`
-/// n'est appelé que par `run_mobile_plugin`. C'est ce relais qui porte aussi la
-/// permission ACL (`build.rs`).
+/// Relais des plugins Kotlin (`run_mobile_plugin` + permissions ACL).
 #[cfg(target_os = "android")]
 struct UpdaterPluginHandle(tauri::plugin::PluginHandle<tauri::Wry>);
 
@@ -24,11 +21,8 @@ struct AttachmentsPluginHandle(tauri::plugin::PluginHandle<tauri::Wry>);
 #[cfg(target_os = "android")]
 struct UiBarsPluginHandle(tauri::plugin::PluginHandle<tauri::Wry>);
 
-/// Boucle locale : la coquille Tauri embarque le routeur HTTP du démon mail.
 const BIND: &str = "127.0.0.1:8790";
 
-/// Répertoire de données partagé par la coquille et le démon (`connection.json`,
-/// `device-token`, `daemon-token`, base mail).
 fn app_data_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
     let dir = app
         .path()
@@ -38,16 +32,12 @@ fn app_data_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
     Ok(dir)
 }
 
-/// Le front lit le jeton du démon via cette commande : le démon et la coquille
-/// partagent le même fichier `daemon-token` du répertoire de données.
 #[tauri::command]
 fn mail_daemon_token(app: tauri::AppHandle) -> Result<String, String> {
     let data_dir = app_data_dir(&app)?;
     lavande_mail_api::token::load_or_create(&data_dir).map_err(|error| error.to_string())
 }
 
-/// État de connexion lu par le front au démarrage : en remote il n'y a ni démon
-/// local ni `daemon-token`, le front s'authentifie avec le jeton d'appareil.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ConnectionInfo {
@@ -67,7 +57,6 @@ fn get_connection(app: tauri::AppHandle) -> Result<ConnectionInfo, String> {
     })
 }
 
-/// Appairage : l'URL du serveur et le jeton rendu par `/auth/pairing/redeem`.
 #[tauri::command]
 async fn store_connection(
     app: tauri::AppHandle,
@@ -86,12 +75,10 @@ async fn store_connection(
     Ok(())
 }
 
-/// Retour au mode local ; le démon embarqué repart au prochain démarrage.
 #[tauri::command]
 async fn disconnect_server(app: tauri::AppHandle) -> Result<(), String> {
     let data_dir = app_data_dir(&app)?;
-    // Désinscrire UnifiedPush et effacer le topic côté serveur tant que le jeton
-    // d'appareil est encore présent sur disque.
+    // Désinscrire UnifiedPush tant que le jeton d'appareil est encore présent sur disque.
     #[cfg(target_os = "android")]
     if let Some(sync) = app.try_state::<SyncPluginHandle>() {
         let _ = sync
@@ -102,16 +89,13 @@ async fn disconnect_server(app: tauri::AppHandle) -> Result<(), String> {
     connection::disconnect(&data_dir)
 }
 
-/// Commande sœur de `mail_daemon_token` : jeton d'appareil en mode remote.
 #[tauri::command]
 fn device_token(app: tauri::AppHandle) -> Result<String, String> {
     let data_dir = app_data_dir(&app)?;
     connection::device_token(&data_dir)
 }
 
-/// Même vérification que tauri-plugin-updater (minisign + version dans le trusted
-/// comment) : l'updater ne couvre pas Android, l'app doit donc vérifier l'APK
-/// elle-même avant de le confier à PackageInstaller.
+/// Vérifie la signature minisign et la version dans le trusted comment (APK Android).
 fn verify_update_signature(
     data: &[u8],
     signature: &str,

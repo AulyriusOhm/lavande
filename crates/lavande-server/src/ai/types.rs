@@ -266,9 +266,7 @@ pub struct LlmExtraction {
     pub updated_at: i64,
 }
 
-/// Réserve des extractions LLM : synchrone, comme `server.db` (SQLite) l'est.
-/// Une implémentation en mémoire suffit aux tests, la Phase 4c la branche sur la
-/// base du serveur.
+/// Stockage synchrone des extractions LLM (en mémoire pour les tests, `server.db` en prod).
 pub trait LlmExtractionStore {
     fn get(&self, mail_key: &str) -> Option<LlmExtraction>;
     fn put_all(&self, entries: &[LlmExtraction]);

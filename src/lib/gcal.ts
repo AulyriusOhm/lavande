@@ -1,9 +1,4 @@
-/**
- * Comptes Google connectés : le refresh token reste au démon, le front ne
- * connaît que des identifiants de calendrier. Reconnaître un compte Google se
- * fait sur sa configuration (OAuth2 Google, hôtes Gmail), jamais sur le seul
- * domaine de l'adresse.
- */
+/** Détection et sélection automatique des agendas Google (sur config OAuth2/hôtes, jamais le seul domaine). */
 
 import type { ApiAccount, GoogleCalendar } from "@/lib/api";
 import { googleRefOf, type CalendarDef } from "@/lib/calendars";

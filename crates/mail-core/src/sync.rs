@@ -9,13 +9,8 @@ use crate::model::Folder;
 use crate::store::Store;
 use crate::tls::TlsOptions;
 
-/// Bodies older than this leave the store: opening the message re-reads them
-/// from the server.
 const EVICT_BODY_DAYS: u32 = 30;
 
-/// Connects once against the webpki roots, stores the account and its folders,
-/// syncs every folder the server announced (inbox, sent, drafts, archive, spam,
-/// trash, and the user's own folders), then logs out.
 pub async fn sync_account(
     store: &Store,
     cfg: &AccountConfig,
@@ -24,8 +19,6 @@ pub async fn sync_account(
     sync_account_with(store, cfg, mapping, &TlsOptions::default()).await
 }
 
-/// `sync_account` with extra trust roots: a test server today, an enterprise
-/// certificate authority later.
 pub async fn sync_account_with(
     store: &Store,
     cfg: &AccountConfig,
@@ -35,10 +28,7 @@ pub async fn sync_account_with(
     sync_account_selected(store, cfg, mapping, tls_options, None).await
 }
 
-/// `sync_account_with` with the folders the account syncs by itself: `None`
-/// keeps the default (every discovered folder), `Some(paths)` limits the
-/// automatic pass to those folders, `Some([])` syncs none of them. Folder
-/// discovery and the on-demand per-folder sync are untouched.
+/// Syncs `synced_folders` (`None` = all discovered folders) on a single IMAP session.
 pub async fn sync_account_selected(
     store: &Store,
     cfg: &AccountConfig,
@@ -50,15 +40,11 @@ pub async fn sync_account_selected(
     store.upsert_account(&cfg.id, &cfg.label, &cfg.email)?;
 
     let mut session = imap::connect_with(cfg, tls_options).await?;
-    // RFC 5161 only allows ENABLE outside a selected mailbox, and this session
-    // selects one folder per round: the opt-in has to happen here, once.
+    // RFC 5161: ENABLE must run before SELECT.
     imap::enable_condstore(&mut session).await;
     let folders = imap::list_folders(&mut session, &cfg.id).await?;
     for folder in &folders {
-        // Keep the stored UIDVALIDITY: reconcile compares it against the live
-        // SELECT and must still see a server-side change to purge the folder.
-        // The stored modseq is the baseline an incremental pass resumes from;
-        // reconcile drops it itself when the UIDVALIDITY moved.
+        // Preserve stored UIDVALIDITY/modseq so reconcile detects server-side changes.
         let mut record = folder.clone();
         if let Some(stored) = store.get_folder(&cfg.id, &folder.path)? {
             record.uidvalidity = stored.uidvalidity;
@@ -82,18 +68,14 @@ pub async fn sync_account_selected(
             }
             Err(error) => {
                 tracing::warn!(account = %cfg.id, folder = %folder.path, %error, "dossier non synchronisé");
-                // Une réponse que le client n'a pas su lire laisse la session
-                // désalignée : les dossiers suivants repartent d'une connexion
-                // neuve plutôt que d'échouer en cascade.
+                // Reconnect after a folder error: a bad response can desync the IMAP stream.
                 session = imap::connect_with(cfg, tls_options).await?;
                 imap::enable_condstore(&mut session).await;
             }
         }
     }
 
-    // Les aperçus réutilisent la session déjà ouverte après la réconciliation
-    // de tous les dossiers : une réponse partielle illisible ne perturbe donc
-    // aucune synchro, tout en évitant d'ouvrir N connexions TLS+LOGIN.
+    // Fetch previews on the existing session after folder reconciliation.
     let mut session_healthy = true;
     for (folder_path, uids) in pending_previews {
         if let Err(error) = session.select(&folder_path).await {

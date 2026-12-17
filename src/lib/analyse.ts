@@ -12,13 +12,7 @@ import {
 import { llmChat, llmReady, type LlmConfig } from "@/lib/llm";
 import { fingerprint, parseEventOutput, parseJsonObject, sanitizeText, type SummaryEvent, type SummaryTask } from "@/lib/summary";
 
-/**
- * Analyse à la demande d'un mail : tâches (avec destinataire), rendez-vous
- * proposés, conflits d'agenda et créneaux libres. Le LLM reste un composant
- * isolé : il ne reçoit que du contenu délimité comme NON FIABLE et sa sortie est
- * validée champ par champ. Les conflits et les créneaux sont calculés ici, de
- * façon déterministe — le modèle ne décide jamais d'un chevauchement.
- */
+/** Analyse à la demande d'un mail : LLM isolé (contenu non fiable, sortie validée) + conflits d'agenda déterministes. */
 
 export type AnalyseTask = SummaryTask & { assignee?: string };
 

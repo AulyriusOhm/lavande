@@ -14,17 +14,7 @@ import {
 
 export const AUTH_REQUIRED_EVENT = "lavande:auth-required";
 
-/**
- * Porte d'entrée du Webmail (`VITE_WEBMAIL=1`) :
- * - si déjà authentifié : laisse passer l'application ;
- * - si OIDC seul : redirige vers `/auth/login` comme auparavant ;
- * - si premier démarrage (`setup_required`) : assistant de création du mot de
- *   passe maître + activation optionnelle TOTP 2FA ;
- * - si compte local configuré : écran de connexion mot de passe + TOTP (+ SSO
- *   si OIDC est également actif).
- *
- * Strictement transparent hors Webmail (PC Tauri, Android, démo).
- */
+/** Porte d'entrée auth webmail (`VITE_WEBMAIL=1`) : OIDC, premier démarrage ou login local+TOTP. Transparent hors webmail. */
 export function WebmailAuthGate({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);

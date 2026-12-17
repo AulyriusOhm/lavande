@@ -1,15 +1,5 @@
-//! Google Calendar REST client (API v3), read-only.
-//!
-//! The account refresh token is exchanged for an access token by
-//! [`OAuth2Provider`]; the token only travels in the `Authorization` header of
-//! the requests: no `Debug`, no token in a log line or an error message.
-//!
-//! Calendars come from `users/me/calendarList`, events from
-//! `calendars/{id}/events` listed expanded (`singleEvents`) and ordered by
-//! start, so a recurring series arrives as its occurrences, each one flagged
-//! `recurring`. Every event is projected onto [`ExternalEvent`], the shape the
-//! agenda already reads for iCalendar and CalDAV. Cancelled events
-//! (`status=cancelled`) are dropped. Writing is out of scope.
+//! Read-only Google Calendar REST client (API v3), projected onto [`ExternalEvent`].
+//! Uses `singleEvents` expansion and never logs or prints OAuth tokens.
 
 use std::time::Duration;
 

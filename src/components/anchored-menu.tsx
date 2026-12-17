@@ -42,7 +42,6 @@ export function MenuItem({
   );
 }
 
-/** Panneau flottant ancré à un point de clic, pour les menus contextuels du PC. */
 export function AnchoredMenu({
   ancre,
   onClose,

@@ -3,12 +3,7 @@ import orchideeLogo from "@/assets/brand/orchidee-logo.png";
 import { useOptionalTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
-/**
- * Logo de l'application : bascule automatiquement entre Lavande (thème clair)
- * et Orchidée (thème sombre). Importé depuis `src/assets/brand/` pour être
- * systématiquement embarqué par Vite même quand `publicDir` est coupé en
- * build distribution.
- */
+/** Importé depuis `src/assets/brand/` pour rester embarqué quand `publicDir` est coupé. */
 export function BrandMark({
   size = 24,
   className,

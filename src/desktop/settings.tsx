@@ -200,12 +200,10 @@ const LOG_TONE = { succès: "green", échec: "rose", refusé: "amber" } as const
 const MCP_SECTIONS =
   import.meta.env.VITE_PLATFORM === "android" ? [] : ([{ id: "assistant", label: "Serveurs MCP" }] as const);
 
-/** Hors webmail il n'y a pas de session serveur : aucun appareil à appairer ni à révoquer. */
 const WEBMAIL_SECTIONS = isWebmail
   ? ([{ id: "appareils", label: "Appareils connectés" }] as const)
   : ([] as const);
 
-/** Hors coquille le mode de connexion n'existe pas : le navigateur ne choisit rien. */
 const SERVER_SECTIONS = inTauriShell()
   ? ([{ id: "serveur", label: "Serveur" }] as const)
   : ([] as const);
@@ -381,9 +379,7 @@ const hourPatch = (key: SummaryHourKey, value: string): Partial<SummaryConfig> =
   [key]: clampHours(value, 23),
 });
 
-// Choix des dossiers synchronisés d'un compte : null = tous ceux à rôle connu,
-// [] = aucun. Chaque changement est enregistré aussitôt et l'affichage reprend
-// la sélection que le service vient de renvoyer.
+// null = dossiers à rôle connu, [] = aucun.
 function AccountFolderPicker({
   account,
   selection,
@@ -3202,7 +3198,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                     <ToggleRow
                       icon={<KeyRound className="size-4" />}
                       label="Popup TOTP instantané"
-                      hint="Affiche les codes de vérification dès réception pour les copier en un clic"
+                      hint="Affiche les codes de vérification dès réception pour les copier"
                       checked={decision.totpPopup}
                       onChange={(value) => updateDecision({ totpPopup: value })}
                     />

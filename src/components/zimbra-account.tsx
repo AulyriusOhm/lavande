@@ -1,9 +1,3 @@
-/**
- * Le compte dont on règle le Zimbra : seuls les comptes à mot de passe donnent
- * accès au serveur (filtres, absence, étiquettes, annuaire). Un compte Google
- * n'a rien à y faire.
- */
-
 import { useState } from "react";
 import type { Account } from "@/lib/accounts";
 import { useMailStore } from "@/lib/store";
@@ -11,7 +5,6 @@ import { useMailStore } from "@/lib/store";
 export { zimbraAccountOf } from "@/lib/zimbra";
 
 export function useZimbraAccount(): {
-  /** Tous les comptes, pour distinguer « aucun » de « que des comptes OAuth ». */
   accounts: Account[];
   zimbra: Account[];
   account: Account | null;
