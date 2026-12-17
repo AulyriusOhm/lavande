@@ -68,18 +68,20 @@ function CalendarSuggestions({
         </span>
       </SectionTitle>
       <div className="px-5">
-        {eventSuggestions.map((suggestion, index) => (
-          <EventSuggestionRow
-            key={suggestion.id}
-            suggestion={suggestion}
-            account={sourceAccountLabel(accounts, suggestion.account)}
-            mail={mails.find((mail) => mail.id === suggestion.mailId)}
-            last={index === eventSuggestions.length - 1}
-            onAccept={() => onAcceptSuggestion?.(draftFromSuggestion(suggestion))}
-            onOpenMail={(mail) => openMessage(mail)}
-            onDismiss={() => onDismissSuggestion?.(suggestion)}
-          />
-        ))}
+        <div className="brise-wave-subtle rounded-2xl border border-accent-ring/45 bg-accent-soft/35 px-3 py-1">
+          {eventSuggestions.map((suggestion, index) => (
+            <EventSuggestionRow
+              key={suggestion.id}
+              suggestion={suggestion}
+              account={sourceAccountLabel(accounts, suggestion.account)}
+              mail={mails.find((mail) => mail.id === suggestion.mailId)}
+              last={index === eventSuggestions.length - 1}
+              onAccept={() => onAcceptSuggestion?.(draftFromSuggestion(suggestion))}
+              onOpenMail={(mail) => openMessage(mail)}
+              onDismiss={() => onDismissSuggestion?.(suggestion)}
+            />
+          ))}
+        </div>
       </div>
     </section>
   );

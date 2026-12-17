@@ -4370,7 +4370,7 @@ export function DesktopInbox({
             ) : (
               <motion.div
                 key="empty"
-                className="min-h-0 flex-1"
+                className="brise-wave-subtle min-h-0 flex-1"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}

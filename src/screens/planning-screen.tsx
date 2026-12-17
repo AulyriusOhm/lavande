@@ -404,7 +404,7 @@ export function PlanningScreen({
                       run: () => onDismissSuggestion(suggestion),
                     }}
                   >
-                    <div className="flex items-center gap-3 rounded-2xl border border-dashed border-accent-ring/70 bg-accent-soft/50 px-3 py-2.5 transition-colors hover:border-accent hover:bg-accent-soft">
+                    <div className="brise-wave flex items-center gap-3 rounded-2xl border border-dashed border-accent-ring/70 bg-accent-soft/50 px-3 py-2.5 transition-colors hover:border-accent hover:bg-accent-soft">
                       <button
                         type="button"
                         onClick={() => onAddSuggestion(suggestion)}

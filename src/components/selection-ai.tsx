@@ -295,7 +295,7 @@ export function AiActionPlanPanel({
       role="region"
       aria-label="Actions préparées par l'IA"
       data-testid="ai-action-plan"
-      className="border-b border-line bg-surface-2/80 px-5 py-3 backdrop-blur"
+      className="brise-wave border-b border-accent-ring/45 bg-accent-soft/45 px-5 py-3 backdrop-blur"
     >
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">

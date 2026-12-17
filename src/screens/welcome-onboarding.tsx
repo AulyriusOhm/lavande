@@ -78,7 +78,7 @@ export function WelcomeOnboarding({
     <div
       data-testid="welcome-onboarding"
       className={cn(
-        "relative flex h-full w-full flex-col overflow-y-auto bg-canvas no-scrollbar",
+        "brise-wave-subtle relative flex h-full w-full flex-col overflow-y-auto bg-canvas no-scrollbar",
         desktop ? "justify-center px-10 py-10" : "px-6 pt-10 pb-8",
       )}
     >

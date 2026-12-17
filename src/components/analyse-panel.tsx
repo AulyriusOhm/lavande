@@ -207,7 +207,12 @@ export function AnalysePanel({
 
   const content = (
     <>
-      <div className="flex items-start gap-2">
+      <div
+        className={cn(
+          "brise-wave -mx-5 flex items-start gap-2 border-accent-ring/45 bg-accent-soft/55 px-5 py-3",
+          mobile ? "mb-2 border-y" : "-mt-3 mb-2 border-b",
+        )}
+      >
         <div className="min-w-0 flex-1">
           <p className="flex items-center gap-1.5 text-[11px] font-bold tracking-[0.14em] text-accent-ink uppercase">
             <Sparkles className="size-3.5" strokeWidth={2.6} />

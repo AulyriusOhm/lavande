@@ -105,9 +105,9 @@ export function UpdatePopup() {
         role="alertdialog"
         aria-modal="true"
         aria-label={`Mise à jour Lavande ${version}`}
-        className="relative w-full max-w-[500px] rounded-[26px] border border-line bg-surface p-5 shadow-[0_44px_96px_-48px_var(--accent)]"
+        className="relative w-full max-w-[500px] overflow-hidden rounded-[26px] border border-line bg-surface p-5 shadow-[0_44px_96px_-48px_var(--accent)]"
       >
-        <div className="flex items-center gap-3.5">
+        <div className="brise-wave -mx-5 -mt-5 mb-4 flex items-center gap-3.5 border-b border-line bg-accent-soft/50 px-5 py-4">
           <span className="grid size-11 shrink-0 place-items-center rounded-[15px] bg-gradient-to-br from-accent to-accent-ring text-accent-contrast shadow-[0_10px_24px_-12px_var(--accent)]">
             {running || failure ? (
               <RotateCw className={cn("size-5", running && "animate-spin")} strokeWidth={2} />

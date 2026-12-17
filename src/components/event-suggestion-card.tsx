@@ -26,7 +26,7 @@ export function EventSuggestionCard({
   return (
     <div
       data-testid="event-suggestion-card"
-      className="rounded-[18px] border border-dashed border-accent-ring/70 bg-accent-soft/40 p-2.5"
+      className="brise-wave rounded-[18px] border border-dashed border-accent-ring/70 bg-accent-soft/40 p-2.5"
     >
       <div className="flex items-center gap-1.5">
         <span

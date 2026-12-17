@@ -183,7 +183,7 @@ export function ReplySuggestSheet({
       subtitle="Propositions à partir de toute la conversation du fil"
       onClose={onClose}
     >
-      <div className="mt-3 rounded-2xl border border-line bg-surface-2/60 p-3">
+      <div className="brise-wave mt-3 rounded-2xl border border-accent-ring/45 bg-accent-soft/40 p-3">
         <label htmlFor="assist-brief" className="text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">
           Ta consigne
         </label>

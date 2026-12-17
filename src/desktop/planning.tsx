@@ -380,7 +380,7 @@ export function DesktopPlanning({
       {updatesList.length > 0 ? (
         <div
           data-testid="planning-reply-banner"
-          className="mx-5 mt-3 flex shrink-0 flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-accent-ring/55 bg-accent-soft/35 px-4 py-2.5"
+          className="brise-wave-subtle mx-5 mt-3 flex shrink-0 flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-accent-ring/55 bg-accent-soft/35 px-4 py-2.5"
         >
           <div className="flex min-w-0 items-center gap-2.5">
             <span className="grid size-7 shrink-0 place-items-center rounded-xl bg-accent/15 text-accent-ink">
@@ -411,7 +411,7 @@ export function DesktopPlanning({
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.3, delay: index * 0.05, ease: [0.22, 1, 0.36, 1] }}
-              className="relative w-[276px] shrink-0 rounded-[20px] border border-dashed border-accent-ring/70 bg-accent-soft/40 p-3 transition-colors duration-200 hover:border-accent-ring hover:bg-accent-soft/70"
+              className="brise-wave relative w-[276px] shrink-0 rounded-[20px] border border-dashed border-accent-ring/70 bg-accent-soft/40 p-3 transition-colors duration-200 hover:border-accent-ring hover:bg-accent-soft/70"
             >
               {index === 0 ? <BorderBeam /> : null}
               <button

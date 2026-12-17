@@ -448,3 +448,36 @@
 .rich-editor-content blockquote {
   border-left-color: var(--accent-ring);
 }
+
+/* Signature visuelle Brise : onde topographique en fond droit des surfaces IA et écrans clés. */
+.brise-wave,
+.brise-wave-subtle {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+.brise-wave::after,
+.brise-wave-subtle::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: url("./assets/brise-wave.svg");
+  background-size: auto 100%;
+  background-position: right bottom;
+  background-repeat: no-repeat;
+}
+.brise-wave::after {
+  opacity: 0.9;
+}
+.dark .brise-wave::after {
+  opacity: 0.75;
+}
+.brise-wave-subtle::after {
+  opacity: 0.45;
+  background-size: auto 55%;
+}
+.dark .brise-wave-subtle::after {
+  opacity: 0.35;
+}
