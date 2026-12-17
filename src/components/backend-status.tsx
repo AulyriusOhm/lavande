@@ -2,7 +2,7 @@ import { useRef } from "react";
 import { AlertTriangle, Loader2, Lock, RefreshCw, Trash2 } from "lucide-react";
 import { motion } from "motion/react";
 import { useMailStore } from "@/lib/store";
-import { isRemote } from "@/lib/connection";
+import { connectionMode } from "@/lib/connection";
 import { useEscapeLayer } from "@/desktop/escape";
 import { useBackLayer } from "@/lib/back";
 import { useFocusTrap } from "@/components/ui/modal-dialog";
@@ -26,10 +26,10 @@ export function BackendBanner({ variant = "mobile" }: { variant?: "mobile" | "de
         <AlertTriangle className="mt-0.5 size-4 shrink-0" strokeWidth={2.4} />
         <div className="min-w-0 leading-snug">
           <p className="text-[12px] font-bold">
-            {isRemote() ? (
-              "Impossible de joindre le serveur Lavande. Vérifie ta connexion ou réessaie."
+            {connectionMode() !== "local" ? (
+              "Impossible de joindre le serveur Lavande. Reconnexion automatique en cours…"
             ) : import.meta.env.VITE_DISTRIBUTION === "1" ? (
-              "Le service d'arrière-plan de Lavande ne répond pas. Redémarre l'application ou réessaie."
+              "Le service d'arrière-plan de Lavande démarre ou ne répond pas. Reconnexion automatique en cours…"
             ) : (
               <>
                 Le service mail local ne répond pas. Démarre-le avec{" "}

@@ -1244,7 +1244,7 @@ function transport(error: unknown): ApiError {
   return new ApiError(error instanceof Error ? error.message : "échec réseau", "network", 0);
 }
 
-const REMOTE_GET_RETRY_DELAYS_MS = [250, 750] as const;
+const GET_RETRY_DELAYS_MS = [250, 750] as const;
 
 function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted) {
@@ -1264,7 +1264,9 @@ function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 function isTransientNetworkError(error: unknown): boolean {
-  if (error instanceof ApiError) return false;
+  if (error instanceof ApiError) {
+    return error.status === 502 || error.status === 503 || error.status === 504;
+  }
   if (error instanceof DOMException && error.name === "AbortError") return false;
   return true;
 }
@@ -1283,7 +1285,7 @@ async function daemonFetch<T>(
 
   const method = (options.method ?? "GET").toUpperCase();
   const maxRetries =
-    isRemote() && (method === "GET" || method === "HEAD") ? REMOTE_GET_RETRY_DELAYS_MS.length : 0;
+    method === "GET" || method === "HEAD" ? GET_RETRY_DELAYS_MS.length : 0;
 
   const run = async (): Promise<T> => {
     const token = await apiToken();
@@ -1300,7 +1302,8 @@ async function daemonFetch<T>(
     // En remote le serveur est d'une autre origine que le webview : le fetch du
     // webview échouerait sur le CORS, la requête part donc côté Rust. Les
     // lectures idempotentes tolèrent deux courtes reprises sur coupure réseau
-    // transitoire (sortie de veille Android, bascule Wi-Fi/4G, reset TLS).
+    // transitoire ou redémarrage du service (démarrage démon, 502/503/504,
+    // sortie de veille Android, bascule Wi-Fi/4G, reset TLS).
     for (let attempt = 0; ; attempt += 1) {
       try {
         const response = isRemote() ? await remoteFetch(url, request) : await fetch(url, request);
@@ -1314,7 +1317,7 @@ async function daemonFetch<T>(
         ) {
           throw error;
         }
-        await sleepAbortable(REMOTE_GET_RETRY_DELAYS_MS[attempt], controller.signal);
+        await sleepAbortable(GET_RETRY_DELAYS_MS[attempt], controller.signal);
       }
     }
   };

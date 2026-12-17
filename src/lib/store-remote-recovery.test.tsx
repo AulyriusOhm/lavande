@@ -7,17 +7,18 @@ import { PrefsProvider } from "@/lib/prefs";
 import { MailStoreProvider, useMailStore } from "@/lib/store";
 import { createMemoryStorage } from "@/lib/sync/storage";
 
-const { accounts, listDecisions } = vi.hoisted(() => ({
+const { accounts, listDecisions, remoteFlag } = vi.hoisted(() => ({
   accounts: vi.fn(),
   listDecisions: vi.fn(async () => []),
+  remoteFlag: { value: true },
 }));
 
 vi.mock("@/lib/connection", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/connection")>();
   return {
     ...actual,
-    isRemote: () => true,
-    remoteServerUrl: () => "https://lavande.exemple",
+    isRemote: () => remoteFlag.value,
+    remoteServerUrl: () => (remoteFlag.value ? "https://lavande.exemple" : null),
   };
 });
 
@@ -52,6 +53,7 @@ function mount() {
 
 beforeEach(() => {
   window.localStorage.clear();
+  remoteFlag.value = true;
   accounts.mockReset();
   listDecisions.mockClear();
   vi.stubEnv("VITE_MAIL_BACKEND", "api");
@@ -114,5 +116,27 @@ describe("reprise auto de la boîte en mode remote", () => {
 
     expect(accounts).toHaveBeenCalledTimes(1);
     expect(result.current.phase).toBe("offline");
+  });
+
+  it("reprend automatiquement en mode local quand le démon démarre après un échec Load failed", async () => {
+    remoteFlag.value = false;
+    accounts.mockRejectedValueOnce(new ApiError("Load failed", "network", 0)).mockResolvedValueOnce([]);
+    const { result } = mount();
+    await waitFor(() => expect(result.current.phase).toBe("offline"));
+
+    await waitFor(() => expect(result.current.phase).toBe("empty"), { timeout: 2500 });
+    expect(accounts).toHaveBeenCalledTimes(2);
+  });
+
+  it("reprend automatiquement sur erreur 502/503 de redémarrage serveur", async () => {
+    remoteFlag.value = false;
+    accounts
+      .mockRejectedValueOnce(new ApiError("le service a répondu 502", "config", 502))
+      .mockResolvedValueOnce([]);
+    const { result } = mount();
+    await waitFor(() => expect(result.current.phase).toBe("offline"));
+
+    await waitFor(() => expect(result.current.phase).toBe("empty"), { timeout: 2500 });
+    expect(accounts).toHaveBeenCalledTimes(2);
   });
 });

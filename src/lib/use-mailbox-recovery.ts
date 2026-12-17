@@ -1,11 +1,27 @@
 import { useEffect, useRef } from "react";
 import { ApiError } from "@/lib/api";
-import { isRemote } from "@/lib/connection";
 import type { BackendPhase } from "@/lib/store";
 
 const BASE_DELAY_MS = 1_000;
-const MAX_TIMER_ATTEMPTS = 6;
+const MAX_DELAY_MS = 30_000;
 
+function isTransientBackendFailure(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return false;
+  return (
+    error.kind === "network" ||
+    error.kind === "timeout" ||
+    error.status === 502 ||
+    error.status === 503 ||
+    error.status === 504
+  );
+}
+
+/**
+ * Reprise automatique de la boîte lorsque le service (démon local en cours de
+ * démarrage/mise à jour, ou serveur distant / webmail en redémarrage) échoue
+ * de manière transitoire. Réessaie en backoff exponentiel plafonné à 30 s,
+ * ainsi qu'au retour réseau / premier plan.
+ */
 export function useMailboxRecovery(
   phase: BackendPhase | null,
   error: unknown,
@@ -16,13 +32,10 @@ export function useMailboxRecovery(
   useEffect(() => {
     if (phase === "ready" || phase === "empty" || phase === null) attempts.current = 0;
     if (phase !== "offline") return;
-    const transient =
-      error instanceof ApiError && (error.kind === "network" || error.kind === "timeout");
-    if (!transient) {
+    if (!isTransientBackendFailure(error)) {
       attempts.current = 0;
       return;
     }
-    if (!isRemote()) return;
     let started = false;
     let timer: number | null = null;
     const wake = () => {
@@ -38,9 +51,8 @@ export function useMailboxRecovery(
     window.addEventListener("online", wake);
     window.addEventListener("lavande:app-resume", wake);
     document.addEventListener("visibilitychange", onVisibility);
-    if (attempts.current < MAX_TIMER_ATTEMPTS) {
-      timer = window.setTimeout(wake, BASE_DELAY_MS * 2 ** attempts.current);
-    }
+    const delay = Math.min(MAX_DELAY_MS, BASE_DELAY_MS * 2 ** Math.min(attempts.current, 5));
+    timer = window.setTimeout(wake, delay);
     return () => {
       window.removeEventListener("online", wake);
       window.removeEventListener("lavande:app-resume", wake);

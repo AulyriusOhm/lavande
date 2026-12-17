@@ -31,7 +31,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::http::{header, HeaderName, HeaderValue, Method};
+use axum::http::{HeaderName, HeaderValue, Method, header};
 use axum::routing::get;
 use axum::{Json, Router};
 use tokio::signal;
@@ -187,7 +187,10 @@ impl RotatingLogWriter {
         };
         if let Some(file) = guard.as_mut() {
             let _ = file.write_all(buf);
-            if file.metadata().is_ok_and(|meta| meta.len() >= MAX_LOG_BYTES) {
+            if file
+                .metadata()
+                .is_ok_and(|meta| meta.len() >= MAX_LOG_BYTES)
+            {
                 *guard = None;
                 let rotated = self.path.with_extension("log.1");
                 let _ = std::fs::rename(&self.path, &rotated);
@@ -246,6 +249,31 @@ pub fn init_logging(log_dir: Option<&std::path::Path>) {
     }
 }
 
+/// Binds `bind` with a short retry window on `AddrInUse` so a relaunch right
+/// after an update waits for the previous process to release the loopback port.
+async fn bind_with_retry(bind: &str) -> Result<tokio::net::TcpListener, String> {
+    const RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(250);
+    const MAX_ATTEMPTS: usize = 40;
+    for attempt in 1..=MAX_ATTEMPTS {
+        match tokio::net::TcpListener::bind(bind).await {
+            Ok(listener) => return Ok(listener),
+            Err(error)
+                if error.kind() == std::io::ErrorKind::AddrInUse && attempt < MAX_ATTEMPTS =>
+            {
+                if attempt == 1 {
+                    tracing::warn!(
+                        address = bind,
+                        "port local encore occupé au redémarrage, nouvelle tentative en cours"
+                    );
+                }
+                tokio::time::sleep(RETRY_DELAY).await;
+            }
+            Err(error) => return Err(format!("impossible d'écouter sur {bind} : {error}")),
+        }
+    }
+    unreachable!()
+}
+
 /// Binds `bind` and serves the API until the process ends. Used by the daemon
 /// and by the Tauri shell, which embeds the router in the app itself.
 pub async fn serve(bind: &str, data_dir: PathBuf, tls: TlsOptions) -> Result<(), String> {
@@ -255,19 +283,42 @@ pub async fn serve(bind: &str, data_dir: PathBuf, tls: TlsOptions) -> Result<(),
             .await
             .map_err(|error| format!("ouverture de {} : {error}", data_dir.display()))?,
     );
-    let listener = tokio::net::TcpListener::bind(bind)
-        .await
-        .map_err(|error| format!("impossible d'écouter sur {bind} : {error}"))?;
+    let listener = bind_with_retry(bind).await?;
     tracing::info!(
         address = bind,
         data = %data_dir.display(),
         token_file = %data_dir.join(token::TOKEN_FILE).display(),
         "API mail à l'écoute"
     );
-    events::watch_all(&state).await;
+    let watch_state = Arc::clone(&state);
+    tokio::spawn(async move {
+        events::watch_all(&watch_state).await;
+    });
     events::spawn_background_folder_sync(&state);
     backup::spawn_local_scheduler(Arc::clone(&state));
     axum::serve(listener, app(state))
         .await
         .map_err(|error| format!("serveur arrêté : {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bind_with_retry;
+
+    #[tokio::test]
+    async fn bind_with_retry_waits_for_port_release() {
+        let holder = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind éphémère");
+        let addr = holder.local_addr().expect("local_addr").to_string();
+        let releaser = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            drop(holder);
+        });
+        let listener = bind_with_retry(&addr)
+            .await
+            .expect("reprise du port après libération");
+        releaser.await.expect("releaser");
+        assert_eq!(listener.local_addr().expect("addr").to_string(), addr);
+    }
 }
