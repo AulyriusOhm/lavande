@@ -2912,7 +2912,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                             Protocole
                           </span>
                           <div className="mt-1.5 flex gap-1.5">
-                            {(["systemone", "jev"] as DecisionProtocol[]).map((proto) => (
+                            {(["systemone", "jev", "google"] as DecisionProtocol[]).map((proto) => (
                               <button
                                 key={proto}
                                 type="button"
@@ -2925,7 +2925,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                                     : "border-line bg-surface text-ink-soft",
                                 )}
                               >
-                                {proto === "systemone" ? "SystemOne" : "Jev"}
+                                {proto === "systemone" ? "SystemOne" : proto === "jev" ? "Jev" : "Google"}
                               </button>
                             ))}
                           </div>
@@ -2939,6 +2939,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                               [
                                 { id: "bearer", label: "Bearer" },
                                 { id: "api_key", label: "Api-Key" },
+                                { id: "x_goog_api_key", label: "x-goog" },
                                 { id: "none", label: "Aucune" },
                               ] as { id: DecisionAuthHeader; label: string }[]
                             ).map((opt) => (

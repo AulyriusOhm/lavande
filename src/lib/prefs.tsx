@@ -503,13 +503,19 @@ export const asDecision = (value: unknown): DecisionConfig => {
     raw.provider === "neuralwatt" ||
     raw.provider === "baseten" ||
     raw.provider === "jev" ||
+    raw.provider === "google" ||
     raw.provider === "custom"
       ? raw.provider
       : DEFAULT_DECISION.provider;
   const protocol: DecisionProtocol =
-    raw.protocol === "jev" || raw.protocol === "systemone" ? raw.protocol : DEFAULT_DECISION.protocol;
+    raw.protocol === "jev" || raw.protocol === "systemone" || raw.protocol === "google"
+      ? raw.protocol
+      : DEFAULT_DECISION.protocol;
   const authHeader: DecisionAuthHeader =
-    raw.authHeader === "api_key" || raw.authHeader === "none" || raw.authHeader === "bearer"
+    raw.authHeader === "api_key" ||
+    raw.authHeader === "x_goog_api_key" ||
+    raw.authHeader === "none" ||
+    raw.authHeader === "bearer"
       ? raw.authHeader
       : DEFAULT_DECISION.authHeader;
   const notifMode: NotifFilterMode =

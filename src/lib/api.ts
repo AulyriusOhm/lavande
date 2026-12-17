@@ -733,11 +733,11 @@ export type ApiCustomCategory = {
 
 export type ApiDecisionConfig = {
   enabled: boolean;
-  provider: "neuralwatt" | "baseten" | "jev" | "custom";
-  protocol: "systemone" | "jev";
+  provider: "neuralwatt" | "baseten" | "jev" | "google" | "custom";
+  protocol: "systemone" | "jev" | "google";
   endpoint: string;
   model: string;
-  auth_header: "bearer" | "api_key" | "none";
+  auth_header: "bearer" | "api_key" | "x_goog_api_key" | "none";
   thresholds: ApiDecisionThresholds;
   custom_categories: ApiCustomCategory[];
   default_inbox_filter: string;

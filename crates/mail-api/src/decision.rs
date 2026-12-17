@@ -18,7 +18,7 @@ use lavande_mail::tls::TlsOptions;
 use lavande_mail::totp;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::error::ApiError;
@@ -35,6 +35,7 @@ pub const TRIAGE_SCHEMA_VERSION: i64 = 3;
 pub const NEURALWATT_ENDPOINT: &str = "https://api.neuralwatt.com/v1/systemone";
 pub const BASETEN_ENDPOINT: &str = "https://inference.baseten.co/v1/systemone";
 pub const JEV_ENDPOINT: &str = "https://api.typesafe.ai/v1/decide";
+pub const GOOGLE_ENDPOINT: &str = "https://generativelanguage.googleapis.com/v1beta/decisions";
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(20);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -48,6 +49,7 @@ pub enum DecisionProvider {
     Neuralwatt,
     Baseten,
     Jev,
+    Google,
     Custom,
 }
 
@@ -57,6 +59,7 @@ pub enum DecisionProtocol {
     #[default]
     Systemone,
     Jev,
+    Google,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -65,6 +68,7 @@ pub enum DecisionAuthHeader {
     #[default]
     Bearer,
     ApiKey,
+    XGoogApiKey,
     None,
 }
 
@@ -595,34 +599,78 @@ fn build_http_client(tls: &TlsOptions, timeout: Duration) -> Result<Client, ApiE
         .map_err(|error| ApiError::internal("decision", format!("client HTTP : {error}")))
 }
 
-fn auth_header_value(
+fn auth_header_pair(
     kind: DecisionAuthHeader,
     api_key: Option<&str>,
-) -> Result<Option<String>, ApiError> {
+) -> Result<Option<(&'static str, String)>, ApiError> {
+    let require_key = || {
+        api_key
+            .map(str::trim)
+            .filter(|k| !k.is_empty())
+            .ok_or_else(|| {
+                ApiError::conflict("decision", "Clé API du modèle de décision manquante")
+            })
+    };
     match kind {
         DecisionAuthHeader::None => Ok(None),
-        DecisionAuthHeader::Bearer => {
-            let key = api_key
-                .map(str::trim)
-                .filter(|k| !k.is_empty())
-                .ok_or_else(|| {
-                    ApiError::conflict("decision", "Clé API du modèle de décision manquante")
-                })?;
-            Ok(Some(format!("Bearer {key}")))
-        }
-        DecisionAuthHeader::ApiKey => {
-            let key = api_key
-                .map(str::trim)
-                .filter(|k| !k.is_empty())
-                .ok_or_else(|| {
-                    ApiError::conflict("decision", "Clé API du modèle de décision manquante")
-                })?;
-            Ok(Some(format!("Api-Key {key}")))
-        }
+        DecisionAuthHeader::Bearer => Ok(Some((
+            "authorization",
+            format!("Bearer {}", require_key()?),
+        ))),
+        DecisionAuthHeader::ApiKey => Ok(Some((
+            "authorization",
+            format!("Api-Key {}", require_key()?),
+        ))),
+        DecisionAuthHeader::XGoogApiKey => Ok(Some(("x-goog-api-key", require_key()?.to_string()))),
     }
 }
 
-/// Exécute un appel vers le modèle de décision (SystemOne ou Jev).
+fn build_request_body(
+    protocol: DecisionProtocol,
+    model: &str,
+    state_payload: Value,
+    questions: BTreeMap<String, DecisionQuestion>,
+) -> Value {
+    if protocol != DecisionProtocol::Google {
+        return json!({
+            "model": model,
+            "state": state_payload,
+            "questions": questions,
+        });
+    }
+    let input = match state_payload {
+        Value::String(text) => Value::String(text),
+        other => Value::String(serde_json::to_string(&other).unwrap_or_default()),
+    };
+    let mut mapped = serde_json::Map::with_capacity(questions.len());
+    for (name, question) in questions {
+        let entry = match question {
+            DecisionQuestion::Score {
+                instructions,
+                criteria,
+            } => {
+                let mut legend = serde_json::Map::with_capacity(criteria.len());
+                for (index, label) in criteria.into_iter().enumerate() {
+                    legend.insert((index + 1).to_string(), Value::String(label));
+                }
+                json!({
+                    "type": "score",
+                    "instructions": instructions,
+                    "legend": Value::Object(legend),
+                })
+            }
+            other => serde_json::to_value(other).unwrap_or(Value::Null),
+        };
+        mapped.insert(name, entry);
+    }
+    json!({
+        "model": model,
+        "input": input,
+        "questions": Value::Object(mapped),
+    })
+}
+
+/// Exécute un appel vers le modèle de décision (SystemOne, Jev ou Google Decisions).
 pub async fn decide_with_config(
     tls: &TlsOptions,
     config: &DecisionConfig,
@@ -639,22 +687,18 @@ pub async fn decide_with_config(
             "Endpoint et modèle de décision requis",
         ));
     }
-    let auth = auth_header_value(config.auth_header, api_key)?;
+    let auth = auth_header_pair(config.auth_header, api_key)?;
     let client = build_http_client(tls, timeout)?;
 
-    let body = json!({
-        "model": model,
-        "state": state_payload,
-        "questions": questions,
-    });
+    let body = build_request_body(config.protocol, model, state_payload, questions);
 
     let started = Instant::now();
     let mut req = client
         .post(endpoint)
         .header("content-type", "application/json")
         .header("accept", "application/json");
-    if let Some(header_val) = auth {
-        req = req.header("authorization", header_val);
+    if let Some((header_name, header_val)) = auth {
+        req = req.header(header_name, header_val);
     }
 
     let response = req
@@ -734,7 +778,12 @@ pub fn parse_decision_response(
         }
     }
 
-    let usage = parse_usage(payload.get("usage"));
+    let usage = parse_usage(
+        payload
+            .get("usage")
+            .or_else(|| payload.get("usageMetadata"))
+            .or_else(|| payload.get("usage_metadata")),
+    );
     let energy = payload
         .get("energy")
         .and_then(|v| serde_json::from_value::<DecisionEnergy>(v.clone()).ok());
@@ -814,11 +863,17 @@ fn parse_usage(raw: Option<&Value>) -> DecisionUsage {
     let prompt_tokens = obj
         .get("prompt_tokens")
         .or_else(|| obj.get("input_tokens"))
+        .or_else(|| obj.get("total_input_tokens"))
+        .or_else(|| obj.get("totalInputTokens"))
+        .or_else(|| obj.get("promptTokenCount"))
         .and_then(Value::as_u64)
         .unwrap_or(0);
     let completion_tokens = obj
         .get("completion_tokens")
         .or_else(|| obj.get("output_tokens"))
+        .or_else(|| obj.get("total_output_tokens"))
+        .or_else(|| obj.get("totalOutputTokens"))
+        .or_else(|| obj.get("candidatesTokenCount"))
         .and_then(Value::as_u64)
         .unwrap_or(0);
     DecisionUsage {
@@ -922,19 +977,58 @@ pub fn content_hash(message: &Message, config: &DecisionConfig, team_members: &[
 /// question `category` : ce sont les descriptions qui portent la priorité par tag
 /// (`should_notify`), l'urgence seule ne discriminant pas ce fourre-tout.
 const NOTIFICATION_CRITERIA: [(&str, &str); 13] = [
-    ("order_confirmation", "Confirmation de commande — Mail transactionnel accusant réception d'un achat : « commande #X confirmée », « merci pour votre achat », « merci d'avoir activé votre produit », « votre cadeau a été accepté », « nous avons reçu votre commande », « votre commande est en cuisine », « en attente de paiement », « you have claimed » (jeu, DLC ou clé activé). Émis juste après l'achat ou pendant la préparation. Ne pas confondre avec delivery_tracking (le colis bouge) ni invoice_receipt (le document comptable est disponible). Si le sujet dit « en attente de paiement », marquer une tâche et une priorité haute."),
-    ("login_alert", "Alerte de connexion / sécurité de compte — Notification de sécurité émise par le service lui-même : nouvelle connexion, nouvel appareil, nouvelle adresse IP, application tierce autorisée, clé d'accès ou code d'accès ajouté, mot de passe ou adresse e-mail modifié, alerte de sécurité, alerte de connexion FranceConnect, adresse trouvée dans une fuite de données. Jamais émise par un humain. Priorité haute : c'est le seul type de notification qui peut signaler une intrusion. Ne pas y mettre les codes de vérification, liens magiques, demandes de confirmation ou de réinitialisation (auth_totp) ni les nudges marketing de sécurité (« la sécurité de vos données est une priorité »)."),
-    ("delivery_tracking", "Suivi de livraison — Information d'acheminement d'un colis physique : « votre colis arrive / est en route / a été livré / est déposé », numéro de suivi (Colissimo, Chronopost, Cainiao, DPD, UPS, sendcloud), « nous préparons ta commande », « expédiée », « en transit », « tentative de remise », « prêt à retirer ». Émis par un transporteur ou une boutique pendant le transport. Aucune action requise, sauf « tentative de remise » (colis à récupérer : priorité haute)."),
-    ("account_notice", "Info de compte / administratif — Message de gestion de compte ou de dossier administratif sans enjeu immédiat : ouverture d'espace client, accusé de réception d'une démarche, état des lieux, attestation reçue, dossier de candidature, fermeture d'agence, changement de CGU, politique de comptes inactifs, frais de gestion, permis ou plainte en ligne, message déposé dans une messagerie sécurisée. Distinct de invoice_receipt (pas de document comptable) et de login_alert (pas de sécurité). À archiver plutôt qu'à supprimer."),
-    ("dev_activity", "Activité dev / CI — Notification d'une forge logicielle ou d'un outil de développement : issue créée ou fermée, PR fusionnée, commentaire de revue, build CI en échec ou réussi, release publiée, rapport de monitoring applicatif. Reconnaissable au dépôt entre crochets ([Projet/repo]), au numéro (#42), au SHA, aux noms de fichiers de code (ci.yml, docker.yml). Non urgent par défaut, sauf build en échec sur la branche principale ou rapport de bug critique."),
-    ("invoice_receipt", "Facture / reçu / paie — Document comptable ou de paie mis à disposition : facture, reçu, ticket de caisse, avis d'échéance, relevé de situation, bulletin de paie, attestation fiscale, facture d'abonnement (IONOS, OVH, opérateur, assurance). À conserver : c'est la seule notification qui a une valeur d'archive comptable. Distinct de account_notice (pas de montant) et de order_confirmation (pas de document)."),
-    ("social_digest", "Notification de plateforme — Notification d'activité d'un réseau, d'une boutique de jeux ou d'une communauté : mention, publication ou story partagée, récapitulatif de posts, suggestion d'abonnement, suggestion d'emploi ou de candidature, nouvel abonné, résumé de stream, invitation à un playtest, disponibilité d'une démo ou d'un jeu de la liste de souhaits, code de récompense, invitation à rejoindre une famille ou un groupe. Bruit par nature, nettoyable, sauf mention directe d'une personne connue."),
-    ("newsletter_digest", "Newsletter / digest — Envoi périodique d'information, de veille ou de marketing de masse, non transactionnel : digest produit, actualités, conseils, promotions saisonnières (Black Friday, French Days), liste de souhaits en promotion, lettre d'information d'une association, d'un bailleur ou d'une banque, série d'onboarding. Reconnaissable à la récurrence de l'expéditeur et à l'absence de commande, de facture et d'échéance personnelle. Regroupe newsletters commerciales et associatives (appels au don) ; nettoyable, sauf expéditeur explicitement suivi."),
-    ("messaging_notice", "Message déposé / messagerie — Notification qu'un message humain attend dans une messagerie : messagerie sécurisée d'une banque ou d'une assurance (Crédit Mutuel, Macif), Mon espace santé, ameli, Doctolib, messages de vendeurs d'une place de marché, message privé sur un réseau, fil de support d'un marchand. Le corps du mail ne contient pas le message : il faut aller le lire. Seul type de notification qui mérite d'être marqué « réponse attendue »."),
-    ("system_alert", "Alerte système / quota — Alerte technique d'un service ou d'un appareil : quota atteint, filtrage DNS suspendu, certificat expirant, service indisponible, mise à jour de firmware ou de tunnel à appliquer, rappel d'entretien d'un objet connecté, création ou modification d'instances cloud. Émise par la machine, adressée à l'administrateur du service, jamais marketing. Priorité technique quand le sujet contient « action requise »."),
-    ("survey_request", "Enquête / demande d'avis — Sollicitation d'opinion : enquête de satisfaction, avis après prestation ou commande, sondage institut (IFOP, coteclients, Sphinx, Avis Vérifiés, Immodvisor, Wizville), « votre avis nous intéresse », relance d'enquête. Souvent déguisée en info ou en promo. Aucune action attendue, nettoyable — mais peu prioritaire à supprimer puisque l'utilisateur les garde."),
-    ("finance_activity", "Activité bancaire / crypto — Notification d'opération sur un compte de titres ou de crypto-actifs : achat, conversion, dépôt de fonds, récompenses de staking, vérification d'identité, confirmation de données personnelles. Émise par la plateforme financière. Faible priorité sauf si le mail demande une confirmation (KYC) : dans ce cas, priorité haute."),
-    ("calendar_invite", "Rendez-vous / calendrier — Confirmation, rappel ou préparation d'un rendez-vous daté : médecin, imagerie, coiffeur, prestation, « votre rendez-vous est confirmé le … », « préparation requise pour votre rendez-vous de demain ». Contient toujours une date et une heure. Candidat naturel à un événement de calendrier, pas à une notification : ne jamais supprimer automatiquement."),
+    (
+        "order_confirmation",
+        "Confirmation de commande — Mail transactionnel accusant réception d'un achat : « commande #X confirmée », « merci pour votre achat », « merci d'avoir activé votre produit », « votre cadeau a été accepté », « nous avons reçu votre commande », « votre commande est en cuisine », « en attente de paiement », « you have claimed » (jeu, DLC ou clé activé). Émis juste après l'achat ou pendant la préparation. Ne pas confondre avec delivery_tracking (le colis bouge) ni invoice_receipt (le document comptable est disponible). Si le sujet dit « en attente de paiement », marquer une tâche et une priorité haute.",
+    ),
+    (
+        "login_alert",
+        "Alerte de connexion / sécurité de compte — Notification de sécurité émise par le service lui-même : nouvelle connexion, nouvel appareil, nouvelle adresse IP, application tierce autorisée, clé d'accès ou code d'accès ajouté, mot de passe ou adresse e-mail modifié, alerte de sécurité, alerte de connexion FranceConnect, adresse trouvée dans une fuite de données. Jamais émise par un humain. Priorité haute : c'est le seul type de notification qui peut signaler une intrusion. Ne pas y mettre les codes de vérification, liens magiques, demandes de confirmation ou de réinitialisation (auth_totp) ni les nudges marketing de sécurité (« la sécurité de vos données est une priorité »).",
+    ),
+    (
+        "delivery_tracking",
+        "Suivi de livraison — Information d'acheminement d'un colis physique : « votre colis arrive / est en route / a été livré / est déposé », numéro de suivi (Colissimo, Chronopost, Cainiao, DPD, UPS, sendcloud), « nous préparons ta commande », « expédiée », « en transit », « tentative de remise », « prêt à retirer ». Émis par un transporteur ou une boutique pendant le transport. Aucune action requise, sauf « tentative de remise » (colis à récupérer : priorité haute).",
+    ),
+    (
+        "account_notice",
+        "Info de compte / administratif — Message de gestion de compte ou de dossier administratif sans enjeu immédiat : ouverture d'espace client, accusé de réception d'une démarche, état des lieux, attestation reçue, dossier de candidature, fermeture d'agence, changement de CGU, politique de comptes inactifs, frais de gestion, permis ou plainte en ligne, message déposé dans une messagerie sécurisée. Distinct de invoice_receipt (pas de document comptable) et de login_alert (pas de sécurité). À archiver plutôt qu'à supprimer.",
+    ),
+    (
+        "dev_activity",
+        "Activité dev / CI — Notification d'une forge logicielle ou d'un outil de développement : issue créée ou fermée, PR fusionnée, commentaire de revue, build CI en échec ou réussi, release publiée, rapport de monitoring applicatif. Reconnaissable au dépôt entre crochets ([Projet/repo]), au numéro (#42), au SHA, aux noms de fichiers de code (ci.yml, docker.yml). Non urgent par défaut, sauf build en échec sur la branche principale ou rapport de bug critique.",
+    ),
+    (
+        "invoice_receipt",
+        "Facture / reçu / paie — Document comptable ou de paie mis à disposition : facture, reçu, ticket de caisse, avis d'échéance, relevé de situation, bulletin de paie, attestation fiscale, facture d'abonnement (IONOS, OVH, opérateur, assurance). À conserver : c'est la seule notification qui a une valeur d'archive comptable. Distinct de account_notice (pas de montant) et de order_confirmation (pas de document).",
+    ),
+    (
+        "social_digest",
+        "Notification de plateforme — Notification d'activité d'un réseau, d'une boutique de jeux ou d'une communauté : mention, publication ou story partagée, récapitulatif de posts, suggestion d'abonnement, suggestion d'emploi ou de candidature, nouvel abonné, résumé de stream, invitation à un playtest, disponibilité d'une démo ou d'un jeu de la liste de souhaits, code de récompense, invitation à rejoindre une famille ou un groupe. Bruit par nature, nettoyable, sauf mention directe d'une personne connue.",
+    ),
+    (
+        "newsletter_digest",
+        "Newsletter / digest — Envoi périodique d'information, de veille ou de marketing de masse, non transactionnel : digest produit, actualités, conseils, promotions saisonnières (Black Friday, French Days), liste de souhaits en promotion, lettre d'information d'une association, d'un bailleur ou d'une banque, série d'onboarding. Reconnaissable à la récurrence de l'expéditeur et à l'absence de commande, de facture et d'échéance personnelle. Regroupe newsletters commerciales et associatives (appels au don) ; nettoyable, sauf expéditeur explicitement suivi.",
+    ),
+    (
+        "messaging_notice",
+        "Message déposé / messagerie — Notification qu'un message humain attend dans une messagerie : messagerie sécurisée d'une banque ou d'une assurance (Crédit Mutuel, Macif), Mon espace santé, ameli, Doctolib, messages de vendeurs d'une place de marché, message privé sur un réseau, fil de support d'un marchand. Le corps du mail ne contient pas le message : il faut aller le lire. Seul type de notification qui mérite d'être marqué « réponse attendue ».",
+    ),
+    (
+        "system_alert",
+        "Alerte système / quota — Alerte technique d'un service ou d'un appareil : quota atteint, filtrage DNS suspendu, certificat expirant, service indisponible, mise à jour de firmware ou de tunnel à appliquer, rappel d'entretien d'un objet connecté, création ou modification d'instances cloud. Émise par la machine, adressée à l'administrateur du service, jamais marketing. Priorité technique quand le sujet contient « action requise ».",
+    ),
+    (
+        "survey_request",
+        "Enquête / demande d'avis — Sollicitation d'opinion : enquête de satisfaction, avis après prestation ou commande, sondage institut (IFOP, coteclients, Sphinx, Avis Vérifiés, Immodvisor, Wizville), « votre avis nous intéresse », relance d'enquête. Souvent déguisée en info ou en promo. Aucune action attendue, nettoyable — mais peu prioritaire à supprimer puisque l'utilisateur les garde.",
+    ),
+    (
+        "finance_activity",
+        "Activité bancaire / crypto — Notification d'opération sur un compte de titres ou de crypto-actifs : achat, conversion, dépôt de fonds, récompenses de staking, vérification d'identité, confirmation de données personnelles. Émise par la plateforme financière. Faible priorité sauf si le mail demande une confirmation (KYC) : dans ce cas, priorité haute.",
+    ),
+    (
+        "calendar_invite",
+        "Rendez-vous / calendrier — Confirmation, rappel ou préparation d'un rendez-vous daté : médecin, imagerie, coiffeur, prestation, « votre rendez-vous est confirmé le … », « préparation requise pour votre rendez-vous de demain ». Contient toujours une date et une heure. Candidat naturel à un événement de calendrier, pas à une notification : ne jamais supprimer automatiquement.",
+    ),
 ];
 
 pub fn build_triage_questions(
@@ -1451,6 +1545,59 @@ mod tests {
         assert_eq!(parsed.usage.completion_tokens, 0);
         assert_eq!(parsed.answers["urgency"].score, Some(2.4));
         assert!(parsed.energy.is_none());
+    }
+
+    #[test]
+    fn google_protocol_builds_input_and_legend_and_parses_usage_metadata() {
+        let mut questions = BTreeMap::new();
+        questions.insert(
+            "is_urgent".to_string(),
+            DecisionQuestion::Noul {
+                instructions: "Urgent ?".to_string(),
+            },
+        );
+        questions.insert(
+            "urgency".to_string(),
+            DecisionQuestion::Score {
+                instructions: "Niveau".to_string(),
+                criteria: vec!["Basse".to_string(), "Haute".to_string()],
+            },
+        );
+        let body = build_request_body(
+            DecisionProtocol::Google,
+            "gemini-decision-2",
+            json!({ "subject": "Facture" }),
+            questions,
+        );
+        assert_eq!(body["model"], "gemini-decision-2");
+        assert!(body.get("state").is_none());
+        assert_eq!(body["input"], r#"{"subject":"Facture"}"#);
+        assert_eq!(body["questions"]["urgency"]["legend"]["1"], "Basse");
+        assert_eq!(body["questions"]["urgency"]["legend"]["2"], "Haute");
+        assert!(body["questions"]["urgency"].get("criteria").is_none());
+
+        let header = auth_header_pair(DecisionAuthHeader::XGoogApiKey, Some("AIza-test"))
+            .expect("header")
+            .expect("some");
+        assert_eq!(header, ("x-goog-api-key", "AIza-test".to_string()));
+
+        let raw = br#"{
+            "answers": {
+                "is_urgent": { "noul": 0.91, "confidence": 0.96 },
+                "category": { "choice": "important", "probabilities": { "important": 0.88, "info": 0.12 }, "confidence": 0.93 }
+            },
+            "usageMetadata": { "total_input_tokens": 64, "total_output_tokens": 0 }
+        }"#;
+        let parsed = parse_decision_response(raw, "gemini-decision-2", 45).expect("parse");
+        assert_eq!(parsed.model, "gemini-decision-2");
+        assert_eq!(parsed.usage.prompt_tokens, 64);
+        assert_eq!(parsed.usage.completion_tokens, 0);
+        assert_eq!(parsed.answers["is_urgent"].noul, Some(0.91));
+        assert_eq!(parsed.answers["is_urgent"].confidence, Some(0.96));
+        assert_eq!(
+            parsed.answers["category"].choice.as_deref(),
+            Some("important")
+        );
     }
 
     #[test]

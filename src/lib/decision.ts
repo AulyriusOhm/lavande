@@ -10,9 +10,9 @@ import { endpointHost } from "@/lib/ai-stats";
  * fournisseur, clé API et statistiques dédiés.
  */
 
-export type DecisionProvider = "neuralwatt" | "baseten" | "jev" | "custom";
-export type DecisionProtocol = "systemone" | "jev";
-export type DecisionAuthHeader = "bearer" | "api_key" | "none";
+export type DecisionProvider = "neuralwatt" | "baseten" | "jev" | "google" | "custom";
+export type DecisionProtocol = "systemone" | "jev" | "google";
+export type DecisionAuthHeader = "bearer" | "api_key" | "x_goog_api_key" | "none";
 export type NotifFilterMode = "all" | "smart" | "urgent_only";
 export type ThresholdPresetId = "prudent" | "balanced" | "strict";
 
@@ -153,6 +153,7 @@ export type MailDecision = {
 export const NEURALWATT_ENDPOINT = "https://api.neuralwatt.com/v1/systemone";
 export const BASETEN_ENDPOINT = "https://inference.baseten.co/v1/systemone";
 export const JEV_ENDPOINT = "https://api.typesafe.ai/v1/decide";
+export const GOOGLE_DECISION_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/decisions";
 
 export const THRESHOLD_PRESETS: Record<
   ThresholdPresetId,
@@ -213,6 +214,14 @@ export const DECISION_PROVIDERS: {
     protocol: "jev",
     authHeader: "bearer",
     models: ["jev-latest", "jev-1.14.0"],
+  },
+  {
+    id: "google",
+    label: "Google",
+    endpoint: GOOGLE_DECISION_ENDPOINT,
+    protocol: "google",
+    authHeader: "x_goog_api_key",
+    models: ["gemini-decision-2", "gemini-decision-1"],
   },
   {
     id: "custom",
@@ -525,11 +534,39 @@ async function decisionFetch(url: string, init: RequestInit): Promise<Response> 
   return fetch(url, init);
 }
 
-function authHeaderFor(config: Pick<DecisionConfig, "authHeader" | "apiKey">): string | null {
+function authHeaderEntry(
+  config: Pick<DecisionConfig, "authHeader" | "apiKey">,
+): [string, string] | null {
   if (config.authHeader === "none") return null;
   const key = config.apiKey.trim();
   if (!key) return null;
-  return config.authHeader === "api_key" ? `Api-Key ${key}` : `Bearer ${key}`;
+  if (config.authHeader === "x_goog_api_key") return ["x-goog-api-key", key];
+  return ["authorization", config.authHeader === "api_key" ? `Api-Key ${key}` : `Bearer ${key}`];
+}
+
+function buildDirectRequestBody(
+  protocol: DecisionProtocol,
+  model: string,
+  state: unknown,
+  questions: Record<string, DecisionQuestion>,
+): Record<string, unknown> {
+  if (protocol !== "google") {
+    return { model, state, questions };
+  }
+  const input = typeof state === "string" ? state : JSON.stringify(state);
+  const mapped: Record<string, unknown> = {};
+  for (const [name, q] of Object.entries(questions)) {
+    if (q.type === "score") {
+      const legend: Record<string, string> = {};
+      q.criteria.forEach((label, index) => {
+        legend[String(index + 1)] = label;
+      });
+      mapped[name] = { type: "score", instructions: q.instructions, legend };
+    } else {
+      mapped[name] = q;
+    }
+  }
+  return { model, input, questions: mapped };
 }
 
 /** Parse indifféremment NeuralWatt (`/v1/systemone`), Baseten/vLLM et Jev (`/v1/decide`). */
@@ -596,19 +633,37 @@ export function parseDecisionPayload(
   }
 
   const usageRaw =
-    obj.usage && typeof obj.usage === "object" ? (obj.usage as Record<string, unknown>) : null;
+    (obj.usage && typeof obj.usage === "object" ? (obj.usage as Record<string, unknown>) : null) ??
+    (obj.usageMetadata && typeof obj.usageMetadata === "object"
+      ? (obj.usageMetadata as Record<string, unknown>)
+      : null) ??
+    (obj.usage_metadata && typeof obj.usage_metadata === "object"
+      ? (obj.usage_metadata as Record<string, unknown>)
+      : null);
   const prompt =
     typeof usageRaw?.prompt_tokens === "number"
       ? usageRaw.prompt_tokens
       : typeof usageRaw?.input_tokens === "number"
         ? usageRaw.input_tokens
-        : 0;
+        : typeof usageRaw?.total_input_tokens === "number"
+          ? usageRaw.total_input_tokens
+          : typeof usageRaw?.totalInputTokens === "number"
+            ? usageRaw.totalInputTokens
+            : typeof usageRaw?.promptTokenCount === "number"
+              ? usageRaw.promptTokenCount
+              : 0;
   const completion =
     typeof usageRaw?.completion_tokens === "number"
       ? usageRaw.completion_tokens
       : typeof usageRaw?.output_tokens === "number"
         ? usageRaw.output_tokens
-        : 0;
+        : typeof usageRaw?.total_output_tokens === "number"
+          ? usageRaw.total_output_tokens
+          : typeof usageRaw?.totalOutputTokens === "number"
+            ? usageRaw.totalOutputTokens
+            : typeof usageRaw?.candidatesTokenCount === "number"
+              ? usageRaw.candidatesTokenCount
+              : 0;
 
   let energy: DecisionEnergy | undefined;
   if (obj.energy && typeof obj.energy === "object" && !Array.isArray(obj.energy)) {
@@ -648,14 +703,14 @@ export async function decisionCallDirect(
     "content-type": "application/json",
     accept: "application/json",
   };
-  const auth = authHeaderFor(config);
-  if (auth) headers.authorization = auth;
+  const auth = authHeaderEntry(config);
+  if (auth) headers[auth[0]] = auth[1];
 
   const started = Date.now();
   const response = await decisionFetch(endpoint, {
     method: "POST",
     headers,
-    body: JSON.stringify({ model, state, questions }),
+    body: JSON.stringify(buildDirectRequestBody(config.protocol, model, state, questions)),
     signal,
   });
   const latencyMs = Math.max(0, Date.now() - started);

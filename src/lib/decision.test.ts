@@ -86,6 +86,57 @@ describe("decision (Système 1)", () => {
     const jev = applyDecisionProvider(DEFAULT_DECISION, "jev");
     expect(jev.protocol).toBe("jev");
     expect(jev.model).toBe("jev-latest");
+
+    const google = applyDecisionProvider(DEFAULT_DECISION, "google");
+    expect(google.protocol).toBe("google");
+    expect(google.authHeader).toBe("x_goog_api_key");
+    expect(google.endpoint).toBe("https://generativelanguage.googleapis.com/v1beta/decisions");
+    expect(google.model).toBe("gemini-decision-2");
+  });
+
+  it("envoie x-goog-api-key, input et legend sur Google Decisions et lit usageMetadata", async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        answers: {
+          urgent: { noul: 0.92, confidence: 0.97 },
+          level: { score: 2.8, probabilities: { "1": 0.05, "2": 0.15, "3": 0.8 }, confidence: 0.9 },
+        },
+        usageMetadata: { total_input_tokens: 55, total_output_tokens: 0 },
+      }),
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const cfg = {
+      ...applyDecisionProvider(DEFAULT_DECISION, "google"),
+      enabled: true,
+      apiKey: "AIza-test-key",
+    };
+    const out = await decisionCallDirect(cfg, { subject: "Alerte" }, {
+      urgent: { type: "noul", instructions: "Urgent ?" },
+      level: { type: "score", instructions: "Niveau", criteria: ["Faible", "Moyen", "Critique"] },
+    });
+
+    expect(out.model).toBe("gemini-decision-2");
+    expect(out.usage).toEqual({ prompt: 55, completion: 0 });
+    expect(out.answers.urgent?.noul).toBe(0.92);
+    expect(out.answers.urgent?.confidence).toBe(0.97);
+    expect(out.answers.level?.score).toBe(2.8);
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://generativelanguage.googleapis.com/v1beta/decisions");
+    const headers = init.headers as Record<string, string>;
+    expect(headers["x-goog-api-key"]).toBe("AIza-test-key");
+    expect(headers.authorization).toBeUndefined();
+    const sentBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+    expect(sentBody.input).toBe(JSON.stringify({ subject: "Alerte" }));
+    expect(sentBody.state).toBeUndefined();
+    expect((sentBody.questions as Record<string, Record<string, unknown>>).level.legend).toEqual({
+      "1": "Faible",
+      "2": "Moyen",
+      "3": "Critique",
+    });
   });
 
   it("détecte le profil de seuils actif et bloque pub/spam/totp/bruit/injection du LLM auto", () => {
