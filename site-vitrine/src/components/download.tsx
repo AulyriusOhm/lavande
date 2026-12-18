@@ -7,7 +7,7 @@ import { SectionHead } from "@/components/ui/section-head";
 import { RELEASE_HISTORY, formatReleaseDate } from "@/lib/changelog";
 import { container, sectionPad } from "@/lib/layout";
 
-const VERSION = "0.9.22";
+const VERSION = "0.9.23";
 
 interface Platform {
   name: string;

@@ -20,6 +20,56 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [0.9.23] — 2026-12-18 — Fiabilité, sécurité et confort au quotidien
+
+Une grande passe de fiabilité sur toute l'application : des échanges et calendriers mieux protégés, moins de bugs silencieux et une interface plus juste au quotidien.
+
+### Améliorations
+- **Étoiles et « lu » sans conflit** — Marquer un fil lu pendant qu'une étoile est posée n'efface plus l'un ou l'autre côté serveur.
+- **Fermeture d'onglet fiable** — Fermer l'onglet du message ouvert affiche toujours le bon message suivant.
+- **Marquer tout lu plus clair** — L'action depuis un dossier s'appelle désormais « Marquer les messages chargés comme lus » et ne touche qu'au compte et au dossier concernés.
+- **Widget agenda toujours à jour** — Le widget d'accueil actualise régulièrement le résumé du jour (journée libre, compte à rebours) même sans changement d'événements.
+- **Synchronisation qui conserve son point de reprise** — Les dossiers ne repartent plus en rattrapage complet à chaque passe, et les notifications de nouveaux mails sont rétablies.
+- **Envoi depuis une fenêtre détachée** — Un envoi sans réponse affiche une erreur claire au bout de 30 secondes au lieu de rester bloqué sur « Envoi… ».
+- **Sélecteur de calendrier CalDAV** — Changer de compte dans les réglages repart bien de la liste du nouveau compte et n'utilise plus le chemin de l'ancien.
+- **Raccourci « Demain » juste partout** — La date proposée par la planification tient compte des fuseaux horaires éloignés.
+- **Timeline d'agenda en direct** — L'indicateur « maintenant » avance chaque minute sans recharger l'écran.
+- **Alertes phishing notifiées** — Une alerte phishing déclenche bien une notification, y compris en mode intelligent.
+- **Triage automatique des mails récents** — Le triage automatique examine désormais les mails les plus récents plutôt que les plus anciens.
+- **Clé API effacée au changement de fournisseur** — Choisir un autre fournisseur de décision n'envoie plus l'ancienne clé API au nouvel endpoint.
+- **Endpoint du bon fournisseur** — La requête IA part vers l'endpoint du fournisseur choisi, même si la configuration enregistrée en désigne un autre.
+- **Sessions Copilot conformes au consentement** — La session GitHub Copilot dure aussi longtemps que le temps de consentement annoncé par GitHub.
+- **Annulation distincte du délai dépassé** — Une requête annulée par l'utilisateur n'est plus signalée comme un timeout ni relancée automatiquement.
+- **Brouillons préservés pendant le chargement d'une pièce jointe** — La saisie et les pièces jointes ajoutées pendant la lecture d'un fichier ne sont plus perdues.
+- **Restauration de sauvegarde fiable** — Une sauvegarde restaurée redémarre correctement la synchronisation sans perdre les documents restaurés.
+- **Trousseau PGP en sécurité** — Importer plusieurs clés en même temps ne s'écrase plus dans le trousseau.
+
+### Correctifs
+- **Calendrier et mail mal formés sans plantage** — Un fuseau horaire inhabituel dans un calendrier reçu ou certains caractères dans un sujet de mail ne font plus planter le service.
+- **Téléchargements de pièces jointes simultanés** — Deux téléchargements en même temps ne mélangent plus les indicateurs ni les chemins.
+- **Réimport d'une sauvegarde** — Le même fichier de sauvegarde peut être sélectionné deux fois de suite.
+- **Message vide mieux détecté** — Un message contenant seulement une balise vide déclenche bien la confirmation « Objet ou message vide ».
+- **« Charger plus » ne reste plus bloqué** — La pagination de la recherche se réactive après une erreur.
+- **Annuler dans le Nettoyage** — La touche « z » seule n'annule plus une action par erreur.
+- **Échap depuis Réglages ou Agenda** — Fermer un panneau avec Échap ne ferme plus le message en arrière-plan ; les menus se ferment une seule fois.
+- **Import PGP** — Un bloc de clé privée est refusé avec un message clair au lieu d'être accepté comme clé publique.
+- **Fenêtre qui suit le curseur** — Un glisser ou un redimensionnement interrompu ne laisse plus la fenêtre collée au pointeur.
+- **Compteur « Sans calendrier » filtré** — Le compteur suit désormais les filtres et la recherche comme les autres compteurs du rail.
+- **Compteurs des comptes en échec conservés** — Un compte momentanément injoignable ne fait plus retomber ses décomptes de non-lus à zéro.
+- **Barre de sélection cohérente** — La barre propose les bonnes actions quand rien n'est sélectionné et ne garde plus d'identifiants périmés.
+- **Bascule manuelle d'environnement** — Choisir un environnement à la main n'est plus ignoré quand aucun changement planifié n'est prévu.
+- **Carnet CardDAV** — Un échec passager de synchronisation du carnet n'empêche plus les synchronisations suivantes.
+- **Vérification des mises à jour** — Un échec réseau au démarrage ne bloque plus les vérifications pendant 24 h.
+
+### Sécurité
+- **Connexion Microsoft protégée** — Le service refuse une adresse de test fournie par une application pour le flux de connexion.
+- **Import de calendrier par URL** — Les adresses internes et privées sont bloquées, y compris après redirection.
+- **Limites de tentatives par adresse** — Mot de passe, double authentification et appairage sont soumis à la même limite, et un en-tête d'adresse falsifié ne la contourne plus.
+- **Identifiants CardDAV** — Les identifiants ne suivent plus une redirection vers un autre hôte.
+- **Liens dans les messages** — Seuls les liens http(s) et mailto sont acceptés ; les schémas javascript: et data: sont neutralisés.
+- **Domaines de configuration validés** — Les domaines fournis pour la configuration automatique sont strictement vérifiés.
+- **Publication des versions** — Le jeton GitHub n'apparaît plus dans la ligne de commande des outils de publication.
+
 ## [0.9.22] — 2026-12-17 — Google Decisions, envoi instantané et fiabilité
 
 Envoi de mails sans attente, arrivée de Google dans les modèles de décision, déclinaison visuelle de la vague Brise et deux correctifs clés sur le statut lu et la reconnexion au démarrage.
