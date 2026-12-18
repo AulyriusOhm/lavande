@@ -310,3 +310,123 @@ async fn cycle_complet_setup_login_totp_et_changement_mot_de_passe() {
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(json_body(res).await["totp_enabled"], false);
 }
+
+async fn post_sensitive(
+    app: &Router,
+    uri: &str,
+    cookie: &str,
+    body: Value,
+    ip: &str,
+) -> StatusCode {
+    app.clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(uri)
+                .header(header::COOKIE, cookie)
+                .header(header::ORIGIN, "https://lavande.test")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-forwarded-for", ip)
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+        .status()
+}
+
+/// Le mot de passe maître est protégé partout : changement de mot de passe et
+/// désactivation TOTP partagent la fenêtre glissante de la connexion, par IP.
+#[tokio::test]
+async fn les_operations_sensibles_suivent_la_fenetre_par_ip() {
+    let (_dir, state) = common::server_state().await;
+    let app = build_app(Arc::clone(&state));
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/auth/setup")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "email": "alice@exemple.fr", "password": "mot-de-passe-solide-2026" })
+                        .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let cookie = extract_cookie(&res);
+
+    let wrong = json!({
+        "current_password": "mauvais-mot-de-passe",
+        "new_password": "nouveau-mot-de-passe-2026",
+    });
+    for _ in 0..8 {
+        assert_eq!(
+            post_sensitive(
+                &app,
+                "/api/server/auth/password",
+                &cookie,
+                wrong.clone(),
+                "203.0.113.5"
+            )
+            .await,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    let good = json!({
+        "current_password": "mot-de-passe-solide-2026",
+        "new_password": "nouveau-mot-de-passe-2026",
+    });
+    assert_eq!(
+        post_sensitive(
+            &app,
+            "/api/server/auth/password",
+            &cookie,
+            good,
+            "203.0.113.5"
+        )
+        .await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(
+        post_sensitive(
+            &app,
+            "/api/server/auth/password",
+            &cookie,
+            wrong.clone(),
+            "203.0.113.6"
+        )
+        .await,
+        StatusCode::UNAUTHORIZED,
+        "une autre IP n'est pas bloquée"
+    );
+
+    let wrong_totp = json!({ "password": "mauvais-mot-de-passe" });
+    for _ in 0..8 {
+        assert_eq!(
+            post_sensitive(
+                &app,
+                "/api/server/auth/totp/disable",
+                &cookie,
+                wrong_totp.clone(),
+                "203.0.113.7"
+            )
+            .await,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    assert_eq!(
+        post_sensitive(
+            &app,
+            "/api/server/auth/totp/disable",
+            &cookie,
+            json!({ "password": "mot-de-passe-solide-2026" }),
+            "203.0.113.7"
+        )
+        .await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+}

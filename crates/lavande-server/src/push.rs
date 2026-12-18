@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 
 use lavande_mail_api::events::Event;
 use tokio::sync::broadcast;
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, JoinSet};
+use tokio::time::timeout;
 
 use crate::state::ServerState;
 
@@ -71,6 +72,7 @@ pub fn spawn_dispatcher(state: Arc<ServerState>) -> Option<JoinHandle<()>> {
                     continue;
                 }
             };
+            let mut pings = JoinSet::new();
             for (device, topic) in targets {
                 if let Some(previous) = last_ping.get(&device) {
                     if previous.elapsed() < PING_COOLDOWN {
@@ -78,9 +80,27 @@ pub fn spawn_dispatcher(state: Arc<ServerState>) -> Option<JoinHandle<()>> {
                     }
                 }
                 last_ping.insert(device.clone(), Instant::now());
-                if let Err(error) = ping(&client, &base, &topic).await {
-                    tracing::warn!(device = %device, %error, "réveil push non délivré");
+                let client = client.clone();
+                let base = base.clone();
+                pings.spawn(async move {
+                    let result = ping(&client, &base, &topic).await;
+                    (device, result)
+                });
+            }
+            let drained = timeout(PING_TIMEOUT, async {
+                while let Some(joined) = pings.join_next().await {
+                    match joined {
+                        Ok((device, Err(error))) => {
+                            tracing::warn!(device = %device, %error, "réveil push non délivré");
+                        }
+                        Ok((_, Ok(()))) => {}
+                        Err(error) => tracing::warn!(%error, "réveil push interrompu"),
+                    }
                 }
+            })
+            .await;
+            if drained.is_err() {
+                tracing::warn!("réveils push abandonnés : délai global dépassé");
             }
         }
     }))

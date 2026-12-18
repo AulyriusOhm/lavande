@@ -25,10 +25,8 @@ use crate::state::ServerState;
 /// pas, et la colonne `state` de `server.db` ne doit contenir que ce vocabulaire.
 const TASK_STATES: [&str; 5] = ["todo", "doing", "waiting", "review", "done"];
 
-/// Préfixes d'identifiants, ceux du client : une suggestion extraite d'un mail,
-/// et la tâche qu'elle devient une fois acceptée.
+/// Préfixe d'identifiant, celui du client : une suggestion extraite d'un mail.
 const SUGGESTION_PREFIX: &str = "sg:";
-const TASK_PREFIX: &str = "ts:";
 
 /// 22 caractères de base64url = 132 bits du condensat : assez pour qu'une
 /// collision entre deux propositions reste théorique, assez court pour tenir
@@ -296,7 +294,7 @@ async fn dismiss(
 ) -> Result<StatusCode, ApiError> {
     let dismissed = state
         .db
-        .set_suggestion_status(&id, "dismissed", None, now_seconds())
+        .set_suggestion_status(&id, "dismissed", now_seconds())
         .map_err(store_error)?;
     if !dismissed {
         return Err(unknown_suggestion(&id));
@@ -305,14 +303,14 @@ async fn dismiss(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Annule la promotion d'une suggestion (supprime la tâche `ts:` associée et remet la suggestion en attente).
+/// Annule la promotion d'une suggestion (supprime la tâche associée et remet la suggestion en attente).
 async fn unpromote(
     State(state): State<Arc<ServerState>>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     let promoted = state
         .db
-        .unpromote_suggestion(&id, &promoted_task_id(&id), now_seconds())
+        .unpromote_suggestion(&id, now_seconds())
         .map_err(store_error)?;
     if !promoted {
         return Err(unknown_suggestion(&id));
@@ -444,14 +442,6 @@ fn normalize_proposal(proposal: &str) -> String {
         .trim_end_matches(|character: char| PUNCTUATION_TAIL.contains(&character))
         .trim()
         .to_string()
-}
-
-/// Identifiant de la tâche qu'une suggestion produit une fois acceptée.
-fn promoted_task_id(suggestion_id: &str) -> String {
-    let bare = suggestion_id
-        .strip_prefix(SUGGESTION_PREFIX)
-        .unwrap_or(suggestion_id);
-    format!("{TASK_PREFIX}{bare}")
 }
 
 fn stored_value(payload: &str) -> Result<Value, ApiError> {
@@ -669,12 +659,6 @@ mod tests {
         assert_eq!(error.kind(), "config");
         let error = checked_task(&json!({ "state": "todo" })).expect_err("identifiant manquant");
         assert_eq!(error.kind(), "config");
-    }
-
-    #[test]
-    fn la_tache_d_une_suggestion_se_deduit_de_son_identifiant() {
-        assert_eq!(promoted_task_id("sg:abcd1234"), "ts:abcd1234");
-        assert_eq!(promoted_task_id("abcd1234"), "ts:abcd1234");
     }
 
     #[test]

@@ -253,6 +253,36 @@ fn rend_toujours_le_meme_resultat() {
 
 // --- créneaux libres ------------------------------------------------------
 
+/// Un événement « journée entière » du cache n'a pas d'heure : il occupe
+/// 00:00–23:59 et bloque donc conflits comme créneaux libres.
+#[tokio::test]
+async fn une_journee_entiere_au_cache_bloque_la_journee() {
+    let (_dir, server) = common::server_state().await;
+    let all_day = json!([{
+        "uid": "conges",
+        "title": "Congé",
+        "date": day(),
+        "start": null,
+        "end": null,
+        "all_day": true,
+        "timezone": null,
+        "location": null,
+        "description": null,
+        "recurring": false,
+        "source": null,
+    }]);
+    server
+        .db
+        .upsert_agenda_source("perso", "Perso", "caldav", &all_day.to_string(), 1_000)
+        .expect("cache d'agenda");
+    let agenda = lavande_server::ai_api::agenda_events(&server).expect("agenda");
+    let conflicts = compute_conflicts(&[proposed()], &agenda);
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0].event.start, "00:00");
+    assert_eq!(conflicts[0].event.end, "23:59");
+    assert!(free_slots(&agenda, &day()).is_empty());
+}
+
 #[test]
 fn journee_entiere_quand_l_agenda_est_vide() {
     assert_eq!(free_slots(&[], &day()).len(), 1);

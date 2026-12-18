@@ -244,6 +244,19 @@ async fn un_abonnement_ics_supprime_est_purge_du_cache() {
     assert_eq!(body, json!({ "sources": [] }));
 }
 
+/// Un rafraîchissement déjà en cours ne fait pas attendre le client : la route
+/// rend la main immédiatement.
+#[tokio::test]
+async fn un_rafraichissement_deja_en_cours_rend_la_main_sans_attendre() {
+    let (_dir, server) = server_state().await;
+    let _guard = server.calendar_refresh_lock.lock().await;
+    let started = std::time::Instant::now();
+    let (status, report) = post_calendar(&server, "/api/calendar/refresh").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(report["refreshed"], 0);
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+}
+
 /// Une URL ICS doit utiliser http(s) : file:// ou javascript: sont refusées.
 #[tokio::test]
 async fn une_url_ics_non_http_est_refusee() {

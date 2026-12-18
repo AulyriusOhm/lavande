@@ -9,14 +9,13 @@ use axum::{Json, Router};
 use chrono::{Local, Utc};
 use serde_json::{json, Value};
 
-use lavande_mail::ics::ExternalEvent;
 use lavande_mail::store::Store;
 use lavande_mail_api::decision::{self, DecisionConfig};
 use lavande_mail_api::error::ApiError;
 use lavande_mail_api::widget::{self, WidgetMail};
 use lavande_mail_api::widget_agenda::{self, WidgetAgendaSummary, WidgetEvent};
 
-use crate::calendar::{today_bounds, widget_event};
+use crate::calendar::{cached_events as cache_row_events, today_bounds, widget_event};
 use crate::db::{store_error, AgendaCacheRow};
 use crate::state::ServerState;
 
@@ -100,16 +99,7 @@ fn agenda_summary(state: &ServerState) -> Result<WidgetAgendaSummary, ApiError> 
 fn cached_events(rows: &[AgendaCacheRow]) -> Result<Vec<WidgetEvent>, ApiError> {
     let mut events = Vec::new();
     for row in rows {
-        let cached: Vec<ExternalEvent> = serde_json::from_str(&row.events).map_err(|error| {
-            ApiError::internal(
-                "store",
-                format!(
-                    "cache d'agenda illisible pour « {} » : {error}",
-                    row.source_id
-                ),
-            )
-        })?;
-        for event in &cached {
+        for event in &cache_row_events(row)? {
             if let Some(event) = widget_event(&row.name, event) {
                 events.push(event);
             }

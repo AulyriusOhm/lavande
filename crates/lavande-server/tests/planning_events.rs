@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::TryRecvError;
 
-use common::{delete_planning, get_planning, put_planning, server_state};
+use common::{delete_planning, get_planning, post_planning, put_planning, server_state};
 
 fn event(id: &str) -> Value {
     json!({
@@ -149,6 +149,46 @@ async fn la_suppression_d_un_rendez_vous_rend_204_puis_404() {
         !published(&mut events).contains(&"planning-updated".to_string()),
         "une suppression sans effet ne publie rien"
     );
+}
+
+/// Accepter lie la suggestion à la tâche réellement envoyée par le client ;
+/// l'écarter ensuite ne doit pas effacer ce lien, et la dépromotion supprime
+/// cette tâche-là.
+#[tokio::test]
+async fn accepter_puis_depromouvoir_une_suggestion_libere_sa_tache() {
+    let (_dir, server) = server_state().await;
+    let suggestion = json!({
+        "mailId": "uid-1",
+        "account": "perso",
+        "proposal": "Répondre à Marc",
+    });
+    let (status, created) = post_planning(
+        &server,
+        "/api/planning/suggestions",
+        json!({ "suggestion": suggestion }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let id = created["id"].as_str().expect("identifiant").to_string();
+    let task = json!({ "id": "ts:task-client", "title": "Répondre à Marc", "state": "todo" });
+    let accept_uri = format!("/api/planning/suggestions/{id}/accept");
+    let (status, _) = post_planning(&server, &accept_uri, json!({ "task": task })).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let dismiss_uri = format!("/api/planning/suggestions/{id}/dismiss");
+    let (status, _) = post_planning(&server, &dismiss_uri, json!({})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_, listed) = get_planning(&server, "/api/planning/suggestions").await;
+    assert_eq!(listed["suggestions"][0]["status"], "accepted");
+    assert_eq!(listed["suggestions"][0]["task_id"], "ts:task-client");
+
+    let unpromote_uri = format!("/api/planning/suggestions/{id}/unpromote");
+    let (status, _) = post_planning(&server, &unpromote_uri, json!({})).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, tasks) = get_planning(&server, "/api/planning/tasks").await;
+    assert_eq!(tasks["tasks"], json!([]));
+    let (_, listed) = get_planning(&server, "/api/planning/suggestions").await;
+    assert_eq!(listed["suggestions"][0]["status"], "pending");
 }
 
 /// Les rendez-vous et les tâches vivent dans deux tables : écrire l'un ne doit

@@ -8,7 +8,7 @@
 //! peut jamais être prise de contrôle par un appel au setup local.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use argon2::password_hash::rand_core::OsRng;
 use argon2::password_hash::SaltString;
@@ -23,7 +23,10 @@ use serde_json::json;
 
 use lavande_mail_api::error::ApiError;
 
-use crate::auth::{cookie, pkce, session_cookie, totp, AuthContext, SESSION_COOKIE, SESSION_TTL};
+use crate::auth::{
+    client_ip, cookie, pkce, session_cookie, totp, AuthContext, ClientIp, SESSION_COOKIE,
+    SESSION_TTL,
+};
 use crate::db::now_seconds;
 use crate::state::ServerState;
 
@@ -170,15 +173,11 @@ struct LocalLoginBody {
 /// Connexion locale : mot de passe Argon2id + code TOTP si la 2FA est activée.
 async fn local_login(
     State(state): State<Arc<ServerState>>,
+    ClientIp(ip): ClientIp,
     Json(body): Json<LocalLoginBody>,
 ) -> Response {
-    if login_rate_limited(&state) {
-        return ApiError::new(
-            StatusCode::TOO_MANY_REQUESTS,
-            "auth",
-            "trop de tentatives de connexion, réessayez dans quelques minutes",
-        )
-        .into_response();
+    if login_rate_limited(&state, &ip) {
+        return too_many_login_attempts();
     }
     let Some(password) = body.password.filter(|p| !p.is_empty()) else {
         return ApiError::new(StatusCode::BAD_REQUEST, "config", "mot de passe requis")
@@ -208,7 +207,7 @@ async fn local_login(
         }
     };
     if !valid {
-        record_login_failure(&state);
+        record_login_failure(&state, &ip);
         return ApiError::new(StatusCode::UNAUTHORIZED, "auth", "mot de passe incorrect")
             .into_response();
     }
@@ -231,7 +230,7 @@ async fn local_login(
         }
         let now = now_seconds().max(0) as u64;
         if !totp::verify_code(secret, code, now) {
-            record_login_failure(&state);
+            record_login_failure(&state, &ip);
             return ApiError::new(
                 StatusCode::UNAUTHORIZED,
                 "auth",
@@ -282,6 +281,10 @@ async fn change_password(
     if let Some(AuthContext::Device { .. }) = request.extensions().get::<AuthContext>() {
         return reserved();
     }
+    let ip = client_ip(&headers, request.extensions());
+    if login_rate_limited(&state, &ip) {
+        return too_many_login_attempts();
+    }
     let body: ChangePasswordBody = match extract_json(request).await {
         Ok(b) => b,
         Err(err) => return err.into_response(),
@@ -321,6 +324,7 @@ async fn change_password(
         }
     };
     if !valid {
+        record_login_failure(&state, &ip);
         return ApiError::new(
             StatusCode::UNAUTHORIZED,
             "auth",
@@ -459,6 +463,10 @@ async fn totp_disable(State(state): State<Arc<ServerState>>, request: Request) -
     if let Some(AuthContext::Device { .. }) = request.extensions().get::<AuthContext>() {
         return reserved();
     }
+    let ip = client_ip(request.headers(), request.extensions());
+    if login_rate_limited(&state, &ip) {
+        return too_many_login_attempts();
+    }
     let body: TotpDisableBody = match extract_json(request).await {
         Ok(b) => b,
         Err(err) => return err.into_response(),
@@ -494,6 +502,7 @@ async fn totp_disable(State(state): State<Arc<ServerState>>, request: Request) -
         }
     };
     if !valid {
+        record_login_failure(&state, &ip);
         return ApiError::new(StatusCode::UNAUTHORIZED, "auth", "mot de passe incorrect")
             .into_response();
     }
@@ -610,24 +619,24 @@ async fn extract_json<T: serde::de::DeserializeOwned>(request: Request) -> Resul
         .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "config", "JSON invalide"))
 }
 
-fn login_rate_limited(state: &ServerState) -> bool {
-    let Ok(mut failures) = state.local_login_failures.lock() else {
-        return false;
-    };
-    let cutoff = Instant::now() - LOGIN_WINDOW;
-    while failures.front().is_some_and(|t| *t < cutoff) {
-        failures.pop_front();
-    }
-    failures.len() >= LOGIN_MAX_FAILURES
+fn too_many_login_attempts() -> Response {
+    ApiError::new(
+        StatusCode::TOO_MANY_REQUESTS,
+        "auth",
+        "trop de tentatives de connexion, réessayez dans quelques minutes",
+    )
+    .into_response()
 }
 
-fn record_login_failure(state: &ServerState) {
-    if let Ok(mut failures) = state.local_login_failures.lock() {
-        let now = Instant::now();
-        let cutoff = now - LOGIN_WINDOW;
-        while failures.front().is_some_and(|t| *t < cutoff) {
-            failures.pop_front();
-        }
-        failures.push_back(now);
-    }
+fn login_rate_limited(state: &ServerState, ip: &str) -> bool {
+    crate::state::rate_limited(
+        &state.local_login_failures,
+        ip,
+        LOGIN_MAX_FAILURES,
+        LOGIN_WINDOW,
+    )
+}
+
+fn record_login_failure(state: &ServerState, ip: &str) {
+    crate::state::record_failure(&state.local_login_failures, ip, LOGIN_WINDOW);
 }

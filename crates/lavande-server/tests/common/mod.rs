@@ -320,8 +320,8 @@ pub async fn server_state() -> (TempDir, Arc<ServerState>) {
         webmail: false,
         oidc: None,
         ntfy: None,
-        pairing_failures: Mutex::new(VecDeque::new()),
-        local_login_failures: Mutex::new(VecDeque::new()),
+        pairing_failures: Mutex::new(HashMap::new()),
+        local_login_failures: Mutex::new(HashMap::new()),
         calendar_refresh_lock: tokio::sync::Mutex::new(()),
     });
     (dir, server)
@@ -555,6 +555,20 @@ pub async fn put_planning(
 ) -> (StatusCode, Value) {
     let request = Request::builder()
         .method("PUT")
+        .uri(uri)
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .expect("requête");
+    call_planning(server, request).await
+}
+
+pub async fn post_planning(
+    server: &Arc<ServerState>,
+    uri: &str,
+    body: Value,
+) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method("POST")
         .uri(uri)
         .header("content-type", "application/json")
         .body(Body::from(body.to_string()))

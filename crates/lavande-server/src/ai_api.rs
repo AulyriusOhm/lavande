@@ -15,7 +15,6 @@ use chrono::Local;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use lavande_mail::ics::ExternalEvent;
 use lavande_mail::model::{Address, FolderRole, Message};
 use lavande_mail::store::Store;
 use lavande_mail::MailDecision;
@@ -33,6 +32,7 @@ use crate::ai::{
     SummaryHybridOptions, SummaryMailInput, SummaryPeriodId, SummaryResult, SummarySource,
     ALL_ACCOUNTS,
 };
+use crate::calendar::cached_events;
 use crate::db::{now_millis, now_seconds, store_error, AgendaCacheRow, ServerDb};
 use crate::state::ServerState;
 
@@ -303,9 +303,6 @@ fn period_key(id: SummaryPeriodId) -> &'static str {
     }
 }
 
-/// Mails du périmètre — une boîte, ou toutes — et leurs décisions Système 1. Une
-/// seule boîte par compte : sa `inbox`, celle que le widget et la veille IDLE
-/// lisent déjà.
 /// Lit le bloc `CONTEXTE UTILISATEUR` depuis `prefs.teamContext` (même format
 /// que `src/lib/team.ts`), afin que les workers serveur et le résumé disposent
 /// toujours de l'identité, du rôle et de l'équipe de l'utilisateur.
@@ -444,6 +441,9 @@ fn merged_folders_from_prefs(state: &ServerState) -> HashMap<String, Vec<String>
     result
 }
 
+/// Mails du périmètre — une boîte, ou toutes — et leurs décisions Système 1. Une
+/// seule boîte par compte : sa `inbox`, celle que le widget et la veille IDLE
+/// lisent déjà.
 pub fn scoped_mails(
     state: &ServerState,
     account: Option<&str>,
@@ -817,15 +817,7 @@ pub fn agenda_events(state: &ServerState) -> Result<Vec<CalendarEvent>, ApiError
 }
 
 fn source_events(row: &AgendaCacheRow) -> Result<Vec<CalendarEvent>, ApiError> {
-    let cached: Vec<ExternalEvent> = serde_json::from_str(&row.events).map_err(|error| {
-        ApiError::internal(
-            "store",
-            format!(
-                "cache d'agenda illisible pour « {} » : {error}",
-                row.source_id
-            ),
-        )
-    })?;
+    let cached = cached_events(row)?;
     Ok(cached
         .iter()
         .map(|event| CalendarEvent {
@@ -1003,12 +995,12 @@ fn body_text(message: &Message) -> String {
 /// Jetons consommés depuis le démarrage (persisté best-effort dans `ai_stats`).
 async fn stats(State(state): State<Arc<ServerState>>) -> Result<Json<Value>, ApiError> {
     let usage = token_usage();
-    let value = json!({ "prompt": usage.prompt, "completion": usage.completion });
-    if let Err(error) = state
-        .db
-        .set_ai_stat(USAGE_STAT_KEY, &value.to_string(), now_millis())
-    {
-        tracing::warn!(%error, "compteur d'usage IA non persisté");
+    let value = json!({ "prompt": usage.prompt, "completion": usage.completion }).to_string();
+    let stored = state.db.ai_stat(USAGE_STAT_KEY).ok().flatten();
+    if stored.as_deref() != Some(value.as_str()) {
+        if let Err(error) = state.db.set_ai_stat(USAGE_STAT_KEY, &value, now_millis()) {
+            tracing::warn!(%error, "compteur d'usage IA non persisté");
+        }
     }
     Ok(Json(json!({
         "prompt": usage.prompt,
@@ -1375,7 +1367,7 @@ mod tests {
         use lavande_mail_api::discovery::DiscoveryEndpoints;
         use lavande_mail_api::secrets::SecretBackend;
         use lavande_mail_api::state::AppState;
-        use std::collections::VecDeque;
+        use std::collections::HashMap;
         use std::sync::{Arc, Mutex};
 
         let dir = tempfile::tempdir().expect("tempdir");
@@ -1399,8 +1391,8 @@ mod tests {
             public_url: "http://127.0.0.1:8790".to_string(),
             webmail: false,
             ntfy: None,
-            pairing_failures: Mutex::new(VecDeque::new()),
-            local_login_failures: Mutex::new(VecDeque::new()),
+            pairing_failures: Mutex::new(HashMap::new()),
+            local_login_failures: Mutex::new(HashMap::new()),
             calendar_refresh_lock: tokio::sync::Mutex::new(()),
         };
         let store = state.mail.store();

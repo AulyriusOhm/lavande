@@ -9,7 +9,8 @@ pub mod totp;
 
 use std::sync::Arc;
 
-use axum::extract::{Query, Request, State};
+use axum::extract::{ConnectInfo, FromRequestParts, Query, Request, State};
+use axum::http::request::Parts;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -26,6 +27,53 @@ use crate::db::now_seconds;
 use crate::state::ServerState;
 
 pub use oidc::Oidc;
+
+/// Adresse du client pour les fenêtres glissantes (connexion, appairage).
+pub(crate) struct ClientIp(pub(crate) String);
+
+/// Dernière IP valide de `X-Forwarded-For` : derrière un proxy qui ajoute
+/// l'adresse de la connexion, les entrées précédentes viennent du client.
+fn forwarded_ip(headers: &HeaderMap) -> Option<String> {
+    if let Some(raw) = headers
+        .get("x-forwarded-for")
+        .and_then(|value| value.to_str().ok())
+    {
+        if let Some(last) = raw
+            .split(',')
+            .map(str::trim)
+            .rfind(|entry| entry.parse::<std::net::IpAddr>().is_ok())
+        {
+            return Some(last.to_string());
+        }
+    }
+    headers
+        .get("x-real-ip")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|entry| entry.parse::<std::net::IpAddr>().is_ok())
+        .map(str::to_string)
+}
+
+pub(crate) fn client_ip(headers: &HeaderMap, extensions: &axum::http::Extensions) -> String {
+    forwarded_ip(headers)
+        .or_else(|| {
+            extensions
+                .get::<ConnectInfo<std::net::SocketAddr>>()
+                .map(|ConnectInfo(addr)| addr.ip().to_string())
+        })
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
+impl FromRequestParts<Arc<ServerState>> for ClientIp {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        _state: &Arc<ServerState>,
+    ) -> Result<Self, Self::Rejection> {
+        Ok(Self(client_ip(&parts.headers, &parts.extensions)))
+    }
+}
 
 /// Nom du cookie de session. Le préfixe `lavande_` évite qu'un `session=`
 /// d'un autre service du même domaine soit confondu avec celui-ci.

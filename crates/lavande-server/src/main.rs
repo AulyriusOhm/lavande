@@ -95,8 +95,8 @@ async fn run() -> Result<(), String> {
         webmail: webmail.is_some(),
         oidc,
         ntfy: config.ntfy.clone(),
-        pairing_failures: std::sync::Mutex::new(std::collections::VecDeque::new()),
-        local_login_failures: std::sync::Mutex::new(std::collections::VecDeque::new()),
+        pairing_failures: std::sync::Mutex::new(std::collections::HashMap::new()),
+        local_login_failures: std::sync::Mutex::new(std::collections::HashMap::new()),
         calendar_refresh_lock: tokio::sync::Mutex::new(()),
     });
 
@@ -161,8 +161,11 @@ async fn run() -> Result<(), String> {
         consentement = ai_api::summary_config(&server).llm_consent,
         "workers IA de fond actifs (extraction, résumé, purge)"
     );
-    axum::serve(listener, router)
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .map_err(|error| format!("serveur arrêté : {error}"))
+    axum::serve(
+        listener,
+        router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await
+    .map_err(|error| format!("serveur arrêté : {error}"))
 }

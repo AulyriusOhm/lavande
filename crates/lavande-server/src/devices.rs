@@ -2,7 +2,7 @@
 //! révocation avec fermeture immédiate du flux SSE (`StreamTag`).
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use axum::extract::{Path, Request, State};
 use axum::http::StatusCode;
@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 
 use lavande_mail_api::error::ApiError;
 
-use crate::auth::{pkce, AuthContext, DEVICE_TOKEN_PREFIX};
+use crate::auth::{pkce, AuthContext, ClientIp, DEVICE_TOKEN_PREFIX};
 use crate::db::{now_seconds, Device};
 use crate::push;
 use crate::state::ServerState;
@@ -109,9 +109,10 @@ pub(crate) struct RedeemBody {
 /// hors de la garde.
 pub(crate) async fn redeem(
     State(state): State<Arc<ServerState>>,
+    ClientIp(ip): ClientIp,
     Json(body): Json<RedeemBody>,
 ) -> Response {
-    if pairing_rate_limited(&state) {
+    if pairing_rate_limited(&state, &ip) {
         return ApiError::new(
             StatusCode::TOO_MANY_REQUESTS,
             "auth",
@@ -139,31 +140,30 @@ pub(crate) async fn redeem(
     // Le code est cherché en majuscules : le client peut l'afficher en
     // minuscules et l'utilisateur le recopier ainsi.
     let hash = pkce::sha256_hex(&code.to_ascii_uppercase());
-    match state.db.take_pairing_code(&hash, now_seconds()) {
-        Ok(true) => {}
-        // Un seul message pour trois causes : inconnu, expiré, déjà consommé.
-        // Distinguer dirait à qui essaie au hasard qu'un code a existé.
-        Ok(false) => {
-            record_pairing_failure(&state);
-            return code_refused("code d'appairage inconnu, expiré ou déjà utilisé");
-        }
-        Err(error) => {
-            return ApiError::internal("auth", format!("code d'appairage illisible : {error}"))
-                .into_response()
-        }
-    }
     let device_id = pkce::random_hex(8);
     let device_token = format!("{DEVICE_TOKEN_PREFIX}{}", pkce::random_hex(32));
-    if let Err(error) = state.db.insert_device(
+    let now = now_seconds();
+    match state.db.redeem_pairing_code(
+        &hash,
+        now,
         &device_id,
         name,
         kind,
         &pkce::sha256_hex(&device_token),
-        now_seconds(),
     ) {
-        return ApiError::internal("auth", format!("appareil non enregistré : {error}"))
-            .into_response();
+        Ok(true) => {}
+        // Un seul message pour trois causes : inconnu, expiré, déjà consommé.
+        // Distinguer dirait à qui essaie au hasard qu'un code a existé.
+        Ok(false) => {
+            record_pairing_failure(&state, &ip);
+            return code_refused("code d'appairage inconnu, expiré ou déjà utilisé");
+        }
+        Err(error) => {
+            return ApiError::internal("auth", format!("échange du code d'appairage : {error}"))
+                .into_response()
+        }
     }
+    reset_pairing_failures(&state, &ip);
     tracing::info!(device = %device_id, kind, "appareil appairé");
     Json(json!({
         "device_id": device_id,
@@ -397,34 +397,21 @@ fn code_refused(message: impl Into<String>) -> Response {
     ApiError::bad_request("config", message).into_response()
 }
 
-fn pairing_rate_limited(state: &ServerState) -> bool {
-    let now = Instant::now();
-    let mut attempts = state
-        .pairing_failures
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    while attempts
-        .front()
-        .is_some_and(|at| now.duration_since(*at) >= PAIRING_WINDOW)
-    {
-        attempts.pop_front();
-    }
-    attempts.len() >= PAIRING_MAX_FAILURES
+fn pairing_rate_limited(state: &ServerState, ip: &str) -> bool {
+    crate::state::rate_limited(
+        &state.pairing_failures,
+        ip,
+        PAIRING_MAX_FAILURES,
+        PAIRING_WINDOW,
+    )
 }
 
-fn record_pairing_failure(state: &ServerState) {
-    let now = Instant::now();
-    let mut attempts = state
-        .pairing_failures
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    while attempts
-        .front()
-        .is_some_and(|at| now.duration_since(*at) >= PAIRING_WINDOW)
-    {
-        attempts.pop_front();
-    }
-    attempts.push_back(now);
+fn record_pairing_failure(state: &ServerState, ip: &str) {
+    crate::state::record_failure(&state.pairing_failures, ip, PAIRING_WINDOW);
+}
+
+fn reset_pairing_failures(state: &ServerState, ip: &str) {
+    crate::state::clear_failures(&state.pairing_failures, ip);
 }
 
 #[cfg(test)]

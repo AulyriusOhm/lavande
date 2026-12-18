@@ -282,12 +282,12 @@ fn forwarded_ip(headers: &HeaderMap) -> Option<String> {
         .get("x-forwarded-for")
         .and_then(|value| value.to_str().ok())
     {
-        if let Some(first) = raw
+        if let Some(last) = raw
             .split(',')
             .map(str::trim)
-            .find(|entry| entry.parse::<std::net::IpAddr>().is_ok())
+            .rfind(|entry| entry.parse::<std::net::IpAddr>().is_ok())
         {
-            return Some(first.to_string());
+            return Some(last.to_string());
         }
     }
     headers
@@ -341,7 +341,11 @@ mod tests {
             "x-forwarded-for",
             HeaderValue::from_static("203.0.113.10, 10.0.0.1"),
         );
-        assert_eq!(forwarded_ip(&headers).as_deref(), Some("203.0.113.10"));
+        assert_eq!(
+            forwarded_ip(&headers).as_deref(),
+            Some("10.0.0.1"),
+            "la dernière IP est celle ajoutée par le proxy"
+        );
 
         let mut invalid = HeaderMap::new();
         invalid.insert("x-forwarded-for", HeaderValue::from_static("not-an-ip"));

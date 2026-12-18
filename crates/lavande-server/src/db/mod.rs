@@ -518,6 +518,50 @@ impl ServerDb {
         Ok(())
     }
 
+    /// Consomme un code d'appairage et enregistre l'appareil dans la même
+    /// transaction : un échec d'écriture ne brûle pas le code, et deux échanges
+    /// simultanés du même code ne peuvent pas ouvrir deux appareils.
+    pub fn redeem_pairing_code(
+        &self,
+        code_hash: &str,
+        now: i64,
+        id: &str,
+        name: &str,
+        kind: &str,
+        token_hash: &str,
+    ) -> Result<bool, String> {
+        let mut conn = self.conn()?;
+        let tx = conn
+            .transaction()
+            .map_err(|error| format!("transaction du code d'appairage : {error}"))?;
+        let known = tx
+            .query_row(
+                "SELECT 1 FROM pairing_codes WHERE code_hash = ?1 AND expires_at > ?2",
+                rusqlite::params![code_hash, now],
+                |_| Ok(()),
+            )
+            .optional()
+            .map_err(|error| format!("code d'appairage illisible : {error}"))?
+            .is_some();
+        if !known {
+            return Ok(false);
+        }
+        tx.execute(
+            "DELETE FROM pairing_codes WHERE code_hash = ?1",
+            [code_hash],
+        )
+        .map_err(|error| format!("code d'appairage non consommé : {error}"))?;
+        tx.execute(
+            "INSERT INTO devices (id, name, kind, token_hash, created_at, last_seen_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+            rusqlite::params![id, name, kind, token_hash, now],
+        )
+        .map_err(|error| format!("appareil non enregistré : {error}"))?;
+        tx.commit()
+            .map_err(|error| format!("validation de l'échange d'appairage : {error}"))?;
+        Ok(true)
+    }
+
     /// Lit **et** supprime le code en une transaction : deux échanges simultanés
     /// du même code ne peuvent pas ouvrir deux appareils. Un code expiré est
     /// traité comme inconnu, et sa ligne est laissée à la purge.
@@ -747,20 +791,20 @@ impl ServerDb {
         Ok(rows > 0)
     }
 
-    /// Change le statut d'une suggestion ; `false` quand elle est inconnue.
+    /// Change le statut d'une suggestion encore en attente ; `false` quand elle
+    /// est inconnue ou déjà décidée. Le lien `task_id` n'est jamais écrasé.
     pub fn set_suggestion_status(
         &self,
         id: &str,
         status: &str,
-        task_id: Option<&str>,
         updated_at: i64,
     ) -> Result<bool, String> {
         let rows = self
             .conn()?
             .execute(
-                "UPDATE planning_suggestions SET status = ?2, task_id = ?3, updated_at = ?4 \
-                 WHERE id = ?1",
-                rusqlite::params![id, status, task_id, updated_at],
+                "UPDATE planning_suggestions SET status = ?2, updated_at = ?3 \
+                 WHERE id = ?1 AND status = 'pending'",
+                rusqlite::params![id, status, updated_at],
             )
             .map_err(|error| format!("statut de suggestion non écrit : {error}"))?;
         Ok(rows > 0)
@@ -839,19 +883,24 @@ impl ServerDb {
         Ok(true)
     }
 
-    /// Défait une promotion : la tâche est supprimée et la suggestion repasse en
-    /// attente, dans la même transaction. `false` quand la suggestion est
-    /// inconnue ; une suggestion jamais promue rend `true` sans rien supprimer.
-    pub fn unpromote_suggestion(
-        &self,
-        id: &str,
-        task_id: &str,
-        updated_at: i64,
-    ) -> Result<bool, String> {
+    /// Défait une promotion : la tâche réellement liée à la suggestion est
+    /// supprimée et la suggestion repasse en attente, dans la même transaction.
+    /// `false` quand la suggestion est inconnue ; une suggestion jamais promue
+    /// rend `true` sans rien supprimer.
+    pub fn unpromote_suggestion(&self, id: &str, updated_at: i64) -> Result<bool, String> {
         let mut conn = self.conn()?;
         let tx = conn
             .transaction()
             .map_err(|error| format!("transaction de dépromotion : {error}"))?;
+        let task_id: Option<String> = tx
+            .query_row(
+                "SELECT task_id FROM planning_suggestions WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| format!("suggestion illisible : {error}"))?
+            .flatten();
         let rows = tx
             .execute(
                 "UPDATE planning_suggestions SET status = 'pending', task_id = NULL, \
@@ -862,8 +911,10 @@ impl ServerDb {
         if rows == 0 {
             return Ok(false);
         }
-        tx.execute("DELETE FROM planning_tasks WHERE id = ?1", [task_id])
-            .map_err(|error| format!("tâche promue non supprimée : {error}"))?;
+        if let Some(task_id) = task_id {
+            tx.execute("DELETE FROM planning_tasks WHERE id = ?1", [task_id])
+                .map_err(|error| format!("tâche promue non supprimée : {error}"))?;
+        }
         tx.commit()
             .map_err(|error| format!("validation de la dépromotion : {error}"))?;
         Ok(true)
@@ -1576,6 +1627,38 @@ mod tests {
     }
 
     #[test]
+    fn un_echec_d_insertion_ne_brule_pas_le_code() {
+        let db = ServerDb::open_in_memory().expect("base");
+        db.migrate().expect("migration");
+        db.insert_pairing_code("hash-code", 1_000, 1_180)
+            .expect("code");
+        appareil(&db, "dev-1", "PC", 1_000);
+        assert!(db
+            .redeem_pairing_code("hash-code", 1_100, "dev-1", "PC", "pc", "hash-autre")
+            .is_err());
+        assert!(db
+            .redeem_pairing_code(
+                "hash-code",
+                1_100,
+                "dev-2",
+                "Téléphone",
+                "android",
+                "hash-dev-2"
+            )
+            .expect("échange"));
+        assert!(!db
+            .redeem_pairing_code(
+                "hash-code",
+                1_101,
+                "dev-3",
+                "Tablette",
+                "android",
+                "hash-dev-3"
+            )
+            .expect("rééchange"));
+    }
+
+    #[test]
     fn un_code_d_appairage_perime_est_inconnu() {
         let db = ServerDb::open_in_memory().expect("base");
         db.migrate().expect("migration");
@@ -1725,7 +1808,7 @@ mod tests {
         db.accept_suggestion("sg:abc", "ts:abc", r#"{"id":"ts:abc"}"#, "todo", 2_000)
             .expect("acceptation");
         assert!(db
-            .unpromote_suggestion("sg:abc", "ts:abc", 3_000)
+            .unpromote_suggestion("sg:abc", 3_000)
             .expect("dépromotion"));
         let suggestion = db
             .planning_suggestion("sg:abc")
@@ -1734,9 +1817,45 @@ mod tests {
         assert_eq!(suggestion.status, "pending");
         assert!(suggestion.task_id.is_none());
         assert!(db.planning_tasks().expect("tâches").is_empty());
+        assert!(!db.unpromote_suggestion("sg:absent", 3_000).expect("refus"));
+    }
+
+    /// La tâche supprimée est celle que l'acceptation a réellement stockée,
+    /// même quand son identifiant ne se déduit pas de celui de la suggestion.
+    #[test]
+    fn depromouvoir_supprime_la_tache_reellement_stockee() {
+        let db = ServerDb::open_in_memory().expect("base");
+        db.migrate().expect("migration");
+        db.insert_planning_suggestion("sg:abc", r#"{"id":"sg:abc"}"#, None, Some(10), 1_000)
+            .expect("suggestion");
+        db.accept_suggestion("sg:abc", "ts:perso", r#"{"id":"ts:perso"}"#, "todo", 2_000)
+            .expect("acceptation");
+        assert!(db
+            .unpromote_suggestion("sg:abc", 3_000)
+            .expect("dépromotion"));
+        assert!(db.planning_tasks().expect("tâches").is_empty());
+    }
+
+    /// Rejeter une suggestion déjà acceptée ne doit ni changer son statut ni
+    /// effacer le lien vers la tâche promue.
+    #[test]
+    fn ecarter_une_suggestion_acceptee_ne_perd_pas_sa_tache() {
+        let db = ServerDb::open_in_memory().expect("base");
+        db.migrate().expect("migration");
+        db.insert_planning_suggestion("sg:abc", r#"{"id":"sg:abc"}"#, None, Some(10), 1_000)
+            .expect("suggestion");
+        db.accept_suggestion("sg:abc", "ts:abc", r#"{"id":"ts:abc"}"#, "todo", 2_000)
+            .expect("acceptation");
         assert!(!db
-            .unpromote_suggestion("sg:absent", "ts:absent", 3_000)
+            .set_suggestion_status("sg:abc", "dismissed", 3_000)
             .expect("refus"));
+        let suggestion = db
+            .planning_suggestion("sg:abc")
+            .expect("lecture")
+            .expect("suggestion présente");
+        assert_eq!(suggestion.status, "accepted");
+        assert_eq!(suggestion.task_id.as_deref(), Some("ts:abc"));
+        assert_eq!(db.planning_tasks().expect("tâches").len(), 1);
     }
 
     #[test]
@@ -1755,7 +1874,7 @@ mod tests {
                 .payload,
             r#"{"timestamp":99}"#
         );
-        db.set_suggestion_status("sg:abc", "dismissed", None, 3_000)
+        db.set_suggestion_status("sg:abc", "dismissed", 3_000)
             .expect("écartée");
         assert!(!db
             .restamp_planning_suggestion("sg:abc", r#"{"timestamp":1}"#, 1, 4_000)

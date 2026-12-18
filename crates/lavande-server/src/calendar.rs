@@ -23,7 +23,7 @@ use lavande_mail_api::error::ApiError;
 use lavande_mail_api::events::Event;
 use lavande_mail_api::widget_agenda::WidgetEvent;
 
-use crate::db::{now_seconds, store_error};
+use crate::db::{now_seconds, store_error, AgendaCacheRow};
 use crate::state::ServerState;
 
 /// Quinze minutes : un agenda ne change pas d'une minute à l'autre, et un
@@ -262,7 +262,12 @@ struct RefreshReport {
 /// rafraîchissent quand même ; une source retirée de la configuration est purgée
 /// du cache pour ne pas survivre dans l'agenda ni le widget.
 async fn refresh_all(state: &Arc<ServerState>) -> RefreshReport {
-    let _guard = state.calendar_refresh_lock.lock().await;
+    let Ok(_guard) = state.calendar_refresh_lock.try_lock() else {
+        return RefreshReport {
+            refreshed: 0,
+            changed: false,
+        };
+    };
     // Sans l'état précédent, chaque source sera vue comme modifiée : le cache est
     // quand même relu (c'est ce qui compte), et l'événement SSE annonce un
     // changement qui a bien eu lieu.
@@ -643,6 +648,21 @@ async fn fetch_ics(client: &reqwest::Client, url: &str) -> Result<String, String
         body.extend_from_slice(&chunk);
     }
     String::from_utf8(body).map_err(|error| format!("corps non UTF-8 : {error}"))
+}
+
+/// Événements d'une ligne du cache d'agenda. Un cache illisible est une panne
+/// serveur : le widget comme les analyses ne doivent pas le prendre pour un
+/// agenda vide.
+pub(crate) fn cached_events(row: &AgendaCacheRow) -> Result<Vec<ExternalEvent>, ApiError> {
+    serde_json::from_str(&row.events).map_err(|error| {
+        ApiError::internal(
+            "store",
+            format!(
+                "cache d'agenda illisible pour « {} » : {error}",
+                row.source_id
+            ),
+        )
+    })
 }
 
 /// Écrit une source relue avec succès et note si son contenu a changé. La

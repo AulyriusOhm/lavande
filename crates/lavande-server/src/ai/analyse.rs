@@ -29,6 +29,8 @@ const ONE_HOUR: i64 = 60;
 const MINUTES_PER_DAY: i64 = 24 * 60;
 const DAY_START: &str = "08:00";
 const DAY_END: &str = "19:00";
+const ALL_DAY_START: &str = "00:00";
+const ALL_DAY_END: &str = "23:59";
 const MIN_SLOT: i64 = 30;
 const MAX_SLOTS: usize = 4;
 
@@ -132,6 +134,20 @@ fn end_of(start: &str, end: &str) -> String {
     String::new()
 }
 
+/// Bornes horaires d'un événement : une journée entière (sans heure de début)
+/// occupe 00:00–23:59, sinon la fin manquante vaut une heure de durée.
+fn event_span(event: &CalendarEvent) -> (String, String) {
+    if event.start.trim().is_empty() {
+        let end = if is_clock(&event.end) {
+            event.end.clone()
+        } else {
+            ALL_DAY_END.to_string()
+        };
+        return (ALL_DAY_START.to_string(), end);
+    }
+    (event.start.clone(), end_of(&event.start, &event.end))
+}
+
 /// Chevauchement d'un rendez-vous proposé avec l'agenda, par comparaison
 /// d'heures — aucun appel au modèle, donc aucun faux positif inventé.
 pub fn compute_conflicts(
@@ -140,9 +156,13 @@ pub fn compute_conflicts(
 ) -> Vec<AnalyseConflict> {
     let agenda: Vec<CalendarEvent> = events
         .iter()
-        .map(|event| CalendarEvent {
-            end: end_of(&event.start, &event.end),
-            ..event.clone()
+        .map(|event| {
+            let (start, end) = event_span(event);
+            CalendarEvent {
+                start,
+                end,
+                ..event.clone()
+            }
         })
         .collect();
     let mut conflicts: Vec<AnalyseConflict> = Vec::new();
@@ -181,7 +201,11 @@ pub fn overlapping_events<'a>(
     events
         .iter()
         .filter(|event| {
-            event.date == date && event.start.as_str() < end && start < event.end.as_str()
+            if event.date != date {
+                return false;
+            }
+            let (event_start, event_end) = event_span(event);
+            event_start.as_str() < end && start < event_end.as_str()
         })
         .collect()
 }
@@ -190,7 +214,7 @@ pub fn overlapping_events<'a>(
 pub fn free_slots(events: &[CalendarEvent], date: &str) -> Vec<FreeSlot> {
     let mut busy: Vec<(i64, i64)> = overlapping_events(events, date, DAY_START, DAY_END)
         .into_iter()
-        .map(|event| (event.start.clone(), end_of(&event.start, &event.end)))
+        .map(event_span)
         .filter(|(start, end)| is_clock(start) && is_clock(end) && end > start)
         .map(|(start, end)| {
             (
