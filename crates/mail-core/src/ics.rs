@@ -779,7 +779,7 @@ fn offset_of(value: &str) -> Option<FixedOffset> {
         _ => return None,
     };
     let digits = &value[1..];
-    if digits.len() < 4 || !digits.bytes().all(|digit| digit.is_ascii_digit()) {
+    if !matches!(digits.len(), 4 | 6) || !digits.bytes().all(|digit| digit.is_ascii_digit()) {
         return None;
     }
     let hours: i32 = digits[..2].parse().ok()?;
@@ -1364,6 +1364,46 @@ mod tests {
         assert_eq!(events[0].start.as_deref(), Some("09:00"));
         assert_eq!(events[0].timezone.as_deref(), Some("Calendrier central"));
         assert_eq!(events[0].recurrence_id.as_deref(), Some("20240320T080000Z"));
+    }
+
+    #[test]
+    fn a_malformed_offset_is_refused_without_panicking() {
+        assert_eq!(offset_of("+0100"), FixedOffset::east_opt(3600));
+        assert_eq!(
+            offset_of("-0430"),
+            FixedOffset::east_opt(-(4 * 3600 + 30 * 60))
+        );
+        assert_eq!(
+            offset_of("+053045"),
+            FixedOffset::east_opt(5 * 3600 + 30 * 60 + 45)
+        );
+        assert_eq!(offset_of("+05304"), None);
+        assert_eq!(offset_of("+0530456"), None);
+        assert_eq!(offset_of("+01"), None);
+        assert_eq!(offset_of("+01x0"), None);
+    }
+
+    #[test]
+    fn a_timezone_with_a_malformed_offset_still_parses() {
+        let events = expanded(
+            "BEGIN:VTIMEZONE\r\n\
+             TZID:Zone abimee\r\n\
+             BEGIN:STANDARD\r\n\
+             DTSTART:19701025T030000\r\n\
+             TZOFFSETFROM:+0200\r\n\
+             TZOFFSETTO:+05304\r\n\
+             END:STANDARD\r\n\
+             END:VTIMEZONE\r\n\
+             BEGIN:VEVENT\r\n\
+             UID:abime\r\n\
+             SUMMARY:Réunion\r\n\
+             DTSTART;TZID=Zone abimee:20240320T090000\r\n\
+             END:VEVENT\r\n",
+            "2024-03-01",
+            "2024-04-30",
+        );
+        assert_eq!(days(&events), ["2024-03-20"]);
+        assert_eq!(events[0].start.as_deref(), Some("09:00"));
     }
 
     #[test]

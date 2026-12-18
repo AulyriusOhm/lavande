@@ -4,6 +4,7 @@
 pub mod caldav;
 pub mod carddav;
 pub mod config;
+mod dav;
 pub mod error;
 pub mod gcal;
 pub mod ics;

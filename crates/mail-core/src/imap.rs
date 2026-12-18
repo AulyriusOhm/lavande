@@ -482,7 +482,9 @@ async fn reconcile(
         let folder = folder_path.to_string();
         tokio::task::spawn_blocking(move || store.flags_in_folder(&account, &folder))
             .await
-            .map_err(|error| MailError::Lock(format!("tâche lecture flags interrompue : {error}")))??
+            .map_err(|error| {
+                MailError::Lock(format!("tâche lecture flags interrompue : {error}"))
+            })??
     };
     let server = server_state(session).await?;
 
@@ -513,7 +515,9 @@ async fn reconcile(
             Ok((removed, flags_updated))
         })
         .await
-        .map_err(|error| MailError::Lock(format!("tâche mise à jour flags interrompue : {error}")))??
+        .map_err(|error| {
+            MailError::Lock(format!("tâche mise à jour flags interrompue : {error}"))
+        })??
     };
 
     let mut report = SyncReport {
@@ -663,7 +667,8 @@ async fn incremental(
 ) -> Result<Option<SyncReport>, MailError> {
     let touched = changes_since(session, baseline).await?;
     let local = store.flags_in_folder(target.account_id, target.folder_path)?;
-    let Some(plan) = diff_since(&local, &touched, mailbox.exists) else {
+    let on_server = session.uid_search("ALL").await.map_err(imap_error)?;
+    let Some(plan) = diff_since(&local, &touched, &on_server) else {
         return Ok(None);
     };
 
@@ -692,26 +697,38 @@ struct IncrementalPlan {
     changed: Vec<(u32, Flags)>,
 }
 
-/// Reconciles `CHANGEDSINCE` results; returns `None` if counts diverge (expunges require a full pass).
+/// Reconciles `CHANGEDSINCE` results against the folder's uid set; returns
+/// `None` when the store and the server disagree (a local uid the server no
+/// longer has, or a server uid the fetch did not carry), which requires a full
+/// pass.
 fn diff_since(
     local: &HashMap<u32, Flags>,
     touched: &HashMap<u32, (Flags, u32)>,
-    exists: u32,
+    on_server: &HashSet<u32>,
 ) -> Option<IncrementalPlan> {
-    let mut new_uids = Vec::new();
+    if local.keys().any(|uid| !on_server.contains(uid)) {
+        return None;
+    }
+    let mut new_uids: Vec<u32> = on_server
+        .iter()
+        .filter(|uid| !local.contains_key(uid))
+        .copied()
+        .collect();
+    if new_uids.iter().any(|uid| !touched.contains_key(uid)) {
+        return None;
+    }
     let mut changed = Vec::new();
     for (uid, (flags, _)) in touched {
-        match local.get(uid) {
-            Some(known) if known != flags => changed.push((*uid, *flags)),
-            Some(_) => {}
-            None => new_uids.push(*uid),
+        if let Some(known) = local.get(uid) {
+            if known != flags {
+                changed.push((*uid, *flags));
+            }
         }
     }
     new_uids.sort_unstable_by(|a, b| b.cmp(a));
     changed.sort_unstable_by_key(|(uid, _)| *uid);
 
-    (local.len() + new_uids.len() == exists as usize)
-        .then_some(IncrementalPlan { new_uids, changed })
+    Some(IncrementalPlan { new_uids, changed })
 }
 
 /// `UID FETCH 1:* (UID FLAGS RFC822.SIZE) (CHANGEDSINCE <modseq>)`.
@@ -1437,7 +1454,7 @@ pub async fn append_sent(
     session.select(folder_path).await.map_err(imap_error)?;
     if let Some(id) = message_id {
         let existing = session
-            .uid_search(format!("HEADER Message-ID \"<{id}>\""))
+            .uid_search(format!("HEADER Message-ID \"<{}>\"", escape_search(id)))
             .await
             .map_err(imap_error)?;
         if !existing.is_empty() {
@@ -1855,6 +1872,10 @@ mod tests {
         uids.iter().copied().collect()
     }
 
+    fn on_server(uids: &[u32]) -> HashSet<u32> {
+        uids.iter().copied().collect()
+    }
+
     fn touched(uids: &[(u32, Flags)]) -> HashMap<u32, (Flags, u32)> {
         uids.iter()
             .map(|(uid, flags)| (*uid, (*flags, 10)))
@@ -1908,7 +1929,11 @@ mod tests {
 
     #[test]
     fn an_unchanged_mailbox_writes_nothing() {
-        let plan = diff_since(&local(&[(1, unread()), (2, unread())]), &touched(&[]), 2);
+        let plan = diff_since(
+            &local(&[(1, unread()), (2, unread())]),
+            &touched(&[]),
+            &on_server(&[1, 2]),
+        );
         assert_eq!(plan, Some(IncrementalPlan::default()));
     }
 
@@ -1917,7 +1942,7 @@ mod tests {
         let plan = diff_since(
             &local(&[(1, unread()), (2, unread())]),
             &touched(&[(3, unread())]),
-            3,
+            &on_server(&[1, 2, 3]),
         );
         assert_eq!(
             plan,
@@ -1935,7 +1960,7 @@ mod tests {
         let plan = diff_since(
             &local(&[(1, unread())]),
             &touched(&[(2, unread()), (3, unread()), (4, unread())]),
-            4,
+            &on_server(&[1, 2, 3, 4]),
         );
         assert_eq!(plan.expect("plan").new_uids, vec![4, 3, 2]);
     }
@@ -1945,7 +1970,7 @@ mod tests {
         let plan = diff_since(
             &local(&[(1, unread()), (2, unread())]),
             &touched(&[(2, read_starred())]),
-            2,
+            &on_server(&[1, 2]),
         );
         assert_eq!(
             plan,
@@ -1961,38 +1986,54 @@ mod tests {
         let plan = diff_since(
             &local(&[(1, unread()), (2, read_starred())]),
             &touched(&[(2, read_starred())]),
-            2,
+            &on_server(&[1, 2]),
         );
         assert_eq!(plan, Some(IncrementalPlan::default()));
     }
 
-    /// `CHANGEDSINCE` never reports an expunge: the count is what says a message
-    /// vanished, and a vanished message forces the full pass.
+    /// Un uid local que le serveur n'a plus est un fantôme : passe complète.
     #[test]
     fn a_vanished_message_forces_the_full_pass() {
         assert_eq!(
-            diff_since(&local(&[(1, unread()), (2, unread())]), &touched(&[]), 1),
+            diff_since(
+                &local(&[(1, unread()), (2, unread())]),
+                &touched(&[]),
+                &on_server(&[1])
+            ),
             None
         );
     }
 
-    /// The dangerous case: one message vanished and another arrived, so the
-    /// server still answers as many messages as the store holds.
+    /// Le cas dangereux : un message a disparu et un autre est arrivé, donc le
+    /// serveur en annonce toujours autant que le store.
     #[test]
     fn a_vanished_message_hidden_by_a_new_one_forces_the_full_pass() {
         assert_eq!(
             diff_since(
                 &local(&[(1, unread()), (2, unread())]),
                 &touched(&[(3, unread())]),
-                2
+                &on_server(&[1, 3])
             ),
             None
         );
     }
 
     #[test]
-    fn a_mailbox_that_grew_behind_the_baseline_forces_the_full_pass() {
-        assert_eq!(diff_since(&local(&[(1, unread())]), &touched(&[]), 2), None);
+    fn a_server_uid_the_fetch_did_not_carry_forces_the_full_pass() {
+        assert_eq!(
+            diff_since(&local(&[(1, unread())]), &touched(&[]), &on_server(&[1, 2])),
+            None
+        );
+    }
+
+    #[test]
+    fn a_touched_uid_the_server_dropped_is_ignored() {
+        let plan = diff_since(
+            &local(&[(1, unread())]),
+            &touched(&[(2, unread())]),
+            &on_server(&[1]),
+        );
+        assert_eq!(plan, Some(IncrementalPlan::default()));
     }
 
     #[test]

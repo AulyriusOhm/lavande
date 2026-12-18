@@ -175,7 +175,6 @@ fn find_code_in_text(text: &str, is_subject: bool) -> Option<String> {
     }
     // Borne la lecture pour éviter de scanner un mail gigantesque.
     let bounded = truncate_chars(trimmed, 4000);
-    let lower = bounded.to_lowercase();
     let bytes = bounded.as_bytes();
     let mut best: Option<Candidate> = None;
 
@@ -186,7 +185,7 @@ fn find_code_in_text(text: &str, is_subject: bool) -> Option<String> {
             continue;
         }
         // Saute les URLs (http://, https://) et adresses mail.
-        if looks_like_url_start(&lower, i) {
+        if looks_like_url_start(bounded, i) {
             while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
                 i += 1;
             }
@@ -198,15 +197,8 @@ fn find_code_in_text(text: &str, is_subject: bool) -> Option<String> {
         let (end, normalized, grouped) = read_candidate_span(bounded, start);
         i = end;
 
-        if let Some(score) = score_candidate(
-            bounded,
-            &lower,
-            start,
-            end,
-            &normalized,
-            grouped,
-            is_subject,
-        ) {
+        if let Some(score) = score_candidate(bounded, start, end, &normalized, grouped, is_subject)
+        {
             let candidate = Candidate {
                 code: normalized,
                 score,
@@ -236,9 +228,12 @@ fn truncate_chars(value: &str, max_chars: usize) -> &str {
     }
 }
 
-fn looks_like_url_start(lower: &str, idx: usize) -> bool {
-    let tail = &lower[idx..];
-    tail.starts_with("http://") || tail.starts_with("https://") || tail.starts_with("www.")
+fn looks_like_url_start(text: &str, idx: usize) -> bool {
+    let tail = &text.as_bytes()[idx..];
+    let starts = |prefix: &[u8]| {
+        tail.len() >= prefix.len() && tail[..prefix.len()].eq_ignore_ascii_case(prefix)
+    };
+    starts(b"http://") || starts(b"https://") || starts(b"www.")
 }
 
 fn read_candidate_span(text: &str, start: usize) -> (usize, String, bool) {
@@ -296,7 +291,6 @@ fn read_candidate_span(text: &str, start: usize) -> (usize, String, bool) {
 
 fn score_candidate(
     text: &str,
-    lower: &str,
     start: usize,
     end: usize,
     normalized: &str,
@@ -365,10 +359,10 @@ fn score_candidate(
     }
 
     // Fenêtre de contexte avant/après le candidat.
-    let ctx_start = floor_char_boundary(lower, start.saturating_sub(90));
-    let ctx_end = ceil_char_boundary(lower, (end + 60).min(lower.len()));
-    let before_ctx = &lower[ctx_start..start];
-    let around_ctx = &lower[ctx_start..ctx_end];
+    let ctx_start = floor_char_boundary(text, start.saturating_sub(90));
+    let ctx_end = ceil_char_boundary(text, (end + 60).min(text.len()));
+    let before_ctx = text[ctx_start..start].to_lowercase();
+    let around_ctx = text[ctx_start..ctx_end].to_lowercase();
 
     let has_keyword_before = CONTEXT_KEYWORDS.iter().any(|kw| before_ctx.contains(kw));
     let has_keyword_around =
@@ -515,6 +509,21 @@ mod tests {
         .expect("code");
         assert_eq!(found.code, "482917");
         assert_eq!(found.service, "GitHub");
+    }
+
+    #[test]
+    fn extracts_a_code_from_a_subject_whose_lowercase_changes_the_length() {
+        let found = extract_totp(Some("GitHub Security"), "noreply@github.com", "İ234567", "")
+            .expect("code");
+        assert_eq!(found.code, "234567");
+        let found = extract_totp(
+            Some("GitHub Security"),
+            "noreply@github.com",
+            "İ 482917",
+            "",
+        )
+        .expect("code");
+        assert_eq!(found.code, "482917");
     }
 
     #[test]

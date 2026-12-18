@@ -5,7 +5,7 @@ use lavande_mail::mime;
 use lavande_mail::model::{Address, AttachmentMeta, Flags, Folder, FolderRole, Message, PgpState};
 use lavande_mail::pgp::PgpDetail;
 use lavande_mail::store::{FolderCount, SearchFilter};
-use lavande_mail::Store;
+use lavande_mail::{MailDecision, Store};
 
 fn open() -> Store {
     let store = Store::open_in_memory().expect("open");
@@ -360,6 +360,54 @@ fn set_flags_batch_updates_many_rows() {
     assert_eq!(flags[&1], read);
     assert_eq!(flags[&2], answered);
     assert_eq!(flags[&3], Flags::default());
+}
+
+/// Un lot de flags plus grand que la limite de variables liées de SQLite est
+/// découpé au lieu d'échouer.
+#[test]
+fn a_flags_batch_larger_than_the_sql_variable_limit_is_chunked() {
+    let store = open();
+    let updates: Vec<(u32, Flags)> = (0..10_000).map(|uid| (uid, Flags::default())).collect();
+    assert_eq!(
+        store
+            .set_flags_batch("perso", "INBOX", &updates)
+            .expect("batch"),
+        0
+    );
+}
+
+/// Même découpage pour la suppression d'un dossier vidé depuis un autre client.
+#[test]
+fn a_delete_larger_than_the_sql_variable_limit_is_chunked() {
+    let store = open();
+    let uids: Vec<u32> = (0..40_000).collect();
+    assert_eq!(
+        store
+            .delete_messages("perso", "INBOX", &uids)
+            .expect("delete"),
+        0
+    );
+}
+
+#[test]
+fn set_previews_batch_ignores_an_unknown_uid() {
+    let store = open();
+    store
+        .upsert_message(&message(1, "t1", "Marc", "A", 10))
+        .expect("m1");
+
+    store
+        .set_previews_batch(
+            "perso",
+            "INBOX",
+            &[(1, "Vu".to_string()), (99, "Fantôme".to_string())],
+        )
+        .expect("batch");
+    let stored = store
+        .get_message("perso", "INBOX", 1)
+        .expect("get")
+        .expect("message");
+    assert_eq!(stored.preview, "Vu");
 }
 
 #[test]
@@ -1075,6 +1123,94 @@ fn delete_folder_drops_the_folder_and_its_messages() {
         "les autres dossiers sont intacts"
     );
     assert_eq!(store.delete_folder("perso", "Projets").expect("again"), 0);
+}
+
+fn decision(folder: &str, uid: u32) -> MailDecision {
+    MailDecision {
+        account_id: "perso".to_string(),
+        folder_path: folder.to_string(),
+        uid,
+        message_id: Some(format!("<m{uid}@x>")),
+        content_hash: "hash".to_string(),
+        schema_version: 1,
+        model: "mammoth-1".to_string(),
+        description: None,
+        category: "info".to_string(),
+        category_conf: 0.9,
+        category_probs: std::collections::HashMap::new(),
+        urgency: 0.1,
+        needs_reply: 0.0,
+        has_task: 0.0,
+        has_event: 0.0,
+        security: "safe".to_string(),
+        security_conf: 0.9,
+        cleanup_score: 0.0,
+        assignee: None,
+        assignee_conf: None,
+        totp_code: None,
+        totp_service: None,
+        suggested_folder: None,
+        suggested_folder_conf: None,
+        decided_at: 1_700_000_000,
+        source: "local".to_string(),
+    }
+}
+
+#[test]
+fn clear_folder_drops_its_decisions() {
+    let store = open();
+    store
+        .upsert_message(&message(1, "t1", "Marc", "A", 10))
+        .expect("m1");
+    store
+        .upsert_decision(&decision("INBOX", 1))
+        .expect("decision");
+    store
+        .upsert_decision(&decision("Sent", 9))
+        .expect("decision");
+
+    assert_eq!(store.clear_folder("perso", "INBOX").expect("clear"), 1);
+    assert!(store
+        .get_decision("perso", "INBOX", 1)
+        .expect("get")
+        .is_none());
+    assert!(store
+        .get_decision("perso", "Sent", 9)
+        .expect("get")
+        .is_some());
+}
+
+#[test]
+fn delete_folder_drops_its_decisions() {
+    let store = open();
+    store
+        .upsert_decision(&decision("INBOX", 1))
+        .expect("decision");
+
+    assert_eq!(store.delete_folder("perso", "INBOX").expect("delete"), 0);
+    assert!(store
+        .get_decision("perso", "INBOX", 1)
+        .expect("get")
+        .is_none());
+}
+
+#[test]
+fn delete_account_drops_decisions_and_contacts() {
+    let store = open();
+    store
+        .upsert_message(&message(1, "t1", "Marc", "A", 10))
+        .expect("m1");
+    store
+        .upsert_decision(&decision("INBOX", 1))
+        .expect("decision");
+    assert!(!store.contacts("", 10).expect("contacts").is_empty());
+
+    store.delete_account("perso").expect("delete");
+    assert!(store
+        .get_decision("perso", "INBOX", 1)
+        .expect("get")
+        .is_none());
+    assert!(store.contacts("", 10).expect("contacts").is_empty());
 }
 
 #[test]

@@ -44,11 +44,14 @@ pub async fn sync_account_selected(
     imap::enable_condstore(&mut session).await;
     let folders = imap::list_folders(&mut session, &cfg.id).await?;
     for folder in &folders {
-        // Preserve stored UIDVALIDITY/modseq so reconcile detects server-side changes.
+        // Preserve stored sync state: the folder row is refreshed by the sync
+        // itself, and a blank last_sync_at would force a full reconcile every time.
         let mut record = folder.clone();
         if let Some(stored) = store.get_folder(&cfg.id, &folder.path)? {
             record.uidvalidity = stored.uidvalidity;
+            record.uidnext = stored.uidnext;
             record.modseq = stored.modseq;
+            record.last_sync_at = stored.last_sync_at;
         }
         store.upsert_folder(&record)?;
     }

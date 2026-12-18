@@ -4,13 +4,10 @@
 
 use std::time::Duration;
 
-use quick_xml::escape::unescape;
-use quick_xml::events::Event;
-use quick_xml::name::QName;
-use quick_xml::Reader;
 use reqwest::{Method, StatusCode, Url};
 use serde::{Deserialize, Serialize};
 
+use crate::dav::{self, address, DavKind, DavResponse};
 use crate::error::MailError;
 use crate::ics::{event_ics, parse_events, ExternalEvent, MAX_ICS_BYTES, MAX_ICS_EVENTS};
 
@@ -28,9 +25,6 @@ const MAX_UID_LENGTH: usize = 255;
 
 /// Largest WebDAV answer (PROPFIND, REPORT) read from the server.
 const MAX_XML_BYTES: usize = 2 * 1024 * 1024;
-
-/// Deepest XML nesting accepted; a deeper answer is not a WebDAV one.
-const MAX_XML_DEPTH: usize = 32;
 
 /// Deepest redirect chain followed for one request.
 const MAX_REDIRECTS: usize = 3;
@@ -113,6 +107,10 @@ impl CaldavClient {
         let http = reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(REQUEST_TIMEOUT)
+            // Le client suit lui-même les redirections : suivies par le client
+            // HTTP, une 301 rejouerait la requête en GET et le corps DAV serait
+            // perdu.
+            .redirect(reqwest::redirect::Policy::none())
             .user_agent(concat!("Lavande/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|error| MailError::Caldav(format!("client HTTP CalDAV : {error}")))?;
@@ -501,10 +499,10 @@ impl CaldavClient {
         } = call;
         let mut target = url.clone();
         for _ in 0..=MAX_REDIRECTS {
-            let mut request = self
-                .http
-                .request(method.clone(), target.clone())
-                .basic_auth(&self.username, Some(&self.password));
+            let mut request = self.http.request(method.clone(), target.clone());
+            if dav::same_host(&self.base, &target) {
+                request = request.basic_auth(&self.username, Some(&self.password));
+            }
             if let Some(depth) = depth {
                 request = request.header("Depth", depth);
             }
@@ -697,44 +695,18 @@ fn method(name: &'static str) -> Method {
     Method::from_bytes(name.as_bytes()).expect("méthode WebDAV connue")
 }
 
-/// Parses `raw`, then refuses anything but an `http`/`https` URL without
-/// credentials: the caller's URL is fetched as is, only the scheme is policed.
+const KIND: DavKind = DavKind::Caldav;
+
 fn endpoint(raw: &str) -> Result<Url, MailError> {
-    let url = Url::parse(raw.trim())
-        .map_err(|error| MailError::Config(format!("URL CalDAV invalide : {error}")))?;
-    match url.scheme() {
-        "http" | "https" => {}
-        scheme => {
-            return Err(MailError::Config(format!(
-                "schéma d'URL refusé : « {scheme} » (http ou https)"
-            )))
-        }
-    }
-    if url.host_str().is_none() {
-        return Err(MailError::Config("URL CalDAV sans hôte".to_string()));
-    }
-    if !url.username().is_empty() || url.password().is_some() {
-        return Err(MailError::Config(
-            "l'URL CalDAV ne doit pas porter d'identifiants".to_string(),
-        ));
-    }
-    Ok(url)
+    dav::endpoint(KIND, raw)
 }
 
 fn resolve(base: &Url, reference: &str) -> Result<Url, MailError> {
-    let joined = base
-        .join(reference.trim())
-        .map_err(|error| MailError::Caldav(format!("lien WebDAV illisible : {error}")))?;
-    endpoint(joined.as_str())
+    dav::resolve(KIND, base, reference)
 }
 
-/// Host and path of `url`: what an error message may show.
-fn address(url: &Url) -> String {
-    match (url.host_str(), url.port()) {
-        (Some(host), Some(port)) => format!("{host}:{port}{}", url.path()),
-        (Some(host), None) => format!("{host}{}", url.path()),
-        (None, _) => url.path().to_string(),
-    }
+fn parse_multistatus(body: &str) -> Result<Vec<DavResponse>, MailError> {
+    dav::parse_multistatus(KIND, body)
 }
 
 fn label(url: &Url) -> String {
@@ -748,7 +720,7 @@ fn label(url: &Url) -> String {
 }
 
 fn collection(base: &Url, response: &DavResponse) -> Option<CalendarCollection> {
-    if !response.is_calendar() || response.href().trim().is_empty() {
+    if !response.has_resource_type("calendar") || response.href().trim().is_empty() {
         return None;
     }
     let url = resolve(base, response.href()).ok()?;
@@ -787,167 +759,12 @@ fn members(collection: &Url, responses: &[DavResponse]) -> Vec<Url> {
     resources
 }
 
-/// One `<response>` of a `multistatus` answer. Element names are compared on
-/// their local part, so CalDAV, DAV and Apple namespaces are read alike.
-#[derive(Debug, Default)]
-struct DavResponse {
-    values: Vec<(String, String)>,
-    resource_types: Vec<String>,
-}
-
-impl DavResponse {
-    fn value(&self, key: &str) -> Option<&str> {
-        self.values
-            .iter()
-            .find(|(stored, _)| stored == key)
-            .map(|(_, value)| value.as_str())
-    }
-
-    /// A property of `<prop>`, whatever the `propstat` nesting is.
-    fn property(&self, name: &str) -> Option<&str> {
-        let suffix = format!("/{name}");
-        self.values
-            .iter()
-            .find(|(key, _)| key == name || key.ends_with(&suffix))
-            .map(|(_, value)| value.as_str())
-    }
-
-    /// The `<href>` nested inside a property such as `calendar-home-set`.
-    fn nested_href(&self, name: &str) -> Option<&str> {
-        let suffix = format!("/{name}/href");
-        self.values
-            .iter()
-            .find(|(key, _)| key.ends_with(&suffix))
-            .map(|(_, value)| value.as_str())
-    }
-
-    fn href(&self) -> &str {
-        self.value("href").unwrap_or_default()
-    }
-
-    fn is_calendar(&self) -> bool {
-        self.resource_types.iter().any(|kind| kind == "calendar")
-    }
-}
-
-fn parse_multistatus(body: &str) -> Result<Vec<DavResponse>, MailError> {
-    let mut reader = Reader::from_str(body);
-    let mut responses: Vec<DavResponse> = Vec::new();
-    let mut current: Option<DavResponse> = None;
-    let mut stack: Vec<String> = Vec::new();
-    let mut text = String::new();
-    let mut root: Option<String> = None;
-
-    loop {
-        match reader.read_event() {
-            Ok(Event::Start(start)) => {
-                let name = local_name(start.name());
-                if root.is_none() {
-                    root = Some(name.clone());
-                }
-                if name == "response" {
-                    current = Some(DavResponse::default());
-                }
-                if let Some(response) = current.as_mut() {
-                    if stack.last().map(String::as_str) == Some("resourcetype") {
-                        response.resource_types.push(name.clone());
-                    }
-                }
-                if stack.len() == MAX_XML_DEPTH {
-                    return Err(deep());
-                }
-                text.clear();
-                stack.push(name);
-            }
-            Ok(Event::Empty(start)) => {
-                let name = local_name(start.name());
-                if root.is_none() {
-                    root = Some(name.clone());
-                }
-                if let Some(response) = current.as_mut() {
-                    if stack.last().map(String::as_str) == Some("resourcetype") {
-                        response.resource_types.push(name);
-                    }
-                }
-            }
-            Ok(Event::Text(chunk)) => {
-                if current.is_some() {
-                    text.push_str(&chunk);
-                }
-            }
-            Ok(Event::GeneralRef(reference)) => {
-                if current.is_some() {
-                    text.push('&');
-                    text.push_str(&reference);
-                    text.push(';');
-                }
-            }
-            Ok(Event::CData(chunk)) => {
-                if current.is_some() {
-                    text.push_str(&chunk);
-                }
-            }
-            Ok(Event::End(end)) => {
-                let name = local_name(end.name());
-                stack.pop();
-                let value = unescape(&text)
-                    .map(|value| value.trim().to_string())
-                    .unwrap_or_else(|_| text.trim().to_string());
-                text.clear();
-                if name == "response" {
-                    if let Some(response) = current.take() {
-                        responses.push(response);
-                    }
-                    continue;
-                }
-                let Some(index) = stack.iter().rposition(|name| name == "response") else {
-                    continue;
-                };
-                let Some(response) = current.as_mut() else {
-                    continue;
-                };
-                if !value.is_empty() {
-                    let mut path: Vec<&str> =
-                        stack[index + 1..].iter().map(String::as_str).collect();
-                    path.push(&name);
-                    response.values.push((path.join("/"), value));
-                }
-            }
-            Ok(Event::Eof) => break,
-            Ok(_) => {}
-            Err(error) => {
-                return Err(MailError::Caldav(format!(
-                    "réponse WebDAV illisible : {error}"
-                )))
-            }
-        }
-    }
-    if root.is_none() && !body.trim().is_empty() {
-        return Err(MailError::Caldav(
-            "réponse WebDAV illisible : aucun élément XML".to_string(),
-        ));
-    }
-    if !stack.is_empty() {
-        return Err(MailError::Caldav(
-            "réponse WebDAV illisible : document tronqué".to_string(),
-        ));
-    }
-    Ok(responses)
-}
-
-fn deep() -> MailError {
-    MailError::Caldav(format!(
-        "réponse WebDAV trop profonde (maximum {MAX_XML_DEPTH} niveaux)"
-    ))
-}
-
-fn local_name(name: QName<'_>) -> String {
-    name.local_name().into_inner().to_ascii_lowercase()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dav::MAX_XML_DEPTH;
+    use quick_xml::events::Event;
+    use quick_xml::Reader;
 
     const PRINCIPAL_ANSWER: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <D:multistatus xmlns:D="DAV:">
@@ -1064,6 +881,19 @@ mod tests {
     /// Faux serveur WebDAV : `answers` associe « METHODE chemin » à sa réponse,
     /// tout le reste répond 404.
     async fn serve(answers: Vec<(&'static str, &'static str)>) -> Url {
+        serve_status(
+            answers
+                .into_iter()
+                .map(|(route, body)| (route, body, 200, None))
+                .collect(),
+        )
+        .await
+    }
+
+    /// Même serveur, avec le statut et la redirection que porte chaque réponse.
+    async fn serve_status(
+        answers: Vec<(&'static str, &'static str, u16, Option<&'static str>)>,
+    ) -> Url {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -1112,12 +942,19 @@ mod tests {
                     let method = parts.next().unwrap_or_default();
                     let path = parts.next().unwrap_or_default();
                     let key = format!("{method} {path}");
-                    let response = match answers.iter().find(|(route, _)| *route == key) {
-                        Some((_, body)) => format!(
-                            "HTTP/1.1 200 OK\r\nContent-Type: application/xml; charset=utf-8\r\n\
-                             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                            body.len()
-                        ),
+                    let response = match answers.iter().find(|(route, _, _, _)| *route == key) {
+                        Some((_, body, status, location)) => {
+                            let location = match location {
+                                Some(location) => format!("Location: {location}\r\n"),
+                                None => String::new(),
+                            };
+                            format!(
+                                "HTTP/1.1 {status} Status\r\n\
+                                 Content-Type: application/xml; charset=utf-8\r\n\
+                                 {location}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                                body.len()
+                            )
+                        }
                         None => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\
                                  Connection: close\r\n\r\n"
                             .to_string(),
@@ -1128,6 +965,26 @@ mod tests {
             }
         });
         Url::parse(&format!("http://{address}/")).expect("URL")
+    }
+
+    #[tokio::test]
+    async fn a_redirected_request_is_replayed_with_its_method_and_body() {
+        let root = serve_status(vec![
+            ("PROPFIND /dav/", "", 301, Some("/dav2/")),
+            ("PROPFIND /dav2/", PRINCIPAL_ANSWER, 207, None),
+        ])
+        .await;
+        let client = CaldavClient::new(root.as_str(), "roman", "secret").expect("client");
+        let answer = client
+            .propfind(&root.join("dav/").expect("URL"), "0", PRINCIPAL_QUERY)
+            .await
+            .expect("réponse");
+
+        assert_eq!(answer.status, StatusCode::MULTI_STATUS);
+        assert_eq!(
+            parse_multistatus(&answer.body).expect("multistatus").len(),
+            1
+        );
     }
 
     #[tokio::test]
@@ -1424,7 +1281,7 @@ mod tests {
             <displayname>Perso</displayname></PROP></propstat></response></multistatus>"#;
         let responses = parse_multistatus(answer).expect("multistatus");
         assert_eq!(responses.len(), 1);
-        assert!(responses[0].is_calendar());
+        assert!(responses[0].has_resource_type("calendar"));
         assert_eq!(responses[0].property("displayname"), Some("Perso"));
         assert_eq!(
             resolve(&base(), responses[0].href()).expect("URL").as_str(),

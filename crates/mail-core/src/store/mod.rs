@@ -19,6 +19,9 @@ const SCHEMA_VERSION: i64 = 14;
 
 const REINDEX_BATCH: i64 = 5000;
 
+/// Rows written per statement: stays under SQLite's bound-variable ceiling.
+const SQL_CHUNK: usize = 500;
+
 /// The rows `evict_bodies_before` empties: selected for reindexing and updated
 /// with the same predicate, so the index says exactly what the table says.
 const EVICTABLE: &str = "account_id = ?1 AND date < ?2 AND starred = 0 \
@@ -337,6 +340,14 @@ impl Store {
             "DELETE FROM message_references WHERE account_id = ?1",
             params![account_id],
         )?;
+        tx.execute(
+            "DELETE FROM mail_decisions WHERE account_id = ?1",
+            params![account_id],
+        )?;
+        tx.execute(
+            "DELETE FROM contacts WHERE account_id = ?1",
+            params![account_id],
+        )?;
         deleted += tx.execute(
             "DELETE FROM folders WHERE account_id = ?1",
             params![account_id],
@@ -588,8 +599,10 @@ impl Store {
                  WHERE account_id = ?1 AND folder_path = ?2 AND uid = ?3",
             )?;
             for (uid, preview) in entries {
-                stmt.execute(params![account_id, folder_path, uid, preview])?;
-                index_message(&tx, rowid_of(&tx, account_id, folder_path, *uid)?)?;
+                // Un uid disparu entre-temps (déplacé ou supprimé) n'a rien à réindexer.
+                if stmt.execute(params![account_id, folder_path, uid, preview])? > 0 {
+                    index_message(&tx, rowid_of(&tx, account_id, folder_path, *uid)?)?;
+                }
             }
         }
         tx.commit()?;
@@ -838,25 +851,28 @@ impl Store {
             return Ok(0);
         }
         let conn = self.conn()?;
-        let rows = vec!["(?, ?, ?, ?)"; updates.len()].join(", ");
-        let sql = format!(
-            "WITH updates (uid, unread, starred, answered) AS (VALUES {rows}) \
-             UPDATE messages SET unread = updates.unread, starred = updates.starred, \
-             answered = updates.answered FROM updates \
-             WHERE messages.account_id = ? AND messages.folder_path = ? \
-             AND messages.uid = updates.uid"
-        );
-        let mut values: Vec<&dyn ToSql> = Vec::with_capacity(updates.len() * 4 + 2);
-        for (uid, flags) in updates {
-            values.push(uid);
-            values.push(&flags.unread);
-            values.push(&flags.starred);
-            values.push(&flags.answered);
-        }
-        values.push(&account_id);
-        values.push(&folder_path);
         let tx = conn.unchecked_transaction()?;
-        let updated = tx.execute(&sql, values.as_slice())?;
+        let mut updated = 0;
+        for batch in updates.chunks(SQL_CHUNK) {
+            let rows = vec!["(?, ?, ?, ?)"; batch.len()].join(", ");
+            let sql = format!(
+                "WITH updates (uid, unread, starred, answered) AS (VALUES {rows}) \
+                 UPDATE messages SET unread = updates.unread, starred = updates.starred, \
+                 answered = updates.answered FROM updates \
+                 WHERE messages.account_id = ? AND messages.folder_path = ? \
+                 AND messages.uid = updates.uid"
+            );
+            let mut values: Vec<&dyn ToSql> = Vec::with_capacity(batch.len() * 4 + 2);
+            for (uid, flags) in batch {
+                values.push(uid);
+                values.push(&flags.unread);
+                values.push(&flags.starred);
+                values.push(&flags.answered);
+            }
+            values.push(&account_id);
+            values.push(&folder_path);
+            updated += tx.execute(&sql, values.as_slice())?;
+        }
         tx.commit()?;
         Ok(updated)
     }
@@ -983,6 +999,10 @@ impl Store {
             "DELETE FROM message_references WHERE account_id = ?1 AND folder_path = ?2",
             params![account_id, folder_path],
         )?;
+        tx.execute(
+            "DELETE FROM mail_decisions WHERE account_id = ?1 AND folder_path = ?2",
+            params![account_id, folder_path],
+        )?;
         tx.commit()?;
         Ok(deleted)
     }
@@ -1018,6 +1038,10 @@ impl Store {
         )?;
         tx.execute(
             "DELETE FROM message_references WHERE account_id = ?1 AND folder_path = ?2",
+            params![account_id, folder_path],
+        )?;
+        tx.execute(
+            "DELETE FROM mail_decisions WHERE account_id = ?1 AND folder_path = ?2",
             params![account_id, folder_path],
         )?;
         tx.execute(
@@ -1810,36 +1834,39 @@ fn delete_messages_on(
     if uids.is_empty() {
         return Ok(0);
     }
-    let placeholders = vec!["?"; uids.len()].join(", ");
-    let mut values: Vec<&dyn ToSql> = vec![&account_id, &folder_path];
-    values.extend(uids.iter().map(|uid| uid as &dyn ToSql));
     let tx = conn.unchecked_transaction()?;
-    drop_search_index(
-        &tx,
-        &format!("account_id = ?1 AND folder_path = ?2 AND uid IN ({placeholders})"),
-        values.as_slice(),
-    )?;
-    let deleted = tx.execute(
-        &format!(
-            "DELETE FROM messages WHERE account_id = ?1 AND folder_path = ?2 \
-             AND uid IN ({placeholders})"
-        ),
-        values.as_slice(),
-    )?;
-    tx.execute(
-        &format!(
-            "DELETE FROM attachments WHERE account_id = ?1 AND folder_path = ?2 \
-             AND uid IN ({placeholders})"
-        ),
-        values.as_slice(),
-    )?;
-    tx.execute(
-        &format!(
-            "DELETE FROM message_references WHERE account_id = ?1 AND folder_path = ?2 \
-             AND uid IN ({placeholders})"
-        ),
-        values.as_slice(),
-    )?;
+    let mut deleted = 0;
+    for batch in uids.chunks(SQL_CHUNK) {
+        let placeholders = vec!["?"; batch.len()].join(", ");
+        let mut values: Vec<&dyn ToSql> = vec![&account_id, &folder_path];
+        values.extend(batch.iter().map(|uid| uid as &dyn ToSql));
+        drop_search_index(
+            &tx,
+            &format!("account_id = ?1 AND folder_path = ?2 AND uid IN ({placeholders})"),
+            values.as_slice(),
+        )?;
+        deleted += tx.execute(
+            &format!(
+                "DELETE FROM messages WHERE account_id = ?1 AND folder_path = ?2 \
+                 AND uid IN ({placeholders})"
+            ),
+            values.as_slice(),
+        )?;
+        tx.execute(
+            &format!(
+                "DELETE FROM attachments WHERE account_id = ?1 AND folder_path = ?2 \
+                 AND uid IN ({placeholders})"
+            ),
+            values.as_slice(),
+        )?;
+        tx.execute(
+            &format!(
+                "DELETE FROM message_references WHERE account_id = ?1 AND folder_path = ?2 \
+                 AND uid IN ({placeholders})"
+            ),
+            values.as_slice(),
+        )?;
+    }
     tx.commit()?;
     Ok(deleted)
 }

@@ -4,12 +4,10 @@
 
 use std::time::Duration;
 
-use quick_xml::escape::{partial_escape, unescape};
-use quick_xml::events::Event;
-use quick_xml::name::QName;
-use quick_xml::Reader;
+use quick_xml::escape::partial_escape;
 use reqwest::{Method, StatusCode, Url};
 
+use crate::dav::{self, address, DavKind, DavResponse};
 use crate::error::MailError;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -19,9 +17,6 @@ const MAX_REDIRECTS: usize = 3;
 /// Largest DAV answer read, in bytes: an address book of a company directory is
 /// far bigger than a calendar.
 const MAX_DAV_BYTES: usize = 16 * 1024 * 1024;
-
-/// Deepest XML tree accepted, so a hostile answer cannot exhaust the stack.
-const MAX_XML_DEPTH: usize = 32;
 
 /// Collections read at most in one sync.
 const MAX_ADDRESSBOOKS: usize = 10;
@@ -225,7 +220,7 @@ impl CarddavClient {
         }
         let mut books = Vec::new();
         for response in parse_multistatus(&answer.body)? {
-            if !response.is_addressbook() {
+            if !response.has_resource_type("addressbook") {
                 continue;
             }
             let href = response.href().trim();
@@ -304,9 +299,11 @@ impl CarddavClient {
             let mut request = self
                 .http
                 .request(method.clone(), target.clone())
-                .basic_auth(&self.username, Some(&self.password))
                 .header("Content-Type", "application/xml; charset=utf-8")
                 .body(body.to_string());
+            if dav::same_host(&self.base, &target) {
+                request = request.basic_auth(&self.username, Some(&self.password));
+            }
             if let Some(depth) = depth {
                 request = request.header("Depth", depth);
             }
@@ -567,44 +564,18 @@ fn ensure_authorized(answer: &Answer, url: &Url) -> Result<(), MailError> {
     }
 }
 
-/// Parses `raw`, then refuses anything but an `http`/`https` URL without
-/// credentials: the caller's URL is fetched as is, only the scheme is policed.
+const KIND: DavKind = DavKind::Carddav;
+
 fn endpoint(raw: &str) -> Result<Url, MailError> {
-    let url = Url::parse(raw.trim())
-        .map_err(|error| MailError::Config(format!("URL CardDAV invalide : {error}")))?;
-    match url.scheme() {
-        "http" | "https" => {}
-        scheme => {
-            return Err(MailError::Config(format!(
-                "schéma d'URL refusé : « {scheme} » (http ou https)"
-            )))
-        }
-    }
-    if url.host_str().is_none() {
-        return Err(MailError::Config("URL CardDAV sans hôte".to_string()));
-    }
-    if !url.username().is_empty() || url.password().is_some() {
-        return Err(MailError::Config(
-            "l'URL CardDAV ne doit pas porter d'identifiants".to_string(),
-        ));
-    }
-    Ok(url)
+    dav::endpoint(KIND, raw)
 }
 
 fn resolve(base: &Url, reference: &str) -> Result<Url, MailError> {
-    let joined = base
-        .join(reference.trim())
-        .map_err(|error| MailError::Carddav(format!("lien WebDAV illisible : {error}")))?;
-    endpoint(joined.as_str())
+    dav::resolve(KIND, base, reference)
 }
 
-/// Host and path of `url`: what an error message may show.
-fn address(url: &Url) -> String {
-    match (url.host_str(), url.port()) {
-        (Some(host), Some(port)) => format!("{host}:{port}{}", url.path()),
-        (Some(host), None) => format!("{host}{}", url.path()),
-        (None, _) => url.path().to_string(),
-    }
+fn parse_multistatus(body: &str) -> Result<Vec<DavResponse>, MailError> {
+    dav::parse_multistatus(KIND, body)
 }
 
 struct Answer {
@@ -613,164 +584,6 @@ struct Answer {
     /// Adresse finale, redirections suivies : les `<href>` de la réponse s'y
     /// résolvent.
     url: Url,
-}
-
-/// One `<response>` of a `multistatus` answer. Element names are compared on
-/// their local part, so DAV and CardDAV namespaces are read alike.
-#[derive(Debug, Default)]
-struct DavResponse {
-    values: Vec<(String, String)>,
-    resource_types: Vec<String>,
-}
-
-impl DavResponse {
-    fn value(&self, key: &str) -> Option<&str> {
-        self.values
-            .iter()
-            .find(|(stored, _)| stored == key)
-            .map(|(_, value)| value.as_str())
-    }
-
-    /// A property of `<prop>`, whatever the `propstat` nesting is.
-    fn property(&self, name: &str) -> Option<&str> {
-        let suffix = format!("/{name}");
-        self.values
-            .iter()
-            .find(|(key, _)| key == name || key.ends_with(&suffix))
-            .map(|(_, value)| value.as_str())
-    }
-
-    /// The `<href>` nested inside a property such as `addressbook-home-set`.
-    fn nested_href(&self, name: &str) -> Option<&str> {
-        let suffix = format!("/{name}/href");
-        self.values
-            .iter()
-            .find(|(key, _)| key.ends_with(&suffix))
-            .map(|(_, value)| value.as_str())
-    }
-
-    fn href(&self) -> &str {
-        self.value("href").unwrap_or_default()
-    }
-
-    fn is_addressbook(&self) -> bool {
-        self.resource_types.iter().any(|kind| kind == "addressbook")
-    }
-}
-
-fn parse_multistatus(body: &str) -> Result<Vec<DavResponse>, MailError> {
-    let mut reader = Reader::from_str(body);
-    let mut responses: Vec<DavResponse> = Vec::new();
-    let mut current: Option<DavResponse> = None;
-    let mut stack: Vec<String> = Vec::new();
-    let mut text = String::new();
-    let mut root: Option<String> = None;
-
-    loop {
-        match reader.read_event() {
-            Ok(Event::Start(start)) => {
-                let name = local_name(start.name());
-                if root.is_none() {
-                    root = Some(name.clone());
-                }
-                if name == "response" {
-                    current = Some(DavResponse::default());
-                }
-                if let Some(response) = current.as_mut() {
-                    if stack.last().map(String::as_str) == Some("resourcetype") {
-                        response.resource_types.push(name.clone());
-                    }
-                }
-                if stack.len() == MAX_XML_DEPTH {
-                    return Err(deep());
-                }
-                text.clear();
-                stack.push(name);
-            }
-            Ok(Event::Empty(start)) => {
-                let name = local_name(start.name());
-                if root.is_none() {
-                    root = Some(name.clone());
-                }
-                if let Some(response) = current.as_mut() {
-                    if stack.last().map(String::as_str) == Some("resourcetype") {
-                        response.resource_types.push(name);
-                    }
-                }
-            }
-            Ok(Event::Text(chunk)) => {
-                if current.is_some() {
-                    text.push_str(&chunk);
-                }
-            }
-            Ok(Event::GeneralRef(reference)) => {
-                if current.is_some() {
-                    text.push('&');
-                    text.push_str(&reference);
-                    text.push(';');
-                }
-            }
-            Ok(Event::CData(chunk)) => {
-                if current.is_some() {
-                    text.push_str(&chunk);
-                }
-            }
-            Ok(Event::End(end)) => {
-                let name = local_name(end.name());
-                stack.pop();
-                let value = unescape(&text)
-                    .map(|value| value.trim().to_string())
-                    .unwrap_or_else(|_| text.trim().to_string());
-                text.clear();
-                if name == "response" {
-                    if let Some(response) = current.take() {
-                        responses.push(response);
-                    }
-                    continue;
-                }
-                let Some(index) = stack.iter().rposition(|name| name == "response") else {
-                    continue;
-                };
-                let Some(response) = current.as_mut() else {
-                    continue;
-                };
-                if !value.is_empty() {
-                    let mut path: Vec<&str> =
-                        stack[index + 1..].iter().map(String::as_str).collect();
-                    path.push(&name);
-                    response.values.push((path.join("/"), value));
-                }
-            }
-            Ok(Event::Eof) => break,
-            Ok(_) => {}
-            Err(error) => {
-                return Err(MailError::Carddav(format!(
-                    "réponse WebDAV illisible : {error}"
-                )))
-            }
-        }
-    }
-    if root.is_none() && !body.trim().is_empty() {
-        return Err(MailError::Carddav(
-            "réponse WebDAV illisible : aucun élément XML".to_string(),
-        ));
-    }
-    if !stack.is_empty() {
-        return Err(MailError::Carddav(
-            "réponse WebDAV illisible : document tronqué".to_string(),
-        ));
-    }
-    Ok(responses)
-}
-
-fn deep() -> MailError {
-    MailError::Carddav(format!(
-        "réponse WebDAV trop profonde (maximum {MAX_XML_DEPTH} niveaux)"
-    ))
-}
-
-fn local_name(name: QName<'_>) -> String {
-    name.local_name().into_inner().to_ascii_lowercase()
 }
 
 #[cfg(test)]
@@ -1359,6 +1172,59 @@ END:VCARD
 
         assert_eq!(answer.status, StatusCode::MULTI_STATUS);
         assert_eq!(answer.url, root.join("carddav/").expect("URL"));
+    }
+
+    /// Un saut vers un autre hôte n'emporte pas l'en-tête Basic : le serveur
+    /// d'accueil refuse toute requête authentifiée.
+    #[tokio::test]
+    async fn a_redirect_to_another_host_carries_no_credentials() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.2:0")
+            .await
+            .expect("écoute");
+        let port = listener.local_addr().expect("adresse").port();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut buffer = Vec::new();
+                let mut chunk = [0u8; 4096];
+                while !String::from_utf8_lossy(&buffer).contains("\r\n\r\n") {
+                    match socket.read(&mut chunk).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(read) => buffer.extend_from_slice(&chunk[..read]),
+                    }
+                }
+                let request = String::from_utf8_lossy(&buffer).to_ascii_lowercase();
+                let (status, body) = if request.contains("authorization:") {
+                    ("401 Unauthorized", "")
+                } else if request.starts_with("propfind /dav2/") {
+                    ("207 Multi-Status", PRINCIPAL)
+                } else {
+                    ("404 Not Found", "")
+                };
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            }
+        });
+        let location: &'static str =
+            Box::leak(format!("http://127.0.0.2:{port}/dav2/").into_boxed_str());
+        let root = serve_redirect(
+            vec![("PROPFIND /.well-known/carddav", location)],
+            Vec::new(),
+        )
+        .await;
+        let client = CarddavClient::new(&dav_base(&root), "roman", "secret").expect("client");
+        let answer = client
+            .propfind(&well_known(&client.base), "0", PRINCIPAL_QUERY)
+            .await
+            .expect("réponse");
+
+        assert_eq!(answer.status, StatusCode::MULTI_STATUS);
+        assert_eq!(answer.url, Url::parse(location).expect("URL"));
     }
 
     #[tokio::test]
