@@ -40,7 +40,7 @@ try {
     await page.evaluate(() => document.fonts.ready);
   };
   const shot = async (name) => {
-    await page.locator(".setting").scrollIntoViewIfNeeded();
+    await page.locator("#ia .capture").scrollIntoViewIfNeeded();
     await page.evaluate(async () => {
       await Promise.all([...document.images].filter((img) => img.offsetWidth).map((img) => img.decode()));
       window.scrollTo(0, 0);
@@ -87,6 +87,11 @@ try {
   );
   console.log(`Galerie : ${seen.size} captures décodées, thèmes, navigation, focus et fermeture OK`);
 
+  await page.locator("#ia .capture").click();
+  await dialog.locator('img[src*="pc-assistant-light"]').waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator("#ia summary").filter({ hasText: "MCP" }).click();
+  assert(await page.locator("#ia details[open] p").isVisible());
   await page.locator(".hero .btn").click();
   await page.waitForURL("**/#telecharger");
   assert(Math.abs((await page.locator("#telecharger").boundingBox()).y) < 70);

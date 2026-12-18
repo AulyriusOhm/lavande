@@ -65,6 +65,11 @@ export function PrivacyPage() {
             messages concernés.
           </li>
           <li>
+            Avec « Prompt IA », le modèle reçoit votre consigne, les en-têtes et le texte du mail, même
+            si vous sélectionnez un passage. Si l’agenda est activé, les titres et horaires de vos prochains
+            rendez-vous peuvent aussi être transmis.
+          </li>
+          <li>
             La correction, la réécriture et la vérification avant envoi peuvent transmettre votre brouillon.
           </li>
         </ul>

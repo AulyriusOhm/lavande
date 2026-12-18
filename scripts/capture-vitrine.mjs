@@ -71,6 +71,7 @@ async function capture(context, name, theme, spec, ready, act, hash = "") {
         if (url.origin !== BASE || url.pathname.startsWith("/api/")) return route.abort();
         return route.continue();
       });
+      if (name === "pc-assistant") await prepareAssistant(page);
       await page.goto(url, { waitUntil: "domcontentloaded", timeout: 20_000 });
       await page.waitForSelector(ready, { timeout: 15_000 });
       if (await page.locator("vite-error-overlay").count()) throw new Error("overlay d'erreur Vite");
@@ -123,6 +124,34 @@ const openMail = async (page) => {
   await page.waitForSelector('[aria-label="Panneau de lecture"] h1', { timeout: 15_000 });
 };
 
+async function prepareAssistant(page) {
+  await page.clock.setFixedTime(new Date("2026-11-10T12:00:00Z"));
+  await page.addInitScript(() => {
+    const llm = { endpoint: `${location.origin}/api/demo`, apiKey: "demo", model: "demo" };
+    localStorage.setItem("lavande.prefs", JSON.stringify({ llm }));
+  });
+  const tool_calls = [
+    {
+      name: "prepare_reply_draft",
+      arguments: { body: "Avec plaisir, Léa ! Jeudi à 12 h 30, c’est parfait. Tu peux réserver." },
+    },
+    {
+      name: "prepare_calendar_event",
+      arguments: {
+        title: "Déjeuner avec Léa",
+        date: "2026-11-12",
+        start: "12:30",
+        end: "13:30",
+        location: "Café rue des Lilas",
+      },
+    },
+    { name: "prepare_task", arguments: { title: "Rapporter son livre à Léa", due_date: "2026-11-12" } },
+  ].map((tool) => ({ id: tool.name, type: "function", function: tool }));
+  await page.route(`${BASE}/api/demo/chat/completions`, (route) =>
+    route.fulfill({ json: { choices: [{ message: { tool_calls } }] } }),
+  );
+}
+
 const PC_SHOTS = [
   {
     name: "pc-inbox",
@@ -144,14 +173,19 @@ const PC_SHOTS = [
     ready: '[data-testid="column-doing"]',
   },
   {
-    name: "pc-settings",
-    hash: "#settings",
-    ready: '[aria-label="Sections des réglages"]',
+    name: "pc-assistant",
+    ready: '[data-mail-row][aria-label*="Déjeuner jeudi"]',
     act: async (page) => {
-      await page.getByRole("button", { name: "Intelligence artificielle", exact: true }).click();
-      await page.getByLabel("Fournisseur du modèle IA", { exact: true }).evaluate((el) => {
-        el.scrollIntoView({ block: "center", behavior: "instant" });
-      });
+      await page.locator('[data-mail-row][aria-label*="Déjeuner jeudi"]').first().click();
+      await page.getByRole("button", { name: "Prompt IA", exact: true }).click();
+      const bar = page.getByTestId("selection-prompt-bar");
+      await bar.getByRole("textbox").fill(
+        "Confirme à Léa pour jeudi, ajoute le déjeuner à mon agenda et rappelle-moi de lui rapporter son livre.",
+      );
+      await bar.getByRole("button", { name: "Préparer" }).click();
+      for (const kind of ["reply", "calendar", "task"]) {
+        await page.getByTestId(`ai-action-${kind}`).waitFor({ timeout: 5000 });
+      }
     },
   },
   {

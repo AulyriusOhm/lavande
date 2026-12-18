@@ -43,7 +43,7 @@ const shots = [
     { name: `mobile-${view.name}`, label: `${view.label} sur Android` },
   ]),
   { name: "pc-compose", label: "Rédaction sur ordinateur" },
-  { name: "pc-settings", label: "Réglages IA sur ordinateur" },
+  { name: "pc-assistant", label: "Déjeuner avec Léa : brouillon, rendez-vous et tâche" },
   { name: "mobile-settings", label: "Comptes sur Android" },
 ];
 
@@ -126,37 +126,56 @@ export function Gallery() {
         <div>
           <p className="kicker">Intelligence artificielle</p>
           <h2>
-            Résumés et aide <em>à la rédaction.</em>
+            Du mail <em>à l’agenda.</em>
           </h2>
           <p>
-            Le résumé du matin met en avant les mails à traiter. Dans une conversation, demandez à l’IA de
-            résumer les échanges, de préparer une réponse ou de reformuler votre brouillon.
+            Lavande repère automatiquement les tâches et les rendez-vous dans vos mails. Il vous propose
+            une tâche avec son échéance dans la planification, ou un créneau avec l’heure et le lieu dans
+            l’agenda. Vous validez ce que vous souhaitez ajouter.
           </p>
           <p>
-            <em>« Confirme ma présence mardi à 14 h et ajoute la réunion à mon agenda. »</em>
+            L’assistant résume les échanges et reformule vos brouillons. Dans « Prompt IA », une seule
+            consigne suffit pour préparer une réponse, un rendez-vous et une tâche. <strong>L’assistant
+            intégré ne peut pas envoyer de mail.</strong>
           </p>
+        </div>
+        <figure className="assistant-example">
+          <figcaption>
+            « Confirme à Léa pour jeudi, ajoute le déjeuner à mon agenda et rappelle-moi de lui rapporter
+            son livre. »
+          </figcaption>
+          <Capture
+            name="pc-assistant"
+            label="Les trois propositions de Lavande pour le déjeuner avec Léa"
+            open={() => open("pc-assistant")}
+          />
+        </figure>
+        <div>
           <p>
-            Avec cette consigne dans « Prompt IA », Lavande prépare une réponse et un rendez-vous. Vous
-            pouvez relire le brouillon avant de l’envoyer et vérifier le créneau avant de l’enregistrer.
+            Le <strong>modèle de décision</strong> distingue les urgences, les messages qui attendent une
+            réponse et les simples notifications. Il peut aussi signaler une tentative d’hameçonnage ou
+            vous prévenir si vous avez oublié une pièce jointe.
           </p>
           <details>
-            <summary>Modèles compatibles et tri automatique</summary>
+            <summary>Outils et autorisations MCP</summary>
             <p>
-              Lavande prend en charge OpenAI, GitHub Copilot et les API compatibles OpenAI, y compris pour
-              les modèles que vous hébergez. Vous pouvez utiliser un modèle distinct pour le tri automatique
-              et choisir les comptes et dossiers à analyser.
+              Sur PC et dans le webmail, vous pouvez consulter les outils MCP de courrier et d’agenda
+              (recherche de mails, créneaux libres, création de rendez-vous) et le journal des appels.
+              Vous réglez les autorisations par action. Par défaut, l’envoi d’un mail par MCP demande
+              votre confirmation.
+            </p>
+          </details>
+          <details>
+            <summary>Modèles compatibles</summary>
+            <p>
+              Pour les résumés et la rédaction, Lavande prend en charge OpenAI, GitHub Copilot et les API
+              compatibles OpenAI, y compris pour les modèles que vous hébergez. Le modèle de décision se
+              configure séparément. Vous choisissez les comptes et les dossiers à analyser.
             </p>
           </details>
           <a className="textlink" href="/confidentialite/#ia">
             Quelles données reçoit le modèle ? <ArrowRight />
           </a>
-        </div>
-        <div className="setting">
-          <Capture
-            name="pc-settings"
-            label="Choix du fournisseur et du modèle IA"
-            open={() => open("pc-settings")}
-          />
         </div>
       </section>
       <dialog

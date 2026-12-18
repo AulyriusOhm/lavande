@@ -146,10 +146,14 @@ footer img { width: 32px; height: 32px; }
 .gallery .textlink:hover svg { transform: scale(1.14); }
 .spread, .latest { display: grid; grid-template-columns: 1fr 1.18fr; align-items: center; gap: 8%; padding-block: clamp(72px,8vw,126px); }
 .spread p:not(.kicker) { max-width: 52ch; }
-.intelligence { border-top: 1px solid var(--line); margin-top: clamp(64px,6vw,95px); }
-.setting { padding: 16% 7%; background: var(--tint); border-radius: 28px; background-image: repeating-radial-gradient(ellipse at 110% 100%, transparent 0 10px, #8963bb2b 11px, transparent 12px); }
-.setting .capture { aspect-ratio: 912/374; width: 100%; border-radius: 13px; }
-.setting img { position: absolute; width: 175.44%; max-width: none; top: -126.5%; left: -56.36%; }
+.intelligence { border-top: 1px solid var(--line); margin-top: clamp(64px,6vw,95px); grid-template-columns: 1fr 1.48fr; gap: 1.2em 6%; }
+.assistant-example { margin: 0; }
+.assistant-example figcaption { margin: 0 auto 28px; max-width: 39ch; font: italic 420 clamp(22px,2vw,30px)/1.32 var(--serif); color: var(--violet); text-align: center; text-wrap: balance; }
+.assistant-example .capture { aspect-ratio: 916/584; width: 100%; }
+.assistant-example img { position: absolute; width: 174.67%; max-width: none; top: -21.23%; right: 0; }
+@media (min-width: 861px) {
+  .assistant-example { grid-area: 1 / 2 / 3; }
+}
 details { border-bottom: 1px solid var(--line); }
 p + details { margin-top: 24px; border-top: 1px solid var(--line); }
 summary { display: flex; justify-content: space-between; gap: 18px; align-items: center; padding: 17px 0; font-weight: 700; font-size: .95rem; list-style: none; }
@@ -284,8 +288,8 @@ code, pre { font-size: .9rem; }
   .choices svg.lucide { width: 16px; }
   .gallery p { font-size: .93rem; padding: 0 var(--gutter); }
   .gallery .textlink { font-size: .88rem; }
-  .setting { border-radius: 18px; padding: 10% 5%; }
-  .setting .capture { border-radius: 8px; }
+  .assistant-example .capture { border-radius: 8px; }
+  .assistant-example figcaption { margin-bottom: 18px; }
   .spread, .latest { gap: 28px; }
   .diagram span { font-size: .72rem; }
   .diagram { margin-block: 12px; }
