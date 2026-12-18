@@ -106,7 +106,7 @@ Pour des alertes instantanées (< 2 s, idéal pour les codes TOTP et mails urgen
 Si vous avez déjà un reverse proxy sur votre machine :
 
 - **Traefik** : des labels prêts à l'emploi (incluant `flushinterval=-1` pour SSE) sont commentés dans [`docker-compose.yml`](../docker-compose.yml).
-- **Nginx** : reprenez le modèle [`deploy/lavande-server/lavande.conf`](../deploy/lavande-server/lavande.conf) en veillant particulièrement à :
+- **Nginx** : reprenez le modèle générique [`docker/nginx.conf.example`](../docker/nginx.conf.example) en veillant particulièrement à :
   - `proxy_buffering off;` et `proxy_read_timeout 3600s;` sur `/api/events` (flux SSE),
   - `client_max_body_size 2g;` sur `/api/backup/` (sauvegardes chiffrées),
   - `client_max_body_size 35m;` sur `/` (pièces jointes).
@@ -158,3 +158,41 @@ docker compose --profile caddy up -d --build
 ```
 
 Les migrations SQLite de `mail.db` et `server.db` s'appliquent automatiquement au démarrage.
+
+---
+
+## 9. Compilation native (sans Docker)
+
+Si vous préférez compiler et exécuter `lavande-server` directement sur une machine Linux (avec Rust stable, Node.js 22 et un compilateur C `build-essential`) :
+
+```bash
+git clone https://git.lanro.eu/Roman/lavande.git
+cd lavande
+
+# 1. Compiler le Webmail (sortie dans dist/)
+npm ci
+npm run build:webmail
+
+# 2. Compiler le binaire lavande-server (sortie dans target/release/lavande-server)
+cargo build --release --locked -p lavande-server
+
+# 3. Démarrer le serveur (exemple local)
+mkdir -p /var/lib/lavande-server
+LAVANDE_SERVER_BIND=127.0.0.1:8795 \
+LAVANDE_SERVER_DATA_DIR=/var/lib/lavande-server \
+LAVANDE_SERVER_WEBMAIL_DIR="$PWD/dist" \
+LAVANDE_MAIL_PUBLIC_URL=https://mail.exemple.fr \
+LAVANDE_MAIL_SECRETS=file \
+  ./target/release/lavande-server
+```
+
+Placez ensuite un reverse proxy HTTPS (Caddy, Nginx via [`docker/nginx.conf.example`](../docker/nginx.conf.example) ou Traefik) devant `127.0.0.1:8795`.
+
+---
+
+## 10. `lavande-server` vs `lavande-sync` (`server/`)
+
+Le dépôt contient deux serveurs Rust distincts :
+
+- **`crates/lavande-server` (`lavande-server`, recommandé)** : le serveur tout-en-un documenté sur cette page — relève IMAP/SMTP 24h/24, Webmail, agenda, planification, IA, anti-spam Rspamd, appairage PC/Android, une seule base SQLite sans dépendance externe.
+- **`server/` (`lavande-sync`, historique / optionnel)** : ancien serveur dédié uniquement à la synchronisation chiffrée de bout en bout (E2EE) de la planification sur PostgreSQL ([`docs/SYNC.md`](./SYNC.md)). Il n'est **pas nécessaire** pour auto-héberger Lavande : utilisez `lavande-server`.

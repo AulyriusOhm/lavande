@@ -3,19 +3,15 @@
 Client mail **PC + Android**, front en React/Vite/Tailwind, shell natif **Rust + Tauri v2**,
 composants inspirés de [Magic UI](https://magicui.design/docs/components).
 
-> **État actuel : client mail fonctionnel (PC + Android), maquette de design disponible en mode démo.**
+> **État actuel : client mail fonctionnel (PC Linux/Windows + Android + Webmail), licence [GNU AGPL-3.0](./LICENSE).**
 > Le moteur mail Rust (`crates/mail-core`) est exposé en HTTP local par le démon `crates/mail-api`
-> (`lavande-maild`), embarqué dans la coquille Android ; le front s'y branche (`src/lib/api.ts`). Les
-> fixtures de `src/lib/mail.ts` ne servent qu'au mode démo (`VITE_MAIL_BACKEND=demo`, builds non
-> verrouillés — voir « Builds distribués »). La **synchronisation E2EE de la planification** existe
-> (serveur `server/` + client `src/lib/sync/`, protocole dans [`docs/SYNC.md`](./docs/SYNC.md),
-> e2e `npm run e2e`).
+> (`lavande-maild`), embarqué dans la coquille Tauri PC/Android ; le front s'y branche (`src/lib/api.ts`).
+>
+> - **Auto-hébergement recommandé (`crates/lavande-server`)** : serveur tout-en-un (relève IMAP 24h/24, Webmail, agenda, planification, IA, appairage PC/Android, SQLite) — voir **[`docs/SELFHOST.md`](./docs/SELFHOST.md)**.
+> - **Ancien serveur de synchro E2EE (`server/` / `lavande-sync`)** : serveur PostgreSQL historique limité à la synchronisation E2EE de la planification ([`docs/SYNC.md`](./docs/SYNC.md)), non requis si vous utilisez `lavande-server`.
+> - **Mode démo** : les fixtures de `src/lib/mail.ts` ne servent qu'au mode démo (`VITE_MAIL_BACKEND=demo`, absent des builds distribués).
 >
 > 🎨 **Intentions de design, palette, motion et arbitrages : [`DESIGN.md`](./DESIGN.md).**
->
-> Deux maquettes navigables, mêmes fixtures et même design system : **mobile** sur `/lavande/`
-> (cadre téléphone) et **PC** sur `/lavande/?desktop`. La coquille native **Android** reprend
-> l'interface mobile en plein écran, démon mail embarqué ([`docs/android.md`](./docs/android.md)).
 
 ## Implémentation (périmètre Mails)
 
@@ -80,12 +76,10 @@ Pour un fournisseur qui n'accepte plus le mot de passe (Gmail, Outlook/Hotmail),
 carte si l'ouverture est bloquée. Le `client_id` d'application — et, chez Google, le secret de son
 client « Application de bureau » — est le seul prérequis :
 
-- **livré dans les paquets** : `.env.production` porte l'identifiant Microsoft de Lavande
-  (`VITE_OAUTH_CLIENT_ID`) et celui de Google (`VITE_GOOGLE_CLIENT_ID`) avec le secret de son client
-  « Application de bureau » (`VITE_GOOGLE_CLIENT_SECRET`), donc `npm run android:build` et
-  `npx tauri build` les figent dans le bundle ; le champ et le guide disparaissent de l'écran de
-  connexion, l'utilisateur clique simplement **Microsoft** ou **Google** ; pour livrer d'autres
-  identifiants, surchargez les variables au build ;
+- **livré dans les paquets** : `.env.production` porte l'identifiant public Microsoft
+  (`VITE_OAUTH_CLIENT_ID`). Pour embarquer aussi un client Google « Application de bureau »
+  (`VITE_GOOGLE_CLIENT_ID` / `VITE_GOOGLE_CLIENT_SECRET`), placez ces variables dans
+  `.env.production.local` (ignoré par git) ou dans `~/.config/lavande/release.env` avant le build ;
 - **sinon**, les champs du formulaire acceptent l'identifiant et, s'il est requis, le secret (ou
   `LAVANDE_MAIL_MICROSOFT_CLIENT_ID` / `LAVANDE_MAIL_GOOGLE_CLIENT_ID` côté démon), et l'app affiche
   les étapes d'inscription avec l'adresse de retour à copier — voir

@@ -1,13 +1,17 @@
+# Modèle Nginx générique pour Lavande Server (HTTPS + SSE + sauvegardes 2 Go).
+# Adaptez `server_name` et les chemins de certificats TLS à votre domaine.
 limit_req_zone $binary_remote_addr zone=lavande_pairing:1m rate=5r/m;
 
 server {
     listen 443 ssl;
     http2 on;
-    server_name lavande.int.lanro.eu;
-    ssl_certificate /etc/nginx/tls/fullchain.pem;
-    ssl_certificate_key /etc/nginx/tls/privkey.pem;
+    server_name mail.exemple.fr;
+
+    ssl_certificate /etc/letsencrypt/live/mail.exemple.fr/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/mail.exemple.fr/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
     client_max_body_size 35m;
+
     add_header Strict-Transport-Security "max-age=31536000" always;
     add_header X-Content-Type-Options "nosniff" always;
     add_header X-Frame-Options "DENY" always;
@@ -38,7 +42,7 @@ server {
         proxy_read_timeout 3600s;
     }
 
-    # Sauvegardes chiffrées : autorise les archives volumineuses (avec gros cache de mails).
+    # Sauvegardes chiffrées volumineuses (jusqu'à 2 Go).
     location /api/backup/ {
         client_max_body_size 2g;
         proxy_pass http://127.0.0.1:8795;

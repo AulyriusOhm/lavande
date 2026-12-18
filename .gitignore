@@ -9,8 +9,9 @@ public/maquettes
 artifacts
 /target
 
-# Jeton Bearer injecté par nginx, généré par deploy/dev-proxy.sh (secret local).
-deploy/nginx/lavande-token.inc
+# Variables locales (auto-hébergement `.env`, surcharges locales `.env*.local`)
+.env
+.env*.local
 
 # Clé privée de signature des mises à jour de bureau : jamais commitée.
 # La clé publique correspondante vit dans src-tauri/tauri.conf.json.
