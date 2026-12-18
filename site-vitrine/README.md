@@ -12,7 +12,7 @@ npm --prefix site-vitrine run dev
 
 1. Lire `AGENTS.md` à la racine et la tâche Outline. Définir ce qui change pour la personne qui installe Lavande : action, plateforme, prérequis, limites. Distinguer une fonction livrée d’un projet. Pour un travail uniquement vitrine, ne pas modifier le client, le serveur, la version de l’application ni `CHANGELOG.md`.
 2. Vérifier la fonction dans la version distribuée. Pour chaque changement d’écran, se demander quelles captures refaire. Vérifier les conséquences sur les quatre pages et leurs balises `title`, description et Open Graph. Ne pas mettre un bouton vers un fichier ou un dépôt inaccessible.
-3. Modifier la source indiquée ci-dessous, pas `dist/`. Écrire en français courant, vouvoyer, expliquer l’usage avant le protocole. Réserver les détails aux rubriques dépliables et aux pages dédiées. Pas de chiffres de performance invérifiables, de témoignages inventés, de promesse absolue sur les données, de CDN ou de suivi d’audience.
+3. Modifier la source indiquée ci-dessous, pas `dist/`. Écrire en français courant, vouvoyer, expliquer l’usage avant le protocole. Présenter l’IA par ses fonctions et un exemple de résultat, sans insister sur son caractère facultatif. Réserver les détails aux rubriques dépliables et aux pages dédiées. Pas de chiffres de performance invérifiables, de témoignages inventés, de promesse absolue sur les données, de CDN ou de suivi d’audience.
 4. Refaire les captures concernées, exécuter la recette locale, inspecter les rendus et vérifier les liens publics si la version est déjà publiée. Documenter les écarts. Mettre à jour la tâche Outline en distinguant **préparé** et **publié**.
 
 ### Où modifier quoi ?
@@ -24,7 +24,7 @@ npm --prefix site-vitrine run dev
 | Formats, architectures et ordre | `src/components/download.tsx` : `recommended` (DEB, RPM, APK) et `others` (AppImage, Windows moins testé). Vérifier les noms dans `scripts/release.sh` et `scripts/release-updater.mjs`. |
 | Version distribuée | `site-vitrine/package.json`, synchronisé par `scripts/release.sh`. Les URL et le cache des images reprennent cette version. Pas de numéro en dur dans le JSX. |
 | Notes | `CHANGELOG.md` à la racine, format `docs/PATCHNOTES.md`. L’accueil et `/notes/` lisent `src/lib/changelog.ts`. Ne pas recopier une note dans le JSX. Préserver `/notes/#vX.Y.Z`, la recherche et les quatre filtres. |
-| Hébergement | `src/components/selfhost-page.tsx`, à confronter à `docs/SELFHOST.md` et `docker-compose.yml`. Le serveur nécessite les sources ; le dépôt n’est pas encore ouvert. Lors de son ouverture (#95), vérifier l’accès **sans session**, puis actualiser cette page et `download.tsx`. |
+| Hébergement | `src/components/selfhost-page.tsx`, à confronter à `docs/SELFHOST.md` et `docker-compose.yml`. Le serveur nécessite les sources ; le dépôt n’est pas encore ouvert. Lors de son ouverture (#95), vérifier l’accès **sans session**, puis actualiser cette page et ajouter le lien au téléchargement. |
 | Données et droits | `src/components/privacy.tsx`. Revoir stockage autonome et serveur, OAuth, fournisseurs IA et flux externes. Dater toute modification de fond. |
 | Navigation et identité | `src/components/layout.tsx`, `src/styles.css`, `src/lib/theme-constants.ts`. Le thème est initialisé par `vite.config.ts` avant le rendu via `<!--theme-boot-->`. Conserver cette balise dans les quatre HTML. |
 

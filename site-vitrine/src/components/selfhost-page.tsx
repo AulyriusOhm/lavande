@@ -10,13 +10,13 @@ export function SelfhostPage() {
           Héberger <em>Lavande.</em>
         </h1>
         <p>
-          Le serveur Lavande relève vos boîtes et sert le webmail. Il ne remplace pas votre fournisseur de
-          messagerie : vous conservez vos adresses et vos serveurs IMAP et SMTP.
+          Le serveur Lavande relève votre courrier et vous permet de le consulter dans un navigateur. Vous
+          gardez vos adresses et votre fournisseur de messagerie habituel.
         </p>
         <aside>
-          <strong>Accès au serveur.</strong> Le dépôt n’est pas encore public. Les étapes ci-dessous
-          s’adressent aux personnes qui disposent déjà des sources. Les applications Linux et Android
-          fonctionnent aussi en autonomie.
+          <strong>Accès au code source.</strong> L’installation du serveur nécessite les sources de Lavande.
+          La publication du dépôt est prévue. En attendant, les applications Linux et Android se connectent
+          directement à vos comptes en IMAP et SMTP.
         </aside>
         <h2>Préparer la machine</h2>
         <p>

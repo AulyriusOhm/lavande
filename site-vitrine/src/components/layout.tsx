@@ -4,7 +4,7 @@ import { SITE_KEY, THEME_COLORS, type Theme } from "@/lib/theme-constants";
 
 const links = [
   ["/#fonctionnalites", "L’application"],
-  ["/#ia", "IA & modèles"],
+  ["/#ia", "Fonctions IA"],
   ["/#serveur", "Client-serveur"],
   ["/notes/", "Notes de version"],
 ] as const;

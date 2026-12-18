@@ -83,10 +83,10 @@ export function Download() {
           Télécharger <em>Lavande.</em>
         </h2>
         <p>
-          Gratuit, sans abonnement. Choisissez le paquet de votre distribution ou installez l’APK sur Android.
-          Aucun serveur Lavande n’est nécessaire.
+          Choisissez le paquet de votre distribution Linux ou téléchargez l’APK pour Android. Une fois
+          l’application installée, ajoutez vos comptes mail habituels ou connectez-vous à votre serveur
+          Lavande.
         </p>
-        <p>La publication du code source est prévue après le nettoyage du dépôt.</p>
         <div className="verification">
           <a href="/updates/lavande-release.asc">
             Clé GPG <ArrowUpRight />

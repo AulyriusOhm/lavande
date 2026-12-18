@@ -75,15 +75,15 @@ function ServerSection() {
         <div>
           <p className="kicker">Version client-serveur</p>
           <h2>
-            Un serveur <em>chez vous.</em>
+            Vos mails sur <em>tous vos appareils.</em>
           </h2>
           <p>
-            En mode autonome, Lavande se connecte directement à vos boîtes en IMAP et SMTP. Si vous utilisez
-            plusieurs appareils, votre propre serveur peut relever le courrier même quand votre PC est éteint.
+            Avec votre propre serveur Lavande, retrouvez les mêmes messages, calendriers et résumés sur
+            votre ordinateur, sur Android et dans le webmail.
           </p>
           <p>
-            Ouvrez le webmail dans un navigateur et associez votre téléphone par QR code. Vos appareils
-            partagent alors les calendriers, les réglages IA et les résumés déjà calculés.
+            Configurez vos comptes une seule fois dans le webmail, puis scannez un QR code pour connecter
+            votre téléphone. Le serveur continue de relever le courrier quand votre ordinateur est éteint.
           </p>
           <a className="textlink" href="/auto-hebergement/">
             Découvrir l’auto-hébergement <ArrowRight />
@@ -104,8 +104,8 @@ export function App() {
           Vos mails, <em>au calme.</em>
         </h1>
         <p>
-          Lavande réunit vos boîtes mail, votre agenda et vos tâches. <br />
-          Une application gratuite pour Linux et Android, avec ou sans IA.
+          Lavande réunit vos mails, votre agenda et vos tâches <br />
+          dans une application gratuite pour Linux et Android.
         </p>
         <div className="hero-links">
           <a className="btn" href="#telecharger">

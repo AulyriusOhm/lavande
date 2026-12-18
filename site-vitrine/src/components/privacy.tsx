@@ -51,11 +51,12 @@ export function PrivacyPage() {
           application non vérifiée. Vérifiez les autorisations avant d’accepter. Vous pouvez les retirer
           depuis <a href="https://myaccount.google.com/permissions">votre compte Google</a>.
         </p>
-        <h2 id="ia">Intelligence artificielle facultative</h2>
+        <h2 id="ia">Données transmises aux modèles d’IA</h2>
         <p>
-          Sans modèle configuré, Lavande n’envoie pas de messages à un fournisseur d’IA. Si vous activez ces
-          fonctions, les demandes partent vers le service choisi dans les réglages, depuis l’appareil en mode
-          autonome ou depuis votre instance en mode serveur.
+          Sans modèle configuré, Lavande n’envoie aucun message à un fournisseur d’IA.
+          En mode autonome, votre appareil envoie les demandes au fournisseur choisi dans les réglages. En
+          mode client-serveur, c’est votre serveur Lavande qui s’en charge. Certains fournisseurs facturent
+          ces demandes.
         </p>
         <ul>
           <li>Le tri automatique peut transmettre l’expéditeur, la date, le sujet et un extrait du mail.</li>

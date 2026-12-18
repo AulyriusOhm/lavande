@@ -21,19 +21,19 @@ const views = [
     name: "inbox",
     label: "Courrier",
     icon: Mail,
-    text: "Regroupez vos adresses dans une boîte de réception ou passez de l’une à l’autre. Répondez dans le fil, retrouvez une pièce jointe et chiffrez vos échanges avec PGP.",
+    text: "Consultez toutes vos boîtes au même endroit ou affichez les messages d’un seul compte. Les réponses d’une même conversation restent regroupées, avec leurs pièces jointes.",
   },
   {
     name: "agenda",
     label: "Agenda",
     icon: CalendarDays,
-    text: "Un rendez-vous dans un mail ? Ouvrez-le dans l’agenda, vérifiez le créneau et ajoutez-le au bon calendrier. Lavande réunit Google Agenda, CalDAV et les fichiers ICS.",
+    text: "Sélectionnez une date dans un mail pour créer un rendez-vous. Retrouvez vos calendriers Google et CalDAV dans la même vue et importez vos fichiers ICS.",
   },
   {
     name: "planning",
     label: "Planification",
     icon: Columns3,
-    text: "Transformez un mail en tâche, fixez une échéance et déplacez la carte dans le tableau. Le lien vers la conversation reste à portée de main.",
+    text: "Créez une tâche à partir d’un mail et suivez son avancement dans le tableau. Quand une réponse arrive, vous pouvez mettre à jour le statut de la tâche directement depuis la conversation.",
   },
 ] as const;
 
@@ -124,33 +124,31 @@ export function Gallery() {
       </section>
       <section id="ia" className="wrap spread intelligence">
         <div>
-          <p className="kicker">IA facultative</p>
+          <p className="kicker">Intelligence artificielle</p>
           <h2>
-            Quel modèle lit <em>vos mails ?</em>
+            Résumés et aide <em>à la rédaction.</em>
           </h2>
           <p>
-            Aucun, si vous le souhaitez. Vous pouvez aussi demander un résumé du matin, faire corriger un
-            brouillon ou repérer les tâches dans un fil de discussion. Choisissez OpenAI, GitHub Copilot ou
-            votre propre modèle.
+            Le résumé du matin met en avant les mails à traiter. Dans une conversation, demandez à l’IA de
+            résumer les échanges, de préparer une réponse ou de reformuler votre brouillon.
+          </p>
+          <p>
+            <em>« Confirme ma présence mardi à 14 h et ajoute la réunion à mon agenda. »</em>
+          </p>
+          <p>
+            Avec cette consigne dans « Prompt IA », Lavande prépare une réponse et un rendez-vous. Vous
+            pouvez relire le brouillon avant de l’envoyer et vérifier le créneau avant de l’enregistrer.
           </p>
           <details>
-            <summary>Choisir son LLM</summary>
+            <summary>Modèles compatibles et tri automatique</summary>
             <p>
-              Dans Réglages → Intelligence artificielle, sélectionnez votre fournisseur. Pour un modèle que
-              vous hébergez, choisissez « Custom », indiquez l’adresse de votre API compatible OpenAI, puis
-              testez la connexion.
-            </p>
-          </details>
-          <details>
-            <summary>Décider de ce qui est analysé</summary>
-            <p>
-              Limitez l’analyse aux comptes et dossiers choisis. Le modèle de décision pour le tri automatique
-              se règle séparément du LLM de rédaction. Le fournisseur reçoit les contenus nécessaires aux
-              fonctions activées et peut facturer leur usage.
+              Lavande prend en charge OpenAI, GitHub Copilot et les API compatibles OpenAI, y compris pour
+              les modèles que vous hébergez. Vous pouvez utiliser un modèle distinct pour le tri automatique
+              et choisir les comptes et dossiers à analyser.
             </p>
           </details>
           <a className="textlink" href="/confidentialite/#ia">
-            Données transmises au modèle <ArrowRight />
+            Quelles données reçoit le modèle ? <ArrowRight />
           </a>
         </div>
         <div className="setting">
