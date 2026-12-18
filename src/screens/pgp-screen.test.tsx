@@ -130,6 +130,39 @@ describe("PgpScreen", () => {
     expect(await screen.findByText("Copier la clé publique")).toBeTruthy();
   });
 
+  it("refuse d'importer un bloc de clé privée", async () => {
+    render(<PgpScreen onClose={() => {}} />);
+    await screen.findByText("Roman");
+
+    fireEvent.click(screen.getByText("Importer"));
+    fireEvent.change(screen.getByLabelText("Clé publique à importer"), {
+      target: { value: "-----BEGIN PGP PRIVATE KEY BLOCK-----\nabc\n-----END PGP PRIVATE KEY BLOCK-----" },
+    });
+    fireEvent.click(screen.getByText("Importer la clé"));
+
+    expect(await screen.findByText(/clé privée/i)).toBeTruthy();
+    expect(importKey).not.toHaveBeenCalled();
+  });
+
+  it("importe une clé publique ASCII armor", async () => {
+    importKey.mockResolvedValue(CONTACT);
+    render(<PgpScreen onClose={() => {}} />);
+    await screen.findByText("Roman");
+
+    fireEvent.click(screen.getByText("Importer"));
+    fireEvent.change(screen.getByLabelText("Clé publique à importer"), {
+      target: { value: "-----BEGIN PGP PUBLIC KEY BLOCK-----\nabc\n-----END PGP PUBLIC KEY BLOCK-----" },
+    });
+    fireEvent.click(screen.getByText("Importer la clé"));
+
+    await waitFor(() =>
+      expect(importKey).toHaveBeenCalledWith(
+        "-----BEGIN PGP PUBLIC KEY BLOCK-----\nabc\n-----END PGP PUBLIC KEY BLOCK-----",
+      ),
+    );
+    expect(notify).toHaveBeenCalledWith("Clé importée · Camille");
+  });
+
   it("supprime une clé après confirmation", async () => {
     render(<PgpScreen onClose={() => {}} />);
     fireEvent.click(await screen.findByText("Roman"));

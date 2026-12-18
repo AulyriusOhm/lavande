@@ -531,7 +531,7 @@ describe("actions par message du fil", () => {
   };
 
   const renderFil = (options: { readOnly?: boolean; handlers?: Record<string, unknown> } = {}) => {
-    render(
+    return render(
       <PrefsProvider>
         <MessageScreen
           thread={{ ...THREAD, messages: [OLDER, MAIL, NEWER], primary: MAIL, count: 3 }}
@@ -617,6 +617,31 @@ describe("actions par message du fil", () => {
     fireEvent.contextMenu(screen.getByLabelText("Afficher le message de Marc Delaunay"));
 
     expect(onOpenMenu).toHaveBeenCalledWith(OLDER);
+  });
+
+  it("nettoie l'appui long au démontage et avant de réarmer", () => {
+    const onOpenMenu = vi.fn();
+    const view = renderFil({ handlers: { onOpenMenu } });
+    fireEvent.click(screen.getByLabelText("Déplier les 1 message antérieur"));
+    const header = screen.getByLabelText("Afficher le message de Marc Delaunay");
+
+    vi.useFakeTimers();
+    try {
+      fireEvent.pointerDown(header);
+      vi.advanceTimersByTime(200);
+      fireEvent.pointerDown(header);
+      vi.advanceTimersByTime(500);
+      expect(onOpenMenu).toHaveBeenCalledTimes(1);
+
+      onOpenMenu.mockClear();
+      fireEvent.pointerDown(header);
+      vi.advanceTimersByTime(100);
+      view.unmount();
+      vi.advanceTimersByTime(600);
+      expect(onOpenMenu).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("cache les actions par message en démo lecture seule", () => {

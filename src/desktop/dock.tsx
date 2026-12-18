@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { CalendarDays, CalendarPlus, ListChecks, Mail, Moon, Plus, Search, Settings, SquarePen, Sun } from "lucide-react";
 import { BrandMark } from "@/components/brand-mark";
 import { DButton, DIconButton, Kbd } from "@/desktop/ui";
@@ -15,6 +16,13 @@ export const DESKTOP_TABS = [
 ] as const;
 
 export type DesktopView = (typeof DESKTOP_TABS)[number]["id"];
+
+const CREATE_ACTIONS = {
+  inbox: { icon: SquarePen, label: "Nouveau message" },
+  calendar: { icon: CalendarPlus, label: "Nouveau rendez-vous" },
+  planning: { icon: Plus, label: "Nouvelle tâche" },
+  settings: null,
+} as const;
 
 export function DesktopDock({
   active,
@@ -35,16 +43,13 @@ export function DesktopDock({
   const { folderStats, readOnly } = useMailStore();
   const { brand, dark, setDark } = useTheme();
   const unread = folderStats("inbox").unread;
-  const searchKey = detectModKey() === "meta" ? "⌘K" : "Ctrl+K";
+  const searchKey = useMemo(() => (detectModKey() === "meta" ? "⌘K" : "Ctrl+K"), []);
   const tabs = DESKTOP_TABS.filter((tab) =>
     tab.id === "calendar" ? calendarEnabled : tab.id === "planning" ? planningEnabled : true,
   );
-  const create = {
-    inbox: { icon: SquarePen, label: "Nouveau message", run: onCompose },
-    calendar: { icon: CalendarPlus, label: "Nouveau rendez-vous", run: onNewEvent },
-    planning: { icon: Plus, label: "Nouvelle tâche", run: onNewTask },
-    settings: null,
-  }[active];
+  const create = CREATE_ACTIONS[active];
+  const createRun =
+    active === "inbox" ? onCompose : active === "calendar" ? onNewEvent : active === "planning" ? onNewTask : undefined;
 
   return (
     <header className="flex h-[72px] shrink-0 bg-surface max-[981px]:h-[62px] [@media(max-height:820px)]:h-[63px]">
@@ -105,12 +110,12 @@ export function DesktopDock({
           <DIconButton label={dark ? "Passer en thème clair" : "Passer en thème sombre"} onClick={() => setDark(!dark)}>
             {dark ? <Sun className="size-5" /> : <Moon className="size-5" />}
           </DIconButton>
-          {!readOnly && create && (
+          {!readOnly && create && createRun && (
             <DButton
               variant="primary"
               aria-label={create.label}
               title={create.label}
-              onClick={create.run}
+              onClick={createRun}
               className={cn("px-2.5 @min-[1160px]:px-3.5", active === "inbox" && "group-has-[[data-tier=wide]]/desktop:hidden")}
             >
               <create.icon className="size-5" />

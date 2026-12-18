@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { FolderOpen, Inbox, MailOpen, RefreshCw, Trash2 } from "lucide-react";
 import type { FolderOption } from "@/lib/mail-backend";
+import { ALL_ACCOUNTS } from "@/lib/accounts";
+import { UNIFIED_FOLDERS } from "@/lib/mail";
 import { useMailStore } from "@/lib/store";
 import { AnchoredMenu, MenuItem, type MenuAction } from "@/components/anchored-menu";
 
@@ -22,6 +24,7 @@ export function FolderContextMenu({
     bulkMailAction,
     mode,
     readOnly,
+    account,
     folder,
     folderPath,
     mails,
@@ -37,7 +40,14 @@ export function FolderContextMenu({
 
   const path = entry.id === "other" ? entry.path : null;
   const active = folder === entry.id && (entry.id !== "other" || folderPath === entry.path);
-  const unread = folderStats(entry.id, entry.path).unread;
+  const loadedUnread = mails.filter((mail) => {
+    if (!mail.unread) return false;
+    if (account && account !== ALL_ACCOUNTS && mail.account !== account) return false;
+    if (entry.id === "other") return mail.folder === "other" && mail.source?.folderPath === entry.path;
+    if (entry.id === "unified") return UNIFIED_FOLDERS.includes(mail.folder);
+    if (entry.id === "merged") return true;
+    return mail.folder === entry.id;
+  });
   const trashCount = folderStats("trash").total;
 
   const actions: MenuAction[] = [
@@ -62,12 +72,12 @@ export function FolderContextMenu({
     });
   }
 
-  if (active && unread > 0) {
+  if (active && loadedUnread.length > 0) {
     actions.push({
-      label: "Marquer tout lu",
+      label: "Marquer les messages chargés comme lus",
       icon: MailOpen,
       run: () => {
-        bulkMailAction("read", mails.filter((mail) => mail.unread));
+        bulkMailAction("read", loadedUnread);
         onClose();
       },
     });

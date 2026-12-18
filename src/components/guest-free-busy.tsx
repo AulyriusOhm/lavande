@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Users } from "lucide-react";
 import { Badge } from "@/desktop/ui";
 import { errorText, mailApi, type ZimbraFreeBusySlot, type ZimbraFreeBusyUser } from "@/lib/api";
@@ -75,7 +75,38 @@ export function GuestFreeBusy({
   const [failed, setFailed] = useState<string | null>(null);
 
   const bounds = eventBounds(date, start, end);
-  if (readOnly || !accountId || attendees.length === 0 || bounds === null) return null;
+  const queryKey = `${date.trim()}|${(start ?? "").trim()}|${(end ?? "").trim()}|${attendees.join(",")}`;
+  const keyRef = useRef(queryKey);
+  keyRef.current = queryKey;
+
+  useEffect(() => {
+    setGuests(null);
+    setFailed(null);
+    setBusy(false);
+    if (open) void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queryKey]);
+
+  const load = async () => {
+    if (readOnly || !accountId || attendees.length === 0 || bounds === null) return;
+    const key = queryKey;
+    setBusy(true);
+    setFailed(null);
+    try {
+      const answer = await mailApi.zimbraFreeBusy(accountId, {
+        emails: attendees,
+        from: bounds.from,
+        to: bounds.to,
+      });
+      if (keyRef.current !== key) return;
+      setGuests(Array.isArray(answer) ? answer : []);
+    } catch (error) {
+      if (keyRef.current !== key) return;
+      setFailed(`Disponibilités illisibles · ${errorText(error)}`);
+    } finally {
+      if (keyRef.current === key) setBusy(false);
+    }
+  };
 
   const toggle = async () => {
     if (open) {
@@ -84,38 +115,14 @@ export function GuestFreeBusy({
     }
     setOpen(true);
     if (guests !== null) return;
-    setBusy(true);
-    setFailed(null);
-    try {
-      const answer = await mailApi.zimbraFreeBusy(accountId, {
-        emails: attendees,
-        from: bounds.from,
-        to: bounds.to,
-      });
-      setGuests(Array.isArray(answer) ? answer : []);
-    } catch (error) {
-      setFailed(`Disponibilités illisibles · ${errorText(error)}`);
-    } finally {
-      setBusy(false);
-    }
+    await load();
   };
 
   const retry = async () => {
-    setBusy(true);
-    setFailed(null);
-    try {
-      const answer = await mailApi.zimbraFreeBusy(accountId, {
-        emails: attendees,
-        from: bounds.from,
-        to: bounds.to,
-      });
-      setGuests(Array.isArray(answer) ? answer : []);
-    } catch (error) {
-      setFailed(`Disponibilités illisibles · ${errorText(error)}`);
-    } finally {
-      setBusy(false);
-    }
+    await load();
   };
+
+  if (readOnly || !accountId || attendees.length === 0 || bounds === null) return null;
 
   return (
     <div className="mt-2" data-testid="guest-free-busy">

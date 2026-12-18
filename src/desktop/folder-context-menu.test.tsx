@@ -218,9 +218,9 @@ describe("menu contextuel des dossiers", () => {
     await waitFor(() => expect(document.querySelectorAll("[data-mail-row]").length).toBe(1));
 
     rightClick(INBOX);
-    expect(labels()).toContain("Marquer tout lu");
+    expect(labels()).toContain("Marquer les messages chargés comme lus");
 
-    click("Marquer tout lu");
+    click("Marquer les messages chargés comme lus");
 
     await waitFor(() => expect(posted(calls, "/flags-bulk").length).toBe(1));
     expect(posted(calls, "/flags-bulk")[0].body).toEqual({

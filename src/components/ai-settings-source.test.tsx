@@ -279,6 +279,41 @@ describe("réglages IA · webmail", () => {
     await waitFor(() => expect(result.current.llm.provider).toBe("copilot"));
     await waitFor(() => expect(server.copilotSession).toHaveBeenCalledTimes(1));
   });
+
+  it("ne marque pas la config LLM enregistrée quand le PUT échoue et signale l'erreur", async () => {
+    const { result } = mount();
+    await waitFor(() => expect(result.current.llm.model).toBe("gpt-4o-mini"));
+
+    server.llmPut.mockRejectedValue(new Error("serveur muet"));
+    act(() => result.current.patchLlm({ model: "gpt-4o" }));
+    await waitFor(() => expect(server.llmPut).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(result.current.llmSaveError).toContain("serveur muet"));
+
+    server.llmConfig.mockResolvedValue(publicLlm(true, "gpt-4-turbo"));
+    act(() => sse.handlers["llm-config-updated"](""));
+    await settle();
+    expect(result.current.llm.model).toBe("gpt-4o");
+
+    server.llmPut.mockResolvedValue(publicLlm(true, "gpt-4o"));
+    act(() => result.current.patchLlm({ model: "gpt-4o-mini" }));
+    await waitFor(() => expect(server.llmPut).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(result.current.llmSaveError).toBeNull());
+  });
+
+  it("ne marque pas la config décision enregistrée quand le PUT échoue", async () => {
+    const { result } = mount();
+    await waitFor(() => expect(result.current.decision.model).toBe("mammoth-1"));
+
+    server.decisionPut.mockRejectedValue(new Error("quota dépassé"));
+    act(() => result.current.patchDecision({ model: "mammoth-2" }));
+    await waitFor(() => expect(server.decisionPut).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(result.current.decisionSaveError).toContain("quota dépassé"));
+
+    server.decisionConfig.mockResolvedValue({ ...REMOTE_DECISION, model: "mammoth-3" });
+    act(() => sse.handlers["decision-config-updated"](""));
+    await settle();
+    expect(result.current.decision.model).toBe("mammoth-2");
+  });
 });
 
 describe("réglages IA · mode remote (poste appairé)", () => {

@@ -92,6 +92,7 @@ const WEEKDAY_FMT = new Intl.DateTimeFormat("fr-FR", { weekday: "short" });
 const NARROW_QUERY = "(max-width: 1024px)";
 
 const TIMELINE_HEIGHT = (DAY_END_MIN - DAY_START_MIN) * PX_PER_MIN;
+const SLOT_MIN = 30;
 const HOURS = Array.from(
   { length: (DAY_END_MIN - DAY_START_MIN) / 60 + 1 },
   (_, index) => DAY_START_MIN + index * 60,
@@ -372,14 +373,19 @@ function Timeline({
   onOpen: (event: CalendarEvent) => void;
   onCreateAt: (date: string, start: string) => void;
 }) {
-  const now = new Date();
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
   const nowTop = Math.max(0, Math.min(TIMELINE_HEIGHT, (nowMinutes - DAY_START_MIN) * PX_PER_MIN));
 
   const slotOf = (element: HTMLElement, clientY: number) => {
     const rect = element.getBoundingClientRect();
-    const minutes = DAY_START_MIN + Math.round((clientY - rect.top) / 30) * 30;
-    return timeOf(Math.max(DAY_START_MIN, Math.min(DAY_END_MIN - 30, minutes)));
+    const snapped = Math.round((clientY - rect.top) / (SLOT_MIN * PX_PER_MIN)) * SLOT_MIN;
+    const minutes = DAY_START_MIN + snapped;
+    return timeOf(Math.max(DAY_START_MIN, Math.min(DAY_END_MIN - SLOT_MIN, minutes)));
   };
 
   return (
@@ -444,6 +450,7 @@ function Timeline({
               ) : null}
               {today ? (
                 <div
+                  data-testid="timeline-now"
                   className="pointer-events-none absolute inset-x-0 z-[5] h-0.5 bg-accent"
                   style={{ top: nowTop }}
                 >
@@ -1280,7 +1287,8 @@ export function DesktopCalendar({
   const calendarPeriodEvents = periodEvents.filter(
     (event) => !event.calendar || calendarList.some((def) => def.name === event.calendar),
   );
-  const orphanPeriodCount = allEvents.filter((event) => !event.calendar && inPeriod(event.date)).length;
+  const orphanPeriodTotal = allEvents.filter((event) => !event.calendar && inPeriod(event.date)).length;
+  const orphanPeriodCount = periodEvents.filter((event) => !event.calendar).length;
   const filterPeriodEvents = periodEvents.filter(
     (event) => Boolean(event.fromMail || event.mailId) || conflicts.has(event.id) || Boolean(event.attendees?.length),
   );
@@ -1579,7 +1587,7 @@ export function DesktopCalendar({
                 onChange={() => toggleCalendar(def.name)}
               />
             ))}
-            {orphanPeriodCount > 0 ? (
+            {orphanPeriodTotal > 0 ? (
               <RailCheck
                 label="Sans calendrier"
                 checked={!hiddenCalendars.has("")}

@@ -135,4 +135,68 @@ describe("MigrationWizard (#106)", () => {
     fireEvent.click(screen.getByRole("button", { name: /Connecter sans migrer/i }));
     await waitFor(() => expect(onSkip).toHaveBeenCalledTimes(1));
   });
+
+  it("traite un inventaire distant illisible comme inconnu : badge neutre, avertissement, rien de présélectionné", () => {
+    render(
+      <MigrationWizard
+        serverUrl="https://lavande.int.lanro.eu"
+        deviceToken="lvd_test"
+        localInventory={LOCAL_INV}
+        localClientData={{}}
+        remoteInventory={null}
+        remoteInventoryError="serveur injoignable"
+        onFinish={vi.fn()}
+        onSkip={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("État du serveur inconnu")).toBeTruthy();
+    expect(screen.queryByText("Serveur vierge")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("Inventaire du serveur illisible");
+    expect(screen.getByRole("alert").textContent).toContain("serveur injoignable");
+    for (const checkbox of screen.getAllByRole("checkbox").slice(0, 2)) {
+      expect((checkbox as HTMLInputElement).checked).toBe(false);
+    }
+  });
+
+  it("coche un compte et met à jour le périmètre des comptes", async () => {
+    runLocalToServerMigration.mockReset();
+    runLocalToServerMigration.mockResolvedValue({
+      accounts_imported: 2,
+      accounts_updated: 0,
+      accounts_skipped: 0,
+      accounts_needing_reauth: [],
+      llm_imported: false,
+      decision_imported: false,
+      calendar_sources_imported: 0,
+      calendar_definitions_imported: 0,
+      planning_tasks_imported: 0,
+      planning_suggestions_imported: 0,
+      planning_events_imported: 0,
+      pgp_keys_imported: 0,
+      prefs_imported: false,
+      mail_cache_restored: false,
+    });
+    render(
+      <MigrationWizard
+        serverUrl="https://lavande.int.lanro.eu"
+        deviceToken="lvd_test"
+        localInventory={LOCAL_INV}
+        localClientData={{}}
+        remoteInventory={null}
+        onFinish={vi.fn()}
+        onSkip={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    const [perso] = screen.getAllByRole("checkbox");
+    fireEvent.click(perso!);
+    expect((perso as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: /Migrer la sélection/i }));
+
+    await waitFor(() => expect(runLocalToServerMigration).toHaveBeenCalledTimes(1));
+    expect(runLocalToServerMigration.mock.calls[0]?.[0].scope.account_ids).toEqual(["perso"]);
+  });
 });

@@ -41,6 +41,8 @@ export function SelectionBar({
   onSelectAll: () => void;
   onClear: () => void;
 }) {
+  if (mails.length === 0) return null;
+
   const restoring = folder === "trash" || folder === "archive";
   const actions: SelectionAction[] = [
     mails.some((mail) => mail.unread)

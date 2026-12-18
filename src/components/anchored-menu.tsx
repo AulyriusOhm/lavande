@@ -13,6 +13,20 @@ export type MenuAction = {
   danger?: boolean;
 };
 
+export function handleMenuKeyDown(
+  panel: HTMLElement | null,
+  event: React.KeyboardEvent<HTMLDivElement>,
+) {
+  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+  const items = Array.from(panel?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
+  if (items.length === 0) return;
+  event.preventDefault();
+  const index = items.indexOf(document.activeElement as HTMLButtonElement);
+  const step = event.key === "ArrowDown" ? 1 : -1;
+  const base = index < 0 ? (event.key === "ArrowDown" ? -1 : 0) : index;
+  items[(base + step + items.length) % items.length]?.focus();
+}
+
 export function MenuItem({
   action,
   compact,
@@ -95,15 +109,7 @@ export function AnchoredMenu({
       onClose();
       return;
     }
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    const items = Array.from(
-      panelRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [],
-    );
-    if (items.length === 0) return;
-    event.preventDefault();
-    const index = items.indexOf(document.activeElement as HTMLButtonElement);
-    const step = event.key === "ArrowDown" ? 1 : -1;
-    items[(index + step + items.length) % items.length]?.focus();
+    handleMenuKeyDown(panelRef.current, event);
   };
 
   return (

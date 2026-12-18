@@ -24,6 +24,8 @@ export type AiSettingsSource = {
   clearLlmKey: () => void;
   decision: DecisionConfig;
   patchDecision: (patch: Partial<DecisionConfig>) => void;
+  llmSaveError: string | null;
+  decisionSaveError: string | null;
 };
 
 type Options = {
@@ -68,9 +70,11 @@ export function useAiSettingsSource({
   const [llmClear, setLlmClear] = useState(false);
   const [llmVersion, setLlmVersion] = useState(0);
   const [llmSavedVersion, setLlmSavedVersion] = useState(0);
+  const [llmSaveError, setLlmSaveError] = useState<string | null>(null);
   const [remoteDecision, setRemoteDecision] = useState<DecisionConfig | null>(null);
   const [decisionVersion, setDecisionVersion] = useState(0);
   const [decisionSavedVersion, setDecisionSavedVersion] = useState(0);
+  const [decisionSaveError, setDecisionSaveError] = useState<string | null>(null);
   // Évite qu'un événement SSE écrase une saisie locale non encore envoyée.
   const pending = useRef({ llm: false, decision: false });
   pending.current = {
@@ -191,12 +195,14 @@ export function useAiSettingsSource({
               : { ...current, apiKey: "" },
           );
           if (clear) setLlmClear(false);
+          setLlmSaveError(null);
           setLlmSavedVersion(version);
           void refreshServerLlmReady();
         })
         .catch((error: unknown) => {
-          setLlmSavedVersion(version);
-          console.warn(`réglages IA non enregistrés sur le serveur : ${errorText(error)}`);
+          const message = errorText(error);
+          setLlmSaveError(`Réglages IA non enregistrés · ${message}`);
+          console.warn(`réglages IA non enregistrés sur le serveur : ${message}`);
         });
     }, SERVER_AI_DELAY);
     return () => window.clearTimeout(timer);
@@ -218,10 +224,12 @@ export function useAiSettingsSource({
               : { ...current, apiKey: "", daemonHasKey: saved.has_api_key },
           );
           setDecisionSavedVersion(version);
+          setDecisionSaveError(null);
         })
         .catch((error: unknown) => {
-          setDecisionSavedVersion(version);
-          console.warn(`config décision non enregistrée sur le serveur : ${errorText(error)}`);
+          const message = errorText(error);
+          setDecisionSaveError(`Config décision non enregistrée · ${message}`);
+          console.warn(`config décision non enregistrée sur le serveur : ${message}`);
         });
     }, SERVER_AI_DELAY);
     return () => window.clearTimeout(timer);
@@ -275,5 +283,7 @@ export function useAiSettingsSource({
     clearLlmKey,
     decision: webmail ? (remoteDecision ?? decision) : decision,
     patchDecision,
+    llmSaveError,
+    decisionSaveError,
   };
 }

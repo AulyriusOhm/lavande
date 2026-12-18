@@ -31,6 +31,21 @@ vi.mock("@/lib/store", () => ({
   }),
 }));
 
+const draftLibMock = vi.hoisted(() => ({
+  readAttachment: null as null | ((file: File) => Promise<DraftAttachment>),
+}));
+
+vi.mock("@/lib/draft", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/draft")>();
+  return {
+    ...actual,
+    readAttachment: (file: File) =>
+      draftLibMock.readAttachment
+        ? draftLibMock.readAttachment(file)
+        : actual.readAttachment(file),
+  };
+});
+
 const signatureMock = vi.hoisted(() => ({ html: null as string | null }));
 const prefsMock = vi.hoisted(() => ({
   threadView: "tidy" as "tidy" | "inline",
@@ -105,6 +120,7 @@ function pick(input: HTMLElement, file: File) {
 }
 
 beforeEach(() => {
+  draftLibMock.readAttachment = null;
   clearForwardAttachmentCache();
   signatureMock.html = null;
   prefsMock.threadView = "tidy";
@@ -156,6 +172,48 @@ describe("pièces jointes de la composition", () => {
 
     await waitFor(() => expect(screen.queryByText("facture.pdf")).toBeNull());
     expect(drafts.at(-1)?.attachments).toEqual([]);
+  });
+
+  it("conserve la saisie commencée pendant la lecture d'une pièce jointe", async () => {
+    const drafts: ComposeDraft[] = [];
+    const releases: Array<() => void> = [];
+    draftLibMock.readAttachment = (file) =>
+      new Promise((resolve) => {
+        releases.push(() =>
+          resolve({ filename: file.name, mime: "text/plain", data_base64: "eA==", size: 1 }),
+        );
+      });
+    render(<Harness onChange={(draft) => drafts.push(draft)} />);
+
+    pick(screen.getByTestId("compose-attach-input"), new File(["x"], "a.txt", { type: "text/plain" }));
+    fireEvent.change(screen.getByLabelText("Objet"), { target: { value: "Bonjour" } });
+    await waitFor(() => expect(drafts.at(-1)?.subject).toBe("Bonjour"));
+
+    releases[0]();
+    await waitFor(() => expect(drafts.at(-1)?.attachments?.map((file) => file.filename)).toEqual(["a.txt"]));
+    expect(drafts.at(-1)?.subject).toBe("Bonjour");
+  });
+
+  it("accumule deux ajouts de pièces jointes concurrents", async () => {
+    const drafts: ComposeDraft[] = [];
+    const releases: Array<() => void> = [];
+    draftLibMock.readAttachment = (file) =>
+      new Promise((resolve) => {
+        releases.push(() =>
+          resolve({ filename: file.name, mime: "text/plain", data_base64: "eA==", size: 1 }),
+        );
+      });
+    render(<Harness onChange={(draft) => drafts.push(draft)} />);
+
+    const input = screen.getByTestId("compose-attach-input");
+    pick(input, new File(["a"], "a.txt", { type: "text/plain" }));
+    pick(input, new File(["b"], "b.txt", { type: "text/plain" }));
+    releases[0]();
+    await waitFor(() => expect(drafts.at(-1)?.attachments?.map((file) => file.filename)).toEqual(["a.txt"]));
+    releases[1]();
+    await waitFor(() =>
+      expect(drafts.at(-1)?.attachments?.map((file) => file.filename)).toEqual(["a.txt", "b.txt"]),
+    );
   });
 
   it("refuse un fichier au-delà de la limite et le dit", async () => {
@@ -278,6 +336,24 @@ describe("confirmations de rédaction · cibles tactiles", () => {
     const buttons = Array.from(dialog.querySelectorAll("button"));
     expect(buttons.length).toBeGreaterThan(1);
     for (const button of buttons) expect(button.className).toContain("min-h-11");
+  });
+
+  it("traite un corps HTML vide comme vide à l'envoi", async () => {
+    const onSend = vi.fn();
+    render(<Harness to="camille@lavande.mail" subject="Bonjour" body="<p></p>" onSend={onSend} />);
+    fireEvent.click(screen.getByLabelText("Envoyer le message"));
+
+    const dialog = await screen.findByRole("alertdialog", { name: "Confirmer l'envoi sans objet ou sans message" });
+    expect(dialog).toBeTruthy();
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("ne considère pas un corps HTML vide comme un brouillon modifié", () => {
+    const onClose = vi.fn();
+    render(<Harness body="<p></p>" onClose={onClose} />);
+    fireEvent.click(screen.getByLabelText("Fermer"));
+
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("donne 44 px de haut au bouton « Supprimer » du brouillon, en rose conforme", async () => {

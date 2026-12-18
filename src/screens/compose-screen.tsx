@@ -200,30 +200,38 @@ export function ComposeScreen({
       />
     ) : null;
 
+  const attachLoaded = (incoming: DraftAttachment[]): string | null => {
+    const latest = draftRef.current;
+    const existing = latest.attachments ?? [];
+    const fresh = incoming.filter(
+      (file) => !file.sourceId || !existing.some((entry) => entry.sourceId === file.sourceId),
+    );
+    if (fresh.length === 0) return null;
+    if (attachmentsSize([...existing, ...fresh]) > MAX_ATTACHMENT_BYTES) {
+      return `Pièces jointes trop lourdes : ${formatBytes(MAX_ATTACHMENT_BYTES)} au total maximum, « ${fresh
+        .map((file) => file.filename)
+        .join(", ")} » n'a pas été ajouté.`;
+    }
+    const next = { ...latest, attachments: [...existing, ...fresh] };
+    draftRef.current = next;
+    onDraftChange(next);
+    return null;
+  };
+
   const addFiles = async (files: FileList | readonly File[] | null) => {
     const list = files ? Array.from(files) : [];
     if (list.length === 0) return;
-    const current = draftRef.current.attachments ?? [];
     const added: DraftAttachment[] = [];
     let failure: string | null = null;
     for (const file of list) {
       try {
         added.push(await readAttachment(file));
       } catch (error) {
-        failure = error instanceof Error ? error.message : `lecture de « ${file.name} » impossible`;
+        failure ??= error instanceof Error ? error.message : `lecture de « ${file.name} » impossible`;
       }
     }
-    const joined = [...current, ...added];
-    if (attachmentsSize(joined) > MAX_ATTACHMENT_BYTES) {
-      setAttachmentError(
-        `Pièces jointes trop lourdes : ${formatBytes(MAX_ATTACHMENT_BYTES)} au total maximum, « ${added
-          .map((file) => file.filename)
-          .join(", ")} » n'a pas été ajouté.`,
-      );
-      return;
-    }
-    setAttachmentError(failure);
-    if (added.length) update({ attachments: joined });
+    const sizeError = added.length > 0 ? attachLoaded(added) : null;
+    setAttachmentError(sizeError ?? failure);
   };
 
   const resetDrag = () => {
@@ -309,16 +317,8 @@ export function ComposeScreen({
     try {
       const loaded = await loadForwardAttachment(item);
       if (cancelledForwardIds.current.has(item.id)) return;
-      const latest = draftRef.current;
-      const existing = latest.attachments ?? [];
-      if (existing.some((file) => file.sourceId === item.id)) return;
-      if (attachmentsSize(existing) + loaded.size > MAX_ATTACHMENT_BYTES) {
-        setAttachmentError(
-          `Pièces jointes trop lourdes : ${formatBytes(MAX_ATTACHMENT_BYTES)} au total maximum, « ${item.filename} » n'a pas été ajouté.`,
-        );
-        return;
-      }
-      onDraftChange({ ...latest, attachments: [...existing, loaded] });
+      const sizeError = attachLoaded([loaded]);
+      if (sizeError) setAttachmentError(sizeError);
     } catch (error) {
       if (cancelledForwardIds.current.has(item.id)) return;
       const detail = error instanceof Error ? error.message : String(error);
@@ -348,14 +348,7 @@ export function ComposeScreen({
       try {
         const loaded = await loadForwardAttachment(item);
         if (cancelledForwardIds.current.has(item.id)) continue;
-        const latest = draftRef.current;
-        const existing = latest.attachments ?? [];
-        if (existing.some((file) => file.sourceId === item.id)) continue;
-        if (attachmentsSize(existing) + loaded.size > MAX_ATTACHMENT_BYTES) {
-          failure ??= `Pièces jointes trop lourdes : ${formatBytes(MAX_ATTACHMENT_BYTES)} au total maximum, « ${item.filename} » n'a pas été ajouté.`;
-          continue;
-        }
-        onDraftChange({ ...latest, attachments: [...existing, loaded] });
+        failure ??= attachLoaded([loaded]);
       } catch (error) {
         if (cancelledForwardIds.current.has(item.id)) continue;
         const detail = error instanceof Error ? error.message : String(error);
@@ -401,7 +394,7 @@ export function ComposeScreen({
       draft.cc.trim() ||
       draft.cci.trim() ||
       draft.subject.trim() ||
-      draft.body.trim() ||
+      !isHtmlEmpty(draft.body) ||
       draft.attachments?.length,
   );
 
@@ -465,7 +458,7 @@ export function ComposeScreen({
 
   const requestSend = () => {
     if (!validRecipients || sent || sending || checkingGuard || forwardBusy) return;
-    if (!draft.subject.trim() || !draft.body.trim()) {
+    if (!draft.subject.trim() || isHtmlEmpty(draft.body)) {
       setConfirmSend(true);
       return;
     }

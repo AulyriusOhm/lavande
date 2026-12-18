@@ -347,6 +347,7 @@ export function PhoneApp({ native }: { native?: boolean }) {
   const depthRef = useRef(depth);
   depthRef.current = depth;
   const sentinel = useRef(false);
+  const awaitingBack = useRef(false);
   const tabRef = useRef(tab);
   tabRef.current = tab;
 
@@ -360,6 +361,14 @@ export function PhoneApp({ native }: { native?: boolean }) {
     };
 
     const onPopState = () => {
+      if (awaitingBack.current) {
+        awaitingBack.current = false;
+        if (depthRef.current > 0) {
+          sentinel.current = true;
+          window.history.pushState(OVERLAY_STATE, "");
+        }
+        return;
+      }
       if (depthRef.current === 0) return;
       closeTop();
       if (depthRef.current > 1) window.history.pushState(OVERLAY_STATE, "");
@@ -378,10 +387,11 @@ export function PhoneApp({ native }: { native?: boolean }) {
     if (depth === 0) {
       if (!sentinel.current) return;
       sentinel.current = false;
+      awaitingBack.current = true;
       window.history.back();
       return;
     }
-    if (sentinel.current) return;
+    if (sentinel.current || awaitingBack.current) return;
     sentinel.current = true;
     window.history.pushState(OVERLAY_STATE, "");
   }, [depth]);
@@ -415,7 +425,6 @@ export function PhoneApp({ native }: { native?: boolean }) {
   const openPgp = useCallback(() => setPgpOpen(true), []);
   const openMcp = useCallback(() => setMcpOpen(true), []);
   const openCleanup = useCallback(() => setCleanupOpen(true), []);
-  const openSettingsTab = useCallback(() => changeTab("settings"), [changeTab]);
   const openTaskDraft = useCallback(
     (draft?: NewTaskDraft) => {
       if (readOnly) return;
@@ -671,7 +680,6 @@ export function PhoneApp({ native }: { native?: boolean }) {
                   onNewTask={readOnly ? undefined : openTaskDraft}
                   movingTask={movingTask}
                   onMovingChange={setMovingTask}
-                  onOpenSync={openSettingsTab}
                 />
               )}
               {id === "settings" && (

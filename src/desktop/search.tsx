@@ -115,10 +115,12 @@ export function DesktopSearch({ open, onClose }: { open: boolean; onClose: () =>
 
   const loadMore = () => {
     setLoadingMore(true);
-    void loadMoreSearch().then((merged) => {
-      setResults(merged);
-      setLoadingMore(false);
-    });
+    void loadMoreSearch()
+      .then((merged) => {
+        setResults(merged);
+      })
+      .catch(() => {})
+      .finally(() => setLoadingMore(false));
   };
 
   const openThread = (index: number) => {

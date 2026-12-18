@@ -13,6 +13,8 @@ import type { ComposeDraft } from "@/lib/draft";
 import { retargetDraft } from "@/lib/draft";
 import type { Mail } from "@/lib/mail";
 
+const SEND_GUARD_MS = 30_000;
+
 export function DesktopComposePage() {
   const { mode, phase, accountById } = useMailStore();
   const { signatures } = usePrefs();
@@ -29,6 +31,7 @@ export function DesktopComposePage() {
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const sendingRef = useRef(false);
+  const sendGuardRef = useRef(0);
   const busRef = useRef<ComposeBus | null>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -47,6 +50,11 @@ export function DesktopComposePage() {
     }
   }, []);
 
+  const clearSendGuard = useCallback(() => {
+    window.clearTimeout(sendGuardRef.current);
+    sendGuardRef.current = 0;
+  }, []);
+
   useEffect(() => {
     let helloTimer = 0;
     const bus = openComposeBus((message) => {
@@ -63,10 +71,12 @@ export function DesktopComposePage() {
           break;
         }
         case "sent":
+          clearSendGuard();
           setSent(true);
           window.setTimeout(closeSelf, 700);
           break;
         case "send-failed":
+          clearSendGuard();
           sendingRef.current = false;
           setSending(false);
           setSendError(message.message);
@@ -102,12 +112,13 @@ export function DesktopComposePage() {
     }
     return () => {
       window.clearTimeout(helloTimer);
+      clearSendGuard();
       window.removeEventListener("pagehide", onPageHide);
       unlisten?.();
       bus?.close();
       busRef.current = null;
     };
-  }, [closeSelf]);
+  }, [clearSendGuard, closeSelf]);
 
   useEffect(() => {
     const title = `${state.draft?.subject.trim() || state.title} — Lavande`;
@@ -162,6 +173,13 @@ export function DesktopComposePage() {
       return;
     }
     busRef.current.post({ kind: "send", draft });
+    clearSendGuard();
+    sendGuardRef.current = window.setTimeout(() => {
+      sendGuardRef.current = 0;
+      sendingRef.current = false;
+      setSending(false);
+      setSendError("Envoi impossible · la fenêtre principale n'a pas répondu");
+    }, SEND_GUARD_MS);
   };
 
   const dock = () => {

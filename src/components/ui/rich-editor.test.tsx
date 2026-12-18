@@ -73,3 +73,27 @@ describe("collage d'images dans l'éditeur", () => {
     expect(changes.join("")).not.toContain("<img");
   });
 });
+
+describe("liens de l'éditeur", () => {
+  async function addLink(href: string) {
+    const changes: string[] = [];
+    const { container } = render(<Harness onChange={(html) => changes.push(html)} />);
+    await waitFor(() => expect(surfaceOf(container)).toBeTruthy());
+
+    fireEvent.click(screen.getByLabelText("Lien (Markdown : [texte](url))"));
+    fireEvent.change(screen.getByLabelText("Adresse du lien"), { target: { value: href } });
+    fireEvent.click(screen.getByRole("button", { name: "OK" }));
+    await waitFor(() => expect(changes.at(-1) ?? "").toContain("href="));
+    return changes.join("");
+  }
+
+  it("préfixe https:// sur un schéma dangereux (javascript:, data:)", async () => {
+    expect(await addLink("javascript:alert(1)")).toContain('href="https://javascript:alert(1)"');
+  });
+
+  it("garde https, http et mailto tels quels", async () => {
+    expect(await addLink("mailto:contact@lavande.example")).toContain(
+      'href="mailto:contact@lavande.example"',
+    );
+  });
+});

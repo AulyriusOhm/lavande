@@ -142,6 +142,22 @@ describe("composition PC · la croix de l'en-tête ferme ou demande un choix vis
     expect(screen.getByTestId("desktop-compose").style.left).toBe(left);
   });
 
+  it("interrompt le déplacement quand le pointeur est annulé", async () => {
+    openReply();
+    const fenetre = await screen.findByTestId("desktop-compose");
+    const left = fenetre.style.left;
+
+    fireEvent.pointerDown(fenetre.querySelector("h2")!, { button: 0, clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(window, { clientX: 160, clientY: 140 });
+    const moved = fenetre.style.left;
+    expect(moved).not.toBe(left);
+
+    fireEvent.pointerCancel(window, { clientX: 160, clientY: 140 });
+    fireEvent.pointerMove(window, { clientX: 320, clientY: 300 });
+
+    expect(fenetre.style.left).toBe(moved);
+  });
+
   it("ne rouvre pas une confirmation périmée après réduction puis reprise", async () => {
     await openReplyAndClickClose();
 

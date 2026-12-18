@@ -154,6 +154,18 @@ describe("BackupSettings (#107)", () => {
     await screen.findByText(/Sauvegarde chiffrée enregistrée/);
   });
 
+  it("réinitialise le champ fichier après sélection pour permettre de réimporter le même fichier", async () => {
+    render(<BackupSettings variant="desktop" />);
+    await screen.findByText(/Comptes mail \(1\)/);
+
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const file = new File(["archive"], "sauvegarde.lavande", { type: "application/octet-stream" });
+    fireEvent.change(input, { target: { files: [file] } });
+
+    await waitFor(() => expect(input.value).toBe(""));
+    await screen.findByText("sauvegarde.lavande");
+  });
+
   it("analyse une archive stockée puis restaure la sélection et affiche les alertes OAuth", async () => {
     const inspected: BundleInspection = {
       version: 1,

@@ -137,6 +137,28 @@ describe("isolation du HTML", () => {
     expect(doc).toContain("a{color:var(--accent-ink)");
     expect(document.querySelector("style")).toBeNull();
   });
+
+  it("garde le corps relu avec images dans l'iframe verrouillée (script et javascript: neutralisés)", async () => {
+    htmlImages.mockResolvedValue({
+      html: '<p>Photos</p><script>alert(1)</script><a href="javascript:alert(1)">piège</a>',
+    });
+    const { container } = renderBody();
+
+    fireEvent.click(screen.getByLabelText("Afficher les images de ce message"));
+    await waitFor(() => expect(srcDoc(container)).toContain("Photos"));
+
+    expect(container.querySelector("script")).toBeNull();
+    expect(container.querySelector("a")).toBeNull();
+    const sandbox = frame(container).getAttribute("sandbox") ?? "";
+    expect(sandbox).toContain("allow-same-origin");
+    expect(sandbox).not.toContain("allow-top-navigation");
+    expect(sandbox).not.toContain("allow-forms");
+    expect(srcDoc(container)).toContain("script-src 'none'");
+
+    const contentDocument = loadedDocument(container, '<a href="javascript:alert(1)">piège</a>');
+    clickInside(contentDocument, "a");
+    expect(openExternal).not.toHaveBeenCalled();
+  });
 });
 
 describe("feuille de repli", () => {

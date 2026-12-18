@@ -656,7 +656,11 @@ export function BackupSettings({ variant = "desktop" }: { variant?: "mobile" | "
             type="file"
             accept=".lavande,application/octet-stream"
             className="hidden"
-            onChange={(event) => void handleSelectFile(event.target.files?.[0] ?? null)}
+            onChange={(event) => {
+              const file = event.target.files?.[0] ?? null;
+              event.target.value = "";
+              void handleSelectFile(file);
+            }}
           />
           <DButton variant="soft" onClick={() => fileInputRef.current?.click()}>
             <FolderOpen className="size-3.5" />

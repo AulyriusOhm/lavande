@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 
 const KEY_STEP = 16;
@@ -32,6 +32,8 @@ export function PaneSplitter({
   const origin = useRef<{ coord: number; value: number } | null>(null);
   const latest = useRef(value);
   const [dragging, setDragging] = useState(false);
+
+  useEffect(() => () => onDraggingChange?.(false), [onDraggingChange]);
 
   const emit = (next: number) => {
     latest.current = clamp(next, min, max);

@@ -26,6 +26,7 @@ type Props = {
   localInventory: BackupInventory;
   localClientData: ClientBackupData;
   remoteInventory: BackupInventory | null;
+  remoteInventoryError?: string | null;
   onFinish: () => Promise<void>;
   onSkip: () => Promise<void>;
   onCancel: () => void;
@@ -37,6 +38,7 @@ export function MigrationWizard({
   localInventory,
   localClientData,
   remoteInventory,
+  remoteInventoryError = null,
   onFinish,
   onSkip,
   onCancel,
@@ -62,12 +64,13 @@ export function MigrationWizard({
   const hasLocalPlanning = localTasks > 0 || localEvents > 0;
   const hasLocalPrefs = Boolean(localClientData.prefs && Object.keys(localClientData.prefs).length > 0);
 
+  const remoteUnknown = remoteInventory === null;
   const [selectedAccounts, setSelectedAccounts] = useState<string[]>(() =>
-    accountPreviews.filter((a) => !a.alreadyOnServer).map((a) => a.id),
+    remoteUnknown ? [] : accountPreviews.filter((a) => !a.alreadyOnServer).map((a) => a.id),
   );
   const [scope, setScope] = useState<BackupScope>(() => ({
     ...DEFAULT_BACKUP_SCOPE,
-    accounts: accountPreviews.some((a) => !a.alreadyOnServer),
+    accounts: !remoteUnknown && accountPreviews.some((a) => !a.alreadyOnServer),
     llm: hasLocalLlm,
     decision: hasLocalDecision,
     calendars: localCalendars > 0,
@@ -90,11 +93,11 @@ export function MigrationWizard({
   );
 
   const toggleAccount = (id: string, checked: boolean) => {
-    setSelectedAccounts((prev) => {
-      const next = checked ? Array.from(new Set([...prev, id])) : prev.filter((x) => x !== id);
-      setScope((current) => ({ ...current, accounts: next.length > 0 }));
-      return next;
-    });
+    const next = checked
+      ? Array.from(new Set([...selectedAccounts, id]))
+      : selectedAccounts.filter((x) => x !== id);
+    setSelectedAccounts(next);
+    setScope((current) => ({ ...current, accounts: next.length > 0 }));
   };
 
   const handleMigrate = async () => {
@@ -240,8 +243,8 @@ export function MigrationWizard({
           <Upload className="size-3.5 text-accent-ink" />
           <SectionLabel>Migrer tes données locales vers le serveur</SectionLabel>
         </div>
-        <Badge tone={serverHasData ? "amber" : "green"}>
-          {serverHasData ? "Serveur déjà peuplé" : "Serveur vierge"}
+        <Badge tone={remoteUnknown ? "neutral" : serverHasData ? "amber" : "green"}>
+          {remoteUnknown ? "État du serveur inconnu" : serverHasData ? "Serveur déjà peuplé" : "Serveur vierge"}
         </Badge>
       </div>
 
@@ -250,6 +253,20 @@ export function MigrationWizard({
         poste contient déjà une configuration locale : coche précisément ce que tu veux transférer
         avant de basculer en mode serveur.
       </p>
+
+      {remoteUnknown ? (
+        <div
+          role="alert"
+          className="flex items-start gap-1.5 rounded-xl bg-amber-500/12 px-2.5 py-2 text-[11.5px] font-semibold text-amber-800 dark:text-amber-300"
+        >
+          <AlertTriangle className="mt-px size-3.5 shrink-0" />
+          <span>
+            Inventaire du serveur illisible : impossible de savoir ce qui s'y trouve déjà. Aucun
+            compte n'est présélectionné, vérifie avant de migrer.
+            {remoteInventoryError ? ` · ${remoteInventoryError}` : null}
+          </span>
+        </div>
+      ) : null}
 
       {serverHasData && remoteInventory ? (
         <div className="space-y-2 rounded-xl bg-surface-2/60 p-2.5 text-[11.5px]">
@@ -314,7 +331,9 @@ export function MigrationWizard({
                     <span className="flex flex-wrap items-center gap-1.5">
                       <strong className="text-ink">{acc.label}</strong>
                       <span className="text-[11px] text-ink-muted">{acc.email}</span>
-                      {acc.alreadyOnServer ? (
+                      {remoteUnknown ? (
+                        <Badge tone="neutral">Présence inconnue</Badge>
+                      ) : acc.alreadyOnServer ? (
                         <Badge tone="neutral">Déjà sur le serveur</Badge>
                       ) : null}
                       {acc.needsReauthOnServer ? (

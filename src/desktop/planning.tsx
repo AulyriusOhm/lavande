@@ -542,7 +542,7 @@ export function DesktopPlanning({
             aria-pressed={activeAssignee === null}
             className={cn(
               FILTER_CHIP,
-              assigneeFilter === null
+              activeAssignee === null
                 ? "bg-accent text-accent-contrast shadow-[0_6px_16px_-8px_var(--accent)]"
                 : "border border-line bg-surface text-ink-soft hover:border-accent-ring",
             )}
@@ -558,7 +558,7 @@ export function DesktopPlanning({
               aria-pressed={activeAssignee === name}
               className={cn(
                 FILTER_CHIP,
-                assigneeFilter === name
+                activeAssignee === name
                   ? "bg-accent text-accent-contrast shadow-[0_6px_16px_-8px_var(--accent)]"
                   : "border border-line bg-surface text-ink-soft hover:border-accent-ring",
               )}
@@ -1600,14 +1600,7 @@ function NewTaskForm({
         <div className="mt-1.5 flex flex-wrap gap-1.5">
           {[
             { label: "Aujourd'hui", value: isoToday() },
-            {
-              label: "Demain",
-              value: (() => {
-                const d = new Date(`${isoToday()}T12:00:00`);
-                d.setDate(d.getDate() + 1);
-                return d.toISOString().slice(0, 10);
-              })(),
-            },
+            { label: "Demain", value: isoToday(1) },
             { label: "Sans échéance", value: "" },
           ].map((shortcut) => (
             <DChip

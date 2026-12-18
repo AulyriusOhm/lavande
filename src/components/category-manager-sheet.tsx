@@ -196,26 +196,17 @@ export function CategoryManagerSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, autoSuggest]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
-
   if (!open) return null;
 
   const categories = decision.customCategories;
   const atLimit = categories.length >= MAX_CUSTOM_CATEGORIES && draft.id === null;
 
-  const persistCategories = (nextCategories: CustomCategory[]) => {
-    const nextConfig = { ...decision, customCategories: nextCategories };
-    setDecision({ customCategories: nextCategories });
+  const persistCategories = (
+    nextCategories: CustomCategory[],
+    defaultInboxFilter = decision.defaultInboxFilter,
+  ) => {
+    const nextConfig = { ...decision, customCategories: nextCategories, defaultInboxFilter };
+    setDecision({ customCategories: nextCategories, defaultInboxFilter });
     if (nextCategories.length > 0) markCategoriesOnboarded();
     if (mode === "api") {
       void mailApi.saveDecisionConfig(toApiDecisionConfig(nextConfig)).catch(() => undefined);
@@ -331,10 +322,9 @@ export function CategoryManagerSheet({
 
   const handleDelete = (id: string) => {
     const next = categories.filter((cat) => cat.id !== id);
-    persistCategories(next);
-    if (decision.defaultInboxFilter === `custom:${id}`) {
-      setDecision({ defaultInboxFilter: "all" });
-    }
+    const defaultInboxFilter =
+      decision.defaultInboxFilter === `custom:${id}` ? "all" : decision.defaultInboxFilter;
+    persistCategories(next, defaultInboxFilter);
     if (draft.id === id) {
       setDraft(EMPTY_DRAFT);
       setFormOpen(false);

@@ -292,6 +292,7 @@ function DesktopMain() {
         <div className="h-full min-h-0">
           <div className={view === "inbox" ? "h-full min-h-0" : "hidden"}>
             <DesktopInbox
+              active={view === "inbox"}
               onOpenSearch={shortcutActions.search}
               navigationRef={mailNav}
               openTabRef={openTabRef}

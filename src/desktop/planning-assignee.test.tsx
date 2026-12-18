@@ -120,6 +120,21 @@ describe("Kanban PC · filtre par assigné", () => {
 
     expect(titles()).toHaveLength(3);
   });
+
+  it("remet « Tous » en avant quand l'assigné filtré disparaît", () => {
+    mount(threeTasks());
+    const tous = () => screen.getByRole("button", { name: "Tous" });
+
+    fireEvent.click(screen.getByTestId("assignee-filter-Stéphane"));
+    expect(tous().className).not.toContain("bg-accent");
+
+    fireEvent.click(cardOf("Relancer Marc"));
+    fireEvent.change(screen.getByLabelText("Assignée à"), { target: { value: "" } });
+
+    expect(screen.queryByTestId("assignee-filter-Stéphane")).toBeNull();
+    expect(tous().getAttribute("aria-pressed")).toBe("true");
+    expect(tous().className).toContain("bg-accent");
+  });
 });
 
 describe("Panneau tâche PC · assigné", () => {

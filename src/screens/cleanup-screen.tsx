@@ -359,7 +359,7 @@ export function CleanupScreen({
       if (event.altKey) return;
 
       const key = event.key;
-      if ((key === "z" || key === "Z") && (!event.shiftKey || event.ctrlKey || event.metaKey)) {
+      if ((event.ctrlKey || event.metaKey) && (key === "z" || key === "Z")) {
         if (undoStack.length > 0) {
           event.preventDefault();
           void handleUndo();

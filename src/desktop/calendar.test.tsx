@@ -341,6 +341,31 @@ describe("Agenda PC · navigation entre les vues", () => {
   });
 });
 
+describe("Agenda PC · repère de l'heure courante", () => {
+  it("suit l'heure sans re-rendu extérieur", async () => {
+    const now = new Date();
+    const at = (minute: number) =>
+      new Date(now.getFullYear(), now.getMonth(), now.getDate(), 10, minute, 0, 0);
+    vi.useFakeTimers({
+      toFake: ["setInterval", "clearInterval", "Date"],
+      now: at(7),
+      shouldAdvanceTime: true,
+    });
+    mount(1440);
+    fireEvent.click(screen.getByTestId("view-week"));
+    await waitFor(() => expect(screen.getByTestId("week-grid")).toBeTruthy());
+
+    const repere = () => screen.getByTestId("timeline-now").textContent;
+
+    expect(repere()).toBe("10:07");
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(repere()).toBe("10:08");
+    vi.useRealTimers();
+  });
+});
+
 describe("Agenda PC · événements sans calendrier", () => {
   it("masque puis réaffiche les événements sans calendrier", () => {
     seedEvents([
@@ -358,7 +383,7 @@ describe("Agenda PC · événements sans calendrier", () => {
 
     expect(within(dayPanel()).queryByText("Sans agenda")).toBeNull();
     expect(within(dayPanel()).getByText("Avec agenda")).toBeTruthy();
-    expect(countOf("Sans calendrier")).toBe(1);
+    expect(countOf("Sans calendrier")).toBe(0);
 
     fireEvent.click(within(filters).getByLabelText("Sans calendrier"));
 
@@ -369,6 +394,20 @@ describe("Agenda PC · événements sans calendrier", () => {
     mount(1440);
 
     expect(screen.queryByLabelText("Sans calendrier")).toBeNull();
+  });
+
+  it("compte les orphelins affichés quand une recherche est active", () => {
+    seedEvents([
+      { id: "orphan", date: TODAY_ISO, start: "09:00", end: "09:30", title: "Sans agenda" },
+      { id: "pro", date: TODAY_ISO, start: "11:00", end: "11:30", title: "Avec agenda", calendar: "Pro" },
+    ]);
+    mount(1440);
+
+    fireEvent.change(screen.getByLabelText("Rechercher"), { target: { value: "Avec" } });
+
+    expect(countOf("Sans calendrier")).toBe(0);
+    fireEvent.change(screen.getByLabelText("Rechercher"), { target: { value: "" } });
+    expect(countOf("Sans calendrier")).toBe(1);
   });
 });
 

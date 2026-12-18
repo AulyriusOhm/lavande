@@ -183,7 +183,7 @@ describe("CleanupScreen", () => {
     expect(await db.getCleanupReview("m2")).toBeNull();
   });
 
-  it("prend en charge les raccourcis clavier ArrowLeft, ArrowRight, ArrowUp et z", async () => {
+  it("prend en charge les raccourcis clavier ArrowLeft, ArrowRight, ArrowUp et Ctrl+z", async () => {
     const db = createMemoryDecisionDb();
     const onTrash = vi.fn();
     const onArchive = vi.fn();
@@ -215,8 +215,12 @@ describe("CleanupScreen", () => {
     await waitFor(() => expect(onTrash).toHaveBeenCalledWith([m1]));
     await waitFor(() => expect(screen.getByText("Carte clavier 2")).toBeTruthy());
 
-    // z -> Undo Corbeille
+    // z seul n'annule pas
     fireEvent.keyDown(window, { key: "z" });
+    expect(onRestore).not.toHaveBeenCalled();
+
+    // Ctrl+z -> Undo Corbeille
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
     await waitFor(() => expect(onRestore).toHaveBeenCalledWith([m1]));
     await waitFor(() => expect(screen.getByText("Carte clavier 1")).toBeTruthy());
 

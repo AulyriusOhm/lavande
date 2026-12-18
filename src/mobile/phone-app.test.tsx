@@ -77,3 +77,31 @@ describe("navigation mobile · swipe d'onglets supprimé (#104)", () => {
     await waitFor(() => expect(activeTab()).toBe("Agenda"));
   });
 });
+
+describe("couches et historique · retour attendu", () => {
+  it("un popstate attendu ne referme pas une couche rouverte entre-temps", async () => {
+    mount();
+    await waitFor(() => expect(activeTab()).toBe("Boîte"));
+
+    // Le back() du navigateur est différé : on le neutralise pour piloter le popstate.
+    const pushState = vi.spyOn(window.history, "pushState");
+    vi.spyOn(window.history, "back").mockImplementation(() => {});
+
+    fireEvent.click(screen.getByRole("button", { name: "Rechercher" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Fermer la recherche" })).toBeTruthy());
+    expect(pushState).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Fermer la recherche" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Fermer la recherche" })).toBeNull());
+
+    // Rouverte avant que le popstate du back() n'arrive : pas de pushState en vol.
+    fireEvent.click(screen.getByRole("button", { name: "Rechercher" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Fermer la recherche" })).toBeTruthy());
+    expect(pushState).toHaveBeenCalledTimes(1);
+
+    window.dispatchEvent(new PopStateEvent("popstate", { state: null }));
+
+    expect(screen.getByRole("button", { name: "Fermer la recherche" })).toBeTruthy();
+    expect(pushState).toHaveBeenCalledTimes(2);
+  });
+});

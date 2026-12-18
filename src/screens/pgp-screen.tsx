@@ -57,7 +57,7 @@ function downloadKey(armored: string, fingerprint: string) {
   link.href = url;
   link.download = `${fingerprint.slice(-16).toUpperCase()}.asc`;
   link.click();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
 async function copy(text: string) {
@@ -156,7 +156,13 @@ export function PgpScreen({ onClose }: { onClose: () => void }) {
 
   const runImport = async () => {
     const clean = armored.trim();
-    if (!clean.includes("BEGIN PGP")) {
+    if (clean.includes("-----BEGIN PGP PRIVATE KEY BLOCK-----")) {
+      setError(
+        "Ce bloc contient une clé privée : colle uniquement une clé publique (-----BEGIN PGP PUBLIC KEY BLOCK-----).",
+      );
+      return;
+    }
+    if (!clean.includes("-----BEGIN PGP PUBLIC KEY BLOCK-----")) {
       setError("Colle un bloc de clé publique ASCII armor (-----BEGIN PGP PUBLIC KEY BLOCK-----).");
       return;
     }

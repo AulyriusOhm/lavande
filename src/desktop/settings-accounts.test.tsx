@@ -282,6 +282,37 @@ describe("Réglages · dossiers synchronisés", () => {
     expect(screen.getByText("1 dossier synchronisé")).toBeTruthy();
   });
 
+  it("annonce le chargement des dossiers avant leur arrivée", async () => {
+    let release: (folders: ApiFolder[]) => void = () => undefined;
+    const pending = new Promise<ApiFolder[]>((resolve) => {
+      release = resolve;
+    });
+    let foldersCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: unknown) => {
+        const url = String(input);
+        if (url.endsWith("/pgp/keys")) return response({ keys: [] });
+        if (url === "/api/accounts") return response([ACCOUNT]);
+        if (url.endsWith("/folders")) {
+          foldersCalls += 1;
+          return response(foldersCalls === 1 ? FOLDERS : await pending);
+        }
+        return response([]);
+      }),
+    );
+    mount();
+
+    fireEvent.click(await screen.findByLabelText("Dossiers synchronisés de Perso"));
+    expect(screen.getByText("Chargement des dossiers…")).toBeTruthy();
+    expect(screen.queryByText("aucun dossier synchronisé automatiquement")).toBeNull();
+
+    release(FOLDERS);
+
+    await waitFor(() => expect(screen.getByText("2 dossiers synchronisés")).toBeTruthy());
+    expect(screen.queryByText("Chargement des dossiers…")).toBeNull();
+  });
+
   it("coupe la synchronisation des dossiers avec le commutateur", async () => {
     const { state } = stubFetch();
     mount();

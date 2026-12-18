@@ -1,27 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  AlertTriangle,
   AppWindow,
   CalendarPlus,
   ChevronDown,
   ChevronUp,
   CornerUpLeft,
   CornerUpRight,
-  Download,
-  ExternalLink,
   ListTodo,
-  Loader2,
   Lock,
   Paperclip,
   ReplyAll,
-  ShieldAlert,
-  ShieldOff,
   Sparkles,
 } from "lucide-react";
-import { InvitationBanner } from "@/components/invitation-banner";
-import { MailBody, MailBodyLoading } from "@/components/mail-body";
-import { MailRecipients } from "@/components/mail-recipients";
-import { MessageTags } from "@/components/message-tags";
+import { MailBody } from "@/components/mail-body";
 import {
   AiActionPlanPanel,
   SelectionAiBusyBanner,
@@ -30,14 +21,14 @@ import {
 } from "@/components/selection-ai";
 import { Notice } from "@/components/ui/notice";
 import { PgpNotice } from "@/components/ui/pgp-badge";
-import { Avatar } from "@/components/ui/primitives";
 import { ShimmerButton } from "@/components/ui/shimmer-button";
 import { useMailSelectionAi } from "@/components/use-selection-ai";
 import { NewEventDialog, type NewEventInit } from "@/desktop/calendar";
 import { NewTaskDialog, type NewTaskDraft } from "@/desktop/planning";
-import { Badge, DButton, DIconButton } from "@/desktop/ui";
+import { DButton, DIconButton } from "@/desktop/ui";
+import { MailReaderCard } from "@/desktop/mail-reader-card";
+import { useAttachmentActions } from "@/desktop/use-attachment-actions";
 import { errorText, mailApi } from "@/lib/api";
-import { downloadAttachment, openAttachment } from "@/lib/attachments";
 import { canReplyAll, folderLabel, type Mail, type MailAttachment } from "@/lib/mail";
 import { messageToMail } from "@/lib/mail-backend";
 import {
@@ -61,7 +52,6 @@ export function DesktopMailPage() {
   );
   const [bodyLoading, setBodyLoading] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [downloading, setDownloading] = useState<string | null>(null);
   const [newTaskOpen, setNewTaskOpen] = useState(false);
   const [pendingTaskDraft, setPendingTaskDraft] = useState<NewTaskDraft | undefined>(undefined);
   const [newEventOpen, setNewEventOpen] = useState(false);
@@ -69,6 +59,7 @@ export function DesktopMailPage() {
   const busRef = useRef<MailWindowBus | null>(null);
   const closingRef = useRef(false);
 
+  const attachments = useAttachmentActions();
   const mail = snapshot?.mail ?? null;
   const threadMessages = snapshot?.threadMessages ?? [];
   const otherMessages = mail ? threadMessages.filter((entry) => entry.id !== mail.id) : [];
@@ -93,16 +84,19 @@ export function DesktopMailPage() {
       if (winId) clearDetachedMail(winId);
     };
     window.addEventListener("pagehide", cleanup);
+    let disposed = false;
     let unlisten: (() => void) | undefined;
     if (isTauriShell()) {
       void import("@tauri-apps/api/window")
         .then(({ getCurrentWindow }) => getCurrentWindow().onCloseRequested(cleanup))
         .then((fn) => {
-          unlisten = fn;
+          if (disposed) fn();
+          else unlisten = fn;
         })
         .catch(() => {});
     }
     return () => {
+      disposed = true;
       window.removeEventListener("pagehide", cleanup);
       unlisten?.();
       bus?.close();
@@ -206,19 +200,11 @@ export function DesktopMailPage() {
     onOpenNewEvent: openNewEvent,
   });
 
-  const runOpenAttachment = async (target: Mail, file: MailAttachment) => {
-    setDownloading(`${target.id}:${file.name}`);
-    const result = await openAttachment(target, file);
-    notify(result.message);
-    setDownloading(null);
-  };
+  const runOpenAttachment = (target: Mail, file: MailAttachment) =>
+    attachments.open(target, file, { onResult: ({ message }) => notify(message) });
 
-  const runDownloadAttachment = async (target: Mail, file: MailAttachment) => {
-    setDownloading(`${target.id}:${file.name}`);
-    const result = await downloadAttachment(target, file);
-    notify(result.message);
-    setDownloading(null);
-  };
+  const runDownloadAttachment = (target: Mail, file: MailAttachment) =>
+    attachments.download(target, file, { onResult: ({ message }) => notify(message) });
 
   if (!mail) {
     return (
@@ -328,153 +314,26 @@ export function DesktopMailPage() {
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto bg-reader-canvas px-6 py-5">
-        <article className="overflow-hidden rounded-[18px] border border-line bg-surface shadow-[0_1px_2px_rgba(27,21,35,0.04),0_8px_22px_-16px_rgba(27,21,35,0.14)]">
-          <div className="px-5 py-4">
-            <div className="flex items-center gap-3">
-              <Avatar
-                name={mail.folder === "sent" ? "Moi" : mail.name}
-                tone={mail.tone}
-                size={40}
-                rounded="rounded-full"
-              />
-              <div className="min-w-0 flex-1 leading-tight">
-                <div className="flex items-center gap-2">
-                  <p className="truncate text-[14px] font-extrabold text-ink">
-                    {mail.folder === "sent" ? "Moi" : mail.name}
-                  </p>
-                  {snapshot?.accountLabel ? <Badge tone="accent">{snapshot.accountLabel}</Badge> : null}
-                </div>
-                <p className="mt-0.5 truncate text-[12.5px] font-medium text-ink-muted">
-                  {mail.folder === "sent"
-                    ? (mail.date ?? mail.time)
-                    : `${mail.email} · ${mail.date ?? mail.time}`}
-                </p>
-              </div>
-            </div>
-
-            <MailRecipients mail={mail} className="mt-2" />
-            <MessageTags source={mail.source} zimbra={Boolean(snapshot?.accountZimbra)} />
-
-            {(() => {
-              const pgpStatus = messagePgpStatus(mail);
-              return pgpStatus ? <PgpNotice status={pgpStatus} className="mb-1" /> : null;
-            })()}
-          </div>
-
-          {mail.attachments?.length ? (
-            <div className="flex flex-wrap gap-2 border-t border-line bg-surface-2/55 px-5 py-3">
-              {mail.attachments.map((file, index) => {
-                const busy = downloading === `${mail.id}:${file.name}`;
-                return (
-                  <div key={`${file.name}-${index}`} className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void runOpenAttachment(mail, file)}
-                      className="flex items-center gap-2 rounded-[12px] border border-line bg-surface px-3 py-1.5 text-[12px] font-semibold text-ink-soft transition-colors hover:border-accent-ring disabled:opacity-60"
-                    >
-                      <Paperclip className="size-3.5 shrink-0 text-ink-muted" />
-                      <span>{file.name}</span>
-                      <span className="text-[11px] text-ink-muted">{file.size}</span>
-                      {busy ? (
-                        <Loader2 className="size-3.5 animate-spin text-ink-muted" />
-                      ) : (
-                        <ExternalLink className="size-3.5 text-ink-muted" />
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void runDownloadAttachment(mail, file)}
-                      aria-label={`Télécharger ${file.name}`}
-                      className="focus-ring grid size-8 place-items-center rounded-[10px] border border-line bg-surface text-ink-muted transition-colors hover:border-accent-ring hover:text-ink disabled:opacity-60"
-                    >
-                      <Download className="size-3.5" />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          ) : null}
-
-          <div className="border-t border-line bg-surface px-5 py-5">
-            {snapshot?.pgpLocked ? (
-              <div
-                role="status"
-                className="mb-4 flex items-start gap-3 rounded-[16px] border border-accent-ring/50 bg-surface-2 px-4 py-3"
-              >
-                <ShieldOff className="mt-0.5 size-4 shrink-0 text-accent-ink" strokeWidth={2.4} />
-                <div className="min-w-0 flex-1">
-                  <p className="text-[12.5px] leading-snug font-bold text-ink">
-                    Message chiffré · PGP désactivé pour ce compte
-                  </p>
-                  <p className="mt-1 text-[11.5px] leading-snug font-medium text-ink-soft">
-                    Active PGP pour ce compte dans les réglages pour le déchiffrer.
-                  </p>
-                </div>
-              </div>
-            ) : null}
-
-            {snapshot?.phishingAlert ? (
-              <div
-                role="alert"
-                className="mb-4 flex items-start gap-2.5 rounded-[16px] border border-red-500/40 bg-red-500/10 px-4 py-3 text-red-700 dark:text-red-300"
-              >
-                <ShieldAlert className="mt-0.5 size-4.5 shrink-0" strokeWidth={2.4} />
-                <div className="min-w-0 flex-1">
-                  <p className="text-[12.5px] leading-snug font-bold">
-                    Alerte hameçonnage (phishing)
-                  </p>
-                  <p className="mt-1 text-[11.5px] leading-snug font-medium">
-                    Ce message présente des signes d'hameçonnage. Ne clique pas sur les liens et n'ouvre pas les pièces jointes.
-                  </p>
-                </div>
-              </div>
-            ) : null}
-
-            {snapshot?.promptInjectionAlert ? (
-              <div
-                role="status"
-                className="mb-4 flex items-start gap-2.5 rounded-[16px] border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-amber-800 dark:text-amber-300"
-              >
-                <AlertTriangle className="mt-0.5 size-4 shrink-0" strokeWidth={2.4} />
-                <div className="min-w-0 flex-1">
-                  <p className="text-[12px] leading-snug font-bold">
-                    Mail isolé des automatismes IA
-                  </p>
-                  <p className="mt-0.5 text-[11px] leading-snug font-medium">
-                    Tentative d'injection de prompt détectée · exclu des résumés et extractions automatiques.
-                  </p>
-                </div>
-              </div>
-            ) : null}
-
-            {mail.source ? (
-              <InvitationBanner
-                accountId={mail.source.accountId}
-                folderPath={mail.source.folderPath}
-                uid={mail.source.uid}
-                attachments={mail.attachments}
-                selfEmail={snapshot?.accountEmail}
-                readOnly={readOnly}
-              />
-            ) : null}
-
-            {bodyLoading ? (
-              <MailBodyLoading className="max-w-[80ch] text-[14.5px] leading-[1.78]" />
-            ) : (
-              <MailBody
-                className="w-full text-[14.5px] leading-[1.78]"
-                html={mail.html}
-                paragraphs={mail.body}
-                source={mail.source}
-                senderEmail={mail.email}
-                encrypted={mail.pgp === "encrypted"}
-                onSelectionContextMenu={selectionAi.setSelectionMenu}
-              />
-            )}
-          </div>
-        </article>
+        <MailReaderCard
+          mail={mail}
+          readOnly={readOnly}
+          account={{
+            label: snapshot?.accountLabel,
+            email: snapshot?.accountEmail,
+            tone: "accent",
+            zimbra: Boolean(snapshot?.accountZimbra),
+          }}
+          pgpLocked={Boolean(snapshot?.pgpLocked)}
+          phishingAlert={Boolean(snapshot?.phishingAlert)}
+          promptInjectionAlert={Boolean(snapshot?.promptInjectionAlert)}
+          bodyLoading={bodyLoading}
+          onSelectionContextMenu={selectionAi.setSelectionMenu}
+          attachments={{
+            isBusy: attachments.isBusy,
+            onOpen: (target, file) => void runOpenAttachment(target, file),
+            onDownload: (target, file) => void runDownloadAttachment(target, file),
+          }}
+        />
 
         {otherMessages.length > 0 ? (
           <section className="mt-8 border-t border-line pt-4">
@@ -517,7 +376,7 @@ export function DesktopMailPage() {
                             <button
                               key={`${file.name}-${idx}`}
                               type="button"
-                              disabled={downloading === `${entry.id}:${file.name}`}
+                              disabled={attachments.isBusy(entry, file)}
                               onClick={() => void runOpenAttachment(entry, file)}
                               className="focus-ring flex items-center gap-1.5 rounded-[10px] border border-line bg-surface-2 px-2.5 py-1 text-[11.5px] font-semibold text-ink-soft hover:border-accent-ring disabled:opacity-60"
                             >

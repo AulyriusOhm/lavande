@@ -24,6 +24,7 @@ type PendingMigration = {
   localInventory: BackupInventory;
   localClientData: ClientBackupData;
   remoteInventory: BackupInventory | null;
+  remoteInventoryError: string | null;
 };
 
 const LOCAL_STATE: ConnectionState = { mode: "local", serverUrl: null, hasToken: false };
@@ -117,15 +118,20 @@ export function ServerConnection({ variant = "mobile" }: { variant?: "mobile" | 
       const localClientData = collectLocalClientData();
       if (localInventory && hasLocalDataToMigrate(localInventory, localClientData)) {
         const { serverUrl: normalizedUrl, deviceToken } = await redeemPairingCode(serverUrl, code);
-        const remoteInventory = await fetchRemoteInventory(normalizedUrl, deviceToken).catch(
-          () => null,
-        );
+        let remoteInventory: BackupInventory | null = null;
+        let remoteInventoryError: string | null = null;
+        try {
+          remoteInventory = await fetchRemoteInventory(normalizedUrl, deviceToken);
+        } catch (failure) {
+          remoteInventoryError = errorText(failure);
+        }
         setPendingMigration({
           serverUrl: normalizedUrl,
           deviceToken,
           localInventory,
           localClientData,
           remoteInventory,
+          remoteInventoryError,
         });
         return;
       }
@@ -230,6 +236,7 @@ export function ServerConnection({ variant = "mobile" }: { variant?: "mobile" | 
           localInventory={pendingMigration.localInventory}
           localClientData={pendingMigration.localClientData}
           remoteInventory={pendingMigration.remoteInventory}
+          remoteInventoryError={pendingMigration.remoteInventoryError}
           onFinish={() => finalize(pendingMigration.serverUrl, pendingMigration.deviceToken)}
           onSkip={() => finalize(pendingMigration.serverUrl, pendingMigration.deviceToken)}
           onCancel={() => setPendingMigration(null)}

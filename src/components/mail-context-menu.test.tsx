@@ -147,3 +147,30 @@ describe("exécution d'une action", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("navigation clavier sans focus", () => {
+  function mountSheet() {
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <PrefsProvider>
+        <PlanningProvider storage={createMemoryStorage()}>
+          <MailStoreProvider>{children}</MailStoreProvider>
+        </PlanningProvider>
+      </PrefsProvider>
+    );
+    render(<MailContextMenu mail={CAMILLE} onClose={() => {}} />, { wrapper });
+  }
+
+  it("flèche bas depuis aucun item focus va au premier, flèche haut au dernier", () => {
+    mountSheet();
+    const menu = screen.getByRole("menu");
+    const items = within(menu).getAllByRole("menuitem");
+    (document.activeElement as HTMLElement | null)?.blur();
+
+    fireEvent.keyDown(menu, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(items[0]);
+
+    (document.activeElement as HTMLElement | null)?.blur();
+    fireEvent.keyDown(menu, { key: "ArrowUp" });
+    expect(document.activeElement).toBe(items[items.length - 1]);
+  });
+});

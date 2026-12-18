@@ -67,14 +67,16 @@ export function SearchScreen({
   const handleLoadMore = () => {
     if (!trimmed || loadingMore) return;
     setLoadingMore(true);
-    void loadMoreSearch().then((more) => {
-      setFound((current) => {
-        const seen = new Set(current.map((entry) => entry.id));
-        const extra = more.filter((entry) => !seen.has(entry.id));
-        return extra.length > 0 ? [...current, ...extra] : current;
-      });
-      setLoadingMore(false);
-    });
+    void loadMoreSearch()
+      .then((more) => {
+        setFound((current) => {
+          const seen = new Set(current.map((entry) => entry.id));
+          const extra = more.filter((entry) => !seen.has(entry.id));
+          return extra.length > 0 ? [...current, ...extra] : current;
+        });
+      })
+      .catch(() => {})
+      .finally(() => setLoadingMore(false));
   };
 
   useEffect(() => {

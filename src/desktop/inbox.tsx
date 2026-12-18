@@ -3,7 +3,6 @@ import wave from "@/assets/brise-wave.svg";
 import { ThreadSummary } from "@/components/thread-summary";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
-  AlertTriangle,
   Archive,
   CalendarPlus,
   Check,
@@ -13,24 +12,20 @@ import {
   Copy,
   CornerUpLeft,
   CornerUpRight,
-  Download,
   ExternalLink,
   Folder,
   FolderInput,
-  FolderOpen,
   Forward,
   Inbox,
   KeyRound,
   Layers,
   ListTodo,
-  Loader2,
   Lock,
   Mail as MailIcon,
   MailOpen,
   Menu,
   MessagesSquare,
   MoreHorizontal,
-  Paperclip,
   PenLine,
   PictureInPicture2,
   Plus,
@@ -40,7 +35,6 @@ import {
   Search,
   ShieldAlert,
   ShieldCheck,
-  ShieldOff,
   Sparkles,
   Star,
   Tag,
@@ -55,7 +49,6 @@ import { TaskReplyCard, TaskStatusPill } from "@/components/task-reply-card";
 import { useTaskReplyUpdates } from "@/lib/use-task-reply-updates";
 import { ISO_DAY, currentPeriod, summarySourceLabel, type SummaryRef, type SummaryResult } from "@/lib/summary";
 import { dueToneFor, formatDueDate } from "@/lib/tasks";
-import { downloadAttachment, openAttachment } from "@/lib/attachments";
 import type { Thread } from "@/lib/threads";
 import { threadsInFolder } from "@/lib/threads";
 import { ALL_ACCOUNTS } from "@/lib/accounts";
@@ -86,7 +79,6 @@ import {
   inboxTagLabel,
   indexDecisions,
   listDescription,
-  senderDomain,
   summaryDecisionMeta,
   taskDraftFromMail,
   triageDecisionFor,
@@ -97,11 +89,8 @@ import type { NewEventInit } from "@/desktop/calendar";
 import type { NewTaskDraft } from "@/desktop/planning";
 import { suggestFolderForMail } from "@/lib/guards";
 import { formatTotpCode } from "@/components/totp-popup";
-import { InvitationBanner } from "@/components/invitation-banner";
 import { DesktopEnvironmentBar } from "@/components/environment-bar";
 import { BrandMark } from "@/components/brand-mark";
-import { messagePgpStatus } from "@/lib/pgp";
-import { PgpNotice } from "@/components/ui/pgp-badge";
 import { copyConversation } from "@/lib/copy-conversation";
 import { useInboxPaging } from "@/lib/use-inbox-paging";
 import { useMailStore, type BulkKind } from "@/lib/store";
@@ -125,8 +114,6 @@ import { ShinyText } from "@/components/ui/animated-text";
 import { BorderBeam } from "@/components/ui/border-beam";
 import { ShimmerButton } from "@/components/ui/shimmer-button";
 import { MailBody, MailBodyLoading } from "@/components/mail-body";
-import { MailRecipients } from "@/components/mail-recipients";
-import { MessageTags } from "@/components/message-tags";
 import { isZimbraAccount } from "@/lib/zimbra";
 import { OutboxBadge } from "@/components/outbox-badge";
 import { MailContextMenu } from "@/components/mail-context-menu";
@@ -161,6 +148,8 @@ import {
 } from "@/components/category-manager-sheet";
 import { CleanupScreen } from "@/screens/cleanup-screen";
 import { FolderContextMenu } from "@/desktop/folder-context-menu";
+import { MailReaderCard } from "@/desktop/mail-reader-card";
+import { useAttachmentActions } from "@/desktop/use-attachment-actions";
 import { EmptyTrashButton } from "@/components/empty-trash";
 import { HiddenFoldersRail } from "@/components/folder-row";
 import { useFolderTree } from "@/components/folder-tree";
@@ -558,7 +547,7 @@ export function MorningSummary({
   const hasGroupedRows =
     authRows.length > 0 || actions.length > 0 || infos.length > 0 || notifications.length > 0;
   const showHeadline = Boolean(
-    summary?.headline && hasGroupedRows && !(summary.source === "decision" && hasGroupedRows),
+    summary?.headline && hasGroupedRows && summary.source !== "decision",
   );
   const senders = [...new Set(notifications.map((row) => row.mail.name))];
   const notified = senders
@@ -1516,6 +1505,7 @@ const ThreadRow = memo(function ThreadRow({
   prev.showFolder === next.showFolder);
 
 export function DesktopInbox({
+  active = true,
   onOpenSearch,
   navigationRef,
   openTabRef,
@@ -1523,6 +1513,7 @@ export function DesktopInbox({
   onOpenNewTask,
   onOpenNewEvent,
 }: {
+  active?: boolean;
   onOpenSearch: () => void;
   navigationRef?: React.RefObject<MailNavigation | null>;
   openTabRef?: React.RefObject<((mail: Mail) => void) | null>;
@@ -1625,7 +1616,7 @@ export function DesktopInbox({
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [expandedHistory, setExpandedHistory] = useState<string | null>(null);
   const [collapsedPrevious, setCollapsedPrevious] = useState<string[]>([]);
-  const [downloading, setDownloading] = useState<string | null>(null);
+  const attachments = useAttachmentActions();
   const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
   const [downloadPath, setDownloadPath] = useState<string | null>(null);
   const [cursor, setCursor] = useState<number | null>(null);
@@ -1736,26 +1727,28 @@ export function DesktopInbox({
   }, []);
 
 
-  const runDownload = async (mail: Mail, file: MailAttachment) => {
-    const key = `${mail.id}:${file.name}`;
-    setDownloading(key);
-    setDownloadPath(null);
-    setDownloadNotice(`Téléchargement de « ${file.name} »…`);
-    const { message, path } = await downloadAttachment(mail, file);
-    setDownloadNotice(message);
-    setDownloadPath(path);
-    setDownloading(null);
-  };
+  const runDownload = (mail: Mail, file: MailAttachment) =>
+    attachments.download(mail, file, {
+      onStart: () => {
+        setDownloadPath(null);
+        setDownloadNotice(`Téléchargement de « ${file.name} »…`);
+      },
+      onResult: ({ message, path }) => {
+        setDownloadNotice(message);
+        setDownloadPath(path);
+      },
+    });
 
-  const runOpen = async (mail: Mail, file: MailAttachment) => {
-    const key = `${mail.id}:${file.name}`;
-    setDownloading(key);
-    setDownloadPath(null);
-    setDownloadNotice(`Ouverture de « ${file.name} »…`);
-    const { message } = await openAttachment(mail, file);
-    setDownloadNotice(message);
-    setDownloading(null);
-  };
+  const runOpen = (mail: Mail, file: MailAttachment) =>
+    attachments.open(mail, file, {
+      onStart: () => {
+        setDownloadPath(null);
+        setDownloadNotice(`Ouverture de « ${file.name} »…`);
+      },
+      onResult: ({ message }) => {
+        setDownloadNotice(message);
+      },
+    });
 
   const openDownloadFolder = async (path: string) => {
     try {
@@ -1931,6 +1924,17 @@ export function DesktopInbox({
   const selection = useRef({ ids: selectedIds, mails: selectedMails });
   selection.current = { ids: selectedIds, mails: selectedMails };
 
+  useEffect(() => {
+    setSelectedIds((current) => {
+      if (current.size === 0) return current;
+      const visibleIds = new Set(visible.map((thread) => thread.id));
+      const next = new Set([...current].filter((id) => visibleIds.has(id)));
+      if (next.size === current.size) return current;
+      if (next.size === 0) selectionAnchor.current = null;
+      return next;
+    });
+  }, [visible]);
+
   const [openTabs, setOpenTabs] = useState<Mail[]>(() => (openMail ? [openMail] : []));
   const activeTabIdRef = useRef<string | null>(openMail?.id ?? null);
   const openingNewTabRef = useRef<string | null>(null);
@@ -1962,21 +1966,16 @@ export function DesktopInbox({
 
   const closeTab = useCallback(
     (id: string) => {
-      let nextToOpen: Mail | null = null;
-      let closingActive = false;
-      setOpenTabs((current) => {
-        closingActive = id === activeTabIdRef.current;
-        const result = closeMailTab(current, activeTabIdRef.current, id);
-        activeTabIdRef.current = result.activeId;
-        nextToOpen = result.nextMail;
-        return result.tabs;
-      });
+      const closingActive = id === activeTabIdRef.current;
+      const result = closeMailTab(openTabs, activeTabIdRef.current, id);
+      activeTabIdRef.current = result.activeId;
+      setOpenTabs(result.tabs);
       if (closingActive) {
-        if (nextToOpen) openMessage(nextToOpen);
+        if (result.nextMail) openMessage(result.nextMail);
         else closeMessage();
       }
     },
-    [closeMessage, openMessage],
+    [closeMessage, openMessage, openTabs],
   );
 
   const detachMail = useCallback(
@@ -2057,7 +2056,7 @@ export function DesktopInbox({
   }, [mails, openMail]);
 
   useEffect(() => {
-    if (openTabs.length < 2 || !openMail) return;
+    if (!active || openTabs.length < 2 || !openMail) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "w") {
         const target = event.target as HTMLElement | null;
@@ -2068,7 +2067,7 @@ export function DesktopInbox({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [closeTab, openMail, openTabs.length]);
+  }, [active, closeTab, openMail, openTabs.length]);
 
   const selectThread = (thread: Thread, index: number, event: React.MouseEvent | null) => {
     if (event && event.altKey && !event.ctrlKey && !event.metaKey) {
@@ -2321,15 +2320,15 @@ export function DesktopInbox({
     selectionAnchor.current = null;
   }, [filter, folder, folderPath, account]);
 
-  useEscapeLayer(cleanupOpen, () => setCleanupOpen(false));
-  useEscapeLayer(portraitDrawerOpen, () => setPortraitDrawerOpen(false));
-  useEscapeLayer(Boolean(mail), () => {
+  useEscapeLayer(active && cleanupOpen, () => setCleanupOpen(false));
+  useEscapeLayer(active && portraitDrawerOpen, () => setPortraitDrawerOpen(false));
+  useEscapeLayer(active && Boolean(mail), () => {
     setCursor(currentIndex);
     pendingFocus.current = "list";
     closeMessage();
   });
 
-  useEscapeLayer(selectedIds.size > 0, clearSelection);
+  useEscapeLayer(active && selectedIds.size > 0, clearSelection);
 
   useEffect(() => {
     if (!navigationRef) return;
@@ -2493,16 +2492,21 @@ export function DesktopInbox({
   const toggleAllPrevious = (list: Mail[]) =>
     setCollapsedPrevious(allExpanded(list) ? list.map((message) => message.id) : []);
 
+  const historyRef = useRef(history);
+  useEffect(() => {
+    historyRef.current = history;
+  });
   const pendingBodies = history
     .filter((message) => !collapsedPrevious.includes(message.id) && !message.bodyFetched)
     .map((message) => message.id)
     .join(",");
   useEffect(() => {
-    for (const id of pendingBodies.split(",").filter(Boolean)) {
-      const message = history.find((entry) => entry.id === id);
-      if (message) fetchBody(message);
+    const ids = pendingBodies.split(",").filter(Boolean);
+    if (ids.length === 0) return;
+    for (const message of historyRef.current) {
+      if (ids.includes(message.id)) fetchBody(message);
     }
-  }, [pendingBodies]);
+  }, [pendingBodies, fetchBody]);
 
   const messageCard = (message: Mail) => {
     const expanded = !collapsedPrevious.includes(message.id);
@@ -3119,8 +3123,11 @@ export function DesktopInbox({
                     aria-label="Dossier"
                     value={`${folder}:${folderPath ?? ""}`}
                     onChange={(event) => {
-                      const [id, path] = event.target.value.split(":");
-                      setFolder(id as FolderId, id === "other" ? (path ?? null) : null);
+                      const value = event.target.value;
+                      const separator = value.indexOf(":");
+                      const id = separator >= 0 ? value.slice(0, separator) : value;
+                      const path = separator >= 0 ? value.slice(separator + 1) : "";
+                      setFolder(id as FolderId, id === "other" ? path || null : null);
                     }}
                     className="focus-ring h-9 min-w-[140px] flex-1 rounded-full border border-line bg-surface px-3 text-[12px] font-semibold text-ink"
                   >
@@ -3585,12 +3592,12 @@ export function DesktopInbox({
             </div>
           </div>
 
-          {selectedIds.size > 0 ? (
+          {selectedMails.length > 0 ? (
             <SelectionBar
               count={selectedMails.length}
               mails={selectedMails}
               folder={folder}
-              allSelected={selectedIds.size >= visible.length}
+              allSelected={visible.length > 0 && selectedIds.size >= visible.length}
               bottomClass="bottom-3"
               onAction={(kind) => {
                 bulkMailAction(kind, selectedMails);
@@ -4131,233 +4138,39 @@ export function DesktopInbox({
                     </div>
                   ) : null}
 
-                  <article
-                    data-testid="mail-reader-card"
-                    className="overflow-hidden rounded-2xl border border-line bg-surface"
-                  >
-                    <div className="px-5 py-4">
-                      <div className="flex items-center gap-3">
-                        <Avatar
-                          name={mail.folder === "sent" ? "Moi" : mail.name}
-                          tone={mail.tone}
-                          size={40}
-                          rounded="rounded-full"
-                        />
-                        <div className="min-w-0 flex-1 leading-tight">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <p className="truncate text-[14px] font-extrabold text-ink">
-                              {mail.folder === "sent" ? "Moi" : mail.name}
-                            </p>
-                            {accountById(mail.account) ? (
-                              <Badge tone={accountTone(mail.account)}>{accountById(mail.account)?.label}</Badge>
-                            ) : null}
-                          </div>
-                          <p className="mt-0.5 truncate text-[12px] font-medium text-ink-muted">
-                            {mail.folder === "sent"
-                              ? (mail.date ?? mail.time)
-                              : `${mail.email} · ${mail.date ?? mail.time}`}
-                          </p>
-                        </div>
-                      </div>
-
-                      <MailRecipients mail={mail} className="mt-2" />
-                      <MessageTags
-                        source={mail.source}
-                        zimbra={isZimbraAccount(accountById(mail.account))}
-                        hideTrigger
-                        open={readerTagsOpen}
-                        onOpenChange={setReaderTagsOpen}
-                      />
-
-                      {(() => {
-                        const pgpStatus = messagePgpStatus(mail);
-                        return pgpStatus ? <PgpNotice status={pgpStatus} className="mb-1" /> : null;
-                      })()}
-                    </div>
-
-                    {mail.attachments?.length ? (
-                      <div className="space-y-2 border-t border-line bg-surface-2/55 px-5 py-3">
-                        <div className="flex flex-wrap gap-2">
-                          {mail.attachments.map((file, index) => {
-                            const busy = downloading === `${mail.id}:${file.name}`;
-                            return (
-                              <div key={`${file.name}-${index}`} className="flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  disabled={busy}
-                                  onClick={() => void runOpen(mail, file)}
-                                  aria-label={`Ouvrir ${file.name} (${file.size})`}
-                                  className="flex items-center gap-2 rounded-[12px] border border-line bg-surface px-3 py-2 transition-colors hover:border-accent-ring disabled:opacity-60"
-                                >
-                                  <Paperclip className="size-3.5 shrink-0 text-ink-muted" />
-                                  <span className="text-[12px] font-semibold text-ink-soft">{file.name}</span>
-                                  <span className="text-[11px] font-semibold text-ink-muted">{file.size}</span>
-                                  {busy ? (
-                                    <Loader2 className="size-3.5 animate-spin text-ink-muted" />
-                                  ) : (
-                                    <ExternalLink className="size-3.5 text-ink-muted" />
-                                  )}
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={busy}
-                                  onClick={() => void runDownload(mail, file)}
-                                  aria-label={`Télécharger ${file.name}`}
-                                  title="Enregistrer dans les téléchargements"
-                                  className="focus-ring grid size-8 shrink-0 place-items-center rounded-[10px] border border-line bg-surface text-ink-muted transition-colors hover:border-accent-ring hover:text-ink disabled:opacity-60"
-                                >
-                                  <Download className="size-3.5" />
-                                </button>
-                              </div>
-                            );
-                          })}
-                        </div>
-                        {downloadNotice ? (
-                          <p role="status" aria-live="polite" className="text-[11px] font-medium text-ink-muted">
-                            {downloadNotice}
-                          </p>
-                        ) : null}
-                        {downloadPath ? (
-                          <button
-                            type="button"
-                            onClick={() => void openDownloadFolder(downloadPath)}
-                            className="focus-ring inline-flex items-center gap-1.5 text-[11px] font-semibold text-accent-ink transition-colors duration-200 hover:text-accent"
-                          >
-                            <FolderOpen className="size-3.5" />
-                            Ouvrir le dossier
-                          </button>
-                        ) : null}
-                      </div>
-                    ) : null}
-
-                    <div className="border-t border-line bg-surface px-5 py-5">
-                      {pgpLocked ? (
-                        <div
-                          role="status"
-                          className="mb-4 flex items-start gap-3 rounded-[16px] border border-accent-ring/50 bg-surface-2 px-4 py-3"
-                        >
-                          <ShieldOff className="mt-0.5 size-4 shrink-0 text-accent-ink" strokeWidth={2.4} />
-                          <div className="min-w-0 flex-1">
-                            <p className="text-[12.5px] leading-snug font-bold text-ink">
-                              Message chiffré · PGP désactivé pour ce compte
-                            </p>
-                            <p className="mt-1 text-[11.5px] leading-snug font-medium text-ink-soft">
-                              Active PGP pour ce compte dans les réglages pour le déchiffrer.
-                            </p>
-                          </div>
-                          {onOpenPgp ? (
-                            <DButton size="sm" variant="soft" onClick={onOpenPgp} className="shrink-0">
-                              Ouvrir les réglages
-                            </DButton>
-                          ) : null}
-                        </div>
-                      ) : null}
-
-                      {mail.source ? (
-                        <InvitationBanner
-                          accountId={mail.source.accountId}
-                          folderPath={mail.source.folderPath}
-                          uid={mail.source.uid}
-                          attachments={mail.attachments}
-                          selfEmail={accountById(mail.account)?.email}
-                          readOnly={readOnly}
-                        />
-                      ) : null}
-
-                      {phishingAlert ? (
-                        <div
-                          role="alert"
-                          className="mb-4 flex items-start gap-2.5 rounded-[16px] border border-red-500/40 bg-red-500/10 px-4 py-3 text-red-700 dark:text-red-300"
-                        >
-                          <ShieldAlert className="mt-0.5 size-4.5 shrink-0" strokeWidth={2.4} />
-                          <div className="min-w-0 flex-1">
-                            <p className="text-[12.5px] leading-snug font-bold">
-                              Alerte hameçonnage (phishing)
-                            </p>
-                            <p className="mt-1 text-[11.5px] leading-snug font-medium">
-                              Ce message présente des signes d'hameçonnage. Ne clique pas sur les liens et n'ouvre pas les pièces jointes.
-                            </p>
-                            {!readOnly ? (
-                              <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => trustSender(mail.email)}
-                                  className="focus-ring inline-flex h-7 items-center gap-1 rounded-full border border-red-500/30 bg-surface px-2.5 text-[11px] font-bold text-ink transition-colors hover:border-accent-ring"
-                                >
-                                  <ShieldCheck className="size-3.5" strokeWidth={2.2} />
-                                  Pas suspect
-                                </button>
-                                {senderDomain(mail.email) ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => trustDomain(mail.email)}
-                                    className="focus-ring inline-flex h-7 items-center rounded-full border border-red-500/20 bg-surface/75 px-2.5 text-[11px] font-semibold text-ink-soft transition-colors hover:border-accent-ring hover:text-ink"
-                                  >
-                                    Faire confiance à @{senderDomain(mail.email)}
-                                  </button>
-                                ) : null}
-                              </div>
-                            ) : null}
-                          </div>
-                        </div>
-                      ) : null}
-
-                      {promptInjectionAlert ? (
-                        <div
-                          role="status"
-                          className="mb-4 flex items-start gap-2.5 rounded-[16px] border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-amber-800 dark:text-amber-300"
-                        >
-                          <AlertTriangle className="mt-0.5 size-4 shrink-0" strokeWidth={2.4} />
-                          <div className="min-w-0 flex-1">
-                            <p className="text-[12px] leading-snug font-bold">
-                              Mail isolé des automatismes IA
-                            </p>
-                            <p className="mt-0.5 text-[11px] leading-snug font-medium">
-                              Tentative d'injection de prompt détectée · exclu des résumés et extractions automatiques.
-                            </p>
-                            {!readOnly ? (
-                              <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => trustSender(mail.email)}
-                                  className="focus-ring inline-flex h-7 items-center gap-1 rounded-full border border-amber-500/30 bg-surface px-2.5 text-[11px] font-bold text-ink transition-colors hover:border-accent-ring"
-                                >
-                                  <ShieldCheck className="size-3.5" strokeWidth={2.2} />
-                                  Pas suspect
-                                </button>
-                                {senderDomain(mail.email) ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => trustDomain(mail.email)}
-                                    className="focus-ring inline-flex h-7 items-center rounded-full border border-amber-500/20 bg-surface/75 px-2.5 text-[11px] font-semibold text-ink-soft transition-colors hover:border-accent-ring hover:text-ink"
-                                  >
-                                    Faire confiance à @{senderDomain(mail.email)}
-                                  </button>
-                                ) : null}
-                              </div>
-                            ) : null}
-                          </div>
-                        </div>
-                      ) : null}
-
-                      {bodyLoading ? (
-                        <MailBodyLoading className="max-w-[80ch] text-[14.5px] leading-[1.78]" />
-                      ) : (
-                        <MailBody
-                          className={cn(
-                            "text-[14.5px] leading-[1.78]",
-                            mail.html ? "w-full" : "max-w-[80ch]",
-                          )}
-                          html={mail.html}
-                          paragraphs={mail.body}
-                          source={mail.source}
-                          senderEmail={mail.email}
-                          encrypted={mail.pgp === "encrypted"}
-                          onSelectionContextMenu={selectionAi.setSelectionMenu}
-                        />
-                      )}
-                    </div>
-                  </article>
+                  <MailReaderCard
+                    mail={mail}
+                    readOnly={readOnly}
+                    account={{
+                      label: accountById(mail.account)?.label,
+                      email: accountById(mail.account)?.email,
+                      tone: accountTone(mail.account),
+                      zimbra: isZimbraAccount(accountById(mail.account)),
+                    }}
+                    pgpLocked={pgpLocked}
+                    phishingAlert={phishingAlert}
+                    promptInjectionAlert={promptInjectionAlert}
+                    bodyLoading={bodyLoading}
+                    onOpenPgp={onOpenPgp}
+                    onTrustSender={readOnly ? undefined : () => trustSender(mail.email)}
+                    onTrustDomain={readOnly ? undefined : () => trustDomain(mail.email)}
+                    onSelectionContextMenu={selectionAi.setSelectionMenu}
+                    tags={{
+                      hideTrigger: true,
+                      open: readerTagsOpen,
+                      onOpenChange: setReaderTagsOpen,
+                    }}
+                    attachments={{
+                      isBusy: attachments.isBusy,
+                      onOpen: (target, file) => void runOpen(target, file),
+                      onDownload: (target, file) => void runDownload(target, file),
+                      notice: downloadNotice,
+                      path: downloadPath,
+                      onOpenFolder: downloadPath
+                        ? () => void openDownloadFolder(downloadPath)
+                        : undefined,
+                    }}
+                  />
 
                   {historySection(earlier, true)}
                   {historySection(laterDisplay, false)}

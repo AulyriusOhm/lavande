@@ -347,6 +347,28 @@ export function InboxScreen({
       delete copyTimers.current[mailId];
     }, 2000);
   };
+  const totpChip = (mailId: string, code: string, copied: boolean) => (
+    <>
+      <span
+        data-testid="summary-totp-code-mobile"
+        className="inline-flex h-6 items-center rounded-lg border border-accent-ring/50 bg-accent-soft px-2 font-mono text-[12.5px] font-extrabold tracking-[0.14em] text-ink tabular-nums select-all"
+      >
+        {formatTotpCode(code)}
+      </span>
+      <button
+        type="button"
+        onClick={() => copyTotp(mailId, code)}
+        className={copied ? SUMMARY_CHIP_DONE : SUMMARY_CHIP_FILLED}
+      >
+        {copied ? (
+          <Check className="size-3" strokeWidth={2.8} />
+        ) : (
+          <Copy className="size-3" strokeWidth={2.4} />
+        )}
+        {copied ? "Copié !" : "Copier"}
+      </button>
+    </>
+  );
   const scrollRef = useRef<HTMLDivElement>(null);
   useInboxPaging(scrollRef, mode === "api" && hasMore && !threadsLoading, loadMore);
   const rowsRef = useRef<HTMLDivElement>(null);
@@ -626,7 +648,7 @@ export function InboxScreen({
   const hasGroupedRows =
     authRows.length > 0 || actionRows.length > 0 || infoRows.length > 0 || notificationRows.length > 0;
   const showSummaryHeadline = Boolean(
-    summary?.headline && hasGroupedRows && !(summary.source === "decision" && hasGroupedRows),
+    summary?.headline && hasGroupedRows && summary.source !== "decision",
   );
   const moveSummaryMail = (targetMail: Mail, target: string) => {
     const accId = targetMail.source?.accountId ?? targetMail.account;
@@ -1097,26 +1119,7 @@ export function InboxScreen({
                               </div>
                               <div className="flex flex-wrap items-center gap-1.5 pl-[30px]">
                                 {meta.totpCode ? (
-                                  <>
-                                    <span
-                                      data-testid="summary-totp-code-mobile"
-                                      className="inline-flex h-6 items-center rounded-lg border border-accent-ring/50 bg-accent-soft px-2 font-mono text-[12.5px] font-extrabold tracking-[0.14em] text-ink tabular-nums select-all"
-                                    >
-                                      {formatTotpCode(meta.totpCode)}
-                                    </span>
-                                    <button
-                                      type="button"
-                                      onClick={() => copyTotp(ref.mailId, meta.totpCode!)}
-                                      className={copied ? SUMMARY_CHIP_DONE : SUMMARY_CHIP_FILLED}
-                                    >
-                                      {copied ? (
-                                        <Check className="size-3" strokeWidth={2.8} />
-                                      ) : (
-                                        <Copy className="size-3" strokeWidth={2.4} />
-                                      )}
-                                      {copied ? "Copié !" : "Copier"}
-                                    </button>
-                                  </>
+                                  totpChip(ref.mailId, meta.totpCode, copied)
                                 ) : meta.authLink ? (
                                   <button
                                     type="button"
@@ -1270,24 +1273,7 @@ export function InboxScreen({
                                   </div>
                                 </div>
                                 <div className="flex flex-wrap items-center gap-1.5 pl-[30px]">
-                                  <span
-                                    data-testid="summary-totp-code-mobile"
-                                    className="inline-flex h-6 items-center rounded-lg border border-accent-ring/50 bg-accent-soft px-2 font-mono text-[12.5px] font-extrabold tracking-[0.14em] text-ink tabular-nums select-all"
-                                  >
-                                    {formatTotpCode(meta.totpCode)}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => copyTotp(ref.mailId, meta.totpCode!)}
-                                    className={copied ? SUMMARY_CHIP_DONE : SUMMARY_CHIP_FILLED}
-                                  >
-                                    {copied ? (
-                                      <Check className="size-3" strokeWidth={2.8} />
-                                    ) : (
-                                      <Copy className="size-3" strokeWidth={2.4} />
-                                    )}
-                                    {copied ? "Copié !" : "Copier"}
-                                  </button>
+                                  {totpChip(ref.mailId, meta.totpCode, copied)}
                                   {!readOnly ? (
                                     <button
                                       type="button"

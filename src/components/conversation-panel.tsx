@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown, CornerUpLeft } from "lucide-react";
 import { errorText, mailApi } from "@/lib/api";
 import type { MailMode } from "@/lib/demo-mode";
@@ -39,6 +39,8 @@ export function ConversationPanel({
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState<string[]>([]);
   const [bodies, setBodies] = useState<Record<string, BodyState>>({});
+  const recordsRef = useRef(records);
+  recordsRef.current = records;
 
   useEffect(() => {
     setMessages([]);
@@ -56,7 +58,7 @@ export function ConversationPanel({
     }
     let cancelled = false;
     setLoadingThread(true);
-    threadMails(account, threadId, records)
+    threadMails(account, threadId, recordsRef.current)
       .then((mails) => {
         if (!cancelled) setMessages(chronological(mails));
       })
@@ -69,17 +71,18 @@ export function ConversationPanel({
     return () => {
       cancelled = true;
     };
-  }, [account, mode, records, threadId]);
+  }, [account, mode, threadId]);
 
   const readBody = (mail: Mail) => {
     if (mode !== "api" || !mail.source || mail.bodyFetched) return;
     if (mail.pgp === "encrypted" && !accountDecrypts(mail.account)) return;
+    if (bodies[mail.id]) return;
     const source = mail.source;
     setBodies((current) => ({ ...current, [mail.id]: { loading: true } }));
     mailApi
       .message(source.accountId, source.folderPath, source.uid)
       .then((message) => {
-        const fetched = messageToMail(message, records);
+        const fetched = messageToMail(message, recordsRef.current);
         setBodies((current) => ({ ...current, [mail.id]: { mail: fetched } }));
       })
       .catch((error: unknown) => {

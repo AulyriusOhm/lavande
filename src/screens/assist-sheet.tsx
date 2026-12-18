@@ -132,7 +132,6 @@ export function ReplySuggestSheet({
   const [generating, setGenerating] = useState(false);
   const [custom, setCustom] = useState<ReplySuggestion | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const timer = useRef<number | null>(null);
 
   const options = custom ? [custom, ...suggestions] : suggestions;
   const picked = options.find((entry) => entry.id === selected) ?? null;
@@ -151,7 +150,6 @@ export function ReplySuggestSheet({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      if (timer.current) window.clearTimeout(timer.current);
     };
   }, []);
 

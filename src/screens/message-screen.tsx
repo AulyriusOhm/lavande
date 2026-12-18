@@ -359,6 +359,7 @@ export function MessageScreen({
 
   const pressTimer = useRef(0);
   const menuFired = useRef(false);
+  useEffect(() => () => window.clearTimeout(pressTimer.current), []);
 
   const menuHandlers = (message: Mail) => ({
     onContextMenu: (event: React.MouseEvent) => {
@@ -368,6 +369,7 @@ export function MessageScreen({
     onPointerDown: () => {
       if (!onOpenMenu) return;
       menuFired.current = false;
+      window.clearTimeout(pressTimer.current);
       pressTimer.current = window.setTimeout(() => {
         menuFired.current = true;
         onOpenMenu(message);

@@ -304,7 +304,7 @@ export const RichEditor = forwardRef<
     const href = linkUrl.trim();
     setLinkOpen(false);
     if (!href) return;
-    const withProtocol = /^[a-z][a-z0-9+.-]*:/i.test(href) ? href : `https://${href}`;
+    const withProtocol = /^(https?:|mailto:)/i.test(href) ? href : `https://${href}`;
     if (editor?.state.selection.empty) {
       run((chain) =>
         chain.insertContent({

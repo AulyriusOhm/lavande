@@ -44,15 +44,24 @@ const reply = (payload: unknown, status = 200) =>
   }) as unknown as Response;
 
 function stubDaemon(
-  options: { collections?: CaldavCollection[]; collectionStatus?: number } = {},
+  options: {
+    collections?: CaldavCollection[];
+    collectionStatus?: number;
+    accounts?: ApiAccount[];
+    collectionsByAccount?: Record<string, CaldavCollection[]>;
+  } = {},
 ) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const { pathname } = new URL(String(input), "http://localhost");
     const method = init?.method ?? "GET";
-    if (pathname === "/api/accounts") return reply([ACCOUNT]);
+    if (pathname === "/api/accounts") return reply(options.accounts ?? [ACCOUNT]);
     if (pathname.endsWith("/folders") || pathname.endsWith("/folder-counts")) return reply([]);
     if (pathname.endsWith("/zimbra/tags") || pathname.endsWith("/zimbra/filters")) return reply([]);
     if (pathname.endsWith("/zimbra/vacation")) return reply({ enabled: false, message: "" });
+    const parCompte = /^\/api\/accounts\/([^/]+)\/caldav\/collections$/.exec(pathname);
+    if (parCompte && options.collectionsByAccount) {
+      return reply(options.collectionsByAccount[parCompte[1]] ?? []);
+    }
     if (pathname.endsWith("/caldav/collections")) {
       if ((options.collectionStatus ?? 200) >= 400) {
         return reply({ error: "serveur CalDAV muet", kind: "caldav" }, options.collectionStatus);
@@ -224,6 +233,36 @@ describe("Réglages · calendriers CalDAV partagés", () => {
     ];
     expect(JSON.parse(String(patched.body))).toEqual({ calendar_href: COLLEGUE.href });
     expect(calls(fetchMock, "/caldav/sources/travail/collections")).toHaveLength(1);
+  });
+
+  it("change de compte mail : le calendrier choisi et la liste repartent du nouveau compte", async () => {
+    const AUTRE: ApiAccount = { ...ACCOUNT, id: "travail", label: "Travail", email: "roman@travail.tld" };
+    const AGENDA: CaldavCollection = { href: `${URL_CALDAV}travail/Agenda/`, name: "Agenda" };
+    const fetchMock = stubDaemon({
+      accounts: [ACCOUNT, AUTRE],
+      collectionsByAccount: { perso: [TRAVAIL, COLLEGUE], travail: [AGENDA] },
+    });
+    renderSettings();
+
+    const compte = (await screen.findByLabelText("Compte mail pour l'agenda")) as HTMLSelectElement;
+    const chemin = () => screen.getByLabelText("Chemin du calendrier du compte") as HTMLInputElement;
+
+    fireEvent.change(compte, { target: { value: "perso" } });
+    fireEvent.click(screen.getByRole("button", { name: "Choisir le calendrier du compte" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Calendrier Collègue" })).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Calendrier Collègue" }));
+    expect(chemin().value).toBe(COLLEGUE.href);
+
+    fireEvent.change(compte, { target: { value: "travail" } });
+    expect(chemin().value).toBe("");
+
+    fireEvent.click(screen.getByRole("button", { name: "Choisir le calendrier du compte" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Calendrier Agenda" })).toBeTruthy());
+    expect(screen.queryByRole("button", { name: "Calendrier Collègue" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Calendrier Agenda" }));
+    expect(chemin().value).toBe(AGENDA.href);
+    expect(calls(fetchMock, "/accounts/perso/caldav/collections")).toHaveLength(1);
+    expect(calls(fetchMock, "/accounts/travail/caldav/collections")).toHaveLength(1);
   });
 
   it("dit un serveur muet sans inventer de calendrier", async () => {

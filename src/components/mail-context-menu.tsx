@@ -20,7 +20,7 @@ import { useMailStore } from "@/lib/store";
 import { canReplyAll } from "@/lib/mail";
 import type { Mail } from "@/lib/mail";
 import { useEscapeLayer } from "@/desktop/escape";
-import { AnchoredMenu, MenuItem, type MenuAction } from "@/components/anchored-menu";
+import { AnchoredMenu, MenuItem, handleMenuKeyDown, type MenuAction } from "@/components/anchored-menu";
 
 export function MailContextMenu({
   mail,
@@ -110,35 +110,18 @@ export function MailContextMenu({
         run: () => moveToInbox(mail),
       });
     }
-    actions.push(
-      mail.folder === "trash"
-        ? {
-            label: "Supprimer définitivement",
-            icon: Trash2,
-            danger: true,
-            run: () => mailAction("delete", mail),
-          }
-        : {
-            label: "Mettre à la corbeille",
-            icon: Trash2,
-            danger: true,
-            run: () => mailAction("delete", mail),
-          },
-    );
+    actions.push({
+      label: mail.folder === "trash" ? "Supprimer définitivement" : "Mettre à la corbeille",
+      icon: Trash2,
+      danger: true,
+      run: () => mailAction("delete", mail),
+    });
   }
 
   useEscapeLayer(!ancre, onClose);
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    const items = Array.from(
-      sheetRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [],
-    );
-    if (items.length === 0) return;
-    event.preventDefault();
-    const index = items.indexOf(document.activeElement as HTMLButtonElement);
-    const step = event.key === "ArrowDown" ? 1 : -1;
-    items[(index + step + items.length) % items.length]?.focus();
+    handleMenuKeyDown(sheetRef.current, event);
   };
 
   if (!ancre) {

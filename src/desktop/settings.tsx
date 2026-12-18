@@ -355,10 +355,10 @@ const PREVIEW_EXAMPLES: readonly {
 
 const anchor = (id: SectionId) => `reglages-${id}`;
 
-const clampHours = (value: string, max: number): number => {
+const clampHours = (value: string, max: number, min = 0): number => {
   const parsed = Number(value);
-  if (!Number.isFinite(parsed)) return 0;
-  return Math.min(max, Math.max(0, Math.round(parsed)));
+  if (!Number.isFinite(parsed)) return min;
+  return Math.min(max, Math.max(min, Math.round(parsed)));
 };
 
 const clampDays = (value: string): number => {
@@ -416,6 +416,7 @@ function AccountFolderPicker({
   const paths = (folders ?? []).map((folder) => folder.path);
   const checked = selection === null ? paths : selection;
   const enabled = checked.length > 0;
+  const loading = folders === null && selection === null;
 
   const save = (next: string[] | null) => {
     setSaving(true);
@@ -437,8 +438,9 @@ function AccountFolderPicker({
     save(next.length === paths.length ? null : next);
   };
 
-  const count =
-    enabled && checked.length > 1
+  const count = loading
+    ? "Chargement des dossiers…"
+    : enabled && checked.length > 1
       ? `${checked.length} dossiers synchronisés`
       : enabled
         ? "1 dossier synchronisé"
@@ -802,7 +804,10 @@ function CalendarsSection() {
             <select
               aria-label="Compte mail pour l'agenda"
               value={caldavAccount}
-              onChange={(event) => setCaldavAccount(event.target.value)}
+              onChange={(event) => {
+                setCaldavAccount(event.target.value);
+                setAccountHref("");
+              }}
               className="h-9 rounded-lg border border-line bg-surface px-2 text-[12px] font-semibold text-ink"
             >
               <option value="">Choisir un compte…</option>
@@ -825,6 +830,7 @@ function CalendarsSection() {
           </DButton>
           <div className="w-full">
             <CaldavCollectionPicker
+              key={caldavAccount}
               load={() =>
                 caldavAccount ? sources.accountCollections(caldavAccount) : Promise.resolve(null)
               }
@@ -1362,7 +1368,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
     ai.patchLlm({ provider });
   };
 
-  const loadModels = async () => {
+  const loadModels = useCallback(async () => {
     setLoadingModels(true);
     setModelsError(null);
     try {
@@ -1373,11 +1379,11 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
     } finally {
       setLoadingModels(false);
     }
-  };
+  }, [llm]);
 
   useEffect(() => {
     if (copilotProvider && copilot.connected) void loadModels();
-  }, [copilot.connected, copilotProvider]);
+  }, [copilot.connected, copilotProvider, loadModels]);
 
   const runProbe = async () => {
     setProbing(true);
@@ -3711,7 +3717,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                           max={72}
                           value={summaryConfig.lookbackHours}
                           onChange={(event) =>
-                            setSummary({ lookbackHours: clampHours(event.target.value, 72) })
+                            setSummary({ lookbackHours: clampHours(event.target.value, 72, 1) })
                           }
                         />
                       </label>

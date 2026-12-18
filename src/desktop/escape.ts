@@ -6,7 +6,10 @@ const stack: Layer[] = [];
 
 export function useEscapeLayer(active: boolean, run: () => void) {
   const current = useRef(run);
-  current.current = run;
+
+  useEffect(() => {
+    current.current = run;
+  });
 
   useEffect(() => {
     if (!active) return;

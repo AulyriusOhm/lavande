@@ -226,6 +226,36 @@ describe("panneau conversation · fil du brouillon", () => {
     const { container } = mount({ threadId: undefined });
     expect(container.innerHTML).toBe("");
   });
+
+  it("garde le fil déplié et les corps relus quand l'inventaire des dossiers change", async () => {
+    const calls = stubBackend();
+    const renderPanel = (records: FolderRecord[]) => (
+      <PrefsProvider>
+        <ConversationPanel
+          draft={{ ...baseDraft(ACCOUNT, false, false, THREAD) }}
+          mode="api"
+          records={records}
+        />
+      </PrefsProvider>
+    );
+    const { rerender } = render(renderPanel(RECORDS));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Voir la conversation · 2 messages" }));
+    const sent = rows()[1];
+    fireEvent.click(within(sent).getByLabelText("Déplier le message de Moi"));
+    await waitFor(() => expect(rows()[1].textContent).toContain("Corps relu sur le serveur"));
+    const threadCalls = calls.filter((call) => call.includes(`/threads/${THREAD}`)).length;
+    const bodyCalls = calls.filter((call) => call.includes(`/messages/2`)).length;
+
+    rerender(renderPanel([...RECORDS]));
+
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+    expect(rows()).toHaveLength(2);
+    expect(rows()[1].textContent).toContain("Corps relu sur le serveur");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(calls.filter((call) => call.includes(`/threads/${THREAD}`)).length).toBe(threadCalls);
+    expect(calls.filter((call) => call.includes(`/messages/2`)).length).toBe(bodyCalls);
+  });
 });
 
 describe("panneau conversation · cible du brouillon", () => {

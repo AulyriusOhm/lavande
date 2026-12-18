@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   AlertTriangle,
@@ -389,7 +389,7 @@ export function SettingsScreen({
     ai.patchLlm({ provider });
   };
 
-  const loadModels = async () => {
+  const loadModels = useCallback(async () => {
     setLoadingModels(true);
     setModelsError(null);
     try {
@@ -400,11 +400,11 @@ export function SettingsScreen({
     } finally {
       setLoadingModels(false);
     }
-  };
+  }, [llm]);
 
   useEffect(() => {
     if (copilotProvider && copilot.connected) void loadModels();
-  }, [copilot.connected, copilotProvider]);
+  }, [copilot.connected, copilotProvider, loadModels]);
 
   const runProbe = async () => {
     setProbing(true);

@@ -8,7 +8,8 @@ import { ThemeProvider } from "@/lib/theme";
 import { createMemoryStorage } from "@/lib/sync/storage";
 
 const stored = () => JSON.parse(window.localStorage.getItem("lavande.prefs") ?? "{}") as Record<string, unknown>;
-const summaryPref = () => (stored().summary ?? {}) as { mode?: string; rollingDays?: number };
+const summaryPref = () =>
+  (stored().summary ?? {}) as { mode?: string; rollingDays?: number; lookbackHours?: number };
 
 beforeEach(() => {
   window.localStorage.clear();
@@ -64,6 +65,21 @@ describe("Réglages PC · fenêtre du résumé", () => {
     const days = screen.getByLabelText("Nombre de jours de mails non lus") as HTMLInputElement;
     expect(days.value).toBe("15");
     expect(screen.getByText("non lus · 15 j")).toBeTruthy();
+  });
+
+  it("garde au moins une heure pour la fenêtre du résumé", async () => {
+    renderSettings();
+    openSection("Résumés");
+    const heures = () =>
+      screen.getByLabelText("Fenêtre du résumé du matin en heures") as HTMLInputElement;
+
+    fireEvent.change(heures(), { target: { value: "" } });
+    await waitFor(() => expect(summaryPref().lookbackHours).toBe(1));
+    expect(heures().value).toBe("1");
+
+    fireEvent.change(heures(), { target: { value: "400" } });
+    await waitFor(() => expect(summaryPref().lookbackHours).toBe(72));
+    expect(heures().value).toBe("72");
   });
 
   it("borne les jours entre 1 et 90 et les persiste", async () => {

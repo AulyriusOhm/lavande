@@ -38,7 +38,6 @@ export function PlanningScreen({
   onNewTask,
   movingTask,
   onMovingChange,
-  onOpenSync: _onOpenSync,
 }: {
   tasks: Task[];
   setTasks: React.Dispatch<React.SetStateAction<Task[]>>;
@@ -50,7 +49,6 @@ export function PlanningScreen({
   onNewTask?: () => void;
   movingTask?: Task | null;
   onMovingChange?: (task: Task | null) => void;
-  onOpenSync?: () => void;
 }) {
   const suggestions = useMemo(
     () => rawSuggestions.filter((s) => s.kind !== "event"),
