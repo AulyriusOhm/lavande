@@ -4,7 +4,7 @@ import { endpointHost } from "@/lib/ai-stats";
 
 /** Modèle de décision (Système 1) : triage, scoring, routage et sécurité. */
 
-export type DecisionProvider = "neuralwatt" | "baseten" | "jev" | "google" | "custom";
+export type DecisionProvider = "neuralwatt" | "baseten" | "jev" | "google" | "vertex" | "custom";
 export type DecisionProtocol = "systemone" | "jev" | "google";
 export type DecisionAuthHeader = "bearer" | "api_key" | "x_goog_api_key" | "none";
 export type NotifFilterMode = "all" | "smart" | "urgent_only";
@@ -40,6 +40,10 @@ export type DecisionConfig = {
   endpoint: string;
   model: string;
   authHeader: DecisionAuthHeader;
+  /** Projet Google Cloud Vertex AI (optionnel : vide = Express Mode global). */
+  vertexProject?: string;
+  /** Région Vertex AI (optionnelle : défaut `global`, ex. `europe-west1`, `us-central1`). */
+  vertexLocation?: string;
   /** Clé locale hors démon (web/tests) ; en mode démon, la clé vit dans le trousseau Rust. */
   apiKey: string;
   /** Indique que le démon possède déjà une clé enregistrée dans son trousseau. */
@@ -218,6 +222,14 @@ export const DECISION_PROVIDERS: {
     models: ["gemini-decision-2", "gemini-decision-1"],
   },
   {
+    id: "vertex",
+    label: "Vertex AI",
+    endpoint: "",
+    protocol: "google",
+    authHeader: "x_goog_api_key",
+    models: ["gemini-decision-2", "gemini-decision-1"],
+  },
+  {
     id: "custom",
     label: "Custom / vLLM",
     endpoint: "",
@@ -335,7 +347,8 @@ export function clampThresholds(input: Partial<DecisionThresholds>): DecisionThr
 
 export function decisionReady(config: DecisionConfig | null | undefined): boolean {
   if (!config?.enabled) return false;
-  if (!config.endpoint?.trim() || !config.model?.trim()) return false;
+  const hasEndpoint = config.provider === "vertex" || Boolean(config.endpoint?.trim());
+  if (!hasEndpoint || !config.model?.trim()) return false;
   if (config.authHeader === "none") return true;
   return Boolean(config.apiKey?.trim() || config.daemonHasKey);
 }

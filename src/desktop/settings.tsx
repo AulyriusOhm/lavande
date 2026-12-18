@@ -113,6 +113,9 @@ import { ReleaseHistory, ReleaseNotesGroups } from "@/components/release-notes";
 import {
   LLM_PROVIDERS,
   OPENAI_ENDPOINT,
+  VERTEX_LOCATIONS,
+  VERTEX_MODELS,
+  extractVertexProjectFromJson,
   llmModels,
   llmProbe,
   providerOf,
@@ -1198,6 +1201,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const copilot = useCopilotSession(llm.copilotClientId);
   const copilotProvider = providerOf(llm) === "copilot";
+  const vertexProvider = providerOf(llm) === "vertex";
   const [models, setModels] = useState<string[]>([]);
   const [loadingModels, setLoadingModels] = useState(false);
   const [modelsError, setModelsError] = useState<string | null>(null);
@@ -1348,13 +1352,19 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
     model?: string;
     apiKey?: string;
     copilotClientId?: string;
+    vertexProject?: string;
+    vertexLocation?: string;
   }) => {
     setProbe(null);
     if (patch.endpoint !== undefined || patch.apiKey !== undefined) {
       setModels([]);
       setModelsError(null);
     }
-    ai.patchLlm(patch);
+    const inferredProject =
+      vertexProvider && patch.apiKey && !llm.vertexProject?.trim()
+        ? extractVertexProjectFromJson(patch.apiKey)
+        : null;
+    ai.patchLlm(inferredProject ? { ...patch, vertexProject: inferredProject } : patch);
   };
 
   const pickProvider = (provider: LlmProvider) => {
@@ -1363,6 +1373,14 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
     setModelsError(null);
     if (provider === "openai" && !llm.endpoint.trim()) {
       ai.patchLlm({ provider, endpoint: OPENAI_ENDPOINT });
+      return;
+    }
+    if (provider === "vertex") {
+      ai.patchLlm({
+        provider,
+        ...(llm.endpoint.trim() === OPENAI_ENDPOINT ? { endpoint: "" } : {}),
+        ...(!llm.model.trim() ? { model: VERTEX_MODELS[0] } : {}),
+      });
       return;
     }
     ai.patchLlm({ provider });
@@ -1400,7 +1418,11 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
 
   const updateDecision = (patch: Partial<DecisionConfig>) => {
     setDecisionProbeState(null);
-    ai.patchDecision(patch);
+    const inferredProject =
+      decision.provider === "vertex" && patch.apiKey && !decision.vertexProject?.trim()
+        ? extractVertexProjectFromJson(patch.apiKey)
+        : null;
+    ai.patchDecision(inferredProject ? { ...patch, vertexProject: inferredProject } : patch);
   };
 
   const pickDecisionProvider = (provider: DecisionProvider) => {
@@ -1424,6 +1446,8 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
               endpoint: decision.endpoint,
               model: decision.model,
               auth_header: decision.authHeader,
+              ...(decision.vertexProject?.trim() ? { vertex_project: decision.vertexProject.trim() } : {}),
+              ...(decision.vertexLocation?.trim() ? { vertex_location: decision.vertexLocation.trim() } : {}),
               ...(decision.apiKey.trim() ? { api_key: decision.apiKey.trim() } : {}),
             })
           : await decisionProbeDirect(decision);
@@ -2881,15 +2905,46 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                   <div className="grid gap-2.5">
                     <label className="grid gap-1">
                       <span className="text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">
-                        Endpoint décision
+                        {decision.provider === "vertex" ? "Endpoint décision (optionnel)" : "Endpoint décision"}
                       </span>
                       <TextInput
                         aria-label="Endpoint du modèle de décision"
-                        placeholder="https://api.neuralwatt.com/v1/systemone"
+                        placeholder={
+                          decision.provider === "vertex"
+                            ? "Auto (Express Mode ou projet / région)"
+                            : "https://api.neuralwatt.com/v1/systemone"
+                        }
                         value={decision.endpoint}
                         onChange={(event) => updateDecision({ endpoint: event.target.value })}
                       />
                     </label>
+                    {decision.provider === "vertex" ? (
+                      <div className="grid gap-2.5 md:grid-cols-2">
+                        <label className="grid gap-1">
+                          <span className="text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">
+                            Projet Google Cloud (optionnel)
+                          </span>
+                          <TextInput
+                            aria-label="Projet Google Cloud Vertex (décision)"
+                            placeholder="Vide = Express Mode"
+                            value={decision.vertexProject ?? ""}
+                            onChange={(event) => updateDecision({ vertexProject: event.target.value })}
+                          />
+                        </label>
+                        <label className="grid gap-1">
+                          <span className="text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">
+                            Région Vertex
+                          </span>
+                          <TextInput
+                            aria-label="Région Vertex (décision)"
+                            list="vertex-locations"
+                            placeholder="global"
+                            value={decision.vertexLocation ?? ""}
+                            onChange={(event) => updateDecision({ vertexLocation: event.target.value })}
+                          />
+                        </label>
+                      </div>
+                    ) : null}
                     <label className="grid gap-1">
                       <span className="text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">
                         Modèle décision
@@ -2967,19 +3022,47 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                     {decision.authHeader !== "none" ? (
                       <label className="grid gap-1">
                         <span className="text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">
-                          {decision.daemonHasKey
-                            ? ai.webmail
-                              ? "Clé API décision (enregistrée sur le serveur)"
-                              : "Clé API décision (enregistrée au trousseau)"
-                            : "Clé API décision"}
+                          {decision.provider === "vertex"
+                            ? decision.daemonHasKey
+                              ? "Clé API ou compte de service JSON (enregistré)"
+                              : "Clé API ou compte de service JSON"
+                            : decision.daemonHasKey
+                              ? ai.webmail
+                                ? "Clé API décision (enregistrée sur le serveur)"
+                                : "Clé API décision (enregistrée au trousseau)"
+                              : "Clé API décision"}
                         </span>
-                        <TextInput
-                          aria-label="Clé API du modèle de décision"
-                          type="password"
-                          placeholder={decision.daemonHasKey ? "•••••••• (remplacer la clé)" : "nw-…"}
-                          value={decision.apiKey}
-                          onChange={(event) => updateDecision({ apiKey: event.target.value })}
-                        />
+                        <div className="flex items-center gap-2">
+                          <TextInput
+                            aria-label="Clé API du modèle de décision"
+                            type="password"
+                            placeholder={
+                              decision.daemonHasKey
+                                ? "•••••••• (remplacer)"
+                                : decision.provider === "vertex"
+                                  ? "AQ.… ou JSON de compte de service"
+                                  : "nw-…"
+                            }
+                            value={decision.apiKey}
+                            onChange={(event) => updateDecision({ apiKey: event.target.value })}
+                          />
+                          {decision.provider === "vertex" ? (
+                            <label className="focus-ring inline-flex h-9 shrink-0 cursor-pointer items-center rounded-xl border border-line bg-surface px-3 text-[11.5px] font-bold text-ink-soft hover:bg-surface-2">
+                              Importer JSON
+                              <input
+                                type="file"
+                                accept=".json,application/json"
+                                className="sr-only"
+                                onChange={(event) => {
+                                  const file = event.target.files?.[0];
+                                  event.target.value = "";
+                                  if (!file) return;
+                                  void file.text().then((content) => updateDecision({ apiKey: content.trim() }));
+                                }}
+                              />
+                            </label>
+                          ) : null}
+                        </div>
                       </label>
                     ) : null}
                   </div>
@@ -3268,7 +3351,9 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                   <p className="text-[12px] font-semibold leading-relaxed text-ink-soft">
                     {copilotProvider
                       ? "GitHub Copilot répond par le démon, qui garde les jetons : connecte ton compte GitHub, puis choisis un modèle."
-                      : "Branche un modèle compatible OpenAI pour les suggestions de réponse et la réécriture. Sans configuration, Lavande propose des réponses locales."}
+                      : vertexProvider
+                        ? "Google Cloud Vertex AI répond par le démon (clé API Express Mode ou compte de service JSON avec jeton OAuth2 auto-renouvelé)."
+                        : "Branche un modèle compatible OpenAI pour les suggestions de réponse et la réécriture. Sans configuration, Lavande propose des réponses locales."}
                   </p>
                   <div
                     role="group"
@@ -3383,11 +3468,44 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                     </div>
                   ) : (
                     <div className="mt-3 grid gap-2.5">
+                      {vertexProvider ? (
+                        <div className="grid gap-2.5 md:grid-cols-2">
+                          <label className="grid gap-1">
+                            <span className="text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">
+                              Projet Google Cloud (optionnel)
+                            </span>
+                            <TextInput
+                              aria-label="Projet Google Cloud Vertex"
+                              placeholder="Vide = Express Mode"
+                              value={llm.vertexProject ?? ""}
+                              onChange={(event) => updateLlm({ vertexProject: event.target.value })}
+                            />
+                          </label>
+                          <label className="grid gap-1">
+                            <span className="text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">
+                              Région Vertex
+                            </span>
+                            <TextInput
+                              aria-label="Région Vertex"
+                              list="vertex-locations"
+                              placeholder="global"
+                              value={llm.vertexLocation ?? ""}
+                              onChange={(event) => updateLlm({ vertexLocation: event.target.value })}
+                            />
+                          </label>
+                        </div>
+                      ) : null}
                       <label className="grid gap-1">
-                        <span className="text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">Endpoint</span>
+                        <span className="text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">
+                          {vertexProvider ? "Endpoint personnalisé (optionnel)" : "Endpoint"}
+                        </span>
                         <TextInput
                           aria-label="Endpoint du modèle"
-                          placeholder="https://api.openai.com/v1"
+                          placeholder={
+                            vertexProvider
+                              ? "Auto (Express Mode ou projet / région)"
+                              : "https://api.openai.com/v1"
+                          }
                           value={llm.endpoint}
                           onChange={(event) => updateLlm({ endpoint: event.target.value })}
                         />
@@ -3397,32 +3515,69 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                         <TextInput
                           aria-label="Nom du modèle"
                           list="llm-models"
-                          placeholder="gpt-4o-mini"
+                          placeholder={vertexProvider ? VERTEX_MODELS[0] : "gpt-4o-mini"}
                           value={llm.model}
                           onChange={(event) => updateLlm({ model: event.target.value })}
                         />
                         <datalist id="llm-models">
-                          {models.map((model) => (
+                          {(vertexProvider && models.length === 0 ? [...VERTEX_MODELS] : models).map((model) => (
                             <option key={model} value={model} />
+                          ))}
+                        </datalist>
+                        <datalist id="vertex-locations">
+                          {VERTEX_LOCATIONS.map((loc) => (
+                            <option key={loc} value={loc} />
                           ))}
                         </datalist>
                       </label>
                       <label className="grid gap-1">
-                        <span className="text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">Clé API</span>
-                        <TextInput
-                          aria-label="Clé API"
-                          type="password"
-                          placeholder={ai.llmHasKey ? "•••••••• (remplacer la clé)" : "sk-…"}
-                          value={llm.apiKey}
-                          onChange={(event) => updateLlm({ apiKey: event.target.value })}
-                        />
+                        <span className="text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">
+                          {vertexProvider ? "Clé API ou compte de service JSON" : "Clé API"}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <TextInput
+                            aria-label="Clé API"
+                            type="password"
+                            placeholder={
+                              ai.llmHasKey
+                                ? vertexProvider
+                                  ? "•••••••• (remplacer)"
+                                  : "•••••••• (remplacer la clé)"
+                                : vertexProvider
+                                  ? "AQ.… ou JSON de compte de service"
+                                  : "sk-…"
+                            }
+                            value={llm.apiKey}
+                            onChange={(event) => updateLlm({ apiKey: event.target.value })}
+                          />
+                          {vertexProvider ? (
+                            <label className="focus-ring inline-flex h-9 shrink-0 cursor-pointer items-center rounded-xl border border-line bg-surface px-3 text-[11.5px] font-bold text-ink-soft hover:bg-surface-2">
+                              Importer JSON
+                              <input
+                                type="file"
+                                accept=".json,application/json"
+                                className="sr-only"
+                                onChange={(event) => {
+                                  const file = event.target.files?.[0];
+                                  event.target.value = "";
+                                  if (!file) return;
+                                  void file.text().then((content) => updateLlm({ apiKey: content.trim() }));
+                                }}
+                              />
+                            </label>
+                          ) : null}
+                        </div>
                       </label>
-                      {ai.webmail ? (
+                      {ai.webmail || vertexProvider ? (
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-[11px] font-medium text-ink-muted">
                             {ai.llmHasKey
-                              ? "Clé enregistrée sur le serveur"
-                              : "Aucune clé enregistrée sur le serveur"}
+                              ? ai.webmail
+                                ? "Clé enregistrée sur le serveur"
+                                : "Identifiant enregistré au trousseau"
+                              : ai.webmail
+                                ? "Aucune clé enregistrée sur le serveur"
+                                : "Aucun identifiant enregistré au trousseau"}
                           </span>
                           {ai.llmHasKey ? (
                             <DButton variant="ghost" size="sm" onClick={() => ai.clearLlmKey()}>
@@ -3448,7 +3603,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                       )}
                       {probing ? "Test en cours…" : "Tester la connexion"}
                     </DButton>
-                    {copilotProvider ? null : (
+                    {copilotProvider || vertexProvider ? null : (
                       <DButton
                         variant="soft"
                         size="sm"

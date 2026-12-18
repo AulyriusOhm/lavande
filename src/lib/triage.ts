@@ -912,6 +912,8 @@ export function fromApiDecisionConfig(remote: ApiDecisionPublicConfig): Decision
     endpoint: remote.endpoint,
     model: remote.model,
     authHeader: remote.auth_header,
+    ...(remote.vertex_project?.trim() ? { vertexProject: remote.vertex_project.trim() } : {}),
+    ...(remote.vertex_location?.trim() ? { vertexLocation: remote.vertex_location.trim() } : {}),
     apiKey: "",
     daemonHasKey: remote.has_api_key,
     thresholds: {
@@ -960,6 +962,8 @@ export function toApiDecisionConfig(
     endpoint: config.endpoint,
     model: config.model,
     auth_header: config.authHeader,
+    ...(config.vertexProject?.trim() ? { vertex_project: config.vertexProject.trim() } : {}),
+    ...(config.vertexLocation?.trim() ? { vertex_location: config.vertexLocation.trim() } : {}),
     thresholds: {
       llm_escalate: config.thresholds.llmEscalate,
       category: config.thresholds.category,

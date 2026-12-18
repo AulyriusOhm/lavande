@@ -24,6 +24,7 @@ use sha2::{Digest, Sha256};
 use crate::error::ApiError;
 use crate::private_file;
 use crate::state::AppState;
+use crate::vertex;
 
 pub const CONFIG_FILE: &str = "decision.json";
 pub const SECRET_ID: &str = "ai:decision";
@@ -50,6 +51,7 @@ pub enum DecisionProvider {
     Baseten,
     Jev,
     Google,
+    Vertex,
     Custom,
 }
 
@@ -211,6 +213,12 @@ pub struct DecisionConfig {
     pub model: String,
     #[serde(default)]
     pub auth_header: DecisionAuthHeader,
+    /// Projet Google Cloud Vertex AI (optionnel : absent = Express Mode global).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vertex_project: Option<String>,
+    /// Région Vertex AI (optionnelle : défaut `global`, ex. `europe-west1`, `us-central1`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vertex_location: Option<String>,
     #[serde(default)]
     pub thresholds: DecisionThresholds,
     #[serde(default)]
@@ -276,6 +284,8 @@ impl Default for DecisionConfig {
             endpoint: default_endpoint(),
             model: default_model(),
             auth_header: DecisionAuthHeader::Bearer,
+            vertex_project: None,
+            vertex_location: None,
             thresholds: DecisionThresholds::default(),
             custom_categories: Vec::new(),
             default_inbox_filter: default_inbox_filter(),
@@ -399,6 +409,14 @@ impl DecisionConfig {
     pub fn normalized(mut self) -> Self {
         self.endpoint = self.endpoint.trim().to_string();
         self.model = self.model.trim().to_string();
+        self.vertex_project = self
+            .vertex_project
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty());
+        self.vertex_location = self
+            .vertex_location
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty());
         self.thresholds = self.thresholds.clamped();
         self.custom_categories.truncate(MAX_CUSTOM_CATEGORIES);
         self.custom_categories.retain(|c| {
@@ -429,8 +447,10 @@ impl DecisionConfig {
     }
 
     pub fn is_ready(&self, has_api_key: bool) -> bool {
+        let has_endpoint =
+            self.provider == DecisionProvider::Vertex || !self.endpoint.trim().is_empty();
         self.enabled
-            && !self.endpoint.trim().is_empty()
+            && has_endpoint
             && !self.model.trim().is_empty()
             && (self.auth_header == DecisionAuthHeader::None || has_api_key)
     }
@@ -531,6 +551,10 @@ pub struct ProbeRequest {
     pub auth_header: Option<DecisionAuthHeader>,
     #[serde(default)]
     pub api_key: Option<String>,
+    #[serde(default)]
+    pub vertex_project: Option<String>,
+    #[serde(default)]
+    pub vertex_location: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -658,22 +682,50 @@ pub async fn decide_with_config(
     questions: BTreeMap<String, DecisionQuestion>,
     timeout: Duration,
 ) -> Result<DecisionOutput, ApiError> {
-    let endpoint = config.endpoint.trim();
     let model = config.model.trim();
-    if endpoint.is_empty() || model.is_empty() {
+    if model.is_empty() {
         return Err(ApiError::bad_request(
             "decision",
             "Endpoint et modèle de décision requis",
         ));
     }
-    let auth = auth_header_pair(config.auth_header, api_key)?;
     let client = build_http_client(tls, timeout)?;
+    let (endpoint, auth, protocol) = if config.provider == DecisionProvider::Vertex {
+        let secret = api_key
+            .map(str::trim)
+            .filter(|k| !k.is_empty())
+            .ok_or_else(|| {
+                ApiError::conflict(
+                    "decision",
+                    "Clé API ou compte de service JSON Vertex AI manquant",
+                )
+            })?;
+        let auth = vertex::auth_header(&client, secret).await?;
+        let inferred_project = vertex::project_id_from_secret(secret);
+        let project = config
+            .vertex_project
+            .as_deref()
+            .or(inferred_project.as_deref());
+        let url =
+            vertex::decision_url(&config.endpoint, project, config.vertex_location.as_deref());
+        (url, Some(auth), DecisionProtocol::Google)
+    } else {
+        let endpoint = config.endpoint.trim().to_string();
+        if endpoint.is_empty() {
+            return Err(ApiError::bad_request(
+                "decision",
+                "Endpoint et modèle de décision requis",
+            ));
+        }
+        let auth = auth_header_pair(config.auth_header, api_key)?;
+        (endpoint, auth, config.protocol)
+    };
 
-    let body = build_request_body(config.protocol, model, state_payload, questions);
+    let body = build_request_body(protocol, model, state_payload, questions);
 
     let started = Instant::now();
     let mut req = client
-        .post(endpoint)
+        .post(&endpoint)
         .header("content-type", "application/json")
         .header("accept", "application/json");
     if let Some((header_name, header_val)) = auth {
@@ -870,14 +922,27 @@ pub async fn probe(state: &AppState, req: ProbeRequest) -> Result<ProbeResponse,
     if let Some(protocol) = req.protocol {
         config.protocol = protocol;
     }
-    if let Some(endpoint) = req.endpoint.filter(|s| !s.trim().is_empty()) {
-        config.endpoint = endpoint.trim().to_string();
+    if let Some(endpoint) = req.endpoint.as_deref() {
+        let trimmed = endpoint.trim();
+        if !trimmed.is_empty() {
+            config.endpoint = trimmed.to_string();
+        } else if req.provider == Some(DecisionProvider::Vertex) {
+            config.endpoint.clear();
+        }
     }
     if let Some(model) = req.model.filter(|s| !s.trim().is_empty()) {
         config.model = model.trim().to_string();
     }
     if let Some(auth_header) = req.auth_header {
         config.auth_header = auth_header;
+    }
+    if let Some(vertex_project) = req.vertex_project {
+        let trimmed = vertex_project.trim();
+        config.vertex_project = (!trimmed.is_empty()).then(|| trimmed.to_string());
+    }
+    if let Some(vertex_location) = req.vertex_location {
+        let trimmed = vertex_location.trim();
+        config.vertex_location = (!trimmed.is_empty()).then(|| trimmed.to_string());
     }
     let stored_key = state.decision_api_key().await?;
     let api_key = req

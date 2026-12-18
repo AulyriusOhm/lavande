@@ -14,7 +14,7 @@ const prefs = vi.hoisted(() => ({
     endpoint: string;
     apiKey: string;
     model: string;
-    provider?: "custom" | "openai" | "copilot";
+    provider?: "custom" | "openai" | "copilot" | "vertex";
   },
   teamContext: {} as Record<string, unknown>,
 }));

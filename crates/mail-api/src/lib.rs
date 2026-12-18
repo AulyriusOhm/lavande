@@ -24,6 +24,7 @@ pub mod secrets;
 pub mod state;
 pub mod sync_secrets;
 pub mod token;
+pub mod vertex;
 pub mod widget;
 pub mod widget_agenda;
 

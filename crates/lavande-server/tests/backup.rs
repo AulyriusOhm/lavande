@@ -148,7 +148,7 @@ async fn export_chiffre_inspection_et_restauration_selective_sur_serveur_neuf() 
             endpoint: "https://api.openai.com/v1".to_string(),
             model: "gpt-4o-mini".to_string(),
             provider: LlmProvider::Openai,
-            copilot_client_id: None,
+            ..LlmConfig::default()
         },
     )
     .expect("llm");
@@ -357,7 +357,7 @@ async fn migration_selective_fusionne_sans_ecraser_et_flag_reauth_oauth() {
                     endpoint: "https://api.openai.com/v1".to_string(),
                     model: "gpt-4o".to_string(),
                     provider: LlmProvider::Openai,
-                    copilot_client_id: None,
+                    ..LlmConfig::default()
                 },
                 api_key: Some("sk-local".to_string()),
                 copilot: None,

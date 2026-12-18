@@ -175,7 +175,7 @@ pub async fn state_with_llm(mock: &MockLlm) -> (TempDir, Arc<AppState>) {
             endpoint: mock.url.clone(),
             model: "modele".to_string(),
             provider: LlmProvider::Custom,
-            copilot_client_id: None,
+            ..LlmConfig::default()
         },
     )
     .expect("écriture de llm.json");
@@ -336,7 +336,7 @@ pub async fn server_state_with_llm(mock: &MockLlm) -> (TempDir, Arc<ServerState>
             endpoint: mock.url.clone(),
             model: "modele".to_string(),
             provider: LlmProvider::Custom,
-            copilot_client_id: None,
+            ..LlmConfig::default()
         },
     )
     .expect("écriture de llm.json");

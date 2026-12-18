@@ -545,8 +545,8 @@ export type AiChatReply = {
   usage?: unknown;
 };
 
-/** Mêmes trois valeurs que `LlmProvider` du front (le serveur les nomme ainsi). */
-export type ApiLlmProvider = "custom" | "openai" | "copilot";
+/** Mêmes valeurs que `LlmProvider` du front (le serveur les nomme ainsi). */
+export type ApiLlmProvider = "custom" | "openai" | "copilot" | "vertex";
 
 /** Réglages du fournisseur LLM côté serveur, sans la clé : elle reste au coffre. */
 export type ApiLlmConfig = {
@@ -554,6 +554,8 @@ export type ApiLlmConfig = {
   model: string;
   provider: ApiLlmProvider;
   copilotClientId?: string;
+  vertexProject?: string;
+  vertexLocation?: string;
 };
 
 export type ApiPublicLlmConfig = {
@@ -728,11 +730,13 @@ export type ApiCustomCategory = {
 
 export type ApiDecisionConfig = {
   enabled: boolean;
-  provider: "neuralwatt" | "baseten" | "jev" | "google" | "custom";
+  provider: "neuralwatt" | "baseten" | "jev" | "google" | "vertex" | "custom";
   protocol: "systemone" | "jev" | "google";
   endpoint: string;
   model: string;
   auth_header: "bearer" | "api_key" | "x_goog_api_key" | "none";
+  vertex_project?: string;
+  vertex_location?: string;
   thresholds: ApiDecisionThresholds;
   custom_categories: ApiCustomCategory[];
   default_inbox_filter: string;
@@ -786,6 +790,8 @@ export type ApiDecisionProbeInput = {
   model?: string;
   auth_header?: ApiDecisionConfig["auth_header"];
   api_key?: string;
+  vertex_project?: string;
+  vertex_location?: string;
 };
 
 export type ApiDecisionUsage = {

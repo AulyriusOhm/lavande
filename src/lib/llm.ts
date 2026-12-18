@@ -12,8 +12,8 @@ import {
   subscribeCopilot,
 } from "@/lib/copilot";
 
-/** `copilot` passe par le démon (jetons côté agent) ; les autres parlent REST en direct. */
-export type LlmProvider = "custom" | "openai" | "copilot";
+/** `copilot` et `vertex` passent par le démon (jetons/OAuth2 côté Rust) ; les autres parlent REST en direct. */
+export type LlmProvider = "custom" | "openai" | "copilot" | "vertex";
 
 export type LlmConfig = {
   endpoint: string;
@@ -22,6 +22,10 @@ export type LlmConfig = {
   provider?: LlmProvider;
   /** Client ID GitHub Copilot propre à l'utilisateur ; vide = celui du démon. */
   copilotClientId?: string;
+  /** Projet Google Cloud Vertex AI (vide = Express Mode global). */
+  vertexProject?: string;
+  /** Région Vertex AI (défaut `global`, ex. `europe-west1`, `us-central1`). */
+  vertexLocation?: string;
 };
 
 export type LlmUsage = { prompt: number; completion: number };
@@ -32,15 +36,47 @@ export const EMPTY_LLM: LlmConfig = {
   model: "",
   provider: "custom",
   copilotClientId: "",
+  vertexProject: "",
+  vertexLocation: "",
 };
 
 export const OPENAI_ENDPOINT = "https://api.openai.com/v1";
+
+export const VERTEX_MODELS = [
+  "gemini-2.5-flash",
+  "gemini-2.5-pro",
+  "gemini-2.5-flash-lite",
+  "gemini-2.0-flash",
+] as const;
+
+export const VERTEX_LOCATIONS = [
+  "global",
+  "europe-west1",
+  "europe-west4",
+  "us-central1",
+  "us-east4",
+] as const;
+
+/** Extrait `project_id` d'un compte de service JSON Google Cloud collé ou importé. */
+export function extractVertexProjectFromJson(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("{")) return null;
+  try {
+    const parsed = JSON.parse(trimmed) as { project_id?: unknown };
+    return typeof parsed.project_id === "string" && parsed.project_id.trim()
+      ? parsed.project_id.trim()
+      : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Fournisseurs proposés dans les réglages, dans l'ordre d'affichage. */
 export const LLM_PROVIDERS: { id: LlmProvider; label: string }[] = [
   { id: "custom", label: "Custom" },
   { id: "openai", label: "OpenAI" },
   { id: "copilot", label: "GitHub Copilot" },
+  { id: "vertex", label: "Vertex AI" },
 ];
 
 export const providerOf = (config: { provider?: LlmProvider }): LlmProvider =>
@@ -146,6 +182,7 @@ export function llmReady(config: LlmConfig | null | undefined): boolean {
   if (aiServerMode()) return serverReady ?? Boolean(config?.model?.trim());
   if (!config?.model?.trim()) return false;
   if (providerOf(config) === "copilot") return copilotConnected();
+  if (providerOf(config) === "vertex") return Boolean(config.apiKey?.trim()) || serverReady === true;
   return Boolean(config.endpoint?.trim() && config.apiKey?.trim());
 }
 
@@ -180,9 +217,16 @@ export function useLlmReady(config: LlmConfig | null | undefined): boolean {
   return ready;
 }
 
-/** Domaine compté dans les stats : Copilot passe par le proxy du démon. */
+/** Domaine compté dans les stats : Copilot et Vertex passent par le démon. */
 export function llmDomain(config: LlmConfig): string {
-  return providerOf(config) === "copilot" ? "api.githubcopilot.com" : endpointHost(config.endpoint);
+  const provider = providerOf(config);
+  if (provider === "copilot") return "api.githubcopilot.com";
+  if (provider === "vertex") {
+    if (config.endpoint.trim()) return endpointHost(config.endpoint);
+    const loc = config.vertexLocation?.trim();
+    return loc && loc !== "global" ? `${loc}-aiplatform.googleapis.com` : "aiplatform.googleapis.com";
+  }
+  return endpointHost(config.endpoint);
 }
 
 /**
@@ -228,11 +272,12 @@ export async function llmChat(
     if (typeof content !== "string" || !content.trim()) throw new Error("Réponse du modèle vide");
     return content.trim();
   }
-  if (providerOf(config) === "copilot") {
+  if (providerOf(config) === "copilot" || providerOf(config) === "vertex") {
     const reply = await mailApi
       .aiChat(
         {
           model: config.model.trim(),
+          provider: providerOf(config),
           messages: [
             { role: "system", content: system },
             { role: "user", content: user },
@@ -377,11 +422,12 @@ export async function llmChatWithTools(
       });
     return extractToolReply(reply);
   }
-  if (providerOf(config) === "copilot") {
+  if (providerOf(config) === "copilot" || providerOf(config) === "vertex") {
     const reply = await mailApi
       .aiChat(
         {
           model: config.model.trim(),
+          provider: providerOf(config),
           messages: [
             { role: "system", content: system },
             { role: "user", content: user },
@@ -452,6 +498,9 @@ export async function llmModels(
     }
     return copilotModels();
   }
+  if (providerOf(config) === "vertex") {
+    return [...VERTEX_MODELS];
+  }
   const base = config.endpoint.trim().replace(/\/+$/, "");
   if (base === "") throw new Error("Endpoint du modèle requis pour charger la liste");
   const response = await llmFetch(`${base}/models`, {
@@ -490,8 +539,8 @@ export async function llmProbe(config: LlmConfig): Promise<string> {
     if (!session.connected) throw new Error(NOT_CONNECTED);
     return session.login ? `Compte GitHub connecté · ${session.login}` : "Compte GitHub connecté";
   }
-  if (aiServerMode()) {
-    // L'aller-retour se fait depuis le serveur, avec ses réglages et sa clé.
+  if (aiServerMode() || providerOf(config) === "vertex") {
+    // L'aller-retour se fait depuis le démon/serveur, avec ses réglages et ses identifiants.
     const reply = await mailApi.serverLlmProbe();
     if (!reply.ok) throw new Error(reply.error?.trim() || "le serveur n'a pas joint le modèle");
     const model = reply.model?.trim();

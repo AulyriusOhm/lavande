@@ -442,13 +442,17 @@ export const asTeamContext = (value: unknown): Record<string, AccountTeamContext
 
 export const asLlm = (value: unknown): LlmConfig => {
   if (!value || typeof value !== "object") return EMPTY_LLM;
-  const { provider, endpoint, apiKey, model, copilotClientId } = value as Record<string, unknown>;
+  const { provider, endpoint, apiKey, model, copilotClientId, vertexProject, vertexLocation } =
+    value as Record<string, unknown>;
   return {
-    provider: provider === "openai" || provider === "copilot" ? provider : "custom",
+    provider:
+      provider === "openai" || provider === "copilot" || provider === "vertex" ? provider : "custom",
     endpoint: typeof endpoint === "string" ? endpoint : "",
     apiKey: typeof apiKey === "string" ? apiKey : "",
     model: typeof model === "string" ? model : "",
     copilotClientId: typeof copilotClientId === "string" ? copilotClientId : "",
+    vertexProject: typeof vertexProject === "string" ? vertexProject : "",
+    vertexLocation: typeof vertexLocation === "string" ? vertexLocation : "",
   };
 };
 
@@ -500,6 +504,7 @@ export const asDecision = (value: unknown): DecisionConfig => {
     raw.provider === "baseten" ||
     raw.provider === "jev" ||
     raw.provider === "google" ||
+    raw.provider === "vertex" ||
     raw.provider === "custom"
       ? raw.provider
       : DEFAULT_DECISION.provider;
@@ -547,6 +552,12 @@ export const asDecision = (value: unknown): DecisionConfig => {
     endpoint: typeof raw.endpoint === "string" ? raw.endpoint : DEFAULT_DECISION.endpoint,
     model: typeof raw.model === "string" ? raw.model : DEFAULT_DECISION.model,
     authHeader,
+    ...(typeof raw.vertexProject === "string" && raw.vertexProject.trim()
+      ? { vertexProject: raw.vertexProject.trim() }
+      : {}),
+    ...(typeof raw.vertexLocation === "string" && raw.vertexLocation.trim()
+      ? { vertexLocation: raw.vertexLocation.trim() }
+      : {}),
     apiKey: typeof raw.apiKey === "string" ? raw.apiKey : "",
     daemonHasKey: asBoolean(raw.daemonHasKey, false),
     thresholds,

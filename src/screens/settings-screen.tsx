@@ -38,6 +38,9 @@ import { ACCENT_PRESETS, accentContrast, useTheme, type ThemeMode } from "@/lib/
 import {
   LLM_PROVIDERS,
   OPENAI_ENDPOINT,
+  VERTEX_LOCATIONS,
+  VERTEX_MODELS,
+  extractVertexProjectFromJson,
   llmModels,
   llmProbe,
   providerOf,
@@ -154,9 +157,9 @@ import {
 } from "@/lib/background-sync";
 import { useBackLayer } from "@/lib/back";
 
-type LlmField = "endpoint" | "model" | "apiKey" | "copilotClientId";
+type LlmField = "endpoint" | "model" | "apiKey" | "copilotClientId" | "vertexProject" | "vertexLocation";
 
-const LLM_FIELDS: { key: LlmField; label: string; aria: string; placeholder: string; password?: boolean }[] = [
+const LLM_FIELDS: { key: "endpoint" | "model" | "apiKey"; label: string; aria: string; placeholder: string; password?: boolean }[] = [
   { key: "endpoint", label: "Endpoint", aria: "Endpoint du modèle", placeholder: "https://api.openai.com/v1" },
   { key: "model", label: "Modèle", aria: "Nom du modèle", placeholder: "gpt-4o-mini" },
   { key: "apiKey", label: "Clé API", aria: "Clé API", placeholder: "sk-…", password: true },
@@ -167,6 +170,8 @@ const LLM_PATCH: Record<LlmField, (value: string) => Partial<LlmConfig>> = {
   model: (value) => ({ model: value }),
   apiKey: (value) => ({ apiKey: value }),
   copilotClientId: (value) => ({ copilotClientId: value }),
+  vertexProject: (value) => ({ vertexProject: value }),
+  vertexLocation: (value) => ({ vertexLocation: value }),
 };
 
 type GroupId =
@@ -292,6 +297,7 @@ export function SettingsScreen({
   const [modelsError, setModelsError] = useState<string | null>(null);
   const copilot = useCopilotSession(llm.copilotClientId);
   const copilotProvider = providerOf(llm) === "copilot";
+  const vertexProvider = providerOf(llm) === "vertex";
   const isLlmReady = useLlmReady(llm);
   const aiUsage = useAiUsage();
   const aiDays = lastDays(aiUsage.combined);
@@ -375,7 +381,12 @@ export function SettingsScreen({
       setModels([]);
       setModelsError(null);
     }
-    ai.patchLlm(LLM_PATCH[key](value));
+    const patch = LLM_PATCH[key](value);
+    const inferredProject =
+      vertexProvider && key === "apiKey" && !llm.vertexProject?.trim()
+        ? extractVertexProjectFromJson(value)
+        : null;
+    ai.patchLlm(inferredProject ? { ...patch, vertexProject: inferredProject } : patch);
   };
 
   const pickProvider = (provider: LlmProvider) => {
@@ -384,6 +395,14 @@ export function SettingsScreen({
     setModelsError(null);
     if (provider === "openai" && !llm.endpoint.trim()) {
       ai.patchLlm({ provider, endpoint: OPENAI_ENDPOINT });
+      return;
+    }
+    if (provider === "vertex") {
+      ai.patchLlm({
+        provider,
+        ...(llm.endpoint.trim() === OPENAI_ENDPOINT ? { endpoint: "" } : {}),
+        ...(!llm.model.trim() ? { model: VERTEX_MODELS[0] } : {}),
+      });
       return;
     }
     ai.patchLlm({ provider });
@@ -420,7 +439,11 @@ export function SettingsScreen({
 
   const updateDecision = (patch: Partial<DecisionConfig>) => {
     setDecisionProbeState(null);
-    ai.patchDecision(patch);
+    const inferredProject =
+      decision.provider === "vertex" && patch.apiKey && !decision.vertexProject?.trim()
+        ? extractVertexProjectFromJson(patch.apiKey)
+        : null;
+    ai.patchDecision(inferredProject ? { ...patch, vertexProject: inferredProject } : patch);
   };
 
   const pickDecisionProvider = (provider: DecisionProvider) => {
@@ -444,6 +467,8 @@ export function SettingsScreen({
               endpoint: decision.endpoint,
               model: decision.model,
               auth_header: decision.authHeader,
+              ...(decision.vertexProject?.trim() ? { vertex_project: decision.vertexProject.trim() } : {}),
+              ...(decision.vertexLocation?.trim() ? { vertex_location: decision.vertexLocation.trim() } : {}),
               ...(decision.apiKey.trim() ? { api_key: decision.apiKey.trim() } : {}),
             })
           : await decisionProbeDirect(decision);
@@ -1732,7 +1757,7 @@ export function SettingsScreen({
               </div>
               <label className="block">
                 <span className="text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
-                  Endpoint décision
+                  {decision.provider === "vertex" ? "Endpoint décision (optionnel)" : "Endpoint décision"}
                 </span>
                 <input
                   aria-label="Endpoint du modèle de décision"
@@ -1740,12 +1765,53 @@ export function SettingsScreen({
                   autoComplete="off"
                   autoCapitalize="none"
                   spellCheck={false}
-                  placeholder="https://api.neuralwatt.com/v1/systemone"
+                  placeholder={
+                    decision.provider === "vertex"
+                      ? "Auto (Express Mode ou projet / région)"
+                      : "https://api.neuralwatt.com/v1/systemone"
+                  }
                   value={decision.endpoint}
                   onChange={(event) => updateDecision({ endpoint: event.target.value })}
                   className="focus-ring mt-1.5 h-11 w-full rounded-xl border border-line bg-surface px-3 text-[13px] font-medium text-ink placeholder:font-medium placeholder:text-ink-muted"
                 />
               </label>
+              {decision.provider === "vertex" ? (
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block">
+                    <span className="text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
+                      Projet (optionnel)
+                    </span>
+                    <input
+                      aria-label="Projet Google Cloud Vertex (décision)"
+                      type="text"
+                      autoComplete="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      placeholder="Express Mode"
+                      value={decision.vertexProject ?? ""}
+                      onChange={(event) => updateDecision({ vertexProject: event.target.value })}
+                      className="focus-ring mt-1.5 h-11 w-full rounded-xl border border-line bg-surface px-3 text-[13px] font-medium text-ink placeholder:font-medium placeholder:text-ink-muted"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
+                      Région
+                    </span>
+                    <input
+                      aria-label="Région Vertex (décision)"
+                      type="text"
+                      list="vertex-locations"
+                      autoComplete="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      placeholder="global"
+                      value={decision.vertexLocation ?? ""}
+                      onChange={(event) => updateDecision({ vertexLocation: event.target.value })}
+                      className="focus-ring mt-1.5 h-11 w-full rounded-xl border border-line bg-surface px-3 text-[13px] font-medium text-ink placeholder:font-medium placeholder:text-ink-muted"
+                    />
+                  </label>
+                </div>
+              ) : null}
               <label className="block">
                 <span className="text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
                   Modèle décision
@@ -1828,23 +1894,51 @@ export function SettingsScreen({
               {decision.authHeader !== "none" ? (
                 <label className="block">
                   <span className="text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
-                    {decision.daemonHasKey
-                      ? ai.webmail
-                        ? "Clé API décision (enregistrée sur le serveur)"
-                        : "Clé API décision (enregistrée au trousseau)"
-                      : "Clé API décision"}
+                    {decision.provider === "vertex"
+                      ? decision.daemonHasKey
+                        ? "Clé API ou compte de service JSON (enregistré)"
+                        : "Clé API ou compte de service JSON"
+                      : decision.daemonHasKey
+                        ? ai.webmail
+                          ? "Clé API décision (enregistrée sur le serveur)"
+                          : "Clé API décision (enregistrée au trousseau)"
+                        : "Clé API décision"}
                   </span>
-                  <input
-                    aria-label="Clé API du modèle de décision"
-                    type="password"
-                    autoComplete="off"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    placeholder={decision.daemonHasKey ? "•••••••• (remplacer la clé)" : "nw-…"}
-                    value={decision.apiKey}
-                    onChange={(event) => updateDecision({ apiKey: event.target.value })}
-                    className="focus-ring mt-1.5 h-11 w-full rounded-xl border border-line bg-surface px-3 text-[13px] font-medium text-ink placeholder:font-medium placeholder:text-ink-muted"
-                  />
+                  <div className="mt-1.5 flex items-center gap-2">
+                    <input
+                      aria-label="Clé API du modèle de décision"
+                      type="password"
+                      autoComplete="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      placeholder={
+                        decision.daemonHasKey
+                          ? "•••••••• (remplacer)"
+                          : decision.provider === "vertex"
+                            ? "AQ.… ou JSON de compte de service"
+                            : "nw-…"
+                      }
+                      value={decision.apiKey}
+                      onChange={(event) => updateDecision({ apiKey: event.target.value })}
+                      className="focus-ring h-11 min-w-0 flex-1 rounded-xl border border-line bg-surface px-3 text-[13px] font-medium text-ink placeholder:font-medium placeholder:text-ink-muted"
+                    />
+                    {decision.provider === "vertex" ? (
+                      <label className="focus-ring inline-flex min-h-11 shrink-0 cursor-pointer items-center rounded-xl border border-line bg-surface px-3 text-[12px] font-bold text-ink-soft">
+                        JSON
+                        <input
+                          type="file"
+                          accept=".json,application/json"
+                          className="sr-only"
+                          onChange={(event) => {
+                            const file = event.target.files?.[0];
+                            event.target.value = "";
+                            if (!file) return;
+                            void file.text().then((content) => updateDecision({ apiKey: content.trim() }));
+                          }}
+                        />
+                      </label>
+                    ) : null}
+                  </div>
                 </label>
               ) : null}
               <button
@@ -2115,7 +2209,9 @@ export function SettingsScreen({
               <p className="text-[12px] leading-relaxed font-medium text-ink-muted">
                 {copilotProvider
                   ? "GitHub Copilot répond par le démon, qui garde les jetons : connecte ton compte GitHub, puis choisis un modèle."
-                  : "Branche un modèle compatible OpenAI pour les suggestions de réponse, la réécriture et les résumés. Sans configuration, Lavande propose des réponses locales."}
+                  : vertexProvider
+                    ? "Google Cloud Vertex AI répond par le démon (clé API Express Mode ou compte de service JSON avec jeton OAuth2 auto-renouvelé)."
+                    : "Branche un modèle compatible OpenAI pour les suggestions de réponse, la réécriture et les résumés. Sans configuration, Lavande propose des réponses locales."}
               </p>
               <div role="group" aria-label="Fournisseur du modèle IA" className="flex flex-wrap gap-1.5">
                 {LLM_PROVIDERS.map((entry) => (
@@ -2234,33 +2330,106 @@ export function SettingsScreen({
                 </div>
               ) : (
                 <>
+                  {vertexProvider ? (
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="block">
+                        <span className="text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
+                          Projet (optionnel)
+                        </span>
+                        <input
+                          aria-label="Projet Google Cloud Vertex"
+                          type="text"
+                          autoComplete="off"
+                          autoCapitalize="none"
+                          spellCheck={false}
+                          placeholder="Express Mode"
+                          value={llm.vertexProject ?? ""}
+                          onChange={(event) => updateLlm("vertexProject", event.target.value)}
+                          className="focus-ring mt-1.5 h-11 w-full rounded-xl border border-line bg-surface px-3 text-[13px] font-medium text-ink placeholder:font-medium placeholder:text-ink-muted"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
+                          Région
+                        </span>
+                        <input
+                          aria-label="Région Vertex"
+                          type="text"
+                          list="vertex-locations"
+                          autoComplete="off"
+                          autoCapitalize="none"
+                          spellCheck={false}
+                          placeholder="global"
+                          value={llm.vertexLocation ?? ""}
+                          onChange={(event) => updateLlm("vertexLocation", event.target.value)}
+                          className="focus-ring mt-1.5 h-11 w-full rounded-xl border border-line bg-surface px-3 text-[13px] font-medium text-ink placeholder:font-medium placeholder:text-ink-muted"
+                        />
+                      </label>
+                    </div>
+                  ) : null}
                   {LLM_FIELDS.map((field) => (
                     <label key={field.key} className="block">
                       <span className="text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
-                        {field.label}
+                        {vertexProvider && field.key === "endpoint"
+                          ? "Endpoint personnalisé (optionnel)"
+                          : vertexProvider && field.key === "apiKey"
+                            ? "Clé API ou compte de service JSON"
+                            : field.label}
                       </span>
-                      <input
-                        aria-label={field.aria}
-                        type={field.password ? "password" : "text"}
-                        list={field.key === "model" ? "llm-models" : undefined}
-                        autoComplete="off"
-                        autoCapitalize="none"
-                        spellCheck={false}
-                        placeholder={
-                          field.key === "apiKey" && ai.llmHasKey ? "•••••••• (remplacer la clé)" : field.placeholder
-                        }
-                        value={llm[field.key]}
-                        onChange={(event) => updateLlm(field.key, event.target.value)}
-                        className="focus-ring mt-1.5 h-11 w-full rounded-xl border border-line bg-surface px-3 text-[13px] font-medium text-ink placeholder:font-medium placeholder:text-ink-muted"
-                      />
+                      <div className="mt-1.5 flex items-center gap-2">
+                        <input
+                          aria-label={field.aria}
+                          type={field.password ? "password" : "text"}
+                          list={field.key === "model" ? "llm-models" : undefined}
+                          autoComplete="off"
+                          autoCapitalize="none"
+                          spellCheck={false}
+                          placeholder={
+                            field.key === "apiKey" && ai.llmHasKey
+                              ? vertexProvider
+                                ? "•••••••• (remplacer)"
+                                : "•••••••• (remplacer la clé)"
+                              : vertexProvider && field.key === "endpoint"
+                                ? "Auto (Express Mode ou projet / région)"
+                                : vertexProvider && field.key === "model"
+                                  ? VERTEX_MODELS[0]
+                                  : vertexProvider && field.key === "apiKey"
+                                    ? "AQ.… ou JSON de compte de service"
+                                    : field.placeholder
+                          }
+                          value={llm[field.key]}
+                          onChange={(event) => updateLlm(field.key, event.target.value)}
+                          className="focus-ring h-11 min-w-0 flex-1 rounded-xl border border-line bg-surface px-3 text-[13px] font-medium text-ink placeholder:font-medium placeholder:text-ink-muted"
+                        />
+                        {vertexProvider && field.key === "apiKey" ? (
+                          <label className="focus-ring inline-flex min-h-11 shrink-0 cursor-pointer items-center rounded-xl border border-line bg-surface px-3 text-[12px] font-bold text-ink-soft">
+                            JSON
+                            <input
+                              type="file"
+                              accept=".json,application/json"
+                              className="sr-only"
+                              onChange={(event) => {
+                                const file = event.target.files?.[0];
+                                event.target.value = "";
+                                if (!file) return;
+                                void file.text().then((content) => updateLlm("apiKey", content.trim()));
+                              }}
+                            />
+                          </label>
+                        ) : null}
+                      </div>
                     </label>
                   ))}
-                  {ai.webmail ? (
+                  {ai.webmail || vertexProvider ? (
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[11px] font-medium text-ink-muted">
                         {ai.llmHasKey
-                          ? "Clé enregistrée sur le serveur"
-                          : "Aucune clé enregistrée sur le serveur"}
+                          ? ai.webmail
+                            ? "Clé enregistrée sur le serveur"
+                            : "Identifiant enregistré au trousseau"
+                          : ai.webmail
+                            ? "Aucune clé enregistrée sur le serveur"
+                            : "Aucun identifiant enregistré au trousseau"}
                       </span>
                       {ai.llmHasKey ? (
                         <button
@@ -2274,8 +2443,13 @@ export function SettingsScreen({
                     </div>
                   ) : null}
                   <datalist id="llm-models">
-                    {models.map((model) => (
+                    {(vertexProvider && models.length === 0 ? [...VERTEX_MODELS] : models).map((model) => (
                       <option key={model} value={model} />
+                    ))}
+                  </datalist>
+                  <datalist id="vertex-locations">
+                    {VERTEX_LOCATIONS.map((loc) => (
+                      <option key={loc} value={loc} />
                     ))}
                   </datalist>
                 </>
@@ -2288,7 +2462,7 @@ export function SettingsScreen({
               >
                 {probing ? "Test en cours…" : "Tester la connexion"}
               </button>
-              {copilotProvider ? null : (
+              {copilotProvider || vertexProvider ? null : (
                 <button
                   type="button"
                   disabled={!llm.endpoint.trim() || (!llm.apiKey.trim() && !ai.llmHasKey) || loadingModels}

@@ -22,6 +22,7 @@ use crate::oauth_flow::token;
 use crate::private_file;
 use crate::secrets::AccountSecrets;
 use crate::state::AppState;
+use crate::vertex;
 
 pub const CONFIG_FILE: &str = "llm.json";
 pub const SECRET_ID: &str = "ai:llm";
@@ -48,6 +49,8 @@ pub enum LlmProvider {
     Openai,
     /// Abonnement GitHub Copilot, servi par le proxy du démon.
     Copilot,
+    /// Google Cloud Vertex AI (clé API Express Mode ou compte de service JSON).
+    Vertex,
 }
 
 /// Réglages publics du fournisseur : tout sauf la clé API.
@@ -63,6 +66,12 @@ pub struct LlmConfig {
     /// Client ID GitHub Copilot propre à l'utilisateur ; absent = celui du démon.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copilot_client_id: Option<String>,
+    /// Projet Google Cloud Vertex AI (optionnel : absent = Express Mode global).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vertex_project: Option<String>,
+    /// Région Vertex AI (optionnelle : défaut `global`, ex. `europe-west1`, `us-central1`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vertex_location: Option<String>,
 }
 
 impl LlmConfig {
@@ -88,17 +97,27 @@ impl LlmConfig {
             .copilot_client_id
             .map(|client_id| client_id.trim().to_string())
             .filter(|client_id| !client_id.is_empty());
+        self.vertex_project = self
+            .vertex_project
+            .map(|project| project.trim().to_string())
+            .filter(|project| !project.is_empty());
+        self.vertex_location = self
+            .vertex_location
+            .map(|loc| loc.trim().to_string())
+            .filter(|loc| !loc.is_empty());
         self
     }
 
     /// Miroir de `llmReady` : le fournisseur `openai` suit la même règle que
-    /// `custom` — endpoint renseigné et clé présente.
+    /// `custom` — endpoint renseigné et clé présente ; `vertex` déduit son URL
+    /// depuis Express Mode ou projet + région.
     pub fn is_ready(&self, has_api_key: bool, copilot_connected: bool) -> bool {
         if self.model.trim().is_empty() {
             return false;
         }
         match self.provider {
             LlmProvider::Copilot => copilot_connected,
+            LlmProvider::Vertex => has_api_key,
             _ => !self.endpoint.trim().is_empty() && has_api_key,
         }
     }
@@ -430,6 +449,82 @@ async fn reach(
         )
         .await;
     }
+    if provider == LlmProvider::Vertex {
+        if messages.is_empty() {
+            return Err(ApiError::bad_request(
+                "llm",
+                "aucun message à envoyer au modèle",
+            ));
+        }
+        let secret = api_key(state).await?.ok_or_else(|| {
+            ApiError::bad_request(
+                "llm",
+                "clé API ou compte de service JSON Vertex AI absent (Réglages → IA)",
+            )
+        })?;
+        let client = http_client(state, timeout)?;
+        let (auth_name, auth_value) = vertex::auth_header(&client, &secret).await?;
+        let inferred_project = vertex::project_id_from_secret(&secret);
+        let project = config
+            .vertex_project
+            .as_deref()
+            .or(inferred_project.as_deref());
+        let url = vertex::llm_generate_url(
+            &config.endpoint,
+            project,
+            config.vertex_location.as_deref(),
+            &model,
+        );
+        let body = vertex::openai_to_gemini_request(
+            &messages,
+            request.temperature,
+            request.max_tokens,
+            request.tools.as_deref(),
+            request.tool_choice.as_ref(),
+        );
+        let response =
+            client
+                .post(&url)
+                .header("content-type", "application/json")
+                .header("accept", "application/json")
+                .header(auth_name, auth_value)
+                .body(serde_json::to_vec(&body).map_err(|error| {
+                    ApiError::internal("llm", format!("sérialisation : {error}"))
+                })?)
+                .send()
+                .await
+                .map_err(|error| {
+                    if error.is_timeout() {
+                        ApiError::new(
+                            reqwest::StatusCode::GATEWAY_TIMEOUT,
+                            "llm",
+                            format!(
+                                "Vertex AI n'a pas répondu en {} s : réessaie avec une demande \
+                             plus courte.",
+                                timeout.as_secs().max(1)
+                            ),
+                        )
+                    } else {
+                        ApiError::transport("llm", format!("Vertex AI injoignable : {error}"))
+                    }
+                })?;
+        let status = response.status();
+        let text = response.text().await.unwrap_or_default();
+        if !status.is_success() {
+            tracing::warn!(
+                status = status.as_u16(),
+                body = %text.chars().take(300).collect::<String>(),
+                "refus de Vertex AI"
+            );
+            return Err(refusal(status, &text));
+        }
+        let raw_gemini: Value = serde_json::from_str(&text).map_err(|error| {
+            ApiError::gateway("llm", format!("réponse Vertex AI illisible : {error}"))
+        })?;
+        let payload = vertex::gemini_to_openai_response(&raw_gemini, &model)?;
+        answered(&payload)?;
+        return Ok(payload);
+    }
     let endpoint = config.endpoint_url_for(provider);
     if endpoint.is_empty() {
         return Err(ApiError::bad_request(
@@ -546,6 +641,9 @@ pub async fn models(state: &AppState) -> Result<Vec<LlmModel>, ApiError> {
             })
             .collect());
     }
+    if config.provider == LlmProvider::Vertex {
+        return Ok(vertex::curated_models());
+    }
     let endpoint = config.endpoint_url_for(config.provider);
     if endpoint.is_empty() {
         return Err(ApiError::bad_request(
@@ -605,6 +703,8 @@ mod tests {
             model: "modele-1".to_string(),
             provider: LlmProvider::Custom,
             copilot_client_id: None,
+            vertex_project: None,
+            vertex_location: None,
         }
     }
 
@@ -638,11 +738,15 @@ mod tests {
             model: " modele-1 ".to_string(),
             provider: LlmProvider::Openai,
             copilot_client_id: Some("   ".to_string()),
+            vertex_project: Some("  mon-projet  ".to_string()),
+            vertex_location: Some("   ".to_string()),
         }
         .normalized();
         assert_eq!(normalized.endpoint, "https://api.exemple.test/v1");
         assert_eq!(normalized.model, "modele-1");
         assert_eq!(normalized.copilot_client_id, None);
+        assert_eq!(normalized.vertex_project.as_deref(), Some("mon-projet"));
+        assert_eq!(normalized.vertex_location, None);
     }
 
     /// `ready` suit `llmReady` : Copilot n'exige que la connexion, custom et

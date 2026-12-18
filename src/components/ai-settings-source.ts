@@ -42,6 +42,8 @@ const llmFromServer = (config: ApiLlmConfig): LlmConfig => ({
   provider: config.provider,
   apiKey: "",
   copilotClientId: config.copilotClientId ?? "",
+  ...(config.vertexProject?.trim() ? { vertexProject: config.vertexProject.trim() } : {}),
+  ...(config.vertexLocation?.trim() ? { vertexLocation: config.vertexLocation.trim() } : {}),
 });
 
 const llmToServer = (config: LlmConfig): ApiLlmConfig => ({
@@ -49,6 +51,8 @@ const llmToServer = (config: LlmConfig): ApiLlmConfig => ({
   model: config.model,
   provider: providerOf(config),
   copilotClientId: config.copilotClientId ?? "",
+  ...(config.vertexProject?.trim() ? { vertexProject: config.vertexProject.trim() } : {}),
+  ...(config.vertexLocation?.trim() ? { vertexLocation: config.vertexLocation.trim() } : {}),
 });
 
 const llmPutPayload = (config: LlmConfig, clearKey: boolean) => ({
@@ -174,10 +178,20 @@ export function useAiSettingsSource({
         if (alive) setDecision({ daemonHasKey: remote.has_api_key });
       })
       .catch(() => undefined);
+    if (providerOf(llm) === "vertex") {
+      void mailApi
+        .serverLlmConfig()
+        .then((remote) => {
+          if (!alive) return;
+          setLlmHasKey(remote.has_api_key);
+          setServerLlmReady(remote.ready);
+        })
+        .catch(() => undefined);
+    }
     return () => {
       alive = false;
     };
-  }, [webmail, daemon, setDecision]);
+  }, [webmail, daemon, setDecision, llm.provider]);
 
   useEffect(() => {
     if (!webmail || remoteLlm === null || llmVersion === llmSavedVersion) return;
@@ -237,7 +251,20 @@ export function useAiSettingsSource({
 
   const patchLlm = (patch: Partial<LlmConfig>) => {
     if (!webmail) {
+      const next = { ...llm, ...patch };
       setLlm(patch);
+      if (daemon && providerOf(next) === "vertex") {
+        void mailApi
+          .serverLlmPutConfig(llmPutPayload(next, false))
+          .then((saved) => {
+            setLlmHasKey(saved.has_api_key);
+            setServerLlmReady(saved.ready);
+            if (saved.has_api_key && patch.apiKey?.trim()) {
+              setLlm({ apiKey: "" });
+            }
+          })
+          .catch(() => undefined);
+      }
       return;
     }
     setRemoteLlm((current) => ({ ...(current ?? llm), ...patch }));
@@ -248,6 +275,15 @@ export function useAiSettingsSource({
   const clearLlmKey = () => {
     if (!webmail) {
       setLlm({ apiKey: "" });
+      if (daemon && providerOf(llm) === "vertex") {
+        void mailApi
+          .serverLlmPutConfig(llmPutPayload({ ...llm, apiKey: "" }, true))
+          .then((saved) => {
+            setLlmHasKey(saved.has_api_key);
+            setServerLlmReady(saved.ready);
+          })
+          .catch(() => undefined);
+      }
       return;
     }
     setRemoteLlm((current) => (current === null ? current : { ...current, apiKey: "" }));
