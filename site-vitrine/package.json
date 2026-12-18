@@ -5,23 +5,19 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit -p tsconfig.json && vite build && rm -rf dist/vitrine-preview",
+    "build": "tsc --noEmit -p tsconfig.json && vite build && rm -rf dist/vitrine-preview dist/demo",
     "preview": "vite preview --port 4173 --strictPort"
   },
   "dependencies": {
-    "clsx": "^2.1.1",
-    "motion": "^12.0.0",
+    "lucide-react": "^0.469.0",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0",
-    "tailwind-merge": "^3.0.0"
+    "react-dom": "^19.0.0"
   },
   "devDependencies": {
-    "@tailwindcss/vite": "^4.0.0",
     "@types/node": "^22.20.5",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^5.0.0",
-    "tailwindcss": "^4.0.0",
     "typescript": "^5.7.0",
     "vite": "^7.0.0"
   }

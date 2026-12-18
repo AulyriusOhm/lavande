@@ -1,173 +1,61 @@
-# Site vitrine de Lavande
+# Lavande · site public
 
-Application **Vite + React + TypeScript + Tailwind v4** (une page, ancres) servie à la racine de
-**https://lavande.lanro.eu/**, avec une **démo live en lecture seule** de l'application embarquée
-dans une iframe same-origin (`/demo/`). L'endpoint de mise à jour `/updates/` est servi à côté et
-**ne fait pas partie de ce dossier**.
+Vite, React et TypeScript, quatre pages servies à la racine de `https://lavande.lanro.eu/`. Le site ne contient ni webmail ni service de mise à jour. Tout ce qui suit se lance **à la racine du dépôt** avec Node 22.
 
-## Structure
-
-```
-site-vitrine/
-├── index.html                       # entrée Vite : métadonnées FR, script inline anti-flash du thème
-├── package.json / tsconfig.json     # projet autonome (npm install local) — strict, alias @/ → src/
-├── vite.config.ts                   # @vitejs/plugin-react + @tailwindcss/vite, outDir dist/
-├── src/
-│   ├── main.tsx                     # montage React (StrictMode)
-│   ├── App.tsx                      # composition : header + 6 sections + footer, MotionConfig reducedMotion="user"
-│   ├── styles.css                   # tokens Lavande (clair/sombre), halos + grain, polices locales,
-│   │                                # keyframes Magic UI (marquee, shimmer, aurora, shiny)
-│   ├── hooks/useTheme.ts            # thème persisté (lavande.site.theme) + clé démo (lavande.theme)
-│   ├── lib/{utils,layout}.ts        # cn() (clsx + tailwind-merge), conteneurs/rythme de section
-│   └── components/
-│       ├── header.tsx               # header fixe, section active (IntersectionObserver), menu mobile
-│       ├── hero.tsx                 # hero = démo d'abord, marquee des protocoles
-│       ├── demo-stage.tsx           # iframe /demo/?desktop | ?app, toggle PC/téléphone, poster
-│       ├── features.tsx             # BentoGrid (6 cartes, captures theme-aware)
-│       ├── mobile-section.tsx       # 3 châssis téléphone (captures mobile)
-│       ├── flow.tsx                 # 3 étapes mail → tâche → rendez-vous
-│       ├── download.tsx             # RPM / DEB / AppImage / Windows / APK + signatures
-│       ├── security.tsx             # 8 garanties (PGP, trousseau, IA, MCP, paquets signés…)
-│       ├── footer.tsx
-│       ├── icons.tsx                # sprite SVG inline (aucune icône distante)
-│       ├── magicui/                 # composants Magic UI copiés (MIT, en-tête de licence conservé)
-│       │   ├── bento-grid.tsx  bottom  border-beam.tsx  dot-pattern.tsx
-│       │   ├── marquee.tsx  shimmer-button.tsx  animated-shiny-text.tsx  aurora-text.tsx
-│       └── ui/                      # revealed au scroll, cadre d'écran mis à l'échelle, châssis phone,
-│                                    # captures dark/light basculées en CSS, titres de section
-└── public/
-    ├── demo/                        # bundle démo lecture seule (gitignored, régénéré par script)
-    ├── fonts/plus-jakarta-sans-*.woff2 + OFL.txt
-    ├── shots/{pc,mobile}-*-{dark,light}.webp   # 16 captures réelles (PC 1600×1000, mobile 780×1688)
-    └── favicon.svg
+```sh
+npm ci                            # outils de capture et de recette du dépôt
+npm --prefix site-vitrine ci
+npm --prefix site-vitrine run dev
 ```
 
-## Développer, construire, prévisualiser
+## Méthode de mise à jour pour les prochains contributeurs et agents
 
-```bash
-cd site-vitrine
-npm install          # dépendances locales au dossier
-npm run dev          # http://localhost:5173 (sert aussi public/demo/)
-npm run build        # tsc --noEmit puis vite build → site-vitrine/dist/
-npm run preview      # sert dist/ sur http://localhost:4173
-```
+1. Lire `AGENTS.md` à la racine et la tâche Outline. Définir ce qui change pour la personne qui installe Lavande : action, plateforme, prérequis, limites. Distinguer une fonction livrée d’un projet. Pour un travail uniquement vitrine, ne pas modifier le client, le serveur, la version de l’application ni `CHANGELOG.md`.
+2. Vérifier la fonction dans la version distribuée. Pour chaque changement d’écran, se demander quelles captures refaire. Vérifier les conséquences sur les quatre pages et leurs balises `title`, description et Open Graph. Ne pas mettre un bouton vers un fichier ou un dépôt inaccessible.
+3. Modifier la source indiquée ci-dessous, pas `dist/`. Écrire en français courant, vouvoyer, expliquer l’usage avant le protocole. Réserver les détails aux rubriques dépliables et aux pages dédiées. Pas de chiffres de performance invérifiables, de témoignages inventés, de promesse absolue sur les données, de CDN ou de suivi d’audience.
+4. Refaire les captures concernées, exécuter la recette locale, inspecter les rendus et vérifier les liens publics si la version est déjà publiée. Documenter les écarts. Mettre à jour la tâche Outline en distinguant **préparé** et **publié**.
 
-## Régénérer la démo embarquée (avant le build du site)
+### Où modifier quoi ?
 
-`public/demo/` est produit depuis les sources de l'application, jamais édité à la main :
-
-```bash
-bash scripts/build-vitrine-demo.sh     # depuis la racine du dépôt
-cd site-vitrine && npm run build       # le build copie public/demo/ dans dist/demo/
-```
-
-L'ordre compte : le script écrit dans `site-vitrine/public/demo/`, que Vite recopie tel quel dans
-`dist/`. Une release (`scripts/release.sh`) archive `site-vitrine/dist/`, donc la démo doit avoir
-été régénérée **avant** le `npm run build` du site.
-
-## Contraintes runtime (tenues)
-
-- **Zéro requête réseau hors du domaine** : polices (`public/fonts/`), favicon, captures
-  (`public/shots/`), icônes (SVG inline) et démo (`/demo/`) sont locaux. Aucun CDN, aucune police
-  distante, aucun script tiers.
-- **Démo same-origin en lecture seule** : iframe `/demo/?desktop` (PC) ou `/demo/?app` (téléphone),
-  bandeau « Démo · lecture seule » fourni par le bundle, zéro mutation, zéro réseau.
-- **Viewport logique fixe** : l'iframe fait toujours 1280×800 (PC) ou 390×844 (phone) et est mise à
-  l'échelle par `transform: scale()` calculé au `ResizeObserver` — le layout interne de l'app ne
-  casse jamais et les clics restent justes.
-- **Thème synchrone** : le toggle écrit `lavande.site.theme` (site) et `lavande.theme` `{mode}`
-  (clé partagée avec l'app dans l'iframe), puis recharge l'iframe ; le thème est appliqué avant le
-  premier rendu par un script inline dans `index.html` (pas de flash), sombre par défaut.
-- **Accessibilité** : `lang="fr"`, landmarks, lien d'évitement, `alt` français, `title` sur l'iframe,
-  focus visible, `aria-pressed` sur les bascules, contrastes AA, `prefers-reduced-motion` respecté.
-
-## Vérifier avant de publier
-
-```bash
-# depuis la racine du dépôt, après npm run build dans site-vitrine/
-node scripts/check-vitrine-site.mjs
-```
-
-Le script sert `site-vitrine/dist/` en local et vérifie : toutes les requêtes sont same-origin,
-zéro erreur console, thème sombre → clair persisté + captures basculées + iframe rechargée dans le
-bon thème, bascule PC ↔ téléphone (`?desktop` / `?app`) avec bandeau de démo dans les deux modes,
-ancres atterrissant sous le header, absence de débordement horizontal en 390 / 768 / 1440, liens de
-téléchargement présents. Il écrit aussi `artifacts/vitrine-site-{dark,light,mobile}.png`.
-
-## Déployer avec nginx
-
-Le site est prévu pour être servi **à la racine** : les liens de téléchargement sont absolus
-(`/updates/…`). `scripts/release.sh` produit `vitrine.tar.gz` à partir de `site-vitrine/dist/`.
-
-```bash
-# /updates/ est servi par le même serveur : on déploie le site à côté, sans y toucher.
-tar -xzf vitrine.tar.gz -C /srv/www/lavande
-# /srv/www/lavande/index.html, /srv/www/lavande/assets/…, /srv/www/lavande/demo/…
-# /srv/www/lavande/updates/  ← inchangé (dossier séparé)
-```
-
-```nginx
-server {
-    listen 443 ssl;
-    http2 on;
-    server_name lavande.lanro.eu;
-
-    root /srv/www/lavande;          # contenu de site-vitrine/dist/
-    index index.html;
-    charset utf-8;
-
-    location / {
-        try_files $uri $uri/ =404;
-    }
-
-    # Endpoint de l'auto-updater : dossier séparé, à ne pas modifier ici.
-    location /updates/ {
-        alias /srv/www/lavande-updates/;
-        autoindex off;
-        add_header Cache-Control "no-cache";
-    }
-
-    # Cache long pour les assets versionnés par leur contenu (Vite les hache).
-    location ~* \.(?:css|js|svg|woff2|webp)$ {
-        add_header Cache-Control "public, max-age=604800";
-        try_files $uri =404;
-    }
-
-    add_header X-Content-Type-Options "nosniff" always;
-    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
-}
-```
-
-Après déploiement :
-
-```bash
-curl -sI https://lavande.lanro.eu/ | head -1
-curl -sI https://lavande.lanro.eu/demo/ | head -1
-curl -s  https://lavande.lanro.eu/updates/latest.json | head -c 80
-```
-
-## Téléchargements (version 0.2.4)
-
-| Lien | Fichier attendu dans `/updates/` |
+| Besoin | Source de vérité et fichier à modifier |
 | --- | --- |
-| `src/components/download.tsx` | `Lavande_0.2.4_amd64.AppImage.tar.gz` (recommandé) |
-| `src/components/download.tsx` | `Lavande-0.2.4-1.x86_64.rpm` |
-| `src/components/download.tsx` | `Lavande_0.2.4_amd64.deb` |
-| `src/components/download.tsx` | `Lavande_0.2.0_x64-setup.exe` |
-| `src/components/download.tsx` / `mobile-section.tsx` | `Lavande.apk` |
-| `src/components/download.tsx` / `footer.tsx` | `latest.json`, `lavande-release.asc` |
+| Accroche, mode autonome et mode client-serveur | `site-vitrine/src/App.tsx`. Vérifier `docs/CLIENT_SERVER.md` et `docs/SELFHOST.md`. |
+| Légendes, écrans, zoom, texte sur l’IA | `src/components/gallery.tsx` dans la vitrine. Vérifier `src/lib/llm.ts`, `src/desktop/settings.tsx` et `src/screens/settings-screen.tsx` du **client**. Ne pas confondre modèle de décision et LLM de rédaction. |
+| Formats, architectures et ordre | `src/components/download.tsx` : `recommended` (DEB, RPM, APK) et `others` (AppImage, Windows moins testé). Vérifier les noms dans `scripts/release.sh` et `scripts/release-updater.mjs`. |
+| Version distribuée | `site-vitrine/package.json`, synchronisé par `scripts/release.sh`. Les URL et le cache des images reprennent cette version. Pas de numéro en dur dans le JSX. |
+| Notes | `CHANGELOG.md` à la racine, format `docs/PATCHNOTES.md`. L’accueil et `/notes/` lisent `src/lib/changelog.ts`. Ne pas recopier une note dans le JSX. Préserver `/notes/#vX.Y.Z`, la recherche et les quatre filtres. |
+| Hébergement | `src/components/selfhost-page.tsx`, à confronter à `docs/SELFHOST.md` et `docker-compose.yml`. Le serveur nécessite les sources ; le dépôt n’est pas encore ouvert. Lors de son ouverture (#95), vérifier l’accès **sans session**, puis actualiser cette page et `download.tsx`. |
+| Données et droits | `src/components/privacy.tsx`. Revoir stockage autonome et serveur, OAuth, fournisseurs IA et flux externes. Dater toute modification de fond. |
+| Navigation et identité | `src/components/layout.tsx`, `src/styles.css`, `src/lib/theme-constants.ts`. Le thème est initialisé par `vite.config.ts` avant le rendu via `<!--theme-boot-->`. Conserver cette balise dans les quatre HTML. |
 
-Pour une nouvelle version : mettre à jour le numéro dans `download.tsx` (texte « Version 0.2.4 »,
-noms de fichiers et `href`). Le reste du site ne dépend pas du numéro.
+## Captures reproductibles
 
-## Composants Magic UI (MIT)
+Prérequis : Chromium (Playwright du dépôt ou `CHROMIUM_BIN`), polices système, FFmpeg avec `libwebp` (`FFMPEG` si hors PATH). Pour un environnement minimal, `scripts/e2e/lib.mjs` accepte `PLAYWRIGHT_LD_PATH` et `FONTCONFIG_FILE`.
 
-Copiés depuis `magicuidesign/magicui` (branche `main`, `apps/www/registry/magicui/`) puis adaptés :
-`bento-grid`, `shimmer-button`, `border-beam`, `dot-pattern`, `marquee`, `animated-shiny-text`,
-`aurora-text`. Adaptations : `framer-motion` → `motion/react`, icônes Radix → SVG inline, `cn` local
-(`clsx` + `tailwind-merge`), utilitaires Tailwind v4 non disponibles remplacés par des styles
-inline. Chaque fichier conserve son en-tête de licence et la mention de la source.
+```sh
+node scripts/capture-vitrine.mjs
+# Ou, uniquement pour une vue qui change :
+SHOTS_FILTER=pc-inbox,mobile-inbox node scripts/capture-vitrine.mjs
+```
 
-## Police
+- Le script lance le vrai front local en mode données fictives, via `?desktop` ou `?app`, dans des contextes vierges. Ne jamais utiliser un compte ou un serveur réel. Les appels API et les requêtes distantes sont bloqués. Ne pas capturer l’écran du poste de travail.
+- Les PNG de contrôle restent dans `artifacts/vitrine-shots/`. Versionner les WebP de `site-vitrine/public/shots/` pour les deux thèmes : `pc-*` en 1600 × 1000, `mobile-*` en 780 × 1688. Vérifier absence d’erreur, d’informations privées, de menus flottants involontaires et de texte tronqué par le cadrage. « Orchidée » est le thème sombre de l’application.
+- Pour ajouter un écran : créer un scénario dans `PC_SHOTS` ou `MOBILE_SHOTS`, attendre un élément accessible propre à la vue, puis l’inscrire dans `views` (paire ordinateur/Android) ou `shots` (écran seul) de `gallery.tsx`. Le contrôle compare les fichiers au contenu réellement parcouru. Une modification des réglages IA nécessite aussi de vérifier le recadrage `.setting` dans `styles.css` ; la visionneuse doit toujours montrer l’écran entier.
+- Ne pas réintroduire l’iframe de démonstration. La construction du site exclut l’éventuel ancien `public/demo/`. Les illustrations locales jour/nuit sont `public/valensole*.webp` et `public/soir*.webp`. Les polices Fraunces et Plus Jakarta Sans sont sous SIL OFL, licences dans `public/fonts/`.
 
-Plus Jakarta Sans, SIL Open Font License 1.1 — licence complète dans `public/fonts/OFL.txt`.
+## Recette et publication
+
+```sh
+npm run check:changelog
+npm --prefix site-vitrine run build
+node scripts/check-vitrine-site.mjs
+npm --prefix site-vitrine audit --omit=dev --audit-level=high
+# Si les paquets de cette version sont déjà publics :
+CHECK_PUBLIC=1 node scripts/check-vitrine-site.mjs
+```
+
+Le contrôle sert `site-vitrine/dist/` en local, parcourt les captures, vérifie les thèmes et le clavier, les téléchargements, les ancres, les notes et les quatre pages de 320 à 1440 px. Examiner `artifacts/vitrine-site-{light,dark,mobile}.png`, puis tester les animations sans réduction de mouvement avec `npm --prefix site-vitrine run preview`. `CHECK_PUBLIC=1` compare aussi la version au manifeste public et envoie des requêtes HEAD aux paquets et à la clé GPG. Cela ne vérifie pas les signatures.
+
+Windows : `scripts/release.sh` définit `VITE_WINDOWS_AVAILABLE=1` uniquement si l’installeur de **cette** version est dans le staging. Pour une vitrine seule, n’activer cette variable au build **et** au contrôle que si le fichier `Lavande_X.Y.Z_x64-setup.exe` est réellement publié. Sinon l’interface indique son indisponibilité, sans lien cassé.
+
+Une publication du site seul ne nécessite **aucune release**. Après accord, sauvegarder la vitrine existante, transférer uniquement le contenu de `site-vitrine/dist/` à la racine web via Nihyl. Ne jamais supprimer la racine ni synchroniser avec `--delete` : `/updates/` est indépendant. Ne pas toucher au webmail. Vérifier ensuite les quatre pages, leurs bundles et images, les liens de téléchargement, le manifeste inchangé et les éventuels caches de `/shots/`. Le retrait de l’ancienne route `/demo/` sur le serveur est une opération distincte.

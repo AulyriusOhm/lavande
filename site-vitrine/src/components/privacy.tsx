@@ -1,264 +1,100 @@
-import type { ReactNode } from "react";
-
-import { Icon } from "@/components/icons";
-import { useTheme } from "@/hooks/useTheme";
-import { container } from "@/lib/layout";
-import { BrandLogo } from "@/components/brand-logo";
-import { cn } from "@/lib/utils";
-
-const REPO = "https://git.lanro.eu/Roman/lavande";
-const CONTACT = "lavande@lanro.eu";
-const UPDATED = "21/11/2026";
-
-const PROSE = "max-w-[46rem]";
-
-function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
-  return (
-    <section aria-labelledby={id} className="mt-11">
-      <h2 id={id} className="text-[clamp(1.32rem,2.5vw,1.7rem)] text-ink">
-        {title}
-      </h2>
-      <div className="mt-3 space-y-3.5 text-[1rem] leading-relaxed text-ink-soft">{children}</div>
-    </section>
-  );
-}
-
-function List({ children }: { children: ReactNode }) {
-  return <ul className="list-disc space-y-2 pl-5 marker:text-accent">{children}</ul>;
-}
-
-function Ext({ href, children }: { href: string; children: ReactNode }) {
-  return (
-    <a
-      href={href}
-      className="inline-flex items-center gap-1 font-semibold text-accent-ink no-underline transition-colors hover:text-ink"
-    >
-      {children}
-      <Icon name="external" className="size-3.5 shrink-0" />
-    </a>
-  );
-}
-
-function Code({ children }: { children: ReactNode }) {
-  return (
-    <code className="rounded-md border border-line bg-surface-2 px-1.5 py-0.5 font-mono text-[0.86em] text-ink">
-      {children}
-    </code>
-  );
-}
+import { Layout } from "@/components/layout";
 
 export function PrivacyPage() {
-  const { theme, toggle } = useTheme();
-  const nextTheme = theme === "dark" ? "clair" : "sombre";
-
   return (
-    <>
-      <a
-        href="#contenu"
-        className="sr-only rounded-b-xl bg-accent-strong px-4 py-2.5 text-sm font-bold text-white no-underline focus:not-sr-only focus:fixed focus:top-0 focus:left-1/2 focus:z-[70] focus:-translate-x-1/2"
-      >
-        Aller au contenu
-      </a>
-
-      <header className="border-b border-line">
-        <div className={`${container} flex min-h-[4.4rem] items-center gap-3`}>
-          <a href="/" className="inline-flex items-center gap-2.5 text-ink no-underline">
-            <BrandLogo className="size-9 rounded-xl shadow-[0_8px_20px_-8px_var(--glow)]" />
-            <span className="text-[1.05rem] font-extrabold tracking-[-0.025em]">Lavande</span>
-          </a>
-
-          <div className="ml-auto flex items-center gap-2">
-            <a
-              href="/"
-              className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface/80 px-4 py-2 text-[0.84rem] font-semibold text-ink-soft no-underline transition-colors hover:border-accent-ring hover:bg-surface-2 hover:text-ink"
-            >
-              <Icon name="chevronLeft" className="size-4" />
-              Retour au site
-            </a>
-            <button
-              type="button"
-              onClick={toggle}
-              aria-pressed={theme === "light"}
-              aria-label={`Passer en thème ${nextTheme}`}
-              title={`Thème ${nextTheme}`}
-              className="grid size-10 place-items-center rounded-full border border-line bg-surface/80 text-ink-soft transition-colors hover:border-accent-ring hover:bg-surface-2 hover:text-ink"
-            >
-              <Icon name={theme === "dark" ? "sun" : "moon"} className="size-[1.15rem]" />
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <main id="contenu" className={cn(container, "py-12 sm:py-16")}>
-        <article className={PROSE}>
-          <p className="text-[0.72rem] font-extrabold tracking-[0.14em] text-accent-ink uppercase">
-            Confidentialité
-          </p>
-          <h1 className="mt-4 text-[clamp(2rem,5vw,2.9rem)] text-ink">Politique de confidentialité</h1>
-          <p className="mt-4 text-[1.06rem] leading-relaxed text-ink-soft">
-            Lavande est une application <strong className="font-semibold text-ink">local-first</strong> : vos mails,
-            votre agenda et vos tâches restent sur votre appareil. Aucun serveur Lavande ne les reçoit. Cette page
-            détaille, sans formule vague, ce qui est stocké, où, et ce qui sort de votre machine — et sous votre
-            contrôle.
-          </p>
-          <p className="mt-3 text-[0.86rem] text-ink-muted">Dernière mise à jour : {UPDATED}</p>
-
-          <Section id="qui-sommes-nous" title="Qui sommes-nous">
-            <p>
-              Lavande est un projet personnel open source développé par Roman. Il n’existe ni société, ni équipe
-              support : le code source est public sur <Ext href={REPO}>le dépôt du projet</Ext>, et le site comme
-              l’application sont auto-hébergés.
-            </p>
-            <p>
-              Pour toute question relative à cette politique, contactez{" "}
-              <Ext href={`mailto:${CONTACT}`}>{CONTACT}</Ext> — un ticket sur le dépôt convient aussi.
-            </p>
-          </Section>
-
-          <Section id="local-first" title="Le principe local-first">
-            <p>
-              Aucun serveur Lavande ne collecte, ne stocke ni ne relaie vos données. Le démon de l’application tourne
-              sur votre propre machine, à l’adresse <Code>127.0.0.1</Code> : l’interface lui parle en local, et lui
-              seul dialogue avec vos fournisseurs de mail et d’agenda.
-            </p>
-            <p>
-              Il n’y a donc pas de compte Lavande, pas de synchronisation dans le cloud, pas de base de données
-              distante à consulter ni à supprimer.
-            </p>
-          </Section>
-
-          <Section id="donnees-locales" title="Données stockées sur votre appareil">
-            <p>Lavande conserve localement, dans une base SQLite sur l’appareil :</p>
-            <List>
-              <li>les en-têtes des mails synchronisés ;</li>
-              <li>le corps des mails que vous ouvrez ;</li>
-              <li>les pièces jointes, téléchargées à la demande ;</li>
-              <li>un index de recherche construit à partir de ces contenus.</li>
-            </List>
-            <p>
-              Pour tout effacer, retirez le compte dans <strong className="font-semibold text-ink">Réglages →
-              Comptes</strong> : ses données locales et ses secrets sont supprimés.
-            </p>
-          </Section>
-
-          <Section id="secrets" title="Secrets et authentification">
-            <p>
-              Les mots de passe et les tokens OAuth sont conservés dans le trousseau système de l’appareil (à défaut,
-              dans un fichier local chiffré). Ils ne quittent l’appareil que pour l’authentification directe auprès
-              de votre fournisseur.
-            </p>
-          </Section>
-
-          <Section id="flux-mail" title="Flux mail et OAuth Google">
-            <p>
-              Les échanges IMAP et SMTP sont chiffrés (TLS) et se font en direct entre votre appareil et votre
-              fournisseur — Gmail, Outlook, un serveur personnel. Aucune donnée mail ne transite par
-              lavande.lanro.eu.
-            </p>
-            <p>
-              Si vous connectez un compte Google, l’application demande les autorisations suivantes lors du
-              consentement :
-            </p>
-            <List>
-              <li>
-                <Code>https://mail.google.com/</Code> — lecture et envoi de mail ;
-              </li>
-              <li>
-                <Code>https://www.googleapis.com/auth/calendar</Code> — accès à l’agenda ;
-              </li>
-              <li>
-                <Code>openid</Code> et <Code>email</Code> — identité au moment du consentement.
-              </li>
-            </List>
-            <p>
-              Ces autorisations servent uniquement à la synchronisation. Le refresh token est stocké localement et
-              reste révocable à tout moment depuis{" "}
-              <Ext href="https://myaccount.google.com/permissions">les autorisations de votre compte Google</Ext>.
-            </p>
-            <p>
-              Transparence : l’application n’est pas vérifiée par Google. L’écran de consentement affiche donc un
-              avertissement « application non vérifiée », que vous pouvez contourner en connaissance de cause.
-            </p>
-          </Section>
-
-          <Section id="ia" title="Intelligence artificielle optionnelle">
-            <p>
-              Les fonctions d’IA sont désactivables dans <strong className="font-semibold text-ink">Réglages</strong>.
-              Quand elles sont actives, les envois se font vers l’endpoint d’inférence que <em>vous</em> configurez
-              (préréglage NeuralWatt), jamais vers un serveur Lavande :
-            </p>
-            <List>
-              <li>
-                le triage automatique envoie les métadonnées et un extrait du mail — expéditeur, sujet, date,
-                aperçu ;
-              </li>
-              <li>
-                les fonctions avancées (tâches, rendez-vous, résumés) envoient le contenu que vous sélectionnez au
-                modèle configuré ;
-              </li>
-              <li>le garde-fou avant envoi analyse le brouillon via ce même endpoint.</li>
-            </List>
-            <p>Sans configuration IA, rien ne sort de l’appareil.</p>
-          </Section>
-
-          <Section id="pgp" title="Chiffrement PGP">
-            <p>
-              Les clés PGP et le déchiffrement sont entièrement locaux : les clés privées ne quittent pas l’appareil
-              et le contenu déchiffré n’est transmis à aucun service.
-            </p>
-          </Section>
-
-          <Section id="mises-a-jour" title="Mises à jour et journaux">
-            <p>
-              Pour vérifier les mises à jour, l’application consulte{" "}
-              <Ext href="https://lavande.lanro.eu/updates/latest.json">
-                https://lavande.lanro.eu/updates/latest.json
-              </Ext>
-              .
-            </p>
-            <p>
-              Comme tout serveur web, celui de lavande.lanro.eu journalise les requêtes qu’il reçoit : adresse IP,
-              horodatage et URL demandée. Ces journaux ne sont ni analysés ni recoupés.
-            </p>
-          </Section>
-
-          <Section id="site-vitrine" title="Site vitrine">
-            <p>
-              Ce site n’utilise aucun cookie, aucun traceur et aucune solution d’analytics. Seul votre choix de thème
-              clair ou sombre est conservé dans le <Code>localStorage</Code> du navigateur : c’est un stockage
-              strictement fonctionnel, qui ne vous identifie pas.
-            </p>
-          </Section>
-
-          <Section id="vos-droits" title="Vos droits et contact">
-            <p>
-              Toutes vos données étant sur votre appareil, vous les contrôlez directement : consultation, export et
-              suppression se font depuis l’application, sans intermédiaire et sans demande à formuler.
-            </p>
-            <p>
-              Pour une question sur cette politique : <Ext href={`mailto:${CONTACT}`}>{CONTACT}</Ext> (ou un
-              ticket sur <Ext href={REPO}>le dépôt du projet</Ext>).
-            </p>
-          </Section>
-        </article>
-      </main>
-
-      <footer className="mt-10 border-t border-line bg-surface/30">
-        <div
-          className={cn(
-            container,
-            "flex flex-col gap-3 py-7 text-[0.82rem] text-ink-muted sm:flex-row sm:items-center sm:justify-between",
-          )}
-        >
-          <p>© {new Date().getFullYear()} Lavande · auto-hébergé</p>
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-            <a href="/" className="font-semibold text-ink-soft no-underline transition-colors hover:text-ink">
-              Retour au site
-            </a>
-            <Ext href={REPO}>Code source</Ext>
-          </div>
-        </div>
-      </footer>
-    </>
+    <Layout>
+      <article className="document">
+        <p className="kicker">Mise à jour le 18 décembre 2026</p>
+        <h1>
+          Politique de <em>confidentialité.</em>
+        </h1>
+        <p>
+          Lavande est un projet personnel développé par Roman. Le site lavande.lanro.eu distribue
+          l’application et ses mises à jour. Il n’héberge pas votre courrier.
+        </p>
+        <h2 id="local-first">Où sont stockées vos données ?</h2>
+        <p>
+          <strong>En mode autonome,</strong> l’application communique directement avec vos fournisseurs de
+          mail et de calendrier. Le service local conserve dans SQLite les en-têtes synchronisés, les messages
+          ouverts et l’index de recherche. Les pièces jointes sont téléchargées à la demande. Les mots de
+          passe et jetons sont conservés dans le trousseau du système ou dans un fichier local chiffré.
+        </p>
+        <p>
+          <strong>En mode client-serveur,</strong> les applications et le webmail se connectent à l’instance
+          que vous choisissez. Elle centralise les connexions aux fournisseurs, le cache des messages et
+          calendriers, les tâches, les secrets des comptes et les résultats d’IA. Son administrateur contrôle
+          la machine et les sauvegardes. N’utilisez qu’un serveur de confiance.
+        </p>
+        <p>
+          Chaque appareil associé dispose d’un jeton révocable. Si les notifications ntfy sont configurées, le
+          serveur envoie un signal de réveil sans sujet ni expéditeur. L’application interroge ensuite votre
+          instance.
+        </p>
+        <h2 id="flux-mail">Fournisseurs et autorisations Google</h2>
+        <p>
+          Votre fournisseur traite votre courrier, que l’accès se fasse depuis votre appareil ou depuis votre
+          serveur. Pour un compte Google, les autorisations demandées sont :
+        </p>
+        <ul>
+          <li>
+            <code>https://mail.google.com/</code> pour lire et envoyer du courrier ;
+          </li>
+          <li>
+            <code>https://www.googleapis.com/auth/calendar</code> pour accéder à l’agenda ;
+          </li>
+          <li>
+            <code>openid</code> et <code>email</code> pour identifier le compte autorisé.
+          </li>
+        </ul>
+        <p>
+          Lavande utilise ces accès pour les fonctions de messagerie et d’agenda. Google peut signaler une
+          application non vérifiée. Vérifiez les autorisations avant d’accepter. Vous pouvez les retirer
+          depuis <a href="https://myaccount.google.com/permissions">votre compte Google</a>.
+        </p>
+        <h2 id="ia">Intelligence artificielle facultative</h2>
+        <p>
+          Sans modèle configuré, Lavande n’envoie pas de messages à un fournisseur d’IA. Si vous activez ces
+          fonctions, les demandes partent vers le service choisi dans les réglages, depuis l’appareil en mode
+          autonome ou depuis votre instance en mode serveur.
+        </p>
+        <ul>
+          <li>Le tri automatique peut transmettre l’expéditeur, la date, le sujet et un extrait du mail.</li>
+          <li>
+            Les résumés, analyses et suggestions de tâches ou de rendez-vous peuvent inclure le contenu des
+            messages concernés.
+          </li>
+          <li>
+            La correction, la réécriture et la vérification avant envoi peuvent transmettre votre brouillon.
+          </li>
+        </ul>
+        <p>
+          Consultez les règles de conservation de votre fournisseur avant d’activer l’analyse de messages
+          sensibles. Vous pouvez limiter le périmètre analysé et désactiver ces fonctions dans les réglages.
+        </p>
+        <h2 id="pgp">Chiffrement PGP</h2>
+        <p>
+          PGP est facultatif et se configure par compte. Il ne chiffre pas tous vos messages par défaut.
+          Gardez une copie protégée de vos clés privées et vérifiez l’empreinte des clés de vos
+          correspondants.
+        </p>
+        <h2 id="mises-a-jour">Site et mises à jour</h2>
+        <p>
+          Pour vérifier les mises à jour, l’application consulte{" "}
+          <a href="/updates/latest.json">le manifeste de version</a>. Le serveur web journalise l’adresse IP,
+          l’heure et l’URL demandée. Ces journaux ne sont ni analysés ni recoupés.
+        </p>
+        <p>
+          Le site n’utilise ni cookies, ni traceurs, ni service de mesure d’audience. Seul le choix du thème
+          est enregistré dans le stockage local du navigateur.
+        </p>
+        <h2 id="vos-droits">Suppression et contact</h2>
+        <p>
+          Retirez un compte depuis Réglages → Comptes pour supprimer ses données locales. Cela ne supprime pas
+          la boîte chez le fournisseur. En mode serveur, pensez aussi aux données et sauvegardes détenues par
+          l’administrateur de l’instance. Pour toute question, écrivez à{" "}
+          <a href="mailto:lavande@lanro.eu">lavande@lanro.eu</a>.
+        </p>
+      </article>
+    </Layout>
   );
 }

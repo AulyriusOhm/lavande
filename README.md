@@ -281,9 +281,10 @@ Ce que le verrou retire du bundle :
   réglages (« Voir la maquette PC », « Aperçu de la maquette mobile »), les badges « maquette PC » et
   « design preview », la légende sous la maquette mobile (`src/App.tsx`).
 
-### Démo lecture seule (site vitrine)
+### Démo lecture seule (développement)
 
-`bash scripts/build-vitrine-demo.sh` produit le bundle embarqué par le site vitrine sous `/demo/`
+La [vitrine](site-vitrine/README.md) utilise des captures de l’application et ne publie plus la démo.
+`bash scripts/build-vitrine-demo.sh` produit encore le bundle local de test sous `/demo/`
 (`site-vitrine/public/demo`) :
 
 ```bash

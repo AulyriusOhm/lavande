@@ -1,4 +1,5 @@
 import { chromium } from "playwright-core";
+import { launchBrowser } from "./e2e/lib.mjs";
 import { createServer } from "vite";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, statSync } from "node:fs";
@@ -6,7 +7,7 @@ import { mkdirSync, rmSync, statSync } from "node:fs";
 process.env.VITE_MAIL_BACKEND = "demo";
 delete process.env.VITE_DISTRIBUTION;
 
-const FFMPEG = "/home/roman/.local/bin/ffmpeg";
+const FFMPEG = process.env.FFMPEG ?? "ffmpeg";
 const RAW_DIR = "artifacts/vitrine-shots";
 const OUT_DIR = "site-vitrine/public/shots";
 const PORT = 1426;
@@ -55,7 +56,7 @@ function encode(rawPath, outPath, width, maxKb) {
 const images = [];
 
 async function capture(context, name, theme, spec, ready, act, hash = "") {
-  const url = spec === PC ? `${BASE}/?desktop${hash}` : `${BASE}/${hash}`;
+  const url = `${BASE}/?${spec === PC ? "desktop" : "app"}${hash}`;
   const raw = `${RAW_DIR}/${name}-${theme}.png`;
   const out = `${OUT_DIR}/${name}-${theme}.webp`;
   let lastError = "";
@@ -65,7 +66,11 @@ async function capture(context, name, theme, spec, ready, act, hash = "") {
     const errors = [];
     page.on("pageerror", (error) => errors.push(String(error)));
     try {
-      await page.route("**/api/**", (route) => route.abort());
+      await page.route("**/*", (route) => {
+        const url = new URL(route.request().url());
+        if (url.origin !== BASE || url.pathname.startsWith("/api/")) return route.abort();
+        return route.continue();
+      });
       await page.goto(url, { waitUntil: "domcontentloaded", timeout: 20_000 });
       await page.waitForSelector(ready, { timeout: 15_000 });
       if (await page.locator("vite-error-overlay").count()) throw new Error("overlay d'erreur Vite");
@@ -73,7 +78,9 @@ async function capture(context, name, theme, spec, ready, act, hash = "") {
       await page.waitForTimeout(SETTLE);
       if (await page.locator("vite-error-overlay").count()) throw new Error("overlay d'erreur Vite");
       if ((await page.evaluate(() => document.body.innerText.length)) < 150) throw new Error("page vide");
-      await page.screenshot({ path: raw });
+      await page.mouse.move(0, 0);
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({ path: raw, animations: "disabled" });
       const encoded = encode(raw, out, spec.width, spec.maxKb);
       images.push({ file: out, ...encoded });
       const detail = `q${encoded.quality}${attempt > 1 ? ` · essai ${attempt}` : ""}${errors.length ? ` · erreurs JS : ${errors[0]}` : ""}`;
@@ -139,7 +146,13 @@ const PC_SHOTS = [
   {
     name: "pc-settings",
     hash: "#settings",
-    ready: "h1",
+    ready: '[aria-label="Sections des réglages"]',
+    act: async (page) => {
+      await page.getByRole("button", { name: "Intelligence artificielle", exact: true }).click();
+      await page.getByLabel("Fournisseur du modèle IA", { exact: true }).evaluate((el) => {
+        el.scrollIntoView({ block: "center", behavior: "instant" });
+      });
+    },
   },
   {
     name: "pc-compose",
@@ -205,20 +218,17 @@ const server = await createServer({
   configFile: "vite.config.ts",
   root: process.cwd(),
   cacheDir: CACHE_DIR,
+  plugins: [{
+    name: "vitrine-sans-api",
+    configResolved(config) { delete config.server.proxy; },
+  }],
   server: { host: "127.0.0.1", port: PORT, strictPort: true },
 });
 await server.listen();
 
 const browser = process.env.CDP_URL
   ? await chromium.connectOverCDP(process.env.CDP_URL)
-  : await chromium.launch({
-      executablePath: `${process.env.HOME}/.cache/ms-playwright/chromium-1254/chrome-linux64/chrome`,
-      env: {
-        ...process.env,
-        LD_LIBRARY_PATH: "/tmp/chromedeps/root/usr/lib/x86_64-linux-gnu",
-        FONTCONFIG_FILE: "/tmp/chromedeps/fonts.conf",
-      },
-    });
+  : await launchBrowser();
 
 const filterSet = process.env.SHOTS_FILTER
   ? new Set(process.env.SHOTS_FILTER.split(",").map((s) => s.trim()).filter(Boolean))

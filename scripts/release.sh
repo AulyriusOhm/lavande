@@ -22,7 +22,7 @@ usage() {
 usage : bash scripts/release.sh [VERSION] [--notes "texte"]
 
   VERSION        version à publier ; bumpée dans package.json, package-lock.json,
-                 src-tauri/tauri.conf.json et site-vitrine/src/components/download.tsx.
+                 src-tauri/tauri.conf.json et site-vitrine/package.json.
                  Sans argument : reconstruit la version courante.
   --notes texte  surcharge manuelle (déconseillé : par défaut les notes structurées
                  sont extraites et validées depuis CHANGELOG.md — voir docs/PATCHNOTES.md)
@@ -120,9 +120,6 @@ PY
   sed -i "s/\"version\": \"$OLD_VERSION\"/\"version\": \"$VERSION\"/" src-tauri/tauri.conf.json
   grep -q "\"version\": \"$VERSION\"" src-tauri/tauri.conf.json ||
     die "src-tauri/tauri.conf.json : version $VERSION absente après bump"
-  sed -i "s/^const VERSION = \".*\";$/const VERSION = \"$VERSION\";/" site-vitrine/src/components/download.tsx
-  grep -q "^const VERSION = \"$VERSION\";$" site-vitrine/src/components/download.tsx ||
-    die "site-vitrine/src/components/download.tsx : constante VERSION non passée à $VERSION"
 fi
 cargo update --manifest-path server/Cargo.toml --offline -p lavande-sync
 echo "   version préparée : $VERSION"
@@ -207,11 +204,7 @@ apk_source="$UPDATER_DIR/Lavande.apk"
 [ -f "$apk_source" ] || apk_source=artifacts/apk/Lavande.apk
 [ -f "$apk_source" ] || die "APK introuvable (ni $UPDATER_DIR/Lavande.apk ni artifacts/apk/Lavande.apk)"
 cp "$apk_source" "$STAGING_DIR/"
-# Rebuild vitrine + démo embarquée après le bump : le dist sur disque peut dater
-# d'un build « aperçu portail » (base /lavande/vitrine-preview/) qui casse le site
-# en production (assets 404 → écran noir/blanc). La démo est rebuildée avec --base
-# /demo/, puis la vitrine (base /) la copie dans dist/demo et inclut la version bumpée.
-bash scripts/build-vitrine-demo.sh
+# La vitrine lit la version de son package.json et embarque les captures validées.
 export VITE_WINDOWS_AVAILABLE=0
 if [ -f "$STAGING_DIR/Lavande_${VERSION}_x64-setup.exe" ]; then
   export VITE_WINDOWS_AVAILABLE=1
