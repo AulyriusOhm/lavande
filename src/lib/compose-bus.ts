@@ -21,7 +21,7 @@ export type ComposeMessage =
   | { kind: "sent" }
   | { kind: "send-failed"; message: string }
   | { kind: "focus" }
-  | { kind: "closed" }
+  | { kind: "closed"; discard?: boolean }
   | { kind: "dock" };
 
 export type ComposeBus = {

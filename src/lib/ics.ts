@@ -440,6 +440,7 @@ export function useIcsState(): [IcsState, (next: IcsState) => void] {
   const setIcsState = useCallback((next: IcsState) => {
     setState(next);
     saveIcsState(next);
+    window.dispatchEvent(new Event(ICS_CHANGE_EVENT));
   }, []);
 
   return [state, setIcsState];
@@ -1190,7 +1191,9 @@ export function useCalendarSources(notify: (message: string) => void): CalendarS
     if (isIcsCalendar(def)) return icsUrlOf(def) ?? "fichier importé";
     const ref = googleRefOf(def);
     if (ref) {
-      const email = accounts.find((account) => account.id === ref.accountId)?.email;
+      const email =
+        googleConnected.find((account) => account.id === ref.accountId)?.email ??
+        accounts.find((account) => account.id === ref.accountId)?.email;
       return `${email ?? ref.accountId} · ${ref.calendarId}`;
     }
     const sourceId = caldavSourceIdOf(def);

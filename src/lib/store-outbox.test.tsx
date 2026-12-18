@@ -256,9 +256,11 @@ describe("cache de lecture hors-ligne", () => {
     mockBackend({ failThreads: true });
     const { result } = mount();
 
-    await waitFor(() => expect(result.current.mails).toHaveLength(2));
+    await waitFor(() => {
+      expect(result.current.mails).toHaveLength(2);
+      expect(typeof result.current.offlineAt).toBe("number");
+    });
     expect(result.current.mails[0].subject).toBe("Sujet 1");
-    expect(typeof result.current.offlineAt).toBe("number");
     expect(result.current.notices.at(-1)?.message).toMatch(/^Hors-ligne · dernière synchro /);
   });
 

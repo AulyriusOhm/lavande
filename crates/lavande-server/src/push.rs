@@ -111,14 +111,15 @@ pub(crate) fn mail_arrival(event: &Event) -> bool {
     matches!(event.kind, "mail" | "folder-updated")
 }
 
-/// Le mail qui vient d'arriver justifie-t-il un réveil ? La même condition que la
-/// notification du client : le triage l'a jugé notifiable, ou il porte un code
-/// TOTP (que l'utilisateur veut voir tout de suite).
+/// Le mail qui vient d'arriver justifie-t-il un réveil ? Un mail sans décision
+/// de triage (modèle désactivé ou indisponible) reste notifiable, comme sur le
+/// widget ; seul un refus explicite (`Some(false)`) coupe le réveil, sauf si
+/// un code TOTP est présent.
 fn wake_worthy(event: &Event) -> bool {
     event
         .new_mails
         .iter()
-        .any(|mail| mail.should_notify == Some(true) || mail.totp_code.is_some())
+        .any(|mail| mail.should_notify != Some(false) || mail.totp_code.is_some())
 }
 
 /// Émet un ping. L'URL n'apparaît dans aucune erreur : le topic *est* la
@@ -178,13 +179,13 @@ mod tests {
         assert!(!mail_arrival(&event("prefs-updated", None, None)));
     }
 
-    /// Le réveil suit la décision du triage, et un code TOTP passe toujours.
+    /// Le réveil suit la décision du triage (et passe sans triage actif), et un code TOTP passe toujours.
     #[test]
     fn un_mail_notifiable_ou_porteur_de_totp_reveille() {
         assert!(wake_worthy(&event("mail", Some(true), None)));
         assert!(wake_worthy(&event("mail", Some(false), Some("123456"))));
         assert!(!wake_worthy(&event("mail", Some(false), None)));
-        assert!(!wake_worthy(&event("mail", None, None)));
+        assert!(wake_worthy(&event("mail", None, None)));
     }
 
     #[test]

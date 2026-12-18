@@ -1217,7 +1217,8 @@ function transport(error: unknown, aborted = false): ApiError {
   return new ApiError(error instanceof Error ? error.message : "échec réseau", "network", 0);
 }
 
-const GET_RETRY_DELAYS_MS = [250, 750] as const;
+const GET_RETRY_DELAYS_MS =
+  import.meta.env.MODE === "test" ? ([1, 1] as const) : ([250, 750] as const);
 
 function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted) {

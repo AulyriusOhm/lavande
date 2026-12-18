@@ -2387,7 +2387,7 @@ export function DesktopInbox({
     navigationRef.current = {
       canMove: () => navState.current.visible.length > 0,
       canOpen: () => navState.current.visible.length > 0 && listFocused(),
-      canAct: () => selected() !== null,
+      canAct: () => selected() !== null || selection.current.ids.size > 0,
       current: selected,
       next: () => move(1),
       previous: () => move(-1),
@@ -3121,18 +3121,22 @@ export function DesktopInbox({
                 {folderOptions.length > 0 ? (
                   <select
                     aria-label="Dossier"
-                    value={`${folder}:${folderPath ?? ""}`}
+                    value={folder === "other" ? `other:${folderPath ?? ""}` : folder}
                     onChange={(event) => {
                       const value = event.target.value;
-                      const separator = value.indexOf(":");
-                      const id = separator >= 0 ? value.slice(0, separator) : value;
-                      const path = separator >= 0 ? value.slice(separator + 1) : "";
-                      setFolder(id as FolderId, id === "other" ? path || null : null);
+                      if (value.startsWith("other:")) {
+                        setFolder("other", value.slice(6) || null);
+                      } else {
+                        setFolder(value as FolderId, null);
+                      }
                     }}
                     className="focus-ring h-9 min-w-[140px] flex-1 rounded-full border border-line bg-surface px-3 text-[12px] font-semibold text-ink"
                   >
                     {folderOptions.map((entry) => (
-                      <option key={`${entry.id}:${entry.path}`} value={`${entry.id}:${entry.path}`}>
+                      <option
+                        key={`${entry.id}:${entry.path}`}
+                        value={entry.id === "other" ? `other:${entry.path}` : entry.id}
+                      >
                         {entry.id === "other" ? entry.path : entry.label}
                       </option>
                     ))}

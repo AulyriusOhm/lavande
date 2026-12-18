@@ -5,11 +5,13 @@ import { cn } from "@/lib/utils";
 export type NoticeData = {
   id: number;
   message: string;
+  count?: number;
   actionLabel?: string;
   onAction?: () => void;
 };
 
 const BASE_DURATION = 4200;
+const REPEAT_DURATION = 2600;
 const MAX_DURATION = 10_000;
 const COMFORT_CHARS = 48;
 const MS_PER_EXTRA_CHAR = 80;
@@ -31,7 +33,11 @@ export function Notice({
 }) {
   useEffect(() => {
     if (!notice) return;
-    const timer = window.setTimeout(onClose, noticeDuration(notice.message, duration));
+    const base =
+      notice.count && notice.count > 1 && !notice.actionLabel
+        ? Math.min(duration, REPEAT_DURATION)
+        : duration;
+    const timer = window.setTimeout(onClose, noticeDuration(notice.message, base));
     return () => window.clearTimeout(timer);
   }, [notice, duration, onClose]);
 
@@ -59,6 +65,11 @@ export function Notice({
             <span className="min-w-0 text-left text-[12.5px] leading-snug font-semibold break-words whitespace-normal text-ink">
               {notice.message}
             </span>
+            {notice.count && notice.count > 1 && (
+              <span className="inline-flex shrink-0 items-center rounded-full bg-surface-2 px-1.5 py-0.5 text-[11px] font-bold text-ink-soft tabular-nums">
+                ×{notice.count}
+              </span>
+            )}
             {notice.actionLabel && notice.onAction && (
               <button
                 type="button"

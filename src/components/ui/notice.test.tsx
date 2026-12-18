@@ -42,6 +42,21 @@ describe("Notice", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     vi.useRealTimers();
   });
+
+  it("affiche le compteur groupé et se referme plus vite sans action", () => {
+    vi.useFakeTimers();
+    const onClose = vi.fn();
+    render(
+      <Notice
+        notice={{ id: 1, message: "Message déplacé vers la corbeille", count: 5 }}
+        onClose={onClose}
+      />,
+    );
+    expect(screen.getByRole("status").textContent).toContain("×5");
+    act(() => vi.advanceTimersByTime(2600));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
 });
 
 describe("noticeDuration", () => {

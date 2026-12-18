@@ -268,7 +268,7 @@ describe("planification · webmail", () => {
 
     const moved: CalendarEvent = { ...EVENT, start: "14:00", end: "14:30" };
     act(() => result.current.setEvents(() => [moved, { ...EVENT, id: "evt-2", title: "Déjeuner" }]));
-    expect(server.putEvent).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(server.putEvent).toHaveBeenCalledTimes(2));
     expect(server.putEvent).toHaveBeenCalledWith(moved);
 
     act(() => result.current.setEvents((current) => current.filter((event) => event.id !== "evt-1")));

@@ -180,7 +180,9 @@ export function ComposeScreen({
   const { text: rewriteText, images: rewriteImages } = useMemo(() => extractImageTokens(draft.body), [draft.body]);
 
   const update = (patch: Partial<ComposeDraft>) => {
-    onDraftChange({ ...draft, ...patch });
+    const next = { ...draftRef.current, ...patch };
+    draftRef.current = next;
+    onDraftChange(next);
   };
 
   const setRecipient = (field: RecipientField, value: string) =>
@@ -402,7 +404,7 @@ export function ComposeScreen({
     if (sending || sent) return;
     setConfirmSend(false);
     setGuardWarnings([]);
-    onSend?.(draft);
+    onSend?.(draftRef.current);
     if (!onSend) onClose();
   };
 

@@ -8,7 +8,15 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
-import { MAIL_SUGGESTIONS, TASKS, TASK_STATES, sortTasks, taskFromSuggestion } from "@/lib/tasks";
+import {
+  MAIL_SUGGESTIONS,
+  TASKS,
+  TASK_STATES,
+  dueToneFor,
+  formatDueDate,
+  sortTasks,
+  taskFromSuggestion,
+} from "@/lib/tasks";
 import { EVENTS, clampIsoDay, type CalendarEvent } from "@/lib/calendar";
 import { aiServerMode } from "@/lib/ai-server";
 import { useCalendarReminders } from "@/lib/calendar-reminders";
@@ -97,7 +105,11 @@ function projectTask(doc: Doc): Task {
   };
   if (typeof raw.dueDate === "string") {
     const dueDate = clampIsoDay(raw.dueDate);
-    if (dueDate) task.dueDate = dueDate;
+    if (dueDate) {
+      task.dueDate = dueDate;
+      task.due = formatDueDate(dueDate);
+      task.dueTone = dueToneFor(dueDate);
+    }
   }
   if (typeof raw.progress === "number") task.progress = raw.progress;
   if (typeof raw.description === "string") task.description = raw.description;

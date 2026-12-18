@@ -1426,6 +1426,7 @@ impl Store {
             rand::random::<u64>()
         ));
         let result = (|| -> Result<Vec<u8>, MailError> {
+            create_private_file(&temp, &[])?;
             {
                 let mut dst = Connection::open(&temp)?;
                 let backup = rusqlite::backup::Backup::new(&conn, &mut dst)?;
@@ -1456,8 +1457,7 @@ impl Store {
             std::process::id(),
             rand::random::<u64>()
         ));
-        std::fs::write(&temp, bytes)
-            .map_err(|error| MailError::Config(format!("écriture temporaire mail.db : {error}")))?;
+        create_private_file(&temp, bytes)?;
         let outcome = (|| -> Result<(), MailError> {
             // Valide l'intégrité minimale avant de toucher à la base active.
             let src = Connection::open(&temp)?;
@@ -1518,8 +1518,9 @@ impl Store {
                            FROM imported.mail_decisions;
                          COMMIT;",
                     )?;
-                    // Réindexe les messages ajoutés dans FTS5.
+                    // Réindexe les messages ajoutés dans FTS5 et l'index des références de fils.
                     backfill_search_index(&conn)?;
+                    backfill_message_references(&conn)?;
                     Ok(())
                 })();
                 if merge_res.is_err() {
@@ -1537,6 +1538,27 @@ impl Store {
         self.migrate()?;
         Ok(())
     }
+}
+
+/// Crée un fichier temporaire accessible uniquement au propriétaire (`0600` sur
+/// Unix) avant d'y écrire ou d'y ouvrir un cliché non chiffré de `mail.db`.
+fn create_private_file(path: &Path, bytes: &[u8]) -> Result<(), MailError> {
+    use std::io::Write;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts
+        .open(path)
+        .map_err(|error| MailError::Config(format!("création temporaire mail.db : {error}")))?;
+    if !bytes.is_empty() {
+        file.write_all(bytes)
+            .map_err(|error| MailError::Config(format!("écriture temporaire mail.db : {error}")))?;
+    }
+    Ok(())
 }
 
 /// Aggregates a thread's messages (newest first); omits sender prefix/participants for Sent listings.

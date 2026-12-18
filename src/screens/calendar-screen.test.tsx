@@ -182,6 +182,10 @@ describe("Agenda mobile · suggestions de rendez-vous", () => {
       start: "10:00",
       end: "10:30",
       location: "Visio",
+      description: MEETING.description,
+      mailId: MEETING.mailId,
+      mailFrom: MEETING.from,
+      mailSubject: MEETING.subject,
     });
   });
 

@@ -1892,7 +1892,7 @@ export function SettingsScreen({
                 </div>
               ) : null}
               {decision.authHeader !== "none" ? (
-                <label className="block">
+                <div className="block">
                   <span className="text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
                     {decision.provider === "vertex"
                       ? decision.daemonHasKey
@@ -1939,7 +1939,7 @@ export function SettingsScreen({
                       </label>
                     ) : null}
                   </div>
-                </label>
+                </div>
               ) : null}
               <button
                 type="button"
@@ -2368,7 +2368,7 @@ export function SettingsScreen({
                     </div>
                   ) : null}
                   {LLM_FIELDS.map((field) => (
-                    <label key={field.key} className="block">
+                    <div key={field.key} className="block">
                       <span className="text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
                         {vertexProvider && field.key === "endpoint"
                           ? "Endpoint personnalisé (optionnel)"
@@ -2418,7 +2418,7 @@ export function SettingsScreen({
                           </label>
                         ) : null}
                       </div>
-                    </label>
+                    </div>
                   ))}
                   {ai.webmail || vertexProvider ? (
                     <div className="flex flex-wrap items-center justify-between gap-2">

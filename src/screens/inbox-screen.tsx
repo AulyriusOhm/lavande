@@ -33,6 +33,7 @@ import {
   triageDecisionFor,
 } from "@/lib/triage";
 import { openExternal } from "@/lib/open-external";
+import { useBackLayer } from "@/lib/back";
 import type { NewEventDraft } from "@/screens/new-event-sheet";
 import type { NewTaskDraft } from "@/screens/new-task-sheet";
 import { formatTotpCode } from "@/components/totp-popup";
@@ -315,6 +316,7 @@ export function InboxScreen({
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [balMenuOpen, setBalMenuOpen] = useState(false);
+  useBackLayer(balMenuOpen, () => setBalMenuOpen(false));
   const [scrolled, setScrolled] = useState(false);
   const [infosOpen, setInfosOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);

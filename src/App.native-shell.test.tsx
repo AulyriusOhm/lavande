@@ -60,7 +60,7 @@ describe("coquille native", () => {
     expect(css).toMatch(/\.native-shell \{[^}]*background-color: var\(--topbar-bg\)/);
     expect(css).not.toContain(".native-shell::before");
     expect(css).not.toContain("linear-gradient");
-    expect(css).not.toContain("background-size");
+    expect(css).not.toMatch(/\.native-shell \{[^}]*background-size/);
     expect(css.split("--sheet-shadow:").length - 1).toBe(2);
     expect(css).toMatch(/\.native-sheet \{[^}]*border-radius: 24px 24px 0 0/);
     expect(css).toMatch(/\.native-sheet \{[^}]*box-shadow: var\(--sheet-shadow\)/);

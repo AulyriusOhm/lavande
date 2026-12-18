@@ -1394,6 +1394,8 @@ fn merge_decision_config(mut current: DecisionConfig, incoming: &DecisionConfig)
         current.endpoint = incoming.endpoint;
         current.model = incoming.model;
         current.auth_header = incoming.auth_header;
+        current.vertex_project = incoming.vertex_project;
+        current.vertex_location = incoming.vertex_location;
         current.thresholds = incoming.thresholds;
         current.default_inbox_filter = incoming.default_inbox_filter;
         current.notif_mode = incoming.notif_mode;

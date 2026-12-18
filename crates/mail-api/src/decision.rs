@@ -916,6 +916,7 @@ fn parse_usage(raw: Option<&Value>) -> DecisionUsage {
 /// Test rapide depuis les réglages : un aller-retour `noul` minimal.
 pub async fn probe(state: &AppState, req: ProbeRequest) -> Result<ProbeResponse, ApiError> {
     let mut config = state.decision_config()?;
+    let prev_provider = config.provider;
     if let Some(provider) = req.provider {
         config.provider = provider;
     }
@@ -926,9 +927,13 @@ pub async fn probe(state: &AppState, req: ProbeRequest) -> Result<ProbeResponse,
         let trimmed = endpoint.trim();
         if !trimmed.is_empty() {
             config.endpoint = trimmed.to_string();
-        } else if req.provider == Some(DecisionProvider::Vertex) {
+        } else if config.provider == DecisionProvider::Vertex {
             config.endpoint.clear();
         }
+    } else if config.provider == DecisionProvider::Vertex
+        && prev_provider != DecisionProvider::Vertex
+    {
+        config.endpoint.clear();
     }
     if let Some(model) = req.model.filter(|s| !s.trim().is_empty()) {
         config.model = model.trim().to_string();

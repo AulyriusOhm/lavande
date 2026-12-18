@@ -100,4 +100,53 @@ describe("Navigation PC · Brise", () => {
     expect(header.contains(screen.getByRole("navigation", { name: "Navigation principale" }))).toBe(true);
     expect(header.contains(screen.getByRole("button", { name: "Rechercher" }))).toBe(true);
   });
+
+  it("n'applique le fond sidebar derrière le logo que sur la vue Courrier", () => {
+    const inbox = render(
+      <PrefsProvider>
+        <ThemeProvider>
+          <PlanningProvider storage={createMemoryStorage()}>
+            <MailStoreProvider>
+              <DesktopDock
+                active="inbox"
+                onChange={vi.fn()}
+                onCompose={vi.fn()}
+                onNewTask={vi.fn()}
+                onNewEvent={vi.fn()}
+                onSearch={vi.fn()}
+              />
+            </MailStoreProvider>
+          </PlanningProvider>
+        </ThemeProvider>
+      </PrefsProvider>,
+    );
+    const inboxBrandBox = inbox.container.querySelector("header > div");
+    expect(inboxBrandBox?.className).toContain("bg-sidebar");
+    inbox.unmount();
+
+    for (const view of ["calendar", "planning", "settings"] as const) {
+      const rendered = render(
+        <PrefsProvider>
+          <ThemeProvider>
+            <PlanningProvider storage={createMemoryStorage()}>
+              <MailStoreProvider>
+                <DesktopDock
+                  active={view}
+                  onChange={vi.fn()}
+                  onCompose={vi.fn()}
+                  onNewTask={vi.fn()}
+                  onNewEvent={vi.fn()}
+                  onSearch={vi.fn()}
+                />
+              </MailStoreProvider>
+            </PlanningProvider>
+          </ThemeProvider>
+        </PrefsProvider>,
+      );
+      const brandBox = rendered.container.querySelector("header > div");
+      expect(brandBox?.className).not.toContain("bg-sidebar");
+      expect(brandBox?.className).not.toContain("border-b-0");
+      rendered.unmount();
+    }
+  });
 });

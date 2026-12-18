@@ -208,8 +208,8 @@ function DesktopMain() {
       search: () => setSearchOpen(true),
       toggleHelp,
       mail: {
-        canMove: () => mailNav.current?.canMove() ?? false,
-        canOpen: () => mailNav.current?.canOpen() ?? false,
+        canMove: () => view === "inbox" && !overlayOpen && (mailNav.current?.canMove() ?? false),
+        canOpen: () => view === "inbox" && !overlayOpen && (mailNav.current?.canOpen() ?? false),
         canAct: () => view === "inbox" && !overlayOpen && (mailNav.current?.canAct() ?? false),
         current: () => mailNav.current?.current() ?? null,
         next: () => mailNav.current?.next(),
@@ -228,7 +228,16 @@ function DesktopMain() {
   );
   const shortcuts = useMemo(() => appShortcuts(shortcutActions), [shortcutActions]);
   const helpShortcuts = useMemo(
-    () => appShortcuts({ ...shortcutActions, mail: { ...shortcutActions.mail, canAct: () => true } }),
+    () =>
+      appShortcuts({
+        ...shortcutActions,
+        mail: {
+          ...shortcutActions.mail,
+          canMove: () => true,
+          canOpen: () => true,
+          canAct: () => true,
+        },
+      }),
     [shortcutActions],
   );
   const mod = useShortcuts(shortcuts);

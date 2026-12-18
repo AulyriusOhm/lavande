@@ -203,16 +203,17 @@ export function useLlmReady(config: LlmConfig | null | undefined): boolean {
     () => llmReady(config),
   );
 
-  // Tant que le serveur n'a pas répondu, la relecture se retente hors du rendu.
+  // Tant que le serveur/démon n'a pas répondu, la relecture se retente hors du rendu.
+  const needsDaemonReady = aiServerMode() || Boolean(config && providerOf(config) === "vertex");
   useEffect(() => {
-    if (!aiServerMode() || serverReady !== null) return;
+    if (!needsDaemonReady || serverReady !== null) return;
     const attempt = () => {
       if (serverReady === null && !inFlightReady) void refreshServerLlmReady();
     };
     attempt();
     const timer = window.setInterval(attempt, SERVER_READY_RETRY);
     return () => window.clearInterval(timer);
-  }, [ready]);
+  }, [ready, needsDaemonReady]);
 
   return ready;
 }

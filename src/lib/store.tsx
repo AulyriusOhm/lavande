@@ -898,9 +898,32 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const notify = useCallback((message: string, action?: { label: string; run: () => void }) => {
-    noticeId.current += 1;
-    const entry = { id: noticeId.current, message, actionLabel: action?.label, onAction: action?.run };
-    setNotices((current) => [...current, entry]);
+    setNotices((current) => {
+      const existingIndex = current.findIndex(
+        (item) => item.message === message && item.actionLabel === action?.label,
+      );
+      if (existingIndex !== -1) {
+        const existing = current[existingIndex];
+        const next = [...current];
+        next[existingIndex] = {
+          ...existing,
+          count: (existing.count ?? 1) + 1,
+          onAction: action?.run ?? existing.onAction,
+        };
+        return next;
+      }
+      noticeId.current += 1;
+      const entry: NoticeData = {
+        id: noticeId.current,
+        message,
+        actionLabel: action?.label,
+        onAction: action?.run,
+      };
+      if (current.length >= 3) {
+        return [...current.slice(current.length - 2), entry];
+      }
+      return [...current, entry];
+    });
   }, []);
 
   const dismissNotice = useCallback(() => setNotices((current) => current.slice(1)), []);
@@ -1678,6 +1701,8 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
             notify(`Hors-ligne · dernière synchro ${clockOf(cached.at)}`);
             return;
           }
+          setMails([]);
+          setHasMore(false);
           notify(errorText(failed.reason));
           setOfflineAt(null);
           return;
@@ -2131,6 +2156,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         }
         if (hasQueuedFlags(job)) {
           enqueue(job);
+          onSettled?.();
           return;
         }
         try {
@@ -2318,7 +2344,10 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     (id: string) => {
       if (readOnlyBlocked()) return;
       const mail =
-        mails.find((entry) => entry.id === id) ?? searchResults.find((entry) => entry.id === id);
+        mails.find((entry) => entry.id === id) ??
+        searchResults.find((entry) => entry.id === id) ??
+        fullThread?.find((entry) => entry.id === id) ??
+        (openMail?.id === id ? openMail : undefined);
       setMails((current) =>
         current.map((entry) => (entry.id === id ? { ...entry, starred: !entry.starred } : entry)),
       );
@@ -2328,10 +2357,15 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       setOpenMail((current) =>
         current && current.id === id ? { ...current, starred: !current.starred } : current,
       );
+      setFullThread((current) =>
+        current?.map((entry) => (entry.id === id ? { ...entry, starred: !entry.starred } : entry)) ?? null,
+      );
+      const cached = bodyCacheRef.current.get(id);
+      if (cached) bodyCacheRef.current.set(id, { ...cached, starred: !cached.starred });
       if (mode !== "api" || !mail) return;
       flagsFor(mail, { unread: mail.unread, starred: !mail.starred });
     },
-    [flagsFor, mails, mode, readOnlyBlocked, searchResults],
+    [flagsFor, fullThread, mails, mode, openMail, readOnlyBlocked, searchResults],
   );
 
   const applyMove = useCallback(
@@ -2502,17 +2536,21 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         bodyCacheRef.current.set(mail.id, cached);
         setMails((current) =>
           current.map((entry) =>
-            entry.id === cached.id ? { ...cached, folder: entry.folder, unread: entry.unread } : entry,
+            entry.id === cached.id
+              ? { ...cached, folder: entry.folder, unread: entry.unread, starred: entry.starred, answered: entry.answered }
+              : entry,
           ),
         );
         setOpenMail((current) =>
           current && current.id === cached.id
-            ? { ...cached, folder: current.folder, unread: current.unread }
+            ? { ...cached, folder: current.folder, unread: current.unread, starred: current.starred, answered: current.answered }
             : current,
         );
         setFullThread((current) =>
           current?.map((entry) =>
-            entry.id === cached.id ? { ...cached, folder: entry.folder, unread: entry.unread } : entry,
+            entry.id === cached.id
+              ? { ...cached, folder: entry.folder, unread: entry.unread, starred: entry.starred, answered: entry.answered }
+              : entry,
           ) ?? null,
         );
         return;
@@ -2534,17 +2572,21 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
           }
           setMails((current) =>
             current.map((entry) =>
-              entry.id === fetched.id ? { ...fetched, folder: entry.folder, unread: entry.unread } : entry,
+              entry.id === fetched.id
+                ? { ...fetched, folder: entry.folder, unread: entry.unread, starred: entry.starred, answered: entry.answered }
+                : entry,
             ),
           );
           setOpenMail((current) =>
             current && current.id === fetched.id
-              ? { ...fetched, folder: current.folder, unread: current.unread }
+              ? { ...fetched, folder: current.folder, unread: current.unread, starred: current.starred, answered: current.answered }
               : current,
           );
           setFullThread((current) =>
             current?.map((entry) =>
-              entry.id === fetched.id ? { ...fetched, folder: entry.folder, unread: entry.unread } : entry,
+              entry.id === fetched.id
+                ? { ...fetched, folder: entry.folder, unread: entry.unread, starred: entry.starred, answered: entry.answered }
+                : entry,
             ) ?? null,
           );
         })
@@ -2567,7 +2609,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       }
       const cached = !mail.bodyFetched && mail.pgp !== "encrypted" ? bodyCacheRef.current.get(mail.id) : undefined;
       const hydrated = cached
-        ? { ...cached, folder: mail.folder, unread: false }
+        ? { ...cached, folder: mail.folder, unread: false, starred: mail.starred, answered: mail.answered }
         : { ...mail, unread: false };
       setOpenMail(hydrated);
       setMessageOpenSeq((value) => value + 1);
@@ -3308,6 +3350,11 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
           break;
         case "closed":
           setComposeDetached(false);
+          if (message.discard) {
+            setComposeOpen(false);
+            setComposeDraft(null);
+            setDraftSource(null);
+          }
           break;
         case "dock":
           setComposeDetached(false);

@@ -58,7 +58,8 @@ export function DesktopDock({
         className={cn(
           "flex shrink-0 items-center gap-2.5 border-b border-line pl-[25px]",
           "max-[1100px]:max-w-[217px] max-[1100px]:pl-5 max-[981px]:max-w-16 max-[981px]:pl-3 max-[390px]:hidden",
-          "group-has-[[data-tier=wide]]/desktop:border-r group-has-[[data-tier=wide]]/desktop:border-b-0 group-has-[[data-tier=wide]]/desktop:bg-sidebar",
+          active === "inbox" &&
+            "group-has-[[data-tier=wide]]/desktop:border-r group-has-[[data-tier=wide]]/desktop:border-b-0 group-has-[[data-tier=wide]]/desktop:bg-sidebar",
         )}
       >
         <BrandMark size={35} className="shrink-0 rounded-lg" />

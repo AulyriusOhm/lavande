@@ -645,21 +645,23 @@ export function PlanningScreen({
         </div>
       </div>
 
-      <motion.div
-        style={{ opacity: barOpacity, y: barY }}
-        className="pointer-events-none absolute inset-x-0 top-0 z-30"
-      >
-        <div className="glass flex items-center gap-2.5 border-b border-line/70 px-4 pt-2.5 pb-2">
-          <span className="grid size-7 place-items-center rounded-full bg-accent-soft text-accent-ink">
-            <ListChecks className="size-3.5" strokeWidth={2.4} />
-          </span>
-          <p className="min-w-0 flex-1 truncate text-[12.5px] font-bold text-ink">Planification</p>
-          <span className="shrink-0 rounded-full bg-accent-soft px-2 py-0.5 text-[10px] font-bold text-accent-ink">
-            {tasks.filter((task) => task.state !== "done").length} ouverte
-            {tasks.filter((task) => task.state !== "done").length > 1 ? "s" : ""}
-          </span>
-        </div>
-      </motion.div>
+      {!columns && (
+        <motion.div
+          style={{ opacity: barOpacity, y: barY }}
+          className="pointer-events-none absolute inset-x-0 top-0 z-30"
+        >
+          <div className="glass flex items-center gap-2.5 border-b border-line/70 px-4 pt-2.5 pb-2">
+            <span className="grid size-7 place-items-center rounded-full bg-accent-soft text-accent-ink">
+              <ListChecks className="size-3.5" strokeWidth={2.4} />
+            </span>
+            <p className="min-w-0 flex-1 truncate text-[12.5px] font-bold text-ink">Planification</p>
+            <span className="shrink-0 rounded-full bg-accent-soft px-2 py-0.5 text-[10px] font-bold text-accent-ink">
+              {tasks.filter((task) => task.state !== "done").length} ouverte
+              {tasks.filter((task) => task.state !== "done").length > 1 ? "s" : ""}
+            </span>
+          </div>
+        </motion.div>
+      )}
 
       {moving && (
         <div

@@ -3020,7 +3020,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                       </div>
                     ) : null}
                     {decision.authHeader !== "none" ? (
-                      <label className="grid gap-1">
+                      <div className="grid gap-1">
                         <span className="text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">
                           {decision.provider === "vertex"
                             ? decision.daemonHasKey
@@ -3063,7 +3063,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                             </label>
                           ) : null}
                         </div>
-                      </label>
+                      </div>
                     ) : null}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -3530,7 +3530,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                           ))}
                         </datalist>
                       </label>
-                      <label className="grid gap-1">
+                      <div className="grid gap-1">
                         <span className="text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">
                           {vertexProvider ? "Clé API ou compte de service JSON" : "Clé API"}
                         </span>
@@ -3567,7 +3567,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                             </label>
                           ) : null}
                         </div>
-                      </label>
+                      </div>
                       {ai.webmail || vertexProvider ? (
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-[11px] font-medium text-ink-muted">

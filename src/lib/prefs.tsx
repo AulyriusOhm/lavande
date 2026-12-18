@@ -971,7 +971,11 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
     };
 
     void connectionReady.then(() => {
-      if (closed || (!mailApi.webmail && !isRemote())) return;
+      if (closed) return;
+      if (!mailApi.webmail && !isRemote()) {
+        if (prefsRef.current.llm.provider === "vertex") void refreshServerLlmReady();
+        return;
+      }
       void reload();
       void refreshServerLlmReady();
       stream = subscribeEvents({

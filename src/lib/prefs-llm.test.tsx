@@ -37,13 +37,23 @@ describe("asLlm", () => {
       apiKey: "sk-test",
       model: "qwen3-coder",
       copilotClientId: "",
+      vertexProject: "",
+      vertexLocation: "",
     });
   });
 
   it("ramène un fournisseur inconnu sur custom", () => {
     expect(asLlm({ provider: "mistral", model: "x" }).provider).toBe("custom");
     expect(asLlm({ provider: 42 }).provider).toBe("custom");
-    expect(asLlm(null)).toEqual({ provider: "custom", endpoint: "", apiKey: "", model: "", copilotClientId: "" });
+    expect(asLlm(null)).toEqual({
+      provider: "custom",
+      endpoint: "",
+      apiKey: "",
+      model: "",
+      copilotClientId: "",
+      vertexProject: "",
+      vertexLocation: "",
+    });
   });
 
   it("conserve les fournisseurs connus et le client_id Copilot", () => {
@@ -53,6 +63,8 @@ describe("asLlm", () => {
       apiKey: "",
       model: "gpt-4o",
       copilotClientId: "Iv1.maison",
+      vertexProject: "",
+      vertexLocation: "",
     });
     expect(asLlm({ provider: "openai" }).provider).toBe("openai");
   });

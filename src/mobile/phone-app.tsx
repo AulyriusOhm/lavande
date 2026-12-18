@@ -205,6 +205,16 @@ export function PhoneApp({ native }: { native?: boolean }) {
           const target = await consumePendingNotificationOpen();
           if (cancelled) break;
           if (!target) continue;
+          setAccountsOpen(false);
+          setFoldersOpen(false);
+          setEventDetail(null);
+          setEventDraftOpen(false);
+          setTaskDraftOpen(false);
+          setPgpOpen(false);
+          setMcpOpen(false);
+          setCleanupOpen(false);
+          setSearchOpen(false);
+          setHelpOpen(false);
           setTab("inbox");
           if (target.kind === "mail" && await notificationRef.current.openNotificationTarget(target)) continue;
           if (cancelled) break;
@@ -474,7 +484,10 @@ export function PhoneApp({ native }: { native?: boolean }) {
   const availableMailIds = useMemo(() => new Set(mails.map((mail) => mail.id)), [mails]);
   const openEvent = useCallback((target: CalendarEvent) => setEventDetail(target), []);
   const openEventMail = useCallback(() => {
-    if (eventDetail) openMailFromEvent(eventDetail);
+    if (!eventDetail) return;
+    const target = eventDetail;
+    setEventDetail(null);
+    openMailFromEvent(target);
   }, [eventDetail, openMailFromEvent]);
   const [calendars] = useCalendars();
   const { ics } = useExternalCalendarRefresh(calendars, notify);

@@ -29,7 +29,7 @@ import {
   monthGrid,
   overlappingEvents,
 } from "@/lib/calendar";
-import { TONE_DOT, TONE_PILL, caldavSourceIdOf, calendarsInUse, icsUrlOf, isCaldavCalendar, isGoogleCalendar, toneOfEvent, useCalendars, type CalendarDef } from "@/lib/calendars";
+import { TONE_DOT, TONE_PILL, caldavSourceIdOf, calendarsInUse, icsUrlOf, isCaldavCalendar, isExternalCalendar, isGoogleCalendar, toneOfEvent, useCalendars, type CalendarDef } from "@/lib/calendars";
 import {
   commitIcsState,
   caldavWriteFailure,
@@ -944,7 +944,7 @@ function DayPanel({
 }) {
   const tone = detail ? toneOfEvent(detail, calendars) : 0;
   const external = detail?.external ? externalBadge(detail) : null;
-  const editable = Boolean(detail?.caldav);
+  const editable = Boolean(detail?.caldav && !detail.recurring);
   const readOnly = external !== null && !editable;
 
   return (
@@ -1365,7 +1365,7 @@ export function DesktopCalendar({
     setDirection(0);
     setMode(next);
     setDetailId(null);
-    if (next === "list") setAnchor(selectedDate);
+    if (next === "list" || next === "day") setAnchor(selectedDate);
   };
 
   const toggleCalendar = (name: string) => {
@@ -1752,7 +1752,10 @@ function NewEventForm({
   const [date, setDate] = useState(event?.date ?? draft?.date ?? (initDate || undefined) ?? selectedDate);
   const [start, setStart] = useState(event?.start ?? draft?.start ?? (initStart || undefined) ?? "14:00");
   const [end, setEnd] = useState(event?.end ?? draft?.end ?? (initStart ? addMinutes(initStart, 60) : "15:00"));
-  const [calendar, setCalendar] = useState(event?.calendar ?? calendars[0]?.name ?? "Pro");
+  const writableCalendars = calendars.filter((def) => !isExternalCalendar(def) || isCaldavCalendar(def));
+  const selectableCalendars = editing ? calendars.filter((def) => def.name === event?.calendar) : writableCalendars;
+  const defaultCalendarName = event?.calendar ?? writableCalendars[0]?.name ?? calendars[0]?.name ?? "Pro";
+  const [calendar, setCalendar] = useState(defaultCalendarName);
   const [tone, setTone] = useState(event?.tone === undefined ? "" : String(event.tone));
   const [location, setLocation] = useState(event?.location ?? draft?.location ?? "");
   const [people, setPeople] = useState((event?.attendees ?? draft?.attendees ?? []).join(", "));
@@ -1794,7 +1797,7 @@ function NewEventForm({
   }, [caldavSourceId, editing]);
 
   const missingCaldavHref = caldavCollections !== null && caldavHref === "";
-  const invalid = !title.trim() || (!allDay && end <= start) || missingCaldavHref;
+  const invalid = !title.trim() || !date || (!allDay && (!start || !end || end <= start)) || missingCaldavHref;
   const clashes =
     invalid || allDay || !date ? [] : overlappingEvents(events.filter((entry) => entry.id !== event?.id), date, start, end);
   const resolvedTone = tone === "" ? toneOfEvent({ calendar }, calendars) : Number(tone);
@@ -1998,12 +2001,16 @@ function NewEventForm({
                     value={start}
                     onChange={(inputEvent) => {
                       const nextStart = inputEvent.target.value;
+                      setStart(nextStart);
+                      if (!nextStart) return;
                       const prevDuration =
                         start && end && minutesOf(end) > minutesOf(start)
                           ? minutesOf(end) - minutesOf(start)
                           : 60;
-                      setStart(nextStart);
-                      setEnd(addMinutes(nextStart, prevDuration));
+                      const endMin = Math.min(23 * 60 + 59, minutesOf(nextStart) + prevDuration);
+                      const hh = String(Math.floor(endMin / 60)).padStart(2, "0");
+                      const mm = String(endMin % 60).padStart(2, "0");
+                      setEnd(`${hh}:${mm}`);
                     }}
                   />
                 </Field>
@@ -2032,11 +2039,11 @@ function NewEventForm({
                   aria-label="Calendrier"
                   data-testid="event-calendar-input"
                   value={calendar}
-                  disabled={Boolean(event?.caldav)}
+                  disabled={Boolean(editing)}
                   onChange={(inputEvent) => setCalendar(inputEvent.target.value)}
                   className="focus-ring h-10 w-full appearance-none rounded-xl border border-line bg-surface pr-7 pl-7 text-[12.5px] font-bold text-ink disabled:opacity-70"
                 >
-                  {calendars.map((def) => (
+                  {(selectableCalendars.length > 0 ? selectableCalendars : calendars).map((def) => (
                     <option key={def.id} value={def.name}>
                       {def.name}
                     </option>
@@ -2167,7 +2174,7 @@ function NewEventForm({
 
         <div className="flex shrink-0 items-center gap-2 border-t border-line bg-surface-2/60 px-5 py-3">
           <p className="text-[11px] font-bold text-ink-muted tabular-nums">
-            {start} → {end}
+            {allDay ? "Journée entière" : `${start} → ${end}`}
           </p>
           <div className="ml-auto flex items-center gap-2">
             {editing ? (

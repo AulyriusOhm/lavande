@@ -469,8 +469,13 @@ async fn reach(
             .vertex_project
             .as_deref()
             .or(inferred_project.as_deref());
+        let custom_endpoint = if config.provider == LlmProvider::Vertex {
+            config.endpoint.as_str()
+        } else {
+            ""
+        };
         let url = vertex::llm_generate_url(
-            &config.endpoint,
+            custom_endpoint,
             project,
             config.vertex_location.as_deref(),
             &model,

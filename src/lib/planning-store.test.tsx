@@ -17,7 +17,7 @@ vi.mock("@/lib/planning-server", () => ({
 }));
 import { PlanningProvider, suggestionsInWindow, usePlanning } from "@/lib/planning-store";
 import { PrefsProvider, usePrefs } from "@/lib/prefs";
-import { MAIL_SUGGESTIONS, TASKS } from "@/lib/tasks";
+import { MAIL_SUGGESTIONS, TASKS, dueToneFor, formatDueDate } from "@/lib/tasks";
 import type { MailSuggestion, Task } from "@/lib/tasks";
 import { createTask } from "@/screens/new-task-sheet";
 import { LOCAL_SCHEMA_VERSION, docKey, promotedTaskId, suggestionId, type Doc } from "@/lib/sync/merge";
@@ -129,8 +129,8 @@ describe("PlanningProvider", () => {
       title: "Préparer la rétro",
       meta: "manuel",
       state: "todo",
-      due: "demain",
-      dueTone: "soon",
+      due: formatDueDate("2030-01-02"),
+      dueTone: dueToneFor("2030-01-02"),
       dueDate: "2030-01-02",
     };
 

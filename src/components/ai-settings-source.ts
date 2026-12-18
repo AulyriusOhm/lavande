@@ -249,21 +249,45 @@ export function useAiSettingsSource({
     return () => window.clearTimeout(timer);
   }, [webmail, decisionVersion, decisionSavedVersion, remoteDecision]);
 
+  const localLlmTimerRef = useRef<number | null>(null);
+  const localDecisionTimerRef = useRef<number | null>(null);
+  const localLlmKeyRef = useRef(llm.apiKey);
+  localLlmKeyRef.current = llm.apiKey;
+  const localDecisionKeyRef = useRef(decision.apiKey);
+  localDecisionKeyRef.current = decision.apiKey;
+
+  useEffect(
+    () => () => {
+      if (localLlmTimerRef.current !== null) window.clearTimeout(localLlmTimerRef.current);
+      if (localDecisionTimerRef.current !== null) window.clearTimeout(localDecisionTimerRef.current);
+    },
+    [],
+  );
+
   const patchLlm = (patch: Partial<LlmConfig>) => {
     if (!webmail) {
       const next = { ...llm, ...patch };
+      if (patch.apiKey !== undefined) localLlmKeyRef.current = patch.apiKey;
       setLlm(patch);
       if (daemon && providerOf(next) === "vertex") {
-        void mailApi
-          .serverLlmPutConfig(llmPutPayload(next, false))
-          .then((saved) => {
-            setLlmHasKey(saved.has_api_key);
-            setServerLlmReady(saved.ready);
-            if (saved.has_api_key && patch.apiKey?.trim()) {
-              setLlm({ apiKey: "" });
-            }
-          })
-          .catch(() => undefined);
+        if (localLlmTimerRef.current !== null) window.clearTimeout(localLlmTimerRef.current);
+        const sentKey = next.apiKey;
+        localLlmTimerRef.current = window.setTimeout(() => {
+          localLlmTimerRef.current = null;
+          void mailApi
+            .serverLlmPutConfig(llmPutPayload(next, false))
+            .then((saved) => {
+              setLlmHasKey(saved.has_api_key);
+              setServerLlmReady(saved.ready);
+              setLlmSaveError(null);
+              if (saved.has_api_key && sentKey.trim() && localLlmKeyRef.current === sentKey) {
+                setLlm({ apiKey: "" });
+              }
+            })
+            .catch((error: unknown) => {
+              setLlmSaveError(`Config IA non enregistrée · ${errorText(error)}`);
+            });
+        }, SERVER_AI_DELAY);
       }
       return;
     }
@@ -274,6 +298,8 @@ export function useAiSettingsSource({
 
   const clearLlmKey = () => {
     if (!webmail) {
+      if (localLlmTimerRef.current !== null) window.clearTimeout(localLlmTimerRef.current);
+      localLlmKeyRef.current = "";
       setLlm({ apiKey: "" });
       if (daemon && providerOf(llm) === "vertex") {
         void mailApi
@@ -281,8 +307,11 @@ export function useAiSettingsSource({
           .then((saved) => {
             setLlmHasKey(saved.has_api_key);
             setServerLlmReady(saved.ready);
+            setLlmSaveError(null);
           })
-          .catch(() => undefined);
+          .catch((error: unknown) => {
+            setLlmSaveError(`Config IA non enregistrée · ${errorText(error)}`);
+          });
       }
       return;
     }
@@ -294,17 +323,28 @@ export function useAiSettingsSource({
   const patchDecision = (patch: Partial<DecisionConfig>) => {
     if (!webmail) {
       const next = { ...decision, ...patch };
+      if (patch.apiKey !== undefined) localDecisionKeyRef.current = patch.apiKey;
       setDecision(patch);
       if (!daemon) return;
-      void mailApi
-        .saveDecisionConfig(toApiDecisionConfig(next, { apiKey: patch.apiKey?.trim() || undefined }))
-        .then((saved) => {
-          setDecision({
-            daemonHasKey: saved.has_api_key,
-            ...(saved.has_api_key && patch.apiKey?.trim() ? { apiKey: "" } : {}),
+      if (localDecisionTimerRef.current !== null) window.clearTimeout(localDecisionTimerRef.current);
+      const sentKey = next.apiKey;
+      localDecisionTimerRef.current = window.setTimeout(() => {
+        localDecisionTimerRef.current = null;
+        void mailApi
+          .saveDecisionConfig(toApiDecisionConfig(next, { apiKey: sentKey.trim() || undefined }))
+          .then((saved) => {
+            setDecisionSaveError(null);
+            setDecision({
+              daemonHasKey: saved.has_api_key,
+              ...(saved.has_api_key && sentKey.trim() && localDecisionKeyRef.current === sentKey
+                ? { apiKey: "" }
+                : {}),
+            });
+          })
+          .catch((error: unknown) => {
+            setDecisionSaveError(`Config décision non enregistrée · ${errorText(error)}`);
           });
-        })
-        .catch(() => undefined);
+      }, SERVER_AI_DELAY);
       return;
     }
     setRemoteDecision((current) => ({ ...(current ?? decision), ...patch }));

@@ -411,4 +411,19 @@ describe("actions groupées · démo", () => {
     expect(result.current.notices.at(-1)?.message).toBe("Action indisponible dans la démo");
     expect(bulkMove).not.toHaveBeenCalled();
   });
+
+  it("regroupe les notifications identiques lors de suppressions successives", () => {
+    vi.stubEnv("VITE_MAIL_BACKEND", "demo");
+    const { result } = mount();
+    const inbox = result.current.mails.filter((mail) => mail.folder === "inbox").slice(0, 3);
+    expect(inbox).toHaveLength(3);
+
+    for (const mail of inbox) {
+      act(() => result.current.mailAction("delete", mail));
+    }
+
+    expect(result.current.notices).toHaveLength(1);
+    expect(result.current.notices[0].message).toBe("Message déplacé vers la corbeille");
+    expect(result.current.notices[0].count).toBe(3);
+  });
 });

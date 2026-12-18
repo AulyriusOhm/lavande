@@ -8,6 +8,7 @@ import { DIconButton } from "@/desktop/ui";
 import { useEscapeLayer } from "@/desktop/escape";
 import { composeWindowUrl } from "@/lib/compose-bus";
 import { isTauriShell } from "@/lib/open-external";
+import { isHtmlEmpty } from "@/lib/rich-text";
 import { cn } from "@/lib/utils";
 
 type Geometry = { x: number; y: number; w: number; h: number };
@@ -108,7 +109,7 @@ export function DesktopCompose() {
         composeDraft.cc.trim() ||
         composeDraft.cci.trim() ||
         composeDraft.subject.trim() ||
-        composeDraft.body.trim() ||
+        !isHtmlEmpty(composeDraft.body) ||
         composeDraft.attachments?.length,
     );
     if (!hasContent) {

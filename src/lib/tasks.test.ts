@@ -17,21 +17,29 @@ const MEETING: MailSuggestion = {
   location: "Visio",
 };
 
+const LINK_META = {
+  description: MEETING.description,
+  mailId: MEETING.mailId,
+  mailFrom: MEETING.from,
+  mailSubject: MEETING.subject,
+};
+
 describe("draftFromSuggestion · suggestion de rendez-vous → créneau de création", () => {
-  it("reprend titre, jour, heures et lieu", () => {
+  it("reprend titre, jour, heures, lieu et lien mail", () => {
     expect(draftFromSuggestion(MEETING)).toEqual({
       title: "Atelier budget",
       date: "2026-11-20",
       start: "10:00",
       end: "10:30",
       location: "Visio",
+      ...LINK_META,
     });
   });
 
-  it("ne garde que le titre quand la suggestion n'a pas de créneau", () => {
+  it("ne garde que le titre et le lien mail quand la suggestion n'a pas de créneau", () => {
     expect(
       draftFromSuggestion({ ...MEETING, date: undefined, start: undefined, end: undefined, location: undefined }),
-    ).toEqual({ title: "Atelier budget" });
+    ).toEqual({ title: "Atelier budget", ...LINK_META });
   });
 
   it("ramène un jour hors calendrier au dernier jour du mois", () => {
@@ -41,7 +49,7 @@ describe("draftFromSuggestion · suggestion de rendez-vous → créneau de créa
   it("jette un jour ou des heures inexploitables", () => {
     const draft = draftFromSuggestion({ ...MEETING, date: "31/02/2026", start: "25:00", end: "26:00", location: "" });
 
-    expect(draft).toEqual({ title: "Atelier budget" });
+    expect(draft).toEqual({ title: "Atelier budget", ...LINK_META });
   });
 
   it("abandonne la fin quand elle ne suit pas le début", () => {

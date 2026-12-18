@@ -56,6 +56,7 @@ describe("llmChat · provider copilot", () => {
     expect(url).toBe("/api/ai/chat");
     expect(init.method).toBe("POST");
     expect(JSON.parse(String(init.body))).toEqual({
+      provider: "copilot",
       model: "gpt-4o",
       messages: [
         { role: "system", content: "système" },

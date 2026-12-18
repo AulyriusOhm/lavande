@@ -346,9 +346,11 @@ describe("analyse à la demande · ajout direct des tâches", () => {
     expect(
       result.current.notices.filter((entry) => entry.message === "Rendez-vous déjà proposé dans l'agenda"),
     ).toHaveLength(0);
-    expect(
-      result.current.notices.filter((entry) => entry.message === "Rendez-vous proposé dans l'agenda"),
-    ).toHaveLength(2);
+    const proposed = result.current.notices.filter(
+      (entry) => entry.message === "Rendez-vous proposé dans l'agenda",
+    );
+    expect(proposed).toHaveLength(1);
+    expect(proposed[0].count).toBe(2);
   });
 
   it("affiche un rendez-vous accepté même si le mail est déjà répondu", async () => {

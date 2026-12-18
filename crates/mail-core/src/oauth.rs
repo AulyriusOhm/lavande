@@ -84,7 +84,10 @@ impl OAuth2Provider {
             } else {
                 token_endpoint
             },
-            http: reqwest::Client::new(),
+            http: reqwest::Client::builder()
+                .timeout(Duration::from_secs(30))
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new()),
             cached: None,
         }
     }
@@ -96,15 +99,19 @@ impl OAuth2Provider {
             }
         }
 
+        let mut form: Vec<(&str, &str)> = vec![
+            ("grant_type", "refresh_token"),
+            ("refresh_token", self.refresh_token.as_str()),
+            ("client_id", self.client_id.as_str()),
+        ];
+        if !self.client_secret.is_empty() {
+            form.push(("client_secret", self.client_secret.as_str()));
+        }
+
         let response = self
             .http
             .post(&self.token_endpoint)
-            .form(&[
-                ("grant_type", "refresh_token"),
-                ("refresh_token", self.refresh_token.as_str()),
-                ("client_id", self.client_id.as_str()),
-                ("client_secret", self.client_secret.as_str()),
-            ])
+            .form(&form)
             .send()
             .await
             .map_err(|error| MailError::OAuth(format!("token request failed: {error}")))?;

@@ -285,6 +285,10 @@ export function draftFromSuggestion(suggestion: MailSuggestion): EventDraft {
     ...(start ? { start } : {}),
     ...(start && end && end > start ? { end } : {}),
     ...(suggestion.location ? { location: suggestion.location } : {}),
+    ...(suggestion.description ? { description: suggestion.description } : {}),
+    ...(suggestion.mailId ? { mailId: suggestion.mailId } : {}),
+    ...(suggestion.from ? { mailFrom: suggestion.from } : {}),
+    ...(suggestion.subject ? { mailSubject: suggestion.subject } : {}),
   };
 }
 

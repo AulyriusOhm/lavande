@@ -142,11 +142,13 @@ export function ServerPlanningProvider({ children }: { children: ReactNode }) {
   }, []);
 
   /** Écriture serveur optimiste suivie d'une relecture. */
+  const writeChain = useRef<Promise<unknown>>(Promise.resolve());
   const write = useCallback(
     (action: () => Promise<unknown>) => {
       generation.current += 1;
       writes.current += 1;
-      void action()
+      writeChain.current = writeChain.current
+        .then(() => action())
         .catch((error: unknown) => {
           console.warn(`planification non enregistrée : ${errorText(error)}`);
           setStatus((current) => ({ ...current, error: errorText(error) }));

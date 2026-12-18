@@ -313,7 +313,11 @@ describe("boîte unifiée · dossiers et compteurs", () => {
   it("retire le dossier masqué des cibles et des compteurs", async () => {
     const calls = mockFolders();
     const { result } = mountStore();
-    await waitFor(() => expect(result.current.store.folderStats("unified").total).toBe(25));
+    await waitFor(() => {
+      expect(result.current.store.folderStats("unified").total).toBe(25);
+      expect(calls.syncs.length).toBeGreaterThanOrEqual(2);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
 
     calls.threads.length = 0;
     act(() => result.current.prefs.setFolderHidden(BETA, "Projets", true));

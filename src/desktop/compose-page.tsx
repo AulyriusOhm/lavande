@@ -37,10 +37,10 @@ export function DesktopComposePage() {
   stateRef.current = state;
   const closingRef = useRef(false);
 
-  const closeSelf = useCallback(() => {
+  const closeSelf = useCallback((discard = false) => {
     if (closingRef.current) return;
     closingRef.current = true;
-    busRef.current?.post({ kind: "closed" });
+    busRef.current?.post(discard ? { kind: "closed", discard: true } : { kind: "closed" });
     if (isTauriShell()) {
       void import("@tauri-apps/api/window")
         .then(({ getCurrentWindow }) => getCurrentWindow().close())
@@ -212,7 +212,7 @@ export function DesktopComposePage() {
         onDraftChange={onDraftChange}
         onRetarget={onRetarget}
         onSend={onSend}
-        onClose={closeSelf}
+        onClose={() => closeSelf(true)}
         sent={sent}
         sending={sending}
         sendError={sendError}

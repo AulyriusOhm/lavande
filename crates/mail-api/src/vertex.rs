@@ -109,11 +109,12 @@ fn normalize_model_id(model: &str) -> &str {
     trimmed.strip_prefix("models/").unwrap_or(trimmed)
 }
 
-fn normalize_location(location: Option<&str>) -> &str {
+fn normalize_location(location: Option<&str>) -> String {
     location
         .map(str::trim)
         .filter(|loc| !loc.is_empty())
         .unwrap_or(DEFAULT_LOCATION)
+        .to_ascii_lowercase()
 }
 
 /// Construit l'URL `generateContent` Vertex AI :
@@ -525,6 +526,9 @@ pub fn gemini_to_openai_response(gemini: &Value, model: &str) -> Result<Value, A
     let mut text_chunks = Vec::new();
     let mut tool_calls = Vec::new();
     for part in &parts {
+        if part.get("thought").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
         if let Some(text) = part.get("text").and_then(Value::as_str) {
             if !text.is_empty() {
                 text_chunks.push(text);
