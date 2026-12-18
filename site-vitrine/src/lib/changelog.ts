@@ -51,41 +51,44 @@ const MONTHS_FR = [
   "déc.",
 ];
 
+// Mêmes règles que scripts/changelog.mjs : en-tête `## [X.Y.Z] — YYYY-MM-DD`,
+// catégories `### Nouveautés|Améliorations|Correctifs|Sécurité`, puces
+// `- **Titre court** — Explication.`.
+const RELEASE_HEADER_RE = /^##\s+\[(\d+\.\d+\.\d+)\]\s+—\s+(\d{4}-\d{2}-\d{2})(?:\s+—\s+(.+))?$/;
+const CATEGORY_HEADING_RE = /^###\s+(.+)$/;
+const BULLET_RE = /^-\s+(.+)$/;
+const STRUCTURED_ITEM_RE = /^\*\*(.+?)\*\*\s+—\s+(.+)$/;
+
 function stripHtmlComments(input: string): string {
   return input.replace(/<!--[\s\S]*?-->/g, "");
 }
 
-function categoryKindOf(heading: string): ReleaseCategoryKind {
-  const normalized = heading
+function normalizeHeading(heading: string): string {
+  return heading
     .trim()
     .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "");
-  if (normalized.startsWith("correctif") || normalized.startsWith("correction") || normalized.startsWith("bug")) {
-    return "fixed";
-  }
-  if (normalized.startsWith("amelioration") || normalized.startsWith("performance")) {
-    return "improved";
-  }
-  if (normalized.startsWith("securite") || normalized.startsWith("security")) {
-    return "security";
-  }
+}
+
+function categoryKindOf(heading: string): ReleaseCategoryKind {
+  const normalized = normalizeHeading(heading);
+  if (normalized === normalizeHeading(CATEGORY_LABELS.improved)) return "improved";
+  if (normalized === normalizeHeading(CATEGORY_LABELS.fixed)) return "fixed";
+  if (normalized === normalizeHeading(CATEGORY_LABELS.security)) return "security";
   return "new";
 }
 
-function parseItem(line: string): ReleaseNoteItem | null {
-  const cleaned = line.replace(/^[-*•]\s*/, "").trim();
-  if (!cleaned) return null;
-
-  const withDesc = cleaned.match(/^\*\*(.+?)\*\*\s*(?:[—–]|(?:\s+-\s+)|:)\s*(.+)$/);
-  if (withDesc) {
-    const title = withDesc[1]?.trim() ?? "";
-    const description = withDesc[2]?.trim() ?? "";
+function parseItem(body: string): ReleaseNoteItem {
+  const structured = body.match(STRUCTURED_ITEM_RE);
+  if (structured) {
+    const title = structured[1]?.trim() ?? "";
+    const description = structured[2]?.trim() ?? "";
     if (title && description) {
       return { title, description, raw: `${title} — ${description}` };
     }
   }
-  return { description: cleaned, raw: cleaned };
+  return { description: body, raw: body };
 }
 
 function parseBody(body: string): { summary?: string; groups: ReleaseNoteGroup[] } {
@@ -93,26 +96,25 @@ function parseBody(body: string): { summary?: string; groups: ReleaseNoteGroup[]
     .split("\n")
     .map((line) => line.trim())
     .filter(Boolean);
-  const hasHeading = lines.some((line) => /^#{2,4}\s+/.test(line));
   const summaryLines: string[] = [];
   const groups: ReleaseNoteGroup[] = [];
   let current: ReleaseNoteGroup | null = null;
 
   for (const line of lines) {
-    if (/^#+\s*/.test(line)) {
-      const title = line.replace(/^#+\s*/, "").trim();
+    const category = line.match(CATEGORY_HEADING_RE);
+    if (category) {
+      const title = category[1]?.trim() ?? "";
       if (!title) continue;
       current = { kind: categoryKindOf(title), title, items: [] };
       groups.push(current);
       continue;
     }
-    const isBullet = /^[-*•]\s+/.test(line);
-    if (!current && hasHeading && !isBullet) {
-      summaryLines.push(line);
+    const bullet = line.match(BULLET_RE);
+    if (!bullet) {
+      if (!current) summaryLines.push(line);
       continue;
     }
-    const item = parseItem(line);
-    if (!item) continue;
+    const item = parseItem(bullet[1]?.trim() ?? "");
     if (!current) {
       current = { kind: "new", title: CATEGORY_LABELS.new, items: [] };
       groups.push(current);
@@ -149,9 +151,7 @@ export function parseChangelog(markdown: string): ReleaseEntry[] {
   };
 
   for (const rawLine of cleaned.split("\n")) {
-    const match = rawLine
-      .trim()
-      .match(/^##\s+\[(\d+\.\d+\.\d+)\]\s*[—–-]\s*(\d{4}-\d{2}-\d{2})(?:\s*[—–-]\s*(.+))?$/);
+    const match = rawLine.trim().match(RELEASE_HEADER_RE);
     if (match) {
       flush();
       const version = match[1] ?? "";

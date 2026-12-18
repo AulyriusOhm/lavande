@@ -120,18 +120,15 @@ PY
   sed -i "s/\"version\": \"$OLD_VERSION\"/\"version\": \"$VERSION\"/" src-tauri/tauri.conf.json
   grep -q "\"version\": \"$VERSION\"" src-tauri/tauri.conf.json ||
     die "src-tauri/tauri.conf.json : version $VERSION absente après bump"
-  old_pattern="${OLD_VERSION//./\\.}"
-  sed -i "s/$old_pattern/$VERSION/g" site-vitrine/src/components/download.tsx
-  grep -q "$VERSION" site-vitrine/src/components/download.tsx ||
-    die "site-vitrine/src/components/download.tsx : $VERSION absent après remplacement de $OLD_VERSION"
+  sed -i "s/^const VERSION = \".*\";$/const VERSION = \"$VERSION\";/" site-vitrine/src/components/download.tsx
+  grep -q "^const VERSION = \"$VERSION\";$" site-vitrine/src/components/download.tsx ||
+    die "site-vitrine/src/components/download.tsx : constante VERSION non passée à $VERSION"
 fi
 cargo update --manifest-path server/Cargo.toml --offline -p lavande-sync
 echo "   version préparée : $VERSION"
-if [ -z "$NOTES" ]; then
-  echo "   validation de CHANGELOG.md pour la $VERSION"
-  node scripts/changelog.mjs --check --version "$VERSION" ||
-    die "CHANGELOG.md invalide ou version $VERSION manquante (voir docs/PATCHNOTES.md)"
-fi
+echo "   validation de CHANGELOG.md pour la $VERSION"
+node scripts/changelog.mjs --check --version "$VERSION" ||
+  die "CHANGELOG.md invalide ou version $VERSION manquante (voir docs/PATCHNOTES.md)"
 
 echo "== étape 2 : démon et client (cargo build --release --workspace)"
 cargo build --release --workspace

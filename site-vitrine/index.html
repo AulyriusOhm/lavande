@@ -11,7 +11,6 @@
     <meta name="color-scheme" content="dark light" />
     <meta name="page-type" content="software" />
     <meta name="site-kind" content="software" />
-    <meta name="theme-color" content="#0e0c13" />
     <meta property="og:type" content="website" />
     <meta property="og:locale" content="fr_FR" />
     <meta property="og:title" content="Lavande — mail, agenda et planification" />
@@ -22,28 +21,7 @@
     <link rel="icon" href="/brand/orchidee-favicon.png" type="image/png" />
     <link rel="preload" href="/fonts/plus-jakarta-sans-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="/fonts/plus-jakarta-sans-latin-ext.woff2" as="font" type="font/woff2" crossorigin />
-    <script>
-      (function () {
-        var SITE_KEY = "lavande.site.theme";
-        var DEMO_KEY = "lavande.theme";
-        var root = document.documentElement;
-        var theme = "dark";
-        try {
-          var stored = localStorage.getItem(SITE_KEY);
-          if (stored === "light" || stored === "dark") theme = stored;
-        } catch (error) {}
-        root.setAttribute("data-theme", theme);
-        var meta = document.querySelector('meta[name="theme-color"]');
-        if (meta) meta.setAttribute("content", theme === "light" ? "#fbfaff" : "#0e0c13");
-        try {
-          var demo = {};
-          var raw = localStorage.getItem(DEMO_KEY);
-          if (raw) demo = JSON.parse(raw) || {};
-          demo.mode = theme;
-          localStorage.setItem(DEMO_KEY, JSON.stringify(demo));
-        } catch (error) {}
-      })();
-    </script>
+    <!--theme-boot-->
   </head>
   <body>
     <div id="root"></div>

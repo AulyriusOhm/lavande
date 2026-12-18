@@ -7,6 +7,8 @@ import { SectionHead } from "@/components/ui/section-head";
 import { RELEASE_HISTORY, formatReleaseDate } from "@/lib/changelog";
 import { container, sectionPad } from "@/lib/layout";
 
+const VERSION = "0.9.22";
+
 interface Platform {
   name: string;
   os: string;
@@ -24,8 +26,8 @@ const PLATFORMS: Platform[] = [
     os: "x86_64",
     brand: "linux",
     copy: "Un fichier unique, sans installation : rendez-le exécutable et lancez-le. C’est le format qui se met à jour en place.",
-    file: "Lavande_0.9.22_amd64.AppImage",
-    href: "/updates/Lavande_0.9.22_amd64.AppImage",
+    file: `Lavande_${VERSION}_amd64.AppImage`,
+    href: `/updates/Lavande_${VERSION}_amd64.AppImage`,
     cta: "Télécharger l’AppImage",
     featured: true,
   },
@@ -34,8 +36,8 @@ const PLATFORMS: Platform[] = [
     os: "Fedora · RHEL",
     brand: "linux",
     copy: "Paquet système pour Fedora et dérivés RHEL. Installation et mises à jour via polkit ou sudo. Sur Fedora Atomic, Bazzite ou Silverblue (système immuable), prenez l’AppImage : c’est le seul format qui se met à jour en place.",
-    file: "Lavande-0.9.22-1.x86_64.rpm",
-    href: "/updates/Lavande-0.9.22-1.x86_64.rpm",
+    file: `Lavande-${VERSION}-1.x86_64.rpm`,
+    href: `/updates/Lavande-${VERSION}-1.x86_64.rpm`,
     cta: "Télécharger le RPM",
   },
   {
@@ -43,8 +45,8 @@ const PLATFORMS: Platform[] = [
     os: "Debian · Ubuntu",
     brand: "linux",
     copy: "Paquet système pour Debian, Ubuntu et dérivés. Installation et mises à jour via sudo.",
-    file: "Lavande_0.9.22_amd64.deb",
-    href: "/updates/Lavande_0.9.22_amd64.deb",
+    file: `Lavande_${VERSION}_amd64.deb`,
+    href: `/updates/Lavande_${VERSION}_amd64.deb`,
     cta: "Télécharger le DEB",
   },
   {
@@ -52,8 +54,8 @@ const PLATFORMS: Platform[] = [
     os: "x64",
     brand: "windows",
     copy: "Installeur NSIS pour Windows 10/11 (WebView2 préinstallé). Le moteur mail et l’agenda tournent en local, comme sur Linux.",
-    file: "Lavande_0.9.22_x64-setup.exe",
-    href: "/updates/Lavande_0.9.22_x64-setup.exe",
+    file: `Lavande_${VERSION}_x64-setup.exe`,
+    href: `/updates/Lavande_${VERSION}_x64-setup.exe`,
     cta: "Télécharger l’installeur",
   },
   {
@@ -89,7 +91,7 @@ export function Download() {
       />
       <div className={`relative ${container}`}>
         <SectionHead index="05" kicker="Téléchargement" title="Installez-la chez vous" titleId="download-title">
-          Version 0.9.22. Paquets signés pour Linux et Android, mises à jour automatiques sur le bureau.
+          {`Version ${VERSION}. Paquets signés pour Linux et Android, mises à jour automatiques sur le bureau.`}
         </SectionHead>
 
         <Reveal className="mt-5 flex flex-wrap gap-x-5 gap-y-2">

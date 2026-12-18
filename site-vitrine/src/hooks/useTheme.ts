@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-
-const SITE_KEY = "lavande.site.theme";
-const DEMO_KEY = "lavande.theme";
+import { DEMO_KEY, SITE_KEY, THEME_COLORS } from "@/lib/theme-constants";
 
 export type Theme = "dark" | "light";
 
@@ -29,7 +27,7 @@ export function useTheme() {
     root.setAttribute("data-theme", theme);
     document
       .querySelector('meta[name="theme-color"]')
-      ?.setAttribute("content", theme === "light" ? "#fbfaff" : "#0e0c13");
+      ?.setAttribute("content", THEME_COLORS[theme]);
     const favicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
     if (favicon) {
       favicon.type = "image/png";

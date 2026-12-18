@@ -1044,26 +1044,34 @@ object LavandeConnection {
 
   /**
    * Inscrit le topic auprès du serveur (ou l'en désinscrit avec \`null\`), sur un
-   * fil de fond : les récepteurs tournent sur le fil principal. Un échec n'est
-   * pas rejoué ici, le prochain réenregistrement redemande un endpoint.
+   * fil de fond : les récepteurs tournent sur le fil principal. \`onDone\` est
+   * appelé à la fin du fil — un BroadcastReceiver y termine son \`goAsync()\`.
+   * Un échec n'est pas rejoué ici, le prochain réenregistrement redemande un
+   * endpoint.
    */
-  fun publishPushTopic(context: Context, topic: String?) {
+  fun publishPushTopic(context: Context, topic: String?, onDone: () -> Unit = {}) {
     val app = context.applicationContext
-    val connection = request(app, PUSH_PATH, "PUT") ?: return
     Thread {
       try {
-        connection.doOutput = true
-        connection.setRequestProperty("Content-Type", "application/json")
-        val body = JSONObject().put("topic", topic ?: JSONObject.NULL).toString()
-        connection.outputStream.use { it.write(body.toByteArray()) }
-        val status = connection.responseCode
-        if (status != HttpURLConnection.HTTP_NO_CONTENT) {
-          Log.e(TAG, "réveil push non inscrit : le serveur a répondu \$status")
+        val connection = request(app, PUSH_PATH, "PUT")
+        if (connection != null) {
+          try {
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json")
+            val body = JSONObject().put("topic", topic ?: JSONObject.NULL).toString()
+            connection.outputStream.use { it.write(body.toByteArray()) }
+            val status = connection.responseCode
+            if (status != HttpURLConnection.HTTP_NO_CONTENT) {
+              Log.e(TAG, "réveil push non inscrit : le serveur a répondu \$status")
+            }
+          } finally {
+            connection.disconnect()
+          }
         }
       } catch (error: IOException) {
         Log.e(TAG, "réveil push non inscrit : \${error.message}")
       } finally {
-        connection.disconnect()
+        onDone()
       }
     }.start()
   }
@@ -1135,13 +1143,15 @@ class LavandePushReceiver : MessagingReceiver() {
       return
     }
     LavandeConnection.setPushTopic(context, topic)
-    LavandeConnection.publishPushTopic(context, topic)
+    val pending = goAsync()
+    LavandeConnection.publishPushTopic(context, topic) { pending.finish() }
   }
 
   override fun onUnregistered(context: Context, instance: String) {
     if (LavandeConnection.pushTopic(context) == null) return
     LavandeConnection.setPushTopic(context, null)
-    LavandeConnection.publishPushTopic(context, null)
+    val pending = goAsync()
+    LavandeConnection.publishPushTopic(context, null) { pending.finish() }
   }
 }
 `;

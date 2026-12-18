@@ -275,42 +275,39 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         "  --file <chemin>         autre fichier changelog (défaut : CHANGELOG.md)",
       ].join("\n"),
     );
-    process.exit(0);
-  }
+  } else {
+    const file = path.resolve(ROOT, option("file") ?? "CHANGELOG.md");
+    const extractVersion = option("extract");
 
-  const file = path.resolve(ROOT, option("file") ?? "CHANGELOG.md");
-  const extractVersion = option("extract");
-
-  if (extractVersion) {
-    try {
-      const { notes } = extractReleaseNotes(extractVersion, file);
-      process.stdout.write(`${notes}\n`);
-      process.exit(0);
-    } catch (error) {
-      console.error(`changelog : ${error instanceof Error ? error.message : String(error)}`);
-      process.exit(1);
+    if (extractVersion) {
+      try {
+        const { notes } = extractReleaseNotes(extractVersion, file);
+        process.stdout.write(`${notes}\n`);
+      } catch (error) {
+        console.error(`changelog : ${error instanceof Error ? error.message : String(error)}`);
+        process.exitCode = 1;
+      }
+    } else if (args.includes("--check")) {
+      if (!fs.existsSync(file)) {
+        console.error(`changelog : fichier introuvable : ${file}`);
+        process.exitCode = 1;
+      } else {
+        const markdown = fs.readFileSync(file, "utf8");
+        const targetVersion = option("version");
+        const result = parseAndValidateChangelog(markdown, { targetVersion });
+        if (!result.valid) {
+          console.error(`changelog : ${result.errors.length} erreur(s) dans ${path.relative(ROOT, file)} :`);
+          for (const err of result.errors) console.error(`  - ${err}`);
+          process.exitCode = 1;
+        } else {
+          console.log(
+            `changelog : OK (${result.releases.length} versions validées${targetVersion ? `, v${targetVersion} présente` : ""})`,
+          );
+        }
+      }
+    } else {
+      console.error("changelog : précisez --check ou --extract <version> (voir --help)");
+      process.exitCode = 1;
     }
   }
-
-  if (args.includes("--check")) {
-    if (!fs.existsSync(file)) {
-      console.error(`changelog : fichier introuvable : ${file}`);
-      process.exit(1);
-    }
-    const markdown = fs.readFileSync(file, "utf8");
-    const targetVersion = option("version");
-    const result = parseAndValidateChangelog(markdown, { targetVersion });
-    if (!result.valid) {
-      console.error(`changelog : ${result.errors.length} erreur(s) dans ${path.relative(ROOT, file)} :`);
-      for (const err of result.errors) console.error(`  - ${err}`);
-      process.exit(1);
-    }
-    console.log(
-      `changelog : OK (${result.releases.length} versions validées${targetVersion ? `, v${targetVersion} présente` : ""})`,
-    );
-    process.exit(0);
-  }
-
-  console.error("changelog : précisez --check ou --extract <version> (voir --help)");
-  process.exit(1);
 }

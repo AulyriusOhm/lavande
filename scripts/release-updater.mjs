@@ -68,6 +68,12 @@ if (process.argv.includes("--help") || process.argv.includes("-h")) {
 const run = (command, args, extra = {}) =>
   execFileSync(command, args, { cwd: ROOT, stdio: "inherit", ...extra });
 
+const artifactsRoot = path.join(ROOT, "artifacts");
+const outDir = path.resolve(ROOT, option("out") ?? "artifacts/updater");
+if (!outDir.startsWith(artifactsRoot + path.sep)) {
+  fail(`--out doit rester dans ${path.relative(ROOT, artifactsRoot)}/ (refusé : ${outDir})`);
+}
+
 const config = JSON.parse(fs.readFileSync(CONFIG, "utf8"));
 const version = config.version;
 if (!version) fail("version absente de src-tauri/tauri.conf.json");
@@ -145,7 +151,6 @@ if (!appimage && !rpm && !deb) {
   );
 }
 
-const outDir = path.resolve(ROOT, option("out") ?? "artifacts/updater");
 fs.rmSync(outDir, { recursive: true, force: true });
 fs.mkdirSync(outDir, { recursive: true });
 

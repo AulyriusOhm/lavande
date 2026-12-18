@@ -53,11 +53,23 @@ fi
 TARGET="artifacts/windows/Lavande_${VERSION}_x64-setup.exe"
 mkdir -p artifacts/windows
 
+# Le jeton ne passe jamais par argv (`ps` est lisible) : en-tête dans un fichier
+# temporaire 0600 passé à curl par -K.
+AUTH_CONFIG="$(mktemp /tmp/lavande-gh-auth-XXXXXX)"
+chmod 600 "$AUTH_CONFIG"
+TMP_PATHS=()
+cleanup() {
+  rm -f "$AUTH_CONFIG"
+  [ ${#TMP_PATHS[@]} -eq 0 ] || rm -rf "${TMP_PATHS[@]}"
+}
+trap cleanup EXIT
+{
+  printf 'header = "Accept: application/vnd.github+json"\n'
+  printf 'header = "Authorization: Bearer %s"\n' "${TOKEN//\"/\\\"}"
+} > "$AUTH_CONFIG"
+
 api_get() {
-  curl -fsSL \
-    -H "Authorization: Bearer $TOKEN" \
-    -H "Accept: application/vnd.github+json" \
-    "$1"
+  curl -fsSL -K "$AUTH_CONFIG" "$1"
 }
 
 try_download_from_run() {
@@ -75,10 +87,8 @@ for a in json.load(sys.stdin).get("artifacts", []):
   local tmp_zip tmp_dir
   tmp_zip="$(mktemp /tmp/lavande-win-XXXXXX.zip)"
   tmp_dir="$(mktemp -d /tmp/lavande-win-XXXXXX)"
-  if curl -fsSL \
-      -H "Authorization: Bearer $TOKEN" \
-      -H "Accept: application/vnd.github+json" \
-      "$artifact_url" -o "$tmp_zip"; then
+  TMP_PATHS+=("$tmp_zip" "$tmp_dir")
+  if curl -fsSL -K "$AUTH_CONFIG" "$artifact_url" -o "$tmp_zip"; then
     unzip -oq "$tmp_zip" -d "$tmp_dir"
     if [ -f "$tmp_dir/Lavande_${VERSION}_x64-setup.exe" ]; then
       mv -f "$tmp_dir/Lavande_${VERSION}_x64-setup.exe" "$TARGET"
