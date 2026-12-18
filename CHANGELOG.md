@@ -20,6 +20,18 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [0.9.24] — 2026-12-18 — Google Cloud Vertex AI et installeur Windows
+
+Lavande prend désormais en charge Google Cloud Vertex AI pour l'assistant et le triage automatique, et propose un installeur Windows prêt à télécharger.
+
+### Nouveautés
+- **Google Cloud Vertex AI pour l'assistant IA** — Utilise les modèles Gemini via Vertex AI (mode Express par clé API ou compte de service JSON avec renouvellement automatique) depuis les réglages IA sur PC, mobile et webmail.
+- **Vertex AI pour le modèle de décision** — Le triage automatique, la détection de codes de connexion et le bouclier sécurité acceptent désormais Vertex AI avec import direct du fichier JSON de compte de service.
+- **Installeur Windows signé** — L'installeur Windows 64 bits est maintenant publié et vérifiable directement depuis la page de téléchargement et le service de mise à jour.
+
+### Améliorations
+- **Auto-hébergement clarifié et licence libre** — Le guide d'auto-hébergement détaille désormais la compilation native sans Docker, précise la distinction entre le serveur tout-en-un et l'ancien serveur de synchronisation, et le projet adopte la licence GNU AGPL-3.0.
+
 ## [0.9.23] — 2026-12-18 — Fiabilité, sécurité et confort au quotidien
 
 Une grande passe de fiabilité sur toute l'application : des échanges et calendriers mieux protégés, moins de bugs silencieux et une interface plus juste au quotidien.
