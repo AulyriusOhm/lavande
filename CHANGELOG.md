@@ -20,6 +20,32 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [1.0.0] — 2026-12-18 — Première version stable
+
+Lavande passe en version 1.0 : une grande passe de stabilisation sur le courrier, l'agenda, la planification, l'IA et le mode client-serveur sur PC, Android et webmail.
+
+### Améliorations
+- **Notifications de suppression regroupées** — Supprimer plusieurs mails à la suite regroupe les confirmations en un seul bandeau avec compteur, qui disparaît rapidement au lieu de s'empiler.
+- **En-tête harmonisé dans Agenda, Planification et Réglages** — L'arrière-plan derrière le logo et le nom Lavande en haut à gauche suit désormais proprement la barre supérieure sur tous les onglets.
+- **Échéances de planification toujours à jour** — Les tâches dont la date limite est dépassée passent automatiquement en retard et apparaissent dans le filtre « En retard » sans devoir les réenregistrer.
+- **Suggestions d'agenda reliées au mail d'origine** — Accepter une suggestion de rendez-vous conserve désormais la description et le lien direct vers le message source.
+
+### Correctifs
+- **Saisie et démarrage Google Cloud Vertex AI en mode local** — La saisie d'une clé API Vertex AI ou de décision ne s'efface plus en cours de frappe et reste active dès le redémarrage de l'application.
+- **Notifications push sans modèle de décision** — Les alertes push fonctionnent désormais même lorsque le triage automatique est désactivé ou temporairement indisponible.
+- **Raccourcis clavier cantonnés à la boîte de réception** — Les flèches, « Entrée » et « Tout sélectionner » n'interfèrent plus avec l'Agenda, la Planification, les Réglages ou les fenêtres ouvertes, et les actions groupées répondent après une sélection multiple.
+- **Sélecteur de dossiers en fenêtre étroite** — Le menu déroulant des dossiers affiche et sélectionne correctement tous les dossiers standards lorsque la fenêtre est réduite.
+- **Étoiles et état lu fiabilisés** — L'ouverture d'un message n'écrase plus son étoile ni son statut répondu, et le marquage étoilé fonctionne aussi depuis l'historique d'une conversation.
+- **Navigation et notifications sur mobile** — Le bouton Retour Android ferme le menu d'actions de la boîte sans quitter l'application, toucher une notification ferme les tiroirs ouverts, et « Ouvrir le mail » depuis un rendez-vous affiche bien le message au premier plan.
+- **Rédaction détachée et brouillons** — Supprimer ou enregistrer un brouillon depuis une fenêtre détachée ne le laisse plus ouvert en pilule dans la fenêtre principale, et fermer une pilule vide n'enregistre plus de brouillon blanc.
+- **Protection des événements CalDAV récurrents et formulaires d'agenda** — Les séries récurrentes CalDAV sont protégées contre l'écrasement accidentel, les calendriers en lecture seule ne sont plus proposés à la création et la vue Jour reste synchronisée avec la date choisie.
+- **Édition de tâches fluide en mode serveur** — La saisie rapide dans le titre ou la description d'une tâche en mode serveur ou webmail ne provoque plus de retours en arrière.
+- **Restauration de sauvegarde complète** — La fusion d'une archive conserve désormais les réglages projet/région Vertex AI et reconstruit correctement le chaînage des conversations.
+
+### Sécurité
+- **Clichés temporaires de sauvegarde protégés** — Les fichiers temporaires créés lors de l'export ou de la restauration d'une archive sont strictement limités au propriétaire du compte.
+- **Routage des jetons Vertex AI et OAuth2 durci** — Les jetons Google Cloud ne peuvent plus partir vers un ancien endpoint tiers lors d'un test de connexion, et le renouvellement OAuth2 dispose d'un délai d'attente borné.
+
 ## [0.9.24] — 2026-12-18 — Google Cloud Vertex AI et installeur Windows
 
 Lavande prend désormais en charge Google Cloud Vertex AI pour l'assistant et le triage automatique, et propose un installeur Windows prêt à télécharger.
