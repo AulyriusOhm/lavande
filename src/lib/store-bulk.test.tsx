@@ -224,6 +224,35 @@ describe("actions groupées · drapeaux", () => {
     );
   });
 
+  it("sérialise un envoi groupé puis un drapeau simple du même dossier", async () => {
+    mockBackend();
+    let release!: () => void;
+    const order: string[] = [];
+    const bulkFlags = vi.spyOn(mailApi, "bulkFlags").mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          order.push("bulk");
+          release = resolve;
+        }),
+    );
+    const setFlags = vi.spyOn(mailApi, "setFlags").mockImplementation(async () => {
+      order.push("flags");
+    });
+    const { result } = mount();
+    await waitFor(() => expect(result.current.mails).toHaveLength(2));
+
+    act(() => result.current.bulkMailAction("read", result.current.mails));
+    act(() => result.current.toggleStar(result.current.mails[0].id));
+
+    await waitFor(() => expect(bulkFlags).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(setFlags).not.toHaveBeenCalled();
+
+    release();
+    await waitFor(() => expect(setFlags).toHaveBeenCalledTimes(1));
+    expect(order).toEqual(["bulk", "flags"]);
+  });
+
   it("groupe par compte : deux comptes, deux appels", async () => {
     mockBackend({
       accounts: [ALPHA, BETA],

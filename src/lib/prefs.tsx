@@ -908,7 +908,11 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
   // En webmail le local garde un cache des champs serveur : l'écran ne clignote
   // pas au montage, même si le serveur est lent à répondre.
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
+    } catch {
+      /* quota plein : les préférences restent en mémoire */
+    }
   }, [prefs]);
 
   /** Remontée serveur uniquement sur changement local de la part synchronisée (évite la boucle SSE). */
@@ -922,8 +926,10 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
     }
     if (serverRef.current === serialized) return;
     const timer = window.setTimeout(() => {
+      const previous = serverRef.current;
       serverRef.current = serialized;
       void mailApi.serverPrefsPut(document).catch((error: unknown) => {
+        if (serverRef.current === serialized) serverRef.current = previous;
         console.warn(`préférences non enregistrées sur le serveur : ${errorText(error)}`);
       });
     }, SERVER_PREFS_DELAY);

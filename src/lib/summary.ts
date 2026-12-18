@@ -747,11 +747,12 @@ export function parseSummaryOutput(
       const item = entry as Record<string, unknown>;
       const title = sanitizeText(item.titre, MAX_TASK_TITLE);
       if (!title) continue;
+      const mailId = typeof item.mailId === "string" ? sanitizeText(item.mailId, 80) : "";
       const task: SummaryTask = {
         title,
         due: sanitizeText(item.echeance, 60) || "aucune",
         from: sanitizeText(item.de, 120),
-        mailId: typeof item.mailId === "string" ? sanitizeText(item.mailId, 80) : undefined,
+        ...(mailId && known.has(mailId) ? { mailId } : {}),
       };
       const assignee = sanitizeText(item.assigne, MAX_ASSIGNEE);
       if (assignee) task.assignee = assignee;

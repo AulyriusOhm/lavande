@@ -203,4 +203,49 @@ describe("rafraîchissement automatique de la liste", () => {
     expect(calls.list).toBe(base + LIST_REQUESTS_PER_REFRESH);
     clock.mockRestore();
   });
+
+  it("conserve la détection Zimbra quand un compte est relu", async () => {
+    vi.stubGlobal("EventSource", FakeEventSource);
+    const { result } = await readyAndSettled();
+    await waitFor(() => expect(result.current.accounts[0]?.zimbra).toBe(true));
+    const source = FakeEventSource.current as FakeEventSource;
+    const original = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/api/accounts")) {
+        return reply([{ ...apiAccount(), label: "Perso renommé" }]);
+      }
+      return await original(input, init);
+    });
+
+    act(() => source.emit("mail", { type: "account-reauth", account_id: ALPHA }));
+
+    await waitFor(() => expect(result.current.accounts[0]?.label).toBe("Perso renommé"));
+    expect(result.current.accounts[0]?.zimbra).toBe(true);
+  });
+
+  it("conserve les compteurs des comptes dont la relecture échoue", async () => {
+    vi.stubGlobal("EventSource", undefined);
+    let failing = false;
+    let failures = 0;
+    const original = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("/folder-counts")) {
+        if (failing) {
+          failures += 1;
+          throw new Error("réseau coupé");
+        }
+        return reply([{ path: "INBOX", total: 3, unread: 2 }]);
+      }
+      return await original(input, init);
+    });
+    const { result } = mount();
+    await waitFor(() => expect(result.current.folderStats("inbox")).toEqual({ total: 3, unread: 2 }));
+
+    failing = true;
+    act(() => result.current.syncFolder());
+    await waitFor(() => expect(failures).toBeGreaterThanOrEqual(1));
+    await waitFor(() => expect(result.current.threadsLoading).toBe(false));
+
+    expect(result.current.folderStats("inbox")).toEqual({ total: 3, unread: 2 });
+  });
 });

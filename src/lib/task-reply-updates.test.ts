@@ -1,15 +1,27 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Account } from "@/lib/accounts";
+import { llmChat } from "@/lib/llm";
 import type { Mail } from "@/lib/mail";
 import {
+  clearTaskReplyLlmCache,
   detectAllTaskReplyUpdates,
   findTaskForMail,
   parseTaskReplyLlmHint,
+  suggestTaskReplyWithLlm,
   taskReplyHintKey,
   type TaskReplyLlmHint,
+  type TaskReplyUpdate,
 } from "@/lib/task-reply-updates";
 import type { Task } from "@/lib/tasks";
 import type { AccountTeamContext } from "@/lib/team";
+
+vi.mock("@/lib/llm", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/llm")>();
+  return {
+    ...actual,
+    llmChat: vi.fn(async () => '{"recommendedState":"waiting","reason":"Attente retour."}'),
+  };
+});
 
 const ACCOUNTS: Account[] = [
   {
@@ -224,5 +236,46 @@ describe("task-reply-updates", () => {
       reason: "Attente retour client.",
     });
     expect(parseTaskReplyLlmHint('{"recommendedState":"invalid"}')).toBeNull();
+  });
+});
+
+describe("cache des suggestions LLM", () => {
+  const CONFIG = {
+    endpoint: "https://llm.test/v1",
+    apiKey: "sk-test",
+    model: "modele-test",
+    provider: "custom" as const,
+  };
+
+  const UPDATE: TaskReplyUpdate = {
+    taskId: "task-cache",
+    replyId: "reply-0",
+    kind: "correspondent",
+    actorLabel: "Camille",
+    badgeLabel: "Nouvelle réponse",
+    replyPreview: "Merci pour le devis.",
+    suggestedStates: ["waiting"],
+    recommendedState: "waiting",
+    reason: "réponse reçue",
+    aiRefined: false,
+    suggestAssignee: null,
+  };
+
+  it("borne le cache mémoire et évince la plus ancienne entrée", async () => {
+    clearTaskReplyLlmCache();
+    const task = makeTask({ id: "task-cache", state: "todo" });
+    vi.mocked(llmChat).mockClear();
+
+    for (let index = 0; index < 51; index += 1) {
+      await suggestTaskReplyWithLlm(CONFIG, task, { ...UPDATE, replyId: `reply-${index}` });
+    }
+    expect(llmChat).toHaveBeenCalledTimes(51);
+
+    vi.mocked(llmChat).mockClear();
+    await suggestTaskReplyWithLlm(CONFIG, task, { ...UPDATE, replyId: "reply-50" });
+    expect(llmChat).not.toHaveBeenCalled();
+
+    await suggestTaskReplyWithLlm(CONFIG, task, { ...UPDATE, replyId: "reply-0" });
+    expect(llmChat).toHaveBeenCalledTimes(1);
   });
 });

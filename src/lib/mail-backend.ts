@@ -365,11 +365,18 @@ export async function loadMailbox(): Promise<{
 }
 
 export function syncNotice(reports: { inserted: number; flags_updated: number; removed: number }[]): string {
-  const report = reports[0];
-  if (!report) return "Synchronisation terminée";
-  const parts = [`${report.inserted} nouveau${report.inserted > 1 ? "x" : ""} message${report.inserted > 1 ? "s" : ""}`];
-  if (report.flags_updated > 0) parts.push(`${report.flags_updated} drapeau${report.flags_updated > 1 ? "x" : ""} mis à jour`);
-  if (report.removed > 0) parts.push(`${report.removed} supprimé${report.removed > 1 ? "s" : ""}`);
+  if (reports.length === 0) return "Synchronisation terminée";
+  const total = reports.reduce(
+    (sum, report) => ({
+      inserted: sum.inserted + report.inserted,
+      flags_updated: sum.flags_updated + report.flags_updated,
+      removed: sum.removed + report.removed,
+    }),
+    { inserted: 0, flags_updated: 0, removed: 0 },
+  );
+  const parts = [`${total.inserted} nouveau${total.inserted > 1 ? "x" : ""} message${total.inserted > 1 ? "s" : ""}`];
+  if (total.flags_updated > 0) parts.push(`${total.flags_updated} drapeau${total.flags_updated > 1 ? "x" : ""} mis à jour`);
+  if (total.removed > 0) parts.push(`${total.removed} supprimé${total.removed > 1 ? "s" : ""}`);
   return `Synchro · ${parts.join(" · ")}`;
 }
 

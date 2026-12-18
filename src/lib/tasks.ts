@@ -233,9 +233,11 @@ export function isoEndOfWeek() {
 const DUE_FMT = new Intl.DateTimeFormat("fr-FR", { weekday: "short", day: "numeric", month: "short" });
 
 export function formatDueDate(iso: string) {
-  if (iso === isoToday(0)) return "aujourd'hui";
-  if (iso === isoToday(1)) return "demain";
-  return DUE_FMT.format(new Date(`${iso}T12:00:00`)).replace(/\./g, "").replace(/[\u202f\u00a0]/g, " ");
+  const day = clampIsoDay(iso);
+  if (!day) return "";
+  if (day === isoToday(0)) return "aujourd'hui";
+  if (day === isoToday(1)) return "demain";
+  return DUE_FMT.format(new Date(`${day}T12:00:00`)).replace(/\./g, "").replace(/[\u202f\u00a0]/g, " ");
 }
 
 export function dueToneFor(iso: string): Task["dueTone"] {

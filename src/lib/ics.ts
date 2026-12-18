@@ -472,6 +472,17 @@ function saveAutoAttached(key: string, ids: Set<string>): void {
   }
 }
 
+/** Relit les sources au serveur si besoin, puis hydrate le cache local depuis le sien. */
+async function readServerCalendarState(
+  state: () => IcsState,
+  calendars: CalendarDef[],
+  reload: boolean,
+): Promise<IcsState> {
+  if (reload) await mailApi.serverCalendarRefresh();
+  const { sources } = await mailApi.serverCalendarEvents();
+  return serverCalendarState(state(), calendars, Array.isArray(sources) ? sources : []);
+}
+
 export function useExternalCalendarRefresh(
   calendars: CalendarDef[],
   notify: (message: string) => void,
@@ -481,16 +492,14 @@ export function useExternalCalendarRefresh(
   const current = useRef(ics);
   current.current = ics;
   const inFlight = useRef(new Set<string>());
+  /** Relectures en vol : le drapeau ne retombe qu'avec la dernière. */
+  const running = useRef(0);
   /** En webmail et en remote le serveur tient le cache : CalDAV, Google et ICS ne se relisent pas ici. */
   const serverCache = calendarServerMode();
 
   /** Le cache d'agenda du serveur ; `reload` fait d'abord relire les sources au serveur. */
   const readServerCache = useCallback(
-    async (state: IcsState, reload: boolean): Promise<IcsState> => {
-      if (reload) await mailApi.serverCalendarRefresh();
-      const { sources } = await mailApi.serverCalendarEvents();
-      return serverCalendarState(state, calendars, Array.isArray(sources) ? sources : []);
-    },
+    (reload: boolean) => readServerCalendarState(() => current.current, calendars, reload),
     [calendars],
   );
 
@@ -500,9 +509,14 @@ export function useExternalCalendarRefresh(
       const queue = targets.filter((def) => !inFlight.current.has(def.id));
       if (queue.length === 0) return;
       for (const def of queue) inFlight.current.add(def.id);
+      running.current += 1;
       setSyncing(true);
-      let next = current.current;
       const failures: string[] = [];
+      /** Chaque étape repart de l'état courant : deux relectures ne s'écrasent pas. */
+      const apply = (next: IcsState) => {
+        current.current = next;
+        setIcs(next);
+      };
       /** En mode serveur, CalDAV, Google et ICS passent par son cache, jamais par un fetch. */
       const remote = serverCache ? queue.filter((def) => serverSourceIdOf(def) !== null) : [];
       const remoteIds = new Set(remote.map((def) => def.id));
@@ -510,25 +524,25 @@ export function useExternalCalendarRefresh(
         for (const def of queue) {
           if (remoteIds.has(def.id)) continue;
           try {
-            next = setIcsCalendarEvents(next, def.id, await fetchExternalCalendar(def));
+            const events = await fetchExternalCalendar(def);
+            apply(setIcsCalendarEvents(current.current, def.id, events));
           } catch (error) {
-            next = markIcsSynced(next, def.id);
+            apply(markIcsSynced(current.current, def.id));
             failures.push(`${def.name} · ${errorText(error)}`);
           }
         }
         if (remote.length > 0) {
           try {
-            next = await readServerCache(next, true);
+            apply(await readServerCache(true));
           } catch (error) {
-            for (const def of remote) next = markIcsSynced(next, def.id);
+            for (const def of remote) apply(markIcsSynced(current.current, def.id));
             failures.push(`Cache d'agenda · ${errorText(error)}`);
           }
         }
       } finally {
         for (const def of queue) inFlight.current.delete(def.id);
-        current.current = next;
-        setIcs(next);
-        setSyncing(false);
+        running.current -= 1;
+        setSyncing(running.current > 0);
       }
       if (failures.length > 0) notify(`Calendrier externe · ${failures.join(" ; ")}`);
     },
@@ -545,7 +559,7 @@ export function useExternalCalendarRefresh(
     void (async () => {
       let next = current.current;
       try {
-        next = await readServerCache(next, false);
+        next = await readServerCache(false);
       } catch {
         // Cache illisible : les sources dues repasseront par la relecture.
       }
@@ -566,7 +580,7 @@ export function useExternalCalendarRefresh(
     let cancelled = false;
     const pull = async () => {
       try {
-        const next = await readServerCache(current.current, false);
+        const next = await readServerCache(false);
         if (cancelled) return;
         current.current = next;
         setIcs(next);
@@ -584,6 +598,62 @@ export function useExternalCalendarRefresh(
   return { ics, setIcs, syncing, refresh };
 }
 
+type AutoAttachStep =
+  | { kind: "add"; name: string; source: NonNullable<CalendarDef["source"]> }
+  | { kind: "skip" }
+  | { kind: "retry" };
+
+/** Boucle commune d'attache automatique : un calendrier par compte, garde persistante par compte. */
+async function autoAttachCalendars(spec: {
+  key: string;
+  cancelled: () => boolean;
+  candidates: (accounts: ApiAccount[]) => ApiAccount[];
+  step: (account: ApiAccount) => Promise<AutoAttachStep>;
+  notice: (name: string) => string;
+  notify: (message: string) => void;
+}): Promise<void> {
+  let accounts: ApiAccount[];
+  try {
+    accounts = await mailApi.accounts();
+  } catch {
+    return;
+  }
+  if (spec.cancelled() || !Array.isArray(accounts)) return;
+  const processed = loadAutoAttached(spec.key);
+  let next = loadIcsState();
+  let added = false;
+  for (const account of spec.candidates(accounts)) {
+    if (processed.has(account.id)) continue;
+    const outcome = await spec.step(account);
+    if (spec.cancelled()) return;
+    if (outcome.kind === "retry") continue;
+    processed.add(account.id);
+    if (outcome.kind === "skip") continue;
+    const existing = loadCalendars();
+    const def: CalendarDef = {
+      id: calendarId(outcome.name, existing),
+      name: outcome.name,
+      tone: 3,
+      source: outcome.source,
+    };
+    saveCalendars([...existing, def]);
+    added = true;
+    try {
+      next = await primeCalendar(def, next);
+    } catch {
+      next = markIcsSynced(next, def.id);
+    }
+    if (spec.cancelled()) return;
+    spec.notify(spec.notice(outcome.name));
+  }
+  saveAutoAttached(spec.key, processed);
+  if (added && !spec.cancelled()) {
+    saveIcsState(next);
+    window.dispatchEvent(new StorageEvent("storage"));
+    window.dispatchEvent(new Event(ICS_CHANGE_EVENT));
+  }
+}
+
 /** Attache une fois le calendrier principal des comptes Google connectés (garde persistante anti-réajout). */
 export function useGoogleCalendarAutoAttach(notify: (message: string) => void): void {
   const done = useRef(false);
@@ -591,56 +661,32 @@ export function useGoogleCalendarAutoAttach(notify: (message: string) => void): 
     if (done.current || demoReadOnly) return;
     done.current = true;
     let cancelled = false;
-    void (async () => {
-      let accounts: ApiAccount[];
-      try {
-        accounts = await mailApi.accounts();
-      } catch {
-        return;
-      }
-      if (cancelled) return;
-      const google = googleAccounts(Array.isArray(accounts) ? accounts : []);
-      if (google.length === 0) return;
-      const processed = loadAutoAttached(GOOGLE_AUTO_ATTACH_KEY);
-      let next = loadIcsState();
-      let added = false;
-      for (const account of google) {
-        if (processed.has(account.id)) continue;
+    void autoAttachCalendars({
+      key: GOOGLE_AUTO_ATTACH_KEY,
+      cancelled: () => cancelled,
+      candidates: googleAccounts,
+      step: async (account) => {
         let list: GoogleCalendar[];
         try {
           list = await mailApi.googleCalendars(account.id);
         } catch {
-          continue;
+          return { kind: "retry" };
         }
-        if (cancelled) return;
-        processed.add(account.id);
-        const existing = loadCalendars();
-        const primary = googleAutoAttachTarget(account.id, Array.isArray(list) ? list : [], existing);
-        if (!primary) continue;
-        const name = primary.summary.trim() || primary.id;
-        const def: CalendarDef = {
-          id: calendarId(name, existing),
-          name,
-          tone: 3,
+        const primary = googleAutoAttachTarget(
+          account.id,
+          Array.isArray(list) ? list : [],
+          loadCalendars(),
+        );
+        if (!primary) return { kind: "skip" };
+        return {
+          kind: "add",
+          name: primary.summary.trim() || primary.id,
           source: { kind: "google", accountId: account.id, calendarId: primary.id },
         };
-        saveCalendars([...loadCalendars(), def]);
-        added = true;
-        try {
-          next = await primeCalendar(def, next);
-        } catch {
-          next = markIcsSynced(next, def.id);
-        }
-        if (cancelled) return;
-        notify(`Calendrier Google ajouté · ${name}`);
-      }
-      saveAutoAttached(GOOGLE_AUTO_ATTACH_KEY, processed);
-      if (added && !cancelled) {
-        saveIcsState(next);
-        window.dispatchEvent(new StorageEvent("storage"));
-        window.dispatchEvent(new Event(ICS_CHANGE_EVENT));
-      }
-    })();
+      },
+      notice: (name) => `Calendrier Google ajouté · ${name}`,
+      notify,
+    });
     return () => {
       cancelled = true;
     };
@@ -654,58 +700,28 @@ export function useZimbraCalendarAutoAttach(notify: (message: string) => void): 
     if (done.current || demoReadOnly) return;
     done.current = true;
     let cancelled = false;
-    void (async () => {
-      let accounts: ApiAccount[];
-      try {
-        accounts = await mailApi.accounts();
-      } catch {
-        return;
-      }
-      if (cancelled || !Array.isArray(accounts)) return;
-      const processed = loadAutoAttached(ZIMBRA_AUTO_ATTACH_KEY);
-      let next = loadIcsState();
-      let added = false;
-      for (const account of accounts) {
-        if (account.auth_kind === "oauth2") continue;
-        if (processed.has(account.id)) continue;
-        if (accountCalendarAttached(account.id, loadCalendars())) {
-          processed.add(account.id);
-          continue;
-        }
+    void autoAttachCalendars({
+      key: ZIMBRA_AUTO_ATTACH_KEY,
+      cancelled: () => cancelled,
+      candidates: (accounts) => accounts.filter((account) => account.auth_kind !== "oauth2"),
+      step: async (account) => {
+        if (accountCalendarAttached(account.id, loadCalendars())) return { kind: "skip" };
         let source: CaldavSource;
         try {
           source = await mailApi.addCaldavSourceFromAccount(account.id);
         } catch {
-          processed.add(account.id);
-          continue;
+          return { kind: "skip" };
         }
-        if (cancelled) return;
-        processed.add(account.id);
-        if (!source?.id) continue;
-        const name = sourceCalendarName(source);
-        const def: CalendarDef = {
-          id: calendarId(name, loadCalendars()),
-          name,
-          tone: 3,
+        if (!source?.id) return { kind: "skip" };
+        return {
+          kind: "add",
+          name: sourceCalendarName(source),
           source: { kind: "caldav", sourceId: source.id, accountId: account.id },
         };
-        saveCalendars([...loadCalendars(), def]);
-        added = true;
-        try {
-          next = await primeCalendar(def, next);
-        } catch {
-          next = markIcsSynced(next, def.id);
-        }
-        if (cancelled) return;
-        notify(`Calendrier ajouté · ${name}`);
-      }
-      saveAutoAttached(ZIMBRA_AUTO_ATTACH_KEY, processed);
-      if (added && !cancelled) {
-        saveIcsState(next);
-        window.dispatchEvent(new StorageEvent("storage"));
-        window.dispatchEvent(new Event(ICS_CHANGE_EVENT));
-      }
-    })();
+      },
+      notice: (name) => `Calendrier ajouté · ${name}`,
+      notify,
+    });
     return () => {
       cancelled = true;
     };
@@ -1148,8 +1164,16 @@ export function useCalendarSources(notify: (message: string) => void): CalendarS
     setRefreshing(def.id);
     setError(null);
     try {
-      const events = await fetchExternalCalendar(def);
-      setIcs(setIcsCalendarEvents(loadIcsState(), def.id, events));
+      let events: CalendarEvent[];
+      if (calendarServerMode()) {
+        // En mode serveur, la relecture passe par son cache d'agenda, jamais par un fetch client.
+        const state = await readServerCalendarState(loadIcsState, loadCalendars(), true);
+        setIcs(state);
+        events = state.events[def.id] ?? [];
+      } else {
+        events = await fetchExternalCalendar(def);
+        setIcs(setIcsCalendarEvents(loadIcsState(), def.id, events));
+      }
       notify(`Calendrier relu · ${def.name} · ${events.length} événement${events.length > 1 ? "s" : ""}`);
       return true;
     } catch (failure) {

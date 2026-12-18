@@ -139,14 +139,16 @@ export function stableDecisionKey(
 }
 
 export function indexDecisions(
-  decisions: Iterable<MailDecision> | Record<string, MailDecision>,
+  decisions: Iterable<MailDecision> | Map<string, MailDecision> | Record<string, MailDecision>,
 ): DecisionIndex {
   const byKey = new Map<string, MailDecision>();
   const byMessageId = new Map<string, MailDecision>();
   const entries: [string | null, MailDecision][] =
-    Symbol.iterator in decisions
-      ? Array.from(decisions as Iterable<MailDecision>, (dec) => [null, dec])
-      : Object.entries(decisions as Record<string, MailDecision>);
+    decisions instanceof Map
+      ? [...decisions.entries()]
+      : Symbol.iterator in decisions
+        ? Array.from(decisions as Iterable<MailDecision>, (dec) => [null, dec])
+        : Object.entries(decisions as Record<string, MailDecision>);
   const setBest = (map: Map<string, MailDecision>, key: string, dec: MailDecision) => {
     const existing = map.get(key);
     if (!existing || dec.decidedAt >= existing.decidedAt) {

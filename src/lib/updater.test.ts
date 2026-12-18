@@ -493,6 +493,16 @@ describe("vérification automatique planifiée", () => {
     expect(lastCheckAt()).toBeGreaterThan(0);
   });
 
+  it("ne stampe pas une vérification de fond en échec", async () => {
+    pluginCheckMock.mockRejectedValue(new Error("réseau indisponible"));
+    renderHook(() => useUpdater());
+
+    await waitFor(() => expect(pluginCheckMock).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(lastCheckAt()).toBe(0);
+  });
+
   it("ne relance rien tant que l'intervalle n'est pas écoulé", async () => {
     seedCheck(HOUR);
 

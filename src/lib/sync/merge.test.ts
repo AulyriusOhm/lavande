@@ -114,6 +114,20 @@ describe("applyOp", () => {
     expect(visibleDocs(revived.docs, "task")).toHaveLength(1);
   });
 
+  it("ignore un tombstone plus ancien qu'une édition de champ", () => {
+    const created = apply(EMPTY, upsert("task", "tk:1", HLC(1000), { title: "A" }));
+    const edited = applyOp(created.docs, created.refs, upsert("task", "tk:1", HLC(3000), { title: "B" }));
+    const deleted = applyOp(edited.docs, edited.refs, remove("task", "tk:1", HLC(2000)));
+
+    expect(deleted.docs[docKey("task", "tk:1")].deletedAt).toBeUndefined();
+    expect(visibleDocs(deleted.docs, "task")).toHaveLength(1);
+    expect(visibleDocs(deleted.docs, "task")[0].raw).toEqual({ title: "B" });
+
+    const removed = applyOp(deleted.docs, deleted.refs, remove("task", "tk:1", HLC(4000)));
+    expect(removed.docs[docKey("task", "tk:1")].deletedAt).toBe(HLC(4000));
+    expect(visibleDocs(removed.docs, "task")).toEqual([]);
+  });
+
   it("garde le tombstone le plus récent", () => {
     const deleted = apply(EMPTY, remove("task", "tk:1", HLC(2000)));
     const older = applyOp(deleted.docs, deleted.refs, remove("task", "tk:1", HLC(1000)));

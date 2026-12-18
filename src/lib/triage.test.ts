@@ -168,6 +168,24 @@ describe("triage · convertisseurs et recherche multi-appareils", () => {
     expect(triageDecisionFor({ id: "demo-phish-1" }, demoIdx.byKey, demoIdx.byMessageId)?.security).toBe("phishing");
     expect(triageDecisionFor({ id: "8" }, demoIdx.byKey, demoIdx.byMessageId)?.suggestedFolder).toBe("Factures");
   });
+
+  it("indexDecisions accepte une Map de décisions", () => {
+    const first = makeDecision({ uid: 5, accountId: "perso", messageId: "<m5@x>" });
+    const second = makeDecision({ uid: 6, accountId: "perso", messageId: "<m6@x>" });
+    const idx = indexDecisions(new Map<string, MailDecision>([
+      ["perso:INBOX:5", first],
+      ["perso:INBOX:6", second],
+    ]));
+
+    expect(
+      triageDecisionFor(
+        makeMail(5, { source: { accountId: "perso", folderPath: "INBOX", uid: 5 } }),
+        idx.byKey,
+        idx.byMessageId,
+      ),
+    ).toEqual(first);
+    expect(idx.byMessageId.get("<m6@x>")).toEqual(second);
+  });
 });
 
 describe("triage · filterMailsForLlm (budget & pare-feu)", () => {

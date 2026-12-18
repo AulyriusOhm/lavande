@@ -102,6 +102,42 @@ describe("useExternalCalendarRefresh · relecture des sources dues", () => {
     expect(result.current.ics.events["exemple-tld"]).toHaveLength(1);
   });
 
+  it("fusionne deux relectures concurrentes et ne coupe syncing qu'à la dernière", async () => {
+    seedSynced({});
+    const resolvers: Record<string, (events: ExternalEvent[]) => void> = {};
+    importIcs.mockImplementation(
+      (input) =>
+        new Promise<ExternalEvent[]>((resolve) => {
+          resolvers[input.url] = resolve;
+        }),
+    );
+    const { result } = mount([]);
+
+    await act(async () => {
+      void result.current.refresh([SOURCE]);
+      void result.current.refresh([OTHER]);
+      await Promise.resolve();
+    });
+    expect(importIcs).toHaveBeenCalledTimes(2);
+    expect(result.current.syncing).toBe(true);
+
+    await act(async () => {
+      resolvers["https://exemple.tld/cal.ics"]([payload("abc", "Réunion externe")]);
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(result.current.ics.events["exemple-tld"]).toHaveLength(1));
+    expect(result.current.syncing).toBe(true);
+
+    await act(async () => {
+      resolvers["https://autre.tld/cal.ics"]([payload("def", "Autre rendez-vous")]);
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(result.current.syncing).toBe(false));
+    const { events } = loadIcsState();
+    expect(events["exemple-tld"]?.map((event) => event.title)).toEqual(["Réunion externe"]);
+    expect(events["autre-tld"]?.map((event) => event.title)).toEqual(["Autre rendez-vous"]);
+  });
+
   it("marque une source en échec comme relue et ne notifie qu'une fois", async () => {
     seedSynced({});
     importIcs.mockImplementation(async () => {

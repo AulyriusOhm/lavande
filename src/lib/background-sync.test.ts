@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AccountPerimeter } from "@/lib/prefs";
+import type { CalendarEvent } from "@/lib/calendar";
 
 const { invokeMock, native } = vi.hoisted(() => ({
   invokeMock: vi.fn(),
@@ -75,5 +76,37 @@ describe("synchronisation de fond Android", () => {
     expect(invokeMock).toHaveBeenLastCalledWith("plugin:lavandebgsync|set_muted_accounts", {
       ids: ["gmail", "pro", "ovh"],
     });
+  });
+
+  it("repousse l'agenda du widget à chaque tranche de 5 minutes", async () => {
+    const { useWidgetAgendaSync } = await load();
+    const { renderHook, act } = await import("@testing-library/react");
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-01-05T10:00:00"));
+      const events: CalendarEvent[] = [
+        { id: "e1", date: "2026-01-05", start: "10:00", end: "11:00", title: "Réunion" },
+      ];
+      const view = renderHook(() => useWidgetAgendaSync(events, []));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(invokeMock).toHaveBeenCalledTimes(1);
+      const first = invokeMock.mock.calls[0] as unknown[];
+      expect(first[0]).toBe("plugin:lavandebgsync|set_widget_agenda_summary");
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5 * 60_000);
+      });
+      expect(invokeMock).toHaveBeenCalledTimes(2);
+
+      view.unmount();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5 * 60_000);
+      });
+      expect(invokeMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

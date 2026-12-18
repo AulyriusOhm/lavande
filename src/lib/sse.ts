@@ -283,7 +283,8 @@ export function subscribeEvents({
 }): Subscription {
   let stream: Subscription | null = null;
   let closed = false;
-  void connectionReady.then(() => {
+  let stopConnection: (() => void) | null = null;
+  const open = () => {
     if (closed) return;
     if (lastEventId !== undefined && isRemote()) {
       stream = streamRemote(handlers, lastEventId);
@@ -291,10 +292,23 @@ export function subscribeEvents({
     }
     shared ??= createSharedStream();
     stream = shared.add({ ...handlers });
+  };
+  void connectionReady.then(() => {
+    if (closed) return;
+    open();
+    if (lastEventId !== undefined && isRemote()) return;
+    stopConnection = subscribeConnection((reason) => {
+      if (reason !== "change" || closed) return;
+      stream?.close();
+      stream = null;
+      open();
+    });
   });
   return {
     close: () => {
       closed = true;
+      stopConnection?.();
+      stopConnection = null;
       stream?.close();
       stream = null;
     },

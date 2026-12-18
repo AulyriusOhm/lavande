@@ -63,9 +63,19 @@ function baseDoc(op: DecodedOp): Doc {
   return { id: op.payload.id, kind: op.kind, v: 0, raw: {}, fields: {}, readOnly: false, updatedAt: timestamp(op.hlc) };
 }
 
+function latestFieldHlc(doc: Doc): string | undefined {
+  let latest: string | undefined;
+  for (const hlc of Object.values(doc.fields)) {
+    if (latest === undefined || compareHlc(hlc, latest) > 0) latest = hlc;
+  }
+  return latest;
+}
+
 function tombstone(current: Doc | undefined, op: DecodedOp): Doc {
   if (current === undefined) return { ...baseDoc(op), deletedAt: op.hlc };
   if (current.deletedAt !== undefined && compareHlc(op.hlc, current.deletedAt) <= 0) return current;
+  const latest = latestFieldHlc(current);
+  if (latest !== undefined && compareHlc(latest, op.hlc) >= 0) return current;
   return { ...current, deletedAt: op.hlc, updatedAt: timestamp(op.hlc) };
 }
 

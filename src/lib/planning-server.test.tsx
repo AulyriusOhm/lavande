@@ -231,6 +231,23 @@ describe("planification · webmail", () => {
     expect(server.putTask).not.toHaveBeenCalledWith(expect.objectContaining({ id: "ts:b" }));
   });
 
+  it("garde l'erreur d'une écriture échouée après sa relecture", async () => {
+    serve({ tasks: [TASK_A] });
+    const { result } = mount();
+    await waitFor(() => expect(result.current.tasks).toHaveLength(1));
+    const reads = server.tasks.mock.calls.length;
+
+    server.putTask.mockRejectedValue(new Error("disque plein"));
+    act(() =>
+      result.current.setTasks((current) =>
+        current.map((task) => ({ ...task, title: "Nouveau titre" })),
+      ),
+    );
+
+    await waitFor(() => expect(server.tasks.mock.calls.length).toBeGreaterThan(reads));
+    await waitFor(() => expect(result.current.sync.error).toBe("disque plein"));
+  });
+
   it("n'écrit pas une tâche reposée à l'identique", async () => {
     serve({ tasks: [TASK_A] });
     const { result } = mount();

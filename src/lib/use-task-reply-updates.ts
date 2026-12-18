@@ -107,6 +107,9 @@ export function useTaskReplyUpdates(options?: { enableLlm?: boolean }) {
         })) as Mail[];
       }),
     ).then((results) => {
+      results.forEach((result, index) => {
+        if (result.status === "rejected") fetchedRef.current.delete(missing[index]);
+      });
       if (cancelled) return;
       const loaded = results.flatMap((result) =>
         result.status === "fulfilled" ? result.value : [],
@@ -122,6 +125,7 @@ export function useTaskReplyUpdates(options?: { enableLlm?: boolean }) {
 
     return () => {
       cancelled = true;
+      for (const id of missing) fetchedRef.current.delete(id);
     };
   }, [mode, tasks, mailIndex]);
 
@@ -163,7 +167,10 @@ export function useTaskReplyUpdates(options?: { enableLlm?: boolean }) {
       const key = taskReplyHintKey(task.id, update.replyId, task.state);
       llmRequestedRef.current.add(key);
       void suggestTaskReplyWithLlm(llm, task, update, controller.signal).then((hint) => {
-        if (!hint || controller.signal.aborted) return;
+        if (!hint || controller.signal.aborted) {
+          llmRequestedRef.current.delete(key);
+          return;
+        }
         setLlmHints((current) => {
           const next = new Map(current);
           next.set(key, hint);

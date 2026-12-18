@@ -6,6 +6,7 @@ import {
   hasLocalDataToMigrate,
 } from "@/lib/backup";
 import type { BackupInventory } from "@/lib/api";
+import { decodeHlc } from "@/lib/sync/clock";
 
 const EMPTY_INVENTORY: BackupInventory = {
   source_kind: "local",
@@ -172,5 +173,26 @@ describe("backup client helpers", () => {
     expect(formatBytes(512)).toBe("512 o");
     expect(formatBytes(2048)).toBe("2.0 Ko");
     expect(formatBytes(5 * 1024 * 1024)).toBe("5.0 Mo");
+  });
+
+  it("restaure la planification avec un HLC valide et un appareil de synchro", () => {
+    applyClientRestore(
+      {
+        planning: {
+          tasks: [{ id: "ts:1", title: "Tâche restaurée", state: "todo" }],
+          suggestions: [],
+          events: [],
+        },
+      },
+      "replace",
+    );
+
+    const state = JSON.parse(window.localStorage.getItem("lavande.sync.v1") ?? "{}");
+    expect(state.device.id).toBeTruthy();
+    expect(state.device.pubKey).toBeTruthy();
+    expect(state.refs).toEqual({});
+    const hlc = state.docs["task:ts:1"].fields.title as string;
+    expect(hlc).toMatch(/^\d{15}-\d{5}-[A-Za-z0-9]{0,6}$/);
+    expect(decodeHlc(hlc).device).toBe("restor");
   });
 });

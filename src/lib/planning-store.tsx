@@ -9,7 +9,7 @@ import {
 } from "react";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
 import { MAIL_SUGGESTIONS, TASKS, TASK_STATES, sortTasks, taskFromSuggestion } from "@/lib/tasks";
-import { EVENTS, type CalendarEvent } from "@/lib/calendar";
+import { EVENTS, clampIsoDay, type CalendarEvent } from "@/lib/calendar";
 import { aiServerMode } from "@/lib/ai-server";
 import { useCalendarReminders } from "@/lib/calendar-reminders";
 import { demoReadOnly, mailMode } from "@/lib/mail-backend";
@@ -95,7 +95,10 @@ function projectTask(doc: Doc): Task {
     due: text(raw.due),
     dueTone: oneOf(DUE_TONES, raw.dueTone, "none"),
   };
-  if (typeof raw.dueDate === "string") task.dueDate = raw.dueDate;
+  if (typeof raw.dueDate === "string") {
+    const dueDate = clampIsoDay(raw.dueDate);
+    if (dueDate) task.dueDate = dueDate;
+  }
   if (typeof raw.progress === "number") task.progress = raw.progress;
   if (typeof raw.description === "string") task.description = raw.description;
   if (Array.isArray(raw.subtasks)) task.subtasks = projectSubtasks(raw.subtasks);

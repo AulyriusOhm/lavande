@@ -94,6 +94,18 @@ describe("decision (Système 1)", () => {
     expect(google.model).toBe("gemini-decision-2");
   });
 
+  it("remet la clé à zéro quand le fournisseur change, la garde sinon", () => {
+    const configured = { ...DEFAULT_DECISION, apiKey: "nw-secret", daemonHasKey: true };
+
+    const google = applyDecisionProvider(configured, "google");
+    expect(google.apiKey).toBe("");
+    expect(google.daemonHasKey).toBe(false);
+
+    const same = applyDecisionProvider(configured, "neuralwatt");
+    expect(same.apiKey).toBe("nw-secret");
+    expect(same.daemonHasKey).toBe(true);
+  });
+
   it("envoie x-goog-api-key, input et legend sur Google Decisions et lit usageMetadata", async () => {
     const fetchMock = vi.fn(async () => ({
       ok: true,

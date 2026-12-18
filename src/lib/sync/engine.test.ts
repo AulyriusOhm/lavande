@@ -102,6 +102,10 @@ function createHarness(initial?: SyncState, prepared?: SyncStorage): Harness {
   };
 }
 
+async function settleVault(): Promise<void> {
+  for (let tick = 0; tick < 50; tick += 1) await Promise.resolve();
+}
+
 function dekOf(harness: Harness): Uint8Array {
   const dek = resolveDek(harness.engine.getState());
   if (dek === null) throw new Error("aucune DEK dans l'état de test");
@@ -165,10 +169,10 @@ describe("createSyncEngine", () => {
     localStorage.removeItem(key);
     const vault = createMemoryVault();
     const first = createLocalStorageSyncStorage(key, vault);
-    await first.settled();
+    await settleVault();
     const harness = createHarness(undefined, first);
     await harness.connect();
-    await first.settled();
+    await settleVault();
 
     const device = harness.engine.getState().device;
     const dek = dekOf(harness);
@@ -179,7 +183,7 @@ describe("createSyncEngine", () => {
     expect(persisted.account.token).toBeUndefined();
 
     const restarted = createLocalStorageSyncStorage(key, vault);
-    await restarted.settled();
+    await settleVault();
 
     expect(restarted.read().device.id).toBe(device.id);
     expect(restarted.read().device.privKey).toBe(device.privKey);
@@ -496,7 +500,7 @@ describe("createSyncEngine", () => {
     expect(harness.engine.getState().outbox).toEqual([]);
   });
 
-  it("logoutAccount efface compte et enveloppes mais garde docs et outbox", async () => {
+  it("logoutAccount efface compte, enveloppes, curseur, docs, refs et outbox", async () => {
     const harness = createHarness();
     await harness.connect();
     harness.engine.emitLocal("task", "tk:1", { title: "Acheter du pain" });
@@ -507,9 +511,38 @@ describe("createSyncEngine", () => {
     const after = harness.engine.getState();
     expect(after.account).toBeUndefined();
     expect(after.envelopes).toEqual({ devices: {} });
-    expect(after.outbox).toEqual(before.outbox);
-    expect(after.docs).toEqual(before.docs);
+    expect(after.cursor).toBe(0);
+    expect(after.docs).toEqual({});
+    expect(after.refs).toEqual({});
+    expect(after.outbox).toEqual([]);
     expect(after.device).toEqual(before.device);
-    expect(harness.engine.getStatus()).toMatchObject({ phase: "unconfigured", pending: 1 });
+    expect(harness.engine.getStatus()).toMatchObject({ phase: "unconfigured", pending: 0 });
+  });
+
+  it("un quota localStorage plein ne fige pas la synchro en phase syncing", async () => {
+    const base = createMemoryStorage(emptyState(createDevice("Test", "node")));
+    let broken = false;
+    const storage: SyncStorage = {
+      ...base,
+      write: (next) => {
+        if (broken) throw new Error("quota localStorage dépassé : état de synchronisation non persisté");
+        base.write(next);
+      },
+    };
+    const harness = createHarness(undefined, storage);
+    await harness.connect();
+    broken = true;
+
+    await expect(harness.engine.syncNow()).resolves.toBeUndefined();
+
+    expect(harness.engine.getStatus()).toMatchObject({
+      phase: "error",
+      lastCode: "internal_error",
+      error: "quota localStorage dépassé : état de synchronisation non persisté",
+    });
+
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    expect(harness.pullCalls().length).toBeGreaterThanOrEqual(2);
   });
 });

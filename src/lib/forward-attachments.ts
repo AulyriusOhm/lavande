@@ -11,24 +11,42 @@ import {
 import type { Mail, MailAttachment } from "@/lib/mail";
 
 const MAX_CACHE_ENTRIES = 24;
+const MAX_CACHE_BYTES = 50 * 1024 * 1024;
 const bytesCache = new Map<string, { data_base64: string; size: number }>();
+let cachedBytes = 0;
 
 function cacheKeyOf(item: ForwardAttachment): string | null {
   if (!item.source || item.index === undefined) return null;
   return `${item.source.accountId}\u0000${item.source.folderPath}\u0000${item.source.uid}\u0000${item.index}`;
 }
 
-function rememberBytes(key: string, entry: { data_base64: string; size: number }) {
-  if (bytesCache.has(key)) bytesCache.delete(key);
-  bytesCache.set(key, entry);
-  if (bytesCache.size > MAX_CACHE_ENTRIES) {
+function forgetBytes(key: string): void {
+  const existing = bytesCache.get(key);
+  if (existing === undefined) return;
+  cachedBytes -= existing.size;
+  bytesCache.delete(key);
+}
+
+function rememberBytes(key: string, entry: { data_base64: string; size: number }): void {
+  forgetBytes(key);
+  if (entry.size > MAX_CACHE_BYTES) return;
+  while (bytesCache.size > 0 && cachedBytes + entry.size > MAX_CACHE_BYTES) {
     const oldest = bytesCache.keys().next().value;
-    if (oldest !== undefined) bytesCache.delete(oldest);
+    if (oldest === undefined) break;
+    forgetBytes(oldest);
+  }
+  bytesCache.set(key, entry);
+  cachedBytes += entry.size;
+  while (bytesCache.size > MAX_CACHE_ENTRIES) {
+    const oldest = bytesCache.keys().next().value;
+    if (oldest === undefined) break;
+    forgetBytes(oldest);
   }
 }
 
 export function clearForwardAttachmentCache(): void {
   bytesCache.clear();
+  cachedBytes = 0;
 }
 
 function senderLabel(mail: Mail): string {

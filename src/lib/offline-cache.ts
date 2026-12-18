@@ -61,19 +61,6 @@ const pendingWrites = new Map<string, CachedList>();
 let flushScheduled = false;
 let pendingGen = 0;
 
-export function writeListCache(key: string, mails: Mail[]): void {
-  const entry: CachedList = { mails: mails.slice(0, MAX_MAILS).map(light), at: Date.now() };
-  pendingWrites.delete(key);
-  const store = storage();
-  if (!store) return;
-  try {
-    store.setItem(ENTRY_PREFIX + key, JSON.stringify(entry));
-    remember(store, key);
-  } catch {
-    /* quota plein : on garde les listes déjà en cache, l'interface en ligne ne change pas */
-  }
-}
-
 function flushPendingWrites(): void {
   flushScheduled = false;
   if (pendingWrites.size === 0) return;

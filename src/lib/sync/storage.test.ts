@@ -14,10 +14,17 @@ import {
   STORAGE_KEY,
   type SyncOp,
   type SyncState,
+  type SyncStorage,
 } from "./storage";
 import { createMemoryVault, type SecretVault } from "./vault";
 
 const KEY = "lavande.test.sync";
+
+/** Laisse la migration vers le coffre se terminer (microtâches du coffre mémoire). */
+async function settle(storage: SyncStorage): Promise<void> {
+  for (let tick = 0; tick < 50; tick += 1) await Promise.resolve();
+  expect(storage.vaulted()).toBe(true);
+}
 
 function sampleOp(state: SyncState, overrides: Partial<SyncOp> = {}): SyncOp {
   return {
@@ -224,7 +231,7 @@ describe("createLocalStorageSyncStorage · coffre des secrets", () => {
     const storage = createLocalStorageSyncStorage(KEY, vault);
     expect(storage.vaulted()).toBe(false);
 
-    await storage.settled();
+    await settle(storage);
 
     expect(storage.vaulted()).toBe(true);
     expect(vault.snapshot()).toEqual({
@@ -254,7 +261,7 @@ describe("createLocalStorageSyncStorage · coffre des secrets", () => {
     const vault = createMemoryVault({ deviceKey: device.privKey });
 
     const storage = createLocalStorageSyncStorage(KEY, vault);
-    await storage.settled();
+    await settle(storage);
 
     expect(storage.read().device.privKey).toBe(device.privKey);
     expect(resolveDek(storage.read())).toEqual(dek);
@@ -265,9 +272,9 @@ describe("createLocalStorageSyncStorage · coffre des secrets", () => {
   it("garde un secret dans le localStorage jusqu'à l'acquittement du coffre", async () => {
     const vault = createMemoryVault();
     const storage = createLocalStorageSyncStorage(KEY, vault);
-    await storage.settled();
+    await settle(storage);
     const created = storage.read();
-    await storage.settled();
+    await settle(storage);
 
     expect(vault.snapshot().deviceKey).toBe(created.device.privKey);
     expect(readable(created).device).not.toHaveProperty("privKey");
@@ -276,7 +283,7 @@ describe("createLocalStorageSyncStorage · coffre des secrets", () => {
     storage.write({ ...storage.read(), account: { ...ACCOUNT } });
     expect((readable(created).account as Record<string, unknown>).token).toBe("session-1");
 
-    await storage.settled();
+    await settle(storage);
     expect(vault.snapshot().accountTokens).toEqual({ "user-1": "session-1" });
     expect(readable(created).account).not.toHaveProperty("token");
     expect(storage.read().account?.token).toBe("session-1");
@@ -285,13 +292,13 @@ describe("createLocalStorageSyncStorage · coffre des secrets", () => {
   it("retire le jeton du coffre à la déconnexion", async () => {
     const vault = createMemoryVault();
     const storage = createLocalStorageSyncStorage(KEY, vault);
-    await storage.settled();
+    await settle(storage);
     storage.write({ ...storage.read(), account: { ...ACCOUNT } });
-    await storage.settled();
+    await settle(storage);
     expect(vault.snapshot().accountTokens).toEqual({ "user-1": "session-1" });
 
     storage.write({ ...storage.read(), account: undefined });
-    await storage.settled();
+    await settle(storage);
 
     expect(vault.snapshot().accountTokens).toEqual({});
     expect(storage.read().account).toBeUndefined();
@@ -309,7 +316,7 @@ describe("createLocalStorageSyncStorage · coffre des secrets", () => {
     };
     const storage = createLocalStorageSyncStorage(KEY, vault);
 
-    await storage.settled();
+    await settle(storage);
 
     expect(storage.vaulted()).toBe(true);
     expect((readable(state).device as Record<string, unknown>).privKey).toBe(state.device.privKey);
@@ -323,7 +330,7 @@ describe("createLocalStorageSyncStorage · coffre des secrets", () => {
     const storage = createLocalStorageSyncStorage(KEY);
     expect(storage.vaulted()).toBe(true);
 
-    await storage.settled();
+    await settle(storage);
 
     expect((readable(state).device as Record<string, unknown>).privKey).toBe(state.device.privKey);
     expect(resolveDek(storage.read())).toEqual(dek);
@@ -342,7 +349,6 @@ describe("createMemoryStorage", () => {
     expect(storage.read()).toBe(next);
     expect(listener).toHaveBeenCalledTimes(1);
     expect(storage.vaulted()).toBe(true);
-    await expect(storage.settled()).resolves.toBeUndefined();
   });
 });
 

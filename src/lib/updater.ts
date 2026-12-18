@@ -302,7 +302,7 @@ function check(options: { silent?: boolean } = {}) {
       pending = await checkForUpdate(resolveBackend(), report, options);
       const { kind } = snapshot.phase;
       retryAndroidCheck = isNativeShell() && (kind === "idle" || kind === "error");
-      if (!retryAndroidCheck) stampCheck();
+      if (!retryAndroidCheck && (pending !== null || kind === "current")) stampCheck();
       return pending;
     } finally {
       checking = null;

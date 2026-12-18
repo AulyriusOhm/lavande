@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Mail } from "@/lib/mail";
-import { listCacheKey, readListCache, writeListCache } from "@/lib/offline-cache";
+import { listCacheKey, readListCache, scheduleWriteListCache } from "@/lib/offline-cache";
 
 const mail = (uid: number): Mail => ({
   id: `alpha:INBOX:${uid}`,
@@ -23,13 +23,17 @@ const mail = (uid: number): Mail => ({
 
 const KEY = listCacheKey("alpha", "inbox", "INBOX");
 
+/** L'écriture est différée hors du chemin de rendu : on laisse passer la minuterie. */
+const settleWrites = () => new Promise<void>((resolve) => setTimeout(resolve, 150));
+
 describe("cache de lecture", () => {
   beforeEach(() => {
     window.localStorage.clear();
   });
 
-  it("relit la liste écrite, sans les corps", () => {
-    writeListCache(KEY, [mail(1), mail(2)]);
+  it("relit la liste écrite, sans les corps", async () => {
+    scheduleWriteListCache(KEY, [mail(1), mail(2)]);
+    await settleWrites();
 
     const cached = readListCache(KEY);
 
@@ -49,10 +53,11 @@ describe("cache de lecture", () => {
     expect(readListCache(KEY)).toBeNull();
   });
 
-  it("ne garde que les six dernières listes", () => {
+  it("ne garde que les six dernières listes", async () => {
     for (let index = 0; index < 7; index += 1) {
-      writeListCache(listCacheKey("alpha", "inbox", `Dossier${index}`), [mail(index)]);
+      scheduleWriteListCache(listCacheKey("alpha", "inbox", `Dossier${index}`), [mail(index)]);
     }
+    await settleWrites();
 
     expect(readListCache(listCacheKey("alpha", "inbox", "Dossier0"))).toBeNull();
     expect(readListCache(listCacheKey("alpha", "inbox", "Dossier6"))).not.toBeNull();
@@ -60,11 +65,12 @@ describe("cache de lecture", () => {
     expect(index).toHaveLength(6);
   });
 
-  it("borne la liste gardée", () => {
-    writeListCache(
+  it("borne la liste gardée", async () => {
+    scheduleWriteListCache(
       KEY,
       Array.from({ length: 260 }, (_, position) => mail(position + 1)),
     );
+    await settleWrites();
 
     expect(readListCache(KEY)?.mails).toHaveLength(200);
   });

@@ -4,7 +4,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 
 import type { ApiAccount, ApiFolder, ApiFolderRole, ApiMessage, ApiThread } from "@/lib/api";
 import { mailApi } from "@/lib/api";
-import { discardOutbox, flush, pendingCount } from "@/lib/outbox";
+import { discardOutbox, pendingCount } from "@/lib/outbox";
 import { PlanningProvider } from "@/lib/planning-store";
 import { PrefsProvider } from "@/lib/prefs";
 import { MailStoreProvider, useMailStore } from "@/lib/store";
@@ -203,9 +203,8 @@ describe("mutation optimiste · outbox", () => {
     act(() => result.current.toggleStar(id));
     act(() => result.current.toggleStar(id));
     await act(async () => reject());
-    await act(async () => flush());
+    await waitFor(() => expect(pendingCount()).toBe(0), { timeout: 3_000 });
     expect(flags.mock.calls.at(-1)?.[1].starred).toBe(false);
-    expect(pendingCount()).toBe(0);
   });
 
   it("garde l'étoile cochée quand le réseau refuse le drapeau", async () => {

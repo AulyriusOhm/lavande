@@ -39,6 +39,16 @@ vi.mock("@/lib/api", async (importOriginal) => {
 import { ApiError } from "@/lib/api";
 import { createServerDecisionDb, decisionDb, decisionMailKey } from "@/lib/decision-db";
 
+/** Abonnements SSE capturés : les tests déclenchent eux-mêmes les événements. */
+const sse = vi.hoisted(() => ({ handlers: {} as Record<string, (data: string) => void> }));
+
+vi.mock("@/lib/sse", () => ({
+  subscribeEvents: ({ handlers }: { handlers: Record<string, (data: string) => void> }) => {
+    Object.assign(sse.handlers, handlers);
+    return { close: () => undefined };
+  },
+}));
+
 const apiDecision = (uid: number, overrides: Partial<ApiMailDecision> = {}): ApiMailDecision => ({
   account_id: "perso",
   folder_path: "INBOX",
@@ -168,6 +178,21 @@ describe("decisionDb · webmail", () => {
 
     server.deleteReview.mockRejectedValue(new ApiError("panne", "store", 500));
     await expect(db.deleteCleanupReview("perso:INBOX:99")).rejects.toThrow("panne");
+  });
+
+  it("relit les décisions quand le worker en publie une", async () => {
+    server.decisions.mockResolvedValue([apiDecision(10)]);
+    const db = createServerDecisionDb();
+
+    await expect(db.listDecisions()).resolves.toHaveLength(1);
+    await db.listDecisions();
+    expect(server.decisions).toHaveBeenCalledTimes(1);
+
+    server.decisions.mockResolvedValue([apiDecision(10), apiDecision(11)]);
+    sse.handlers["decision-updated"]?.("");
+
+    await expect(db.listDecisions()).resolves.toHaveLength(2);
+    expect(server.decisions).toHaveBeenCalledTimes(2);
   });
 
   it("n'a ni lecture ni écriture d'extractions LLM : le serveur les garde", async () => {

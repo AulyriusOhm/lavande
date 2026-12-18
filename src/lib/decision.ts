@@ -301,6 +301,8 @@ export function applyDecisionProvider(
     authHeader: preset.authHeader,
     endpoint: keepCustom ? current.endpoint : preset.endpoint,
     model: keepCustom ? current.model : preset.models[0] ?? current.model,
+    // Une clé appartient à son fournisseur : elle ne part pas vers un autre endpoint.
+    ...(current.provider === provider ? {} : { apiKey: "", daemonHasKey: false }),
   };
 }
 

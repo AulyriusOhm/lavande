@@ -8,6 +8,7 @@ import {
   messageToMail,
   sendInputOf,
   setAccountDecryptPolicy,
+  syncNotice,
 } from "@/lib/mail-backend";
 import type { FolderRecord } from "@/lib/mail-backend";
 import { mailFolderLabel } from "@/lib/mail";
@@ -32,6 +33,21 @@ const RECORDS: FolderRecord[] = [
   record("pro", "other", "Projets", "Projets"),
   record("perso", "other", "Voyages", "Voyages"),
 ];
+
+describe("syncNotice", () => {
+  it("somme les rapports de tous les dossiers", () => {
+    expect(syncNotice([])).toBe("Synchronisation terminée");
+    expect(
+      syncNotice([
+        { inserted: 1, flags_updated: 2, removed: 0 },
+        { inserted: 3, flags_updated: 1, removed: 4 },
+      ]),
+    ).toBe("Synchro · 4 nouveaux messages · 3 drapeaux mis à jour · 4 supprimés");
+    expect(syncNotice([{ inserted: 1, flags_updated: 0, removed: 0 }])).toBe(
+      "Synchro · 1 nouveau message",
+    );
+  });
+});
 
 describe("folderOptionsForAll", () => {
   it("fait l'union dédoublonnée des rôles de tous les comptes", () => {

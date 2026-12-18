@@ -23,6 +23,7 @@ import {
   retargetDraft,
 } from "@/lib/draft";
 import {
+  clearForwardAttachmentCache,
   extractForwardAttachments,
   loadForwardAttachment,
   mergeForwardAttachments,
@@ -671,8 +672,6 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   /** UIDs d'aperçu déjà demandés au démon : jamais deux fois le même. */
   const previewAttempts = useRef(new Set<string>());
   const [pages, setPages] = useState(1);
-  const latestMails = useRef(mails);
-  latestMails.current = mails;
   const loadedPage = useRef<{ key: string; pages: number } | null>(null);
   const lastCacheKeyRef = useRef<string | null>(null);
   const bodyCacheRef = useRef<Map<string, Mail>>(new Map());
@@ -888,6 +887,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   const resetForwardState = useCallback(() => {
     forwardRunRef.current += 1;
     dismissedForwardIdsRef.current.clear();
+    clearForwardAttachmentCache();
     setComposeForwardLoadingIds([]);
     setComposeForwardScanning(false);
   }, []);
@@ -1047,7 +1047,13 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     try {
       const summaries = await mailApi.accounts();
       setAccounts((current) => {
-        const next = summaries.map(toAccount);
+        const next = summaries.map((summary, index) => {
+          const entry = toAccount(summary, index);
+          const known = current[index];
+          return known && known.id === entry.id && known.zimbra !== undefined
+            ? { ...entry, zimbra: known.zimbra }
+            : entry;
+        });
         const unchanged =
           next.length === current.length &&
           next.every((entry, index) => {
@@ -1680,7 +1686,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         const incoming = loaded.flatMap((threads) =>
           threads.flatMap((thread) => threadToMails(thread, folderRecords, folderRecordIndex)),
         );
-        const merged = new Map((append ? latestMails.current : []).map((mail) => [mail.id, mail]));
+        const merged = new Map((append ? liveMails.current : []).map((mail) => [mail.id, mail]));
         for (const mail of incoming) {
           if (!merged.has(mail.id)) merged.set(mail.id, mail);
         }
@@ -1903,7 +1909,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
           next[`${accountId}:${count.path}`] = { total: count.total, unread: count.unread };
         }
       });
-      setFolderCounts(next);
+      setFolderCounts((current) => ({ ...current, ...next }));
     });
     return () => {
       cancelled = true;
@@ -2097,12 +2103,32 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   }, [mode]);
 
   /** Mutation optimiste : un refus réseau met l'opération en outbox sans annuler l'UI. */
-  const flagWrites = useRef(new Map<string, Promise<void>>());
+  const flagWrites = useRef(new Map<string, Promise<unknown>>());
+  /** Sérialise les écritures de drapeaux (simples et groupées) d'un même dossier. */
+  const serializedWrite = useCallback(
+    <T,>(generation: number, job: OutboxJob, send: () => Promise<T>): Promise<T> => {
+      if (job.kind !== "flags" && job.kind !== "bulkFlags") return send();
+      const key = JSON.stringify([generation, job.accountId, job.payload.folder_path]);
+      const writes = flagWrites.current;
+      const previous = writes.get(key);
+      const pending = previous ? previous.catch(() => undefined).then(send) : send();
+      writes.set(key, pending);
+      const cleanup = () => {
+        if (writes.get(key) === pending) writes.delete(key);
+      };
+      void pending.then(cleanup, cleanup);
+      return pending;
+    },
+    [],
+  );
   const commit = useCallback(
     (job: OutboxJob, onSent?: () => void, onSettled?: () => void) => {
       const generation = outboxGeneration();
       const send = async () => {
-        if (generation !== outboxGeneration()) return;
+        if (generation !== outboxGeneration()) {
+          onSettled?.();
+          return;
+        }
         if (hasQueuedFlags(job)) {
           enqueue(job);
           return;
@@ -2119,24 +2145,18 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         onSettled?.();
         if (generation === outboxGeneration()) onSent?.();
       };
-      if (job.kind !== "flags") return void send();
-      const key = JSON.stringify([generation, job.accountId, job.payload.folder_path, job.payload.uid]);
-      const writes = flagWrites.current;
-      const previous = writes.get(key);
-      const pending = previous ? previous.then(send) : send();
-      writes.set(key, pending);
-      void pending.finally(() => {
-        if (writes.get(key) === pending) writes.delete(key);
-      });
+      void serializedWrite(generation, job, send);
     },
-    [notify],
+    [notify, serializedWrite],
   );
 
   /** Version groupée : seules les requêtes refusées entrent dans l'outbox. */
   const commitAll = useCallback(
     (jobs: OutboxJob[], onSent?: () => void, onSettled?: () => void) => {
       const generation = outboxGeneration();
-      return Promise.allSettled(jobs.map((job) => dispatch(job))).then((results) => {
+      return Promise.allSettled(
+        jobs.map((job) => serializedWrite(generation, job, () => dispatch(job))),
+      ).then((results) => {
         if (generation !== outboxGeneration()) {
           onSettled?.();
           return false;
@@ -2153,7 +2173,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         return false;
       });
     },
-    [notify],
+    [notify, serializedWrite],
   );
 
   const flagsFor = useCallback(
@@ -2314,6 +2334,32 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     [flagsFor, mails, mode, readOnlyBlocked, searchResults],
   );
 
+  const applyMove = useCallback(
+    (mail: Mail, targetPath: string, doneMessage: string) => {
+      if (!mail.source) return;
+      const source = mail.source;
+      beginRemoval([mail.id]);
+      setMails((current) => current.filter((entry) => entry.id !== mail.id));
+      setOpenMail((current) => (current && current.id === mail.id ? null : current));
+      advanceOpenMail(mail);
+      adjustCounts(source.accountId, source.folderPath, -1, mail.unread ? -1 : 0);
+      adjustCounts(source.accountId, targetPath, 1, mail.unread ? 1 : 0);
+      commit(
+        {
+          kind: "move",
+          accountId: source.accountId,
+          payload: { from_path: source.folderPath, uid: source.uid, to_path: targetPath },
+        },
+        () => {
+          notify(doneMessage);
+          setRevision((value) => value + 1);
+        },
+        () => endRemoval([mail.id]),
+      );
+    },
+    [adjustCounts, advanceOpenMail, beginRemoval, commit, endRemoval, notify],
+  );
+
   const moveTo = useCallback(
     (mail: Mail, role: FolderId, message?: string) => {
       if (readOnlyBlocked()) return;
@@ -2327,27 +2373,9 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         notify(`Le message est déjà dans « ${folderLabel(role)} ».`);
         return;
       }
-      const source = mail.source;
-      beginRemoval([mail.id]);
-      setMails((current) => current.filter((entry) => entry.id !== mail.id));
-      setOpenMail((current) => (current && current.id === mail.id ? null : current));
-      advanceOpenMail(mail);
-      adjustCounts(source.accountId, source.folderPath, -1, mail.unread ? -1 : 0);
-      adjustCounts(source.accountId, target, 1, mail.unread ? 1 : 0);
-      commit(
-        {
-          kind: "move",
-          accountId: source.accountId,
-          payload: { from_path: source.folderPath, uid: source.uid, to_path: target },
-        },
-        () => {
-          notify(message ?? `Message déplacé vers ${folderLabel(role)}`);
-          setRevision((value) => value + 1);
-        },
-        () => endRemoval([mail.id]),
-      );
+      applyMove(mail, target, message ?? `Message déplacé vers ${folderLabel(role)}`);
     },
-    [adjustCounts, advanceOpenMail, beginRemoval, commit, endRemoval, folderRecords, notify, readOnlyBlocked],
+    [applyMove, folderRecords, notify, readOnlyBlocked],
   );
 
   const addSuggestion = useCallback(
@@ -2741,27 +2769,9 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         notify(`Le message est déjà dans « ${targetLabel} ».`);
         return;
       }
-      const source = mail.source;
-      beginRemoval([mail.id]);
-      setMails((current) => current.filter((entry) => entry.id !== mail.id));
-      setOpenMail((current) => (current && current.id === mail.id ? null : current));
-      advanceOpenMail(mail);
-      adjustCounts(source.accountId, source.folderPath, -1, mail.unread ? -1 : 0);
-      adjustCounts(source.accountId, targetPath, 1, mail.unread ? 1 : 0);
-      commit(
-        {
-          kind: "move",
-          accountId: source.accountId,
-          payload: { from_path: source.folderPath, uid: source.uid, to_path: targetPath },
-        },
-        () => {
-          notify(`Message rangé dans ${targetLabel}`);
-          setRevision((value) => value + 1);
-        },
-        () => endRemoval([mail.id]),
-      );
+      applyMove(mail, targetPath, `Message rangé dans ${targetLabel}`);
     },
-    [adjustCounts, advanceOpenMail, beginRemoval, commit, endRemoval, folderRecords, mode, notify, readOnlyBlocked],
+    [advanceOpenMail, applyMove, folderRecords, mode, notify, readOnlyBlocked],
   );
 
   const restoreMail = useCallback(
@@ -3294,6 +3304,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
           break;
         case "send":
           if (composeStateRef.current.draft) sendDraftRef.current(message.draft);
+          else composeBus.current?.post({ kind: "send-failed", message: "Brouillon absent de la fenêtre principale" });
           break;
         case "closed":
           setComposeDetached(false);
@@ -3834,25 +3845,13 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       poolMap(due, 2, (target) => mailApi.sync(target.accountId, target.path))
         .then((results) => {
           const reports = results.flatMap((result) => result.reports);
-          if (account === ALL_ACCOUNTS) {
-            const totals = reports.reduce(
-              (sum, report) => ({
-                inserted: sum.inserted + report.inserted,
-                flags_updated: sum.flags_updated + report.flags_updated,
-                removed: sum.removed + report.removed,
-              }),
-              { inserted: 0, flags_updated: 0, removed: 0 },
-            );
-            notify(syncNotice([totals]));
-          } else {
-            notify(syncNotice(reports));
-          }
+          notify(syncNotice(reports));
           setRevision((value) => value + 1);
         })
         .catch((error: unknown) => notify(`Synchro impossible · ${errorText(error)}`))
         .finally(() => setSyncing(false));
     },
-    [account, notify],
+    [notify],
   );
 
   const syncFolder = useCallback(() => {
@@ -4539,81 +4538,10 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     ],
   );
 
-  const refreshTaskSuggestions = useCallback(async () => {
-    const config = prefs.aiTasks;
-    if (!config.enabled || !prefs.planningEnabled) {
-      taskRun.current = null;
-      return;
-    }
-    if (mode !== "api" || !hasDecisionLayer || !llmReady(prefs.llm) || taskRunning.current) return;
-    const recent = recentMails(summaryInputs(aiMails), config.windowHours);
-    if (recent.length === 0) return;
-    const { kept } = filterMailsForLlm(
-      recent,
-      decisionIndex,
-      prefs.decision.thresholds,
-      "tasks",
-      {
-        trustedSenders: prefs.decision.trustedSenders,
-        trustedDomains: prefs.decision.trustedDomains,
-      },
-    );
-    const signature = `${config.windowHours}:${recent.map((mail) => mail.id).join(",")}:d${Object.keys(decisions).length}:k${kept.map((mail) => mail.id).join(",")}`;
-    if (taskRun.current === signature) return;
-    if (kept.length > 0 && aiRunDone("tasks", signature)) {
-      taskRun.current = signature;
-      return;
-    }
-    taskRunning.current = true;
-    try {
-      const proposed = await suggestTasks(
-        { windowHours: config.windowHours },
-        prefs.llm,
-        recent,
-        new Date(),
-        undefined,
-        teamContextFor(),
-        {
-          hybrid: true,
-          decisionReady: hasDecisionLayer,
-          decisions: decisionIndex,
-          thresholds: prefs.decision.thresholds,
-          llmCache: decisionDb(),
-        },
-      );
-      if (proposed === null) return;
-      taskRun.current = signature;
-      if (kept.length > 0) markAiRun("tasks", signature);
-      if (proposed.length === 0) return;
-      proposeTasks(proposed, inboxIndex, "Suggestion IA");
-    } finally {
-      taskRunning.current = false;
-    }
-  }, [
-    aiMails,
-    decisionIndex,
-    decisions,
-    hasDecisionLayer,
-    inboxIndex,
-    mode,
-    prefs.aiTasks,
-    prefs.decision.thresholds,
-    prefs.llm,
-    prefs.planningEnabled,
-    proposeTasks,
-    summaryInputs,
-    teamContextFor,
-  ]);
-
   const refreshSummaryRef = useRef(refreshSummary);
   useEffect(() => {
     refreshSummaryRef.current = refreshSummary;
   }, [refreshSummary]);
-
-  const refreshTaskSuggestionsRef = useRef(refreshTaskSuggestions);
-  useEffect(() => {
-    refreshTaskSuggestionsRef.current = refreshTaskSuggestions;
-  }, [refreshTaskSuggestions]);
 
   /** Dédup par mail + intitulé + jour puis proximité d'intitulé (suggestions et événements existants). */
   const proposeEvents = useCallback(
@@ -4700,71 +4628,113 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     [inboxIndex, proposeEvents, summary?.period.label],
   );
 
-  const refreshEventSuggestions = useCallback(async () => {
-    const config = prefs.aiTasks;
-    if (!config.enabled || !config.events || !prefs.calendarEnabled) {
-      eventRun.current = null;
-      return;
-    }
-    if (mode !== "api" || !hasDecisionLayer || !llmReady(prefs.llm) || eventRunning.current) return;
-    const recent = recentMails(summaryInputs(aiMails), config.windowHours);
-    if (recent.length === 0) return;
-    const { kept } = filterMailsForLlm(
-      recent,
-      decisionIndex,
-      prefs.decision.thresholds,
-      "events",
-      {
-        trustedSenders: prefs.decision.trustedSenders,
-        trustedDomains: prefs.decision.trustedDomains,
-      },
-    );
-    const signature = `${config.windowHours}:${recent.map((mail) => mail.id).join(",")}:d${Object.keys(decisions).length}:k${kept.map((mail) => mail.id).join(",")}`;
-    if (eventRun.current === signature) return;
-    if (kept.length > 0 && aiRunDone("events", signature)) {
-      eventRun.current = signature;
-      return;
-    }
-    eventRunning.current = true;
-    try {
-      const proposed = await suggestEvents(
-        { windowHours: config.windowHours },
-        prefs.llm,
+  const refreshAiSuggestions = useCallback(
+    async (kind: AiRunKind) => {
+      const config = prefs.aiTasks;
+      const enabled =
+        kind === "tasks"
+          ? config.enabled && prefs.planningEnabled
+          : config.enabled && config.events && prefs.calendarEnabled;
+      const run = kind === "tasks" ? taskRun : eventRun;
+      const running = kind === "tasks" ? taskRunning : eventRunning;
+      if (!enabled) {
+        run.current = null;
+        return;
+      }
+      if (mode !== "api" || !hasDecisionLayer || !llmReady(prefs.llm) || running.current) return;
+      const recent = recentMails(summaryInputs(aiMails), config.windowHours);
+      if (recent.length === 0) return;
+      const { kept } = filterMailsForLlm(
         recent,
-        new Date(),
-        undefined,
-        teamContextFor(),
+        decisionIndex,
+        prefs.decision.thresholds,
+        kind,
         {
+          trustedSenders: prefs.decision.trustedSenders,
+          trustedDomains: prefs.decision.trustedDomains,
+        },
+      );
+      const signature = `${config.windowHours}:${recent.map((mail) => mail.id).join(",")}:d${Object.keys(decisions).length}:k${kept.map((mail) => mail.id).join(",")}`;
+      if (run.current === signature) return;
+      if (kept.length > 0 && aiRunDone(kind, signature)) {
+        run.current = signature;
+        return;
+      }
+      running.current = true;
+      try {
+        const options = {
           hybrid: true,
           decisionReady: hasDecisionLayer,
           decisions: decisionIndex,
           thresholds: prefs.decision.thresholds,
           llmCache: decisionDb(),
-        },
-      );
-      if (proposed === null) return;
-      eventRun.current = signature;
-      if (kept.length > 0) markAiRun("events", signature);
-      if (proposed.length === 0) return;
-      proposeEvents(proposed, inboxIndex, "Rendez-vous IA");
-    } finally {
-      eventRunning.current = false;
-    }
-  }, [
-    aiMails,
-    decisionIndex,
-    decisions,
-    hasDecisionLayer,
-    inboxIndex,
-    mode,
-    prefs.aiTasks,
-    prefs.calendarEnabled,
-    prefs.decision.thresholds,
-    prefs.llm,
-    proposeEvents,
-    summaryInputs,
-    teamContextFor,
-  ]);
+        };
+        if (kind === "tasks") {
+          const proposed = await suggestTasks(
+            { windowHours: config.windowHours },
+            prefs.llm,
+            recent,
+            new Date(),
+            undefined,
+            teamContextFor(),
+            options,
+          );
+          if (proposed === null) return;
+          run.current = signature;
+          if (kept.length > 0) markAiRun(kind, signature);
+          if (proposed.length === 0) return;
+          proposeTasks(proposed, inboxIndex, "Suggestion IA");
+          return;
+        }
+        const proposed = await suggestEvents(
+          { windowHours: config.windowHours },
+          prefs.llm,
+          recent,
+          new Date(),
+          undefined,
+          teamContextFor(),
+          options,
+        );
+        if (proposed === null) return;
+        run.current = signature;
+        if (kept.length > 0) markAiRun(kind, signature);
+        if (proposed.length === 0) return;
+        proposeEvents(proposed, inboxIndex, "Rendez-vous IA");
+      } finally {
+        running.current = false;
+      }
+    },
+    [
+      aiMails,
+      decisionIndex,
+      decisions,
+      hasDecisionLayer,
+      inboxIndex,
+      mode,
+      prefs.aiTasks,
+      prefs.calendarEnabled,
+      prefs.decision.thresholds,
+      prefs.llm,
+      prefs.planningEnabled,
+      proposeEvents,
+      proposeTasks,
+      summaryInputs,
+      teamContextFor,
+    ],
+  );
+  const refreshTaskSuggestions = useCallback(
+    () => refreshAiSuggestions("tasks"),
+    [refreshAiSuggestions],
+  );
+  const refreshEventSuggestions = useCallback(
+    () => refreshAiSuggestions("events"),
+    [refreshAiSuggestions],
+  );
+
+  const refreshTaskSuggestionsRef = useRef(refreshTaskSuggestions);
+  useEffect(() => {
+    refreshTaskSuggestionsRef.current = refreshTaskSuggestions;
+  }, [refreshTaskSuggestions]);
 
   const runAnalyse = useCallback(
     async (mail: Mail, force = false) => {

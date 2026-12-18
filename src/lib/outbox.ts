@@ -277,14 +277,6 @@ export function enqueue(job: OutboxJob): void {
   notifyCount();
 }
 
-/** Force le rejeu immédiat de toute la file, sans attendre le backoff. */
-export async function flush(): Promise<void> {
-  if (queue.length === 0) return;
-  for (const entry of queue) entry.nextRetryAt = 0;
-  persist();
-  await drain();
-}
-
 /** Démarre le processeur unique ; le retour arrête le rejeu (démontage du store). */
 export function startOutbox(next: OutboxListener): () => void {
   listener = next;

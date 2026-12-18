@@ -304,7 +304,26 @@ export function parseTaskReplyLlmHint(raw: string): TaskReplyLlmHint | null {
   };
 }
 
+const LLM_HINT_CACHE_MAX = 50;
 const llmHintCache = new Map<string, TaskReplyLlmHint | null>();
+
+function readLlmHint(key: string): { hit: boolean; hint: TaskReplyLlmHint | null } {
+  if (!llmHintCache.has(key)) return { hit: false, hint: null };
+  const hint = llmHintCache.get(key) ?? null;
+  llmHintCache.delete(key);
+  llmHintCache.set(key, hint);
+  return { hit: true, hint };
+}
+
+function rememberLlmHint(key: string, hint: TaskReplyLlmHint | null): void {
+  if (llmHintCache.has(key)) llmHintCache.delete(key);
+  llmHintCache.set(key, hint);
+  while (llmHintCache.size > LLM_HINT_CACHE_MAX) {
+    const oldest = llmHintCache.keys().next().value;
+    if (oldest === undefined) break;
+    llmHintCache.delete(oldest);
+  }
+}
 
 export function clearTaskReplyLlmCache(): void {
   llmHintCache.clear();
@@ -322,7 +341,8 @@ export async function suggestTaskReplyWithLlm(
 ): Promise<TaskReplyLlmHint | null> {
   if (!llmReady(llmConfig) || !update.replyPreview) return null;
   const key = taskReplyHintKey(task.id, update.replyId, task.state);
-  if (llmHintCache.has(key)) return llmHintCache.get(key) ?? null;
+  const cached = readLlmHint(key);
+  if (cached.hit) return cached.hint;
 
   const system =
     "Tu assistes un utilisateur dans son Kanban de tâches liées à des mails. " +
@@ -344,7 +364,7 @@ export async function suggestTaskReplyWithLlm(
   try {
     const raw = await llmChat(llmConfig, system, user, signal);
     const hint = parseTaskReplyLlmHint(raw);
-    llmHintCache.set(key, hint);
+    rememberLlmHint(key, hint);
     return hint;
   } catch {
     return null;

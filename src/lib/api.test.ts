@@ -379,6 +379,40 @@ describe("errorText", () => {
   it("garde le rendu des ApiError", () => {
     expect(errorText(new ApiError("délai dépassé", "network", 0))).toBe("délai dépassé");
     expect(errorText(new ApiError("délai dépassé", "timeout", 0))).toBe("délai dépassé");
+    expect(errorText(new ApiError("requête annulée", "aborted", 0))).toBe("requête annulée");
     expect(errorText(new ApiError("introuvable", "store", 404))).toBe("store · introuvable");
+  });
+});
+
+describe("mailApi · annulation appelante", () => {
+  it("rend un kind distinct quand l'appelant annule", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        (_url: string, init: RequestInit) =>
+          new Promise<Response>((_, reject) => {
+            const abort = () => reject(new DOMException("requête annulée", "AbortError"));
+            if (init.signal?.aborted) abort();
+            else init.signal?.addEventListener("abort", abort);
+          }),
+      ),
+    );
+    const controller = new AbortController();
+    const pending = mailApi.aiChat({ messages: [] }, controller.signal);
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ kind: "aborted", status: 0 });
+  });
+
+  it("traduit un AbortError du transport en délai dépassé", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new DOMException("délai dépassé", "AbortError");
+      }),
+    );
+    await expect(mailApi.aiChat({ messages: [] })).rejects.toMatchObject({
+      kind: "timeout",
+      status: 0,
+    });
   });
 });

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { renderHook, waitFor } from "@testing-library/react";
 
 /** Réponses du serveur, mutables : chaque test choisit la sienne. */
 const server = vi.hoisted(() => ({
@@ -37,6 +38,7 @@ import {
   llmProbe,
   llmReady,
   setUsageSink,
+  useLlmReady,
 } from "@/lib/llm";
 
 const CONFIG = {
@@ -207,5 +209,24 @@ describe("llmReady · webmail", () => {
     );
     await refreshCopilotSession();
     await vi.waitFor(() => expect(llmReady(EMPTY_LLM)).toBe(true));
+  });
+
+  it("ne déclenche aucun appel serveur quand on lit le drapeau", () => {
+    setServerLlmReady(null);
+    server.llmConfig.mockClear();
+
+    expect(llmReady(EMPTY_LLM)).toBe(false);
+
+    expect(server.llmConfig).not.toHaveBeenCalled();
+  });
+
+  it("relit la disponibilité hors du rendu via useLlmReady", async () => {
+    setServerLlmReady(null);
+    server.llmConfig.mockResolvedValue({ config: {}, has_api_key: true, ready: true });
+
+    const { result, unmount } = renderHook(() => useLlmReady(EMPTY_LLM));
+
+    await waitFor(() => expect(result.current).toBe(true));
+    unmount();
   });
 });

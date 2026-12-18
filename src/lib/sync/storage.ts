@@ -59,8 +59,6 @@ export type SyncStorage = {
   subscribe(listener: () => void): () => void;
   /** `true` quand les secrets ont rejoint le coffre (ou que le repli local est acté). */
   vaulted(): boolean;
-  /** Attente de la fin des allers-retours avec le coffre, migration comprise. */
-  settled(): Promise<void>;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -385,7 +383,6 @@ export function createLocalStorageSyncStorage(
     write,
     subscribe: notifier.subscribe,
     vaulted: () => ready && secrets.vaulted(),
-    settled: () => chain,
   };
 }
 
@@ -537,7 +534,6 @@ export function createMemoryStorage(initial?: SyncState): SyncStorage {
     },
     subscribe: notifier.subscribe,
     vaulted: () => true,
-    settled: () => Promise.resolve(),
   };
 }
 

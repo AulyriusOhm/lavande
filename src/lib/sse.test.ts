@@ -438,6 +438,38 @@ describe("subscribeEvents · local et webmail", () => {
     expect(FakeEventSource.opened[0].source.closed).toBe(true);
   });
 
+  it("se réabonne au flux partagé quand la connexion change", async () => {
+    const sse = await boot("local");
+    vi.stubGlobal("EventSource", FakeEventSource);
+    const connection = await import("@/lib/connection");
+    const first = vi.fn();
+    const second = vi.fn();
+    const one = sse.subscribeEvents({ handlers: { mail: first } });
+    const two = sse.subscribeEvents({ handlers: { mail: second } });
+    await waitFor(() => expect(FakeEventSource.opened).toHaveLength(1));
+    FakeEventSource.emit("open", "");
+    FakeEventSource.emit("mail", "avant");
+    expect(first).toHaveBeenCalledWith("avant");
+    expect(second).toHaveBeenCalledWith("avant");
+
+    await connection.disconnectFromServer();
+
+    await waitFor(() => expect(FakeEventSource.opened).toHaveLength(2));
+    expect(FakeEventSource.opened[0].source.closed).toBe(true);
+    expect(FakeEventSource.opened[1].source.closed).toBe(false);
+    FakeEventSource.emit("mail", "après");
+    expect(first).toHaveBeenLastCalledWith("après");
+    expect(second).toHaveBeenLastCalledWith("après");
+
+    one.close();
+    two.close();
+    expect(FakeEventSource.opened[1].source.closed).toBe(true);
+
+    await connection.disconnectFromServer();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(FakeEventSource.opened).toHaveLength(2);
+  });
+
   it("local : EventSource sur l'URL du démon, handlers branchés", async () => {
     const sse = await boot("local");
     vi.stubGlobal("EventSource", FakeEventSource);

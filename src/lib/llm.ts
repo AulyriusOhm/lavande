@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { isTauriShell } from "@/lib/open-external";
 import { READ_ONLY_NOTICE, demoReadOnly } from "@/lib/mail-backend";
 import { ApiError, mailApi, type AiChatReply, type AiToolCall, type AiToolDefinition } from "@/lib/api";
@@ -77,12 +77,11 @@ function opencodeSession(): string {
 }
 
 /**
- * `llmReady` doit rester synchrone (appelé pendant le rendu). En mode serveur/webmail,
- * la disponibilité est mémorisée paresseusement et rafraîchie par `refreshServerLlmReady()`
- * (nouvel essai au plus toutes les 30 s tant que l'état est inconnu).
+ * `llmReady` reste synchrone et sans effet de bord (appelé pendant le rendu). En
+ * mode serveur/webmail, la disponibilité est mémorisée paresseusement et relue
+ * par `refreshServerLlmReady()` (abonnement des réglages, écrans via `useLlmReady`).
  */
 let serverReady: boolean | null = null;
-let serverReadyAt = 0;
 let serverReadySeq = 0;
 let inFlightReady: Promise<boolean> | null = null;
 const serverReadyListeners = new Set<() => void>();
@@ -97,7 +96,6 @@ function publishServerReady(next: boolean | null): void {
 /** Aligne le drapeau mémorisé sur une réponse serveur déjà lue (ex. réglages). */
 export function setServerLlmReady(ready: boolean | null): void {
   serverReadySeq += 1;
-  serverReadyAt = ready === null ? 0 : Date.now();
   publishServerReady(ready);
 }
 
@@ -111,7 +109,6 @@ export function subscribeServerLlmReady(listener: () => void): () => void {
 /** Relit la disponibilité du modèle côté serveur et rend le drapeau connu. */
 export async function refreshServerLlmReady(): Promise<boolean> {
   const seq = ++serverReadySeq;
-  serverReadyAt = Date.now();
   const promise = mailApi
     .serverLlmConfig()
     .then((remote) => {
@@ -146,12 +143,7 @@ subscribeCopilot(() => {
 });
 
 export function llmReady(config: LlmConfig | null | undefined): boolean {
-  if (aiServerMode()) {
-    if (serverReady === null && !inFlightReady && Date.now() - serverReadyAt > SERVER_READY_RETRY) {
-      void refreshServerLlmReady();
-    }
-    return serverReady ?? Boolean(config?.model?.trim());
-  }
+  if (aiServerMode()) return serverReady ?? Boolean(config?.model?.trim());
   if (!config?.model?.trim()) return false;
   if (providerOf(config) === "copilot") return copilotConnected();
   return Boolean(config.endpoint?.trim() && config.apiKey?.trim());
@@ -168,11 +160,24 @@ function subscribeLlmReady(listener: () => void): () => void {
 
 /** Version réactive de `llmReady` pour les écrans (Réglages, Réécriture). */
 export function useLlmReady(config: LlmConfig | null | undefined): boolean {
-  return useSyncExternalStore(
+  const ready = useSyncExternalStore(
     subscribeLlmReady,
     () => llmReady(config),
     () => llmReady(config),
   );
+
+  // Tant que le serveur n'a pas répondu, la relecture se retente hors du rendu.
+  useEffect(() => {
+    if (!aiServerMode() || serverReady !== null) return;
+    const attempt = () => {
+      if (serverReady === null && !inFlightReady) void refreshServerLlmReady();
+    };
+    attempt();
+    const timer = window.setInterval(attempt, SERVER_READY_RETRY);
+    return () => window.clearInterval(timer);
+  }, [ready]);
+
+  return ready;
 }
 
 /** Domaine compté dans les stats : Copilot passe par le proxy du démon. */

@@ -253,6 +253,16 @@ function localResult(mailId: string, promptInjectionWarning = false): AnalyseRes
   };
 }
 
+/** L'assigné de la décision Système 1 complète les tâches sans destinataire. */
+function applyDecisionAssignee(
+  tasks: AnalyseTask[],
+  decision: MailDecision | null | undefined,
+): AnalyseTask[] {
+  const assignee = decision?.assignee?.trim();
+  if (!assignee || assignee === "moi" || assignee === "aucun") return tasks;
+  return tasks.map((task) => (task.assignee ? task : { ...task, assignee }));
+}
+
 export function analyseCacheKey(
   mailId: string,
   body: string,
@@ -401,7 +411,11 @@ export async function analyseMail(
   if (!opts.force) {
     const cached = readAnalyseCache(opts.storage, key);
     if (cached) {
-      return promptInjectionWarning ? { ...cached, promptInjectionWarning: true } : cached;
+      const result: AnalyseResult = {
+        ...cached,
+        tasks: applyDecisionAssignee(cached.tasks, opts.decision),
+      };
+      return promptInjectionWarning ? { ...result, promptInjectionWarning: true } : result;
     }
   }
   if (!llmReady(llm)) return localResult(input.mailId, promptInjectionWarning);
@@ -410,11 +424,7 @@ export async function analyseMail(
   let proposed: SummaryEvent[];
   try {
     const raw = await llmChat(llm, extractionSystem(opts.team, opts.style), extractionUser(input, agenda), opts.signal);
-    tasks = parseAnalyseTasks(raw, input.mailId);
-    const decisionAssignee = opts.decision?.assignee?.trim();
-    if (decisionAssignee && decisionAssignee !== "moi" && decisionAssignee !== "aucun") {
-      tasks = tasks.map((task) => (task.assignee ? task : { ...task, assignee: decisionAssignee }));
-    }
+    tasks = applyDecisionAssignee(parseAnalyseTasks(raw, input.mailId), opts.decision);
     proposed = parseAnalyseEvents(raw, input.mailId);
   } catch {
     return localResult(input.mailId, promptInjectionWarning);
@@ -426,7 +436,9 @@ export async function analyseMail(
     .flatMap((date) => freeSlots(events, date));
   let reply: string | undefined;
   if (conflicts.length > 0) {
-    const drafted = await draftReply(llm, input, conflicts[0], slots, opts.style, opts.signal).catch(() => "");
+    // Les créneaux offerts sont ceux du jour du conflit, pas d'un autre rendez-vous proposé.
+    const conflictSlots = slots.filter((slot) => slot.date === conflicts[0].proposed.date);
+    const drafted = await draftReply(llm, input, conflicts[0], conflictSlots, opts.style, opts.signal).catch(() => "");
     if (drafted) reply = drafted;
   }
 

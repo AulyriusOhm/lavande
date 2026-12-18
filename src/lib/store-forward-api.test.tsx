@@ -181,6 +181,36 @@ describe("forwardMail en mode API", () => {
     expect(attachSpy).toHaveBeenCalledWith("perso", "INBOX", 2, 1);
   });
 
+  it("vide le cache mémoire des PJ quand le composeur est fermé", async () => {
+    const attachSpy = vi
+      .spyOn(mailApi, "attachment")
+      .mockResolvedValue(new Blob(["hello"], { type: "application/pdf" }));
+
+    const { result } = mount();
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    await waitFor(() => expect(result.current.mails.some((m) => m.source?.uid === 2)).toBe(true));
+
+    const target = result.current.mails.find((m) => m.source?.uid === 2)!;
+    act(() => {
+      result.current.forwardMail(target);
+    });
+    await waitFor(() =>
+      expect(result.current.composeDraft?.attachments?.map((f) => f.filename)).toEqual([
+        "avenant.pdf",
+      ]),
+    );
+    expect(attachSpy).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      result.current.closeCompose();
+    });
+    act(() => {
+      result.current.forwardMail(target);
+    });
+
+    await waitFor(() => expect(attachSpy).toHaveBeenCalledTimes(2));
+  });
+
   it("ne réajoute pas une PJ annulée pendant son chargement automatique", async () => {
     let resolveBlob!: (blob: Blob) => void;
     vi.spyOn(mailApi, "attachment").mockImplementation(

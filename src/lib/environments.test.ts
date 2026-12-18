@@ -147,6 +147,35 @@ describe("environments — planning & bascule automatique", () => {
     expect(backToScheduled.overrideUntil).toBeUndefined();
   });
 
+  it("garde une bascule manuelle quand le planning ne change jamais d'environnement", () => {
+    const config = makeConfig({
+      schedule: {
+        enabled: true,
+        fallbackId: "work",
+        rules: [
+          {
+            id: "always",
+            environmentId: "work",
+            days: [0, 1, 2, 3, 4, 5, 6],
+            start: "00:00",
+            end: "23:59",
+            enabled: true,
+          },
+        ],
+      },
+    });
+    const wed10 = new Date(2026, 11, 9, 10, 0);
+    expect(hasActiveSchedule(config)).toBe(true);
+    expect(nextScheduleTransition(config, wed10)).toBeNull();
+
+    const manual = buildManualSelection(config, "perso", wed10);
+    expect(manual.overrideUntil).toBeGreaterThan(wed10.getTime());
+
+    const resolved = resolveActiveEnvironment(config, manual, wed10);
+    expect(resolved.id).toBe("perso");
+    expect(resolved.overridden).toBe(true);
+  });
+
   it("n'indique pas de mode auto quand aucune plage active n'existe", () => {
     const config = makeConfig({
       schedule: { enabled: false, fallbackId: "perso", rules: [] },

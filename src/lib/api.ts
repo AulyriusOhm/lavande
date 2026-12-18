@@ -1077,7 +1077,7 @@ export type ServerMe = {
 };
 
 /** `kind` reprend les familles du serveur ; `network` et `timeout` viennent du client. */
-export type FailureKind = ApiErrorKind | "network" | "timeout";
+export type FailureKind = ApiErrorKind | "network" | "timeout" | "aborted";
 
 /**
  * Une suggestion telle que le serveur la garde : le statut et la tâche promue
@@ -1201,9 +1201,10 @@ async function envelope(response: Response): Promise<ApiError> {
   return new ApiError(message, kind, response.status);
 }
 
-function transport(error: unknown): ApiError {
+function transport(error: unknown, aborted = false): ApiError {
   if (error instanceof ApiError) return error;
   if (error instanceof DOMException && error.name === "AbortError") {
+    if (aborted) return new ApiError("requête annulée", "aborted", 0);
     const label = isRemote() || isWebmail ? "le serveur mail" : "le service mail local";
     return new ApiError(`délai dépassé : ${label} ne répond pas`, "timeout", 0);
   }
@@ -1245,7 +1246,12 @@ async function daemonFetch<T>(
   if (demoReadOnly) throw new ApiError(READ_ONLY_NOTICE, "config", 0);
   await connectionReady;
   const controller = new AbortController();
-  const relay = () => controller.abort();
+  let callerAborted = false;
+  let timedOut = false;
+  const relay = () => {
+    callerAborted = true;
+    controller.abort();
+  };
   if (options.signal?.aborted) relay();
   else options.signal?.addEventListener("abort", relay);
 
@@ -1289,9 +1295,12 @@ async function daemonFetch<T>(
   };
 
   try {
-    return await withTimeout(run(), options.timeout ?? SHORT_TIMEOUT, () => controller.abort());
+    return await withTimeout(run(), options.timeout ?? SHORT_TIMEOUT, () => {
+      timedOut = true;
+      controller.abort();
+    });
   } catch (error) {
-    throw loginRedirect(transport(error));
+    throw loginRedirect(transport(error, callerAborted && !timedOut));
   } finally {
     options.signal?.removeEventListener("abort", relay);
   }
@@ -2033,7 +2042,7 @@ export async function waitForOAuthSession(session: string): Promise<ApiOAuthStat
 
 export function errorText(error: unknown): string {
   if (error instanceof ApiError) {
-    if (error.kind === "network" || error.kind === "timeout") return error.message;
+    if (error.kind === "network" || error.kind === "timeout" || error.kind === "aborted") return error.message;
     return `${error.kind} · ${error.message}`;
   }
   if (error instanceof Error) return error.message;

@@ -81,7 +81,7 @@ export async function syncWidgetAgenda(
     new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate()).getTime() / 1000,
   );
   const dayEnd = dayStart + 86400;
-  const key = JSON.stringify(widgetEvents) + ":" + dayStart;
+  const key = JSON.stringify(widgetEvents) + ":" + dayStart + ":" + Math.floor(now / 300);
   if (key === pushedAgenda) return;
   await call("set_widget_agenda_summary", { events: widgetEvents, now, dayStart, dayEnd });
   pushedAgenda = key;
@@ -89,6 +89,11 @@ export async function syncWidgetAgenda(
 
 export function useWidgetAgendaSync(events: CalendarEvent[], calendars: CalendarDef[]): void {
   useEffect(() => {
-    void syncWidgetAgenda(events, calendars).catch(() => undefined);
+    const sync = () => {
+      void syncWidgetAgenda(events, calendars).catch(() => undefined);
+    };
+    sync();
+    const timer = window.setInterval(sync, 5 * 60_000);
+    return () => window.clearInterval(timer);
   }, [events, calendars]);
 }

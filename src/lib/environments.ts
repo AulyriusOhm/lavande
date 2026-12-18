@@ -354,7 +354,7 @@ export function buildManualSelection(
     return { id: targetId };
   }
   const nextAt = nextScheduleTransition(config, now);
-  return nextAt !== null ? { id: targetId, overrideUntil: nextAt } : { id: targetId };
+  return { id: targetId, overrideUntil: nextAt ?? Number.MAX_SAFE_INTEGER };
 }
 
 /** Format court d'un horaire de transition : « 18:00 » si aujourd'hui, « lun. 08:30 » sinon. */

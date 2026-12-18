@@ -105,7 +105,6 @@ export function useZimbraContactsAutoSync(): void {
         try {
           await mailApi.syncCarddav(account.id);
         } catch {
-          markSynced(account.id);
           continue;
         }
         if (cancelled) return;

@@ -146,6 +146,32 @@ describe("PlanningProvider", () => {
     expect(reloaded).toEqual(nouvelle);
   });
 
+  it("ignore une date d'échéance corrompue venue d'un autre appareil", () => {
+    const base = emptyState(createDevice("test", "test"));
+    const doc: Doc = {
+      id: "t-abimee",
+      kind: "task",
+      v: LOCAL_SCHEMA_VERSION,
+      raw: {
+        title: "Tâche abîmée",
+        meta: "manuel",
+        state: "todo",
+        due: "demain",
+        dueTone: "soon",
+        dueDate: "n'importe quoi",
+      },
+      fields: {},
+      readOnly: false,
+      updatedAt: new Date(0).toISOString(),
+    };
+    const storage = createMemoryStorage({ ...base, docs: { [docKey("task", "t-abimee")]: doc } });
+
+    const { result } = mount(storage);
+
+    expect(result.current.tasks.find((task) => task.id === "t-abimee")).toBeDefined();
+    expect(result.current.tasks.find((task) => task.id === "t-abimee")?.dueDate).toBeUndefined();
+  });
+
   it("promouvoir la même suggestion sur deux appareils donne une seule tâche de même id", () => {
     const left = mount(createMemoryStorage());
     const right = mount(createMemoryStorage());
@@ -527,7 +553,6 @@ describe("PlanningProvider · interrupteurs de synchronisation", () => {
         };
       },
       vaulted: () => vaulted,
-      settled: () => Promise.resolve(),
     };
     const fetchMock = vi.fn(async () => ({
       ok: true,

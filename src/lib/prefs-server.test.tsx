@@ -223,6 +223,37 @@ describe("préférences · webmail", () => {
     expect(source.closed).toBe(true);
   });
 
+  it("renvoie le réglage serveur après un PUT refusé", async () => {
+    server.webmail = true;
+    server.put.mockRejectedValueOnce(new Error("réseau coupé"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { result } = mount();
+    await waitFor(() => expect(server.get).toHaveBeenCalled());
+
+    act(() => result.current.setSummary({ mode: "rolling" }));
+    await waitFor(() => expect(server.put).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    await waitFor(() => expect(warn).toHaveBeenCalled());
+
+    act(() => result.current.setThreadView("inline"));
+    await waitFor(() => expect(server.put).toHaveBeenCalledTimes(2), { timeout: 3000 });
+    const sent = server.put.mock.calls.at(-1)?.[0] as Record<string, unknown>;
+    expect((sent.summary as Record<string, unknown>).mode).toBe("rolling");
+    warn.mockRestore();
+  });
+
+  it("garde les réglages en mémoire quand le stockage local refuse l'écriture", async () => {
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("quota plein");
+    });
+    try {
+      const { result } = mount();
+      act(() => result.current.setSummary({ mode: "rolling" }));
+      expect(result.current.summary.mode).toBe("rolling");
+    } finally {
+      setItem.mockRestore();
+    }
+  });
+
   it("garde l'état local quand le serveur ne répond pas", async () => {
     server.webmail = true;
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});

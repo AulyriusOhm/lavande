@@ -2,6 +2,7 @@ import { ApiError, mailApi } from "@/lib/api";
 import { aiServerMode } from "@/lib/ai-server";
 import { subscribeConnection } from "@/lib/connection";
 import type { MailDecision } from "@/lib/decision";
+import { subscribeEvents, type Subscription } from "@/lib/sse";
 import { fromApiDecision, toApiDecision } from "@/lib/triage";
 
 /** Miroir local des décisions Système 1, choix Nettoyage et expéditeurs protégés (IndexedDB + repli mémoire). */
@@ -397,6 +398,16 @@ export function createServerDecisionDb(): DecisionCacheStore {
   let reviews: Promise<Map<string, CleanupReview>> | null = null;
   let senders: Promise<Set<string>> | null = null;
 
+  // Les décisions du worker arrivent par le flux : le cache ne doit pas les garder invisibles.
+  decisionsStream?.close();
+  decisionsStream = subscribeEvents({
+    handlers: {
+      "decision-updated": () => {
+        decisions = null;
+      },
+    },
+  });
+
   const loadDecisions = (): Promise<Map<string, StoredDecisionRecord>> => {
     decisions ??= mailApi
       .listDecisions({ limit: SERVER_DECISION_LIMIT })
@@ -509,6 +520,7 @@ export function createServerDecisionDb(): DecisionCacheStore {
 }
 
 let sharedDb: DecisionCacheStore | null = null;
+let decisionsStream: Subscription | null = null;
 
 // Un changement de mode (résolution tardive de connectionReady, appairage,
 // déconnexion) invalide le singleton pour basculer entre serveur et IndexedDB.

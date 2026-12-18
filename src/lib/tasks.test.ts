@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { MAIL_SUGGESTIONS, draftFromSuggestion, taskFromSuggestion, type MailSuggestion } from "@/lib/tasks";
+import {
+  MAIL_SUGGESTIONS,
+  draftFromSuggestion,
+  formatDueDate,
+  taskFromSuggestion,
+  type MailSuggestion,
+} from "@/lib/tasks";
 
 const MEETING: MailSuggestion = {
   ...MAIL_SUGGESTIONS[0],
@@ -61,5 +67,16 @@ describe("taskFromSuggestion · assigné", () => {
 
   it("n'ajoute aucun champ assigné quand la suggestion n'en porte pas", () => {
     expect(taskFromSuggestion(MAIL_SUGGESTIONS[0], "t-sugg")).not.toHaveProperty("assignee");
+  });
+});
+
+describe("formatDueDate · date corrompue", () => {
+  it("rend une chaîne vide au lieu de jeter sur une date illisible", () => {
+    expect(formatDueDate("pas-une-date")).toBe("");
+    expect(formatDueDate("")).toBe("");
+  });
+
+  it("ramène un jour hors calendrier au dernier jour du mois", () => {
+    expect(formatDueDate("2026-02-31")).toContain("28");
   });
 });

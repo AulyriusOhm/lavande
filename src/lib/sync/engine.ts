@@ -290,12 +290,21 @@ export function createSyncEngine(storage: SyncStorage, options: SyncEngineOption
     }
   }
 
+  function safeWrite(state: SyncState): void {
+    try {
+      storage.write(state);
+    } catch {
+      // Quota localStorage plein : la synchro continue, l'écriture sera retentée.
+    }
+  }
+
   function handleFailure(failure: unknown): void {
     const message = messageOf(failure, "synchronisation échouée");
     const state = storage.read();
-    storage.write({ ...state, status: { ...state.status, lastError: message } });
+    safeWrite({ ...state, status: { ...state.status, lastError: message } });
     if (!(failure instanceof SyncHttpError)) {
       setStatus({ phase: "error", error: message, lastCode: "internal_error" });
+      armBackoff();
       return;
     }
     if (failure.status === 401) {
@@ -334,7 +343,7 @@ export function createSyncEngine(storage: SyncStorage, options: SyncEngineOption
       attempts = 0;
       const syncedAt = new Date(now()).toISOString();
       const latest = storage.read();
-      storage.write({ ...latest, status: { lastSyncAt: syncedAt } });
+      safeWrite({ ...latest, status: { lastSyncAt: syncedAt } });
       setStatus({ phase: "synced", error: null, lastCode: null });
     } catch (failure) {
       handleFailure(failure);
@@ -559,7 +568,15 @@ export function createSyncEngine(storage: SyncStorage, options: SyncEngineOption
       }
     }
     const current = storage.read();
-    storage.write({ ...current, account: undefined, envelopes: { devices: {} } });
+    storage.write({
+      ...current,
+      account: undefined,
+      envelopes: { devices: {} },
+      cursor: 0,
+      docs: {},
+      refs: {},
+      outbox: [],
+    });
     setStatus({ phase: "unconfigured", error: null, lastCode: null });
     if (failure !== null) throw failure;
   }

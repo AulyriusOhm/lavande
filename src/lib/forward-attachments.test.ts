@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mailApi } from "@/lib/api";
-import { MAX_ATTACHMENT_BYTES } from "@/lib/draft";
+import { MAX_ATTACHMENT_BYTES, readBase64 } from "@/lib/draft";
 import {
   attachmentDisplaySize,
   clearForwardAttachmentCache,
@@ -9,6 +9,11 @@ import {
   mergeForwardAttachments,
 } from "@/lib/forward-attachments";
 import type { Mail } from "@/lib/mail";
+
+vi.mock("@/lib/draft", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/draft")>();
+  return { ...actual, readBase64: vi.fn(actual.readBase64) };
+});
 
 function makeMail(overrides: Partial<Mail>): Mail {
   return {
@@ -172,6 +177,34 @@ describe("loadForwardAttachment", () => {
       sourceId: item.id,
     });
     expect(second).toEqual(first);
+  });
+
+  it("plafonne le cache mémoire en taille cumulée", async () => {
+    const size = 20 * 1024 * 1024;
+    const spy = vi
+      .spyOn(mailApi, "attachment")
+      .mockResolvedValue({ size } as unknown as Blob);
+    vi.mocked(readBase64).mockResolvedValue("aGVsbG8=");
+
+    const item = (uid: number) => ({
+      id: `perso:INBOX:${uid}:0:gros.pdf`,
+      filename: "gros.pdf",
+      mime: "application/pdf",
+      size,
+      sizeLabel: "20 Mo",
+      fromLabel: "Alice",
+      fromTarget: false,
+      source: { accountId: "perso", folderPath: "INBOX", uid },
+      index: 0,
+    });
+
+    await loadForwardAttachment(item(1));
+    await loadForwardAttachment(item(2));
+    await loadForwardAttachment(item(3));
+    // 3 × 20 Mo dépasse le plafond de 50 Mo : l'entrée la plus ancienne est évincée.
+    await loadForwardAttachment(item(1));
+
+    expect(spy).toHaveBeenCalledTimes(4);
   });
 
   it("refuse une pièce jointe au-delà de la limite", async () => {

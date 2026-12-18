@@ -151,7 +151,7 @@ describe("zimbra · carnet CardDAV du compte", () => {
     expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual(["/api/accounts"]);
   });
 
-  it("garde le compte quand le serveur refuse son carnet", async () => {
+  it("ne retient pas un compte dont le carnet a échoué, réessayé au prochain démarrage", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url === "/api/accounts") return reply([ZIMBRA]);
@@ -160,7 +160,13 @@ describe("zimbra · carnet CardDAV du compte", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     renderHook(() => useZimbraContactsAutoSync());
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([url]) => String(url).endsWith("/carddav/sync")),
+      ).toBe(true),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
 
-    await waitFor(() => expect(synced()).toEqual(["perso"]));
+    expect(synced()).toEqual([]);
   });
 });

@@ -203,6 +203,21 @@ describe("parseSummaryOutput (anti-injection)", () => {
     expect(groups.infos).toEqual([]);
   });
 
+  it("écarte le mailId inventé d'une tâche", () => {
+    const raw = JSON.stringify({
+      accroche: "x",
+      taches: [
+        { titre: "Relancer Marc", mailId: "invente" },
+        { titre: "Valider la v3", mailId: "1" },
+      ],
+    });
+
+    const { tasks } = parseSummaryOutput(raw, MAILS);
+
+    expect(tasks[0].mailId).toBeUndefined();
+    expect(tasks[1].mailId).toBe("1");
+  });
+
   it("borne chaque groupe de renvois", () => {
     const many = Array.from({ length: 60 }, (_, i) => mail(`m${i}`, 1_700_000_000_000));
     const refs = many.map((entry) => ({ mailId: entry.id, raison: "Info" }));

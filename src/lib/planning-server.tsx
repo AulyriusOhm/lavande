@@ -108,7 +108,7 @@ export function ServerPlanningProvider({ children }: { children: ReactNode }) {
   const generation = useRef(0);
 
   /** Relit les trois listes. Le serveur fait foi : c'est lui qui tient l'état. */
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (preserveError = false) => {
     // Une écriture en vol rendrait l'état d'avant l'écriture : sa propre
     // relecture, à la fin, fera le travail.
     if (writes.current > 0) return;
@@ -128,10 +128,12 @@ export function ServerPlanningProvider({ children }: { children: ReactNode }) {
       setTasksState(nextTasks);
       setEventsState(nextEvents);
       setRows(loadedSuggestions.suggestions);
-      // Une lecture réussie efface l'erreur de la précédente.
+      // Une lecture réussie efface l'erreur de la précédente, sauf si elle
+      // vient de l'écriture qui déclenche cette relecture.
       setStatus((current) => ({
         connected: current.connected,
         lastSyncAt: new Date().toISOString(),
+        ...(preserveError && current.error !== undefined ? { error: current.error } : {}),
       }));
     } catch (error) {
       if (read !== generation.current) return;
@@ -151,7 +153,7 @@ export function ServerPlanningProvider({ children }: { children: ReactNode }) {
         })
         .finally(() => {
           writes.current -= 1;
-          void reload();
+          void reload(true);
         });
     },
     [reload],

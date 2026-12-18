@@ -30,12 +30,17 @@ afterEach(() => {
 describe("outbox · file persistée", () => {
   it("arrête le lot vidé pendant le premier envoi", async () => {
     const box = await fresh();
-    const move = vi.spyOn(box.mailApi, "move").mockResolvedValue(undefined);
+    let release!: () => void;
+    const move = vi.spyOn(box.mailApi, "move").mockImplementationOnce(
+      () => new Promise<void>((resolve) => { release = resolve; }),
+    );
+    box.startOutbox(vi.fn());
     box.enqueue(MOVE);
     box.enqueue({ ...MOVE, payload: { ...MOVE.payload, uid: 8 } });
-    const pending = box.flush();
+    vi.advanceTimersByTime(1_000);
     box.discardOutbox();
-    await pending;
+    release();
+    await vi.advanceTimersByTimeAsync(0);
     expect(move).toHaveBeenCalledTimes(1);
     expect(box.pendingCount()).toBe(0);
   });
@@ -46,21 +51,23 @@ describe("outbox · file persistée", () => {
     for (const starred of [true, false, true]) {
       box.enqueue({ kind: "flags", accountId: "alpha", payload: { folder_path: "INBOX", uid: 7, unread: false, starred } });
     }
-    await box.flush();
+    box.startOutbox(vi.fn());
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(flags).toHaveBeenCalledTimes(1);
     expect(flags.mock.calls[0][1].starred).toBe(true);
   });
 
-  it("enfile une opération, la persiste et l'envoie au flush", async () => {
+  it("enfile une opération, la persiste et l'envoie au rejeu", async () => {
     const outbox = await fresh();
     const move = vi.spyOn(outbox.mailApi, "move").mockResolvedValue(undefined);
 
+    outbox.startOutbox(vi.fn());
     outbox.enqueue(MOVE);
 
     expect(outbox.pendingCount()).toBe(1);
     expect(stored()).toHaveLength(1);
 
-    await outbox.flush();
+    await vi.advanceTimersByTimeAsync(1_000);
 
     expect(move).toHaveBeenCalledWith("alpha", MOVE.payload);
     expect(outbox.pendingCount()).toBe(0);
@@ -114,10 +121,11 @@ describe("outbox · file persistée", () => {
       .mockRejectedValueOnce(new api.ApiError("hors-ligne", "network", 0))
       .mockResolvedValueOnce(undefined);
 
+    outbox.startOutbox(vi.fn());
     outbox.enqueue(SECOND);
     expect(outbox.pendingCount()).toBe(2);
 
-    await outbox.flush();
+    await vi.advanceTimersByTimeAsync(1_000);
 
     expect(move).toHaveBeenCalledTimes(2);
     expect(outbox.pendingCount()).toBe(1);
@@ -181,7 +189,7 @@ describe("outbox · rejeu", () => {
 
     outbox.startOutbox(onDone);
     outbox.enqueue(MOVE);
-    await outbox.flush();
+    await vi.advanceTimersByTimeAsync(1_000);
 
     expect(move).toHaveBeenCalledTimes(1);
     expect(outbox.pendingCount()).toBe(0);
@@ -224,7 +232,8 @@ describe("outbox · abonnement du compteur", () => {
     outbox.enqueue(MOVE);
     expect(seen).toEqual([1]);
 
-    await outbox.flush();
+    outbox.startOutbox(vi.fn());
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(seen).toEqual([1, 0]);
 
     stop();
@@ -240,7 +249,8 @@ describe("outbox · abonnement du compteur", () => {
     outbox.subscribeOutbox(() => seen.push(outbox.pendingCount()));
 
     outbox.enqueue(MOVE);
-    await outbox.flush();
+    outbox.startOutbox(vi.fn());
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(seen).toEqual([1, 0]);
 
     outbox.enqueue({ ...MOVE, payload: { ...MOVE.payload, uid: 9 } });

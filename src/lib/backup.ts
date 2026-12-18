@@ -5,8 +5,9 @@ import type {
   MergeStrategy,
 } from "@/lib/api";
 import { loadCalendars, saveCalendars, type CalendarDef } from "@/lib/calendars";
+import { encodeHlc } from "@/lib/sync/clock";
 import { docKey, LOCAL_SCHEMA_VERSION, visibleDocs, type Doc } from "@/lib/sync/merge";
-import { STORAGE_KEY as SYNC_STORAGE_KEY, type SyncState } from "@/lib/sync/storage";
+import { createDevice, STORAGE_KEY as SYNC_STORAGE_KEY, type SyncState } from "@/lib/sync/storage";
 
 const PREFS_KEY = "lavande.prefs";
 const THEME_KEY = "lavande.theme";
@@ -195,7 +196,7 @@ function restoreLocalPlanning(
     const docs: Record<string, Doc> =
       strategy === "replace" ? {} : { ...(parsed.docs ?? {}) };
     const nowIso = new Date().toISOString();
-    const hlc = `${Date.now().toString().padStart(13, "0")}-0000-restore`;
+    const hlc = encodeHlc({ wallMs: Date.now(), counter: 0 }, "restore");
 
     const upsert = (kind: "task" | "suggestion" | "event", items: Record<string, unknown>[]) => {
       for (const item of items) {
@@ -229,10 +230,16 @@ function restoreLocalPlanning(
     upsert("suggestion", planning.suggestions ?? []);
     upsert("event", planning.events ?? []);
 
+    const device =
+      parsed.device && parsed.device.id && parsed.device.pubKey
+        ? parsed.device
+        : createDevice("Cet appareil", "web");
     const nextState: Partial<SyncState> = {
       ...parsed,
       proto: 1,
+      device,
       docs,
+      ...(strategy === "replace" ? { refs: {} } : {}),
     };
     window.localStorage.setItem(SYNC_STORAGE_KEY, JSON.stringify(nextState));
   } catch {

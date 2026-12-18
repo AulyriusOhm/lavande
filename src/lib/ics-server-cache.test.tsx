@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ExternalEvent, ServerCalendarSource } from "@/lib/api";
-import type { CalendarDef } from "@/lib/calendars";
+import { saveCalendars, type CalendarDef } from "@/lib/calendars";
 
 const api = vi.hoisted(() => ({
   mode: { webmail: true },
@@ -30,7 +30,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
   };
 });
 
-import { ICS_STORAGE_KEY, loadIcsState, useExternalCalendarRefresh } from "@/lib/ics";
+import { ICS_STORAGE_KEY, loadIcsState, useCalendarSources, useExternalCalendarRefresh } from "@/lib/ics";
 
 class FakeEventSource {
   static current: FakeEventSource | null = null;
@@ -306,5 +306,33 @@ describe("mode classique · fetch client inchangé", () => {
     expect(api.googleEvents.mock.calls[0][1]).toMatchObject({ calendar_id: "primary" });
     await waitFor(() => expect(titles("mon-agenda")).toEqual(["Déjeuner local"]));
     expect(api.serverCalendarEvents).not.toHaveBeenCalled();
+  });
+});
+
+describe("webmail · bouton Actualiser des réglages", () => {
+  it("passe par le cache du serveur, jamais par un fetch client", async () => {
+    saveCalendars([CALDAV]);
+    api.serverCalendarEvents.mockResolvedValue({
+      sources: [caldavSource([payload("c9", "Réunion serveur")])],
+    });
+    const notify = vi.fn();
+    const { result } = renderHook(() => useCalendarSources(notify));
+    await waitFor(() => expect(result.current.calendars).toHaveLength(1));
+    api.serverCalendarRefresh.mockClear();
+    api.serverCalendarEvents.mockClear();
+
+    let refreshed = false;
+    await act(async () => {
+      refreshed = await result.current.refresh(CALDAV);
+    });
+
+    expect(refreshed).toBe(true);
+    expect(api.serverCalendarRefresh).toHaveBeenCalledTimes(1);
+    expect(api.serverCalendarEvents).toHaveBeenCalledTimes(1);
+    expect(api.caldavSourceEvents).not.toHaveBeenCalled();
+    expect(loadIcsState().events["agenda-travail"]?.map((event) => event.title)).toEqual([
+      "Réunion serveur",
+    ]);
+    expect(notify).toHaveBeenCalledWith("Calendrier relu · Travail · 1 événement");
   });
 });

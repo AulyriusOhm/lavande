@@ -105,6 +105,27 @@ const MAIL = {
   conversation: "",
 };
 
+const DECISION = {
+  accountId: "perso",
+  folderPath: "INBOX",
+  uid: 1,
+  contentHash: "h",
+  schemaVersion: 1,
+  model: "mammoth-1",
+  category: "important",
+  categoryConf: 0.95,
+  categoryProbs: {},
+  urgency: 0.2,
+  needsReply: 0.8,
+  hasTask: 0.9,
+  hasEvent: 0,
+  security: "safe",
+  securityConf: 0.99,
+  cleanupScore: 0.1,
+  decidedAt: 1_731_000_000,
+  source: "local",
+} as const;
+
 type Call = { system: string; user: string };
 
 function stubFetch(replies: string[]) {
@@ -383,6 +404,25 @@ describe("analyse · cache", () => {
     expect(analyseCacheKey("m1", "corps", "fil", ["2026-01-05 10:00-10:30 Point"], "Équipe", "Autre")).not.toBe(base);
     expect(analyseCacheKey("m2", "corps", "fil", ["2026-01-05 10:00-10:30 Point"], "Équipe", "Style")).not.toBe(base);
   });
+
+  it("applique l'assigné de la décision même sur un résultat caché", async () => {
+    const storage = memoryStorage();
+    const extraction = JSON.stringify({
+      taches: [{ titre: "Envoyer le devis", echeance: "", de: "Camille" }],
+      evenements: [],
+    });
+    const { mock } = stubFetch([extraction]);
+
+    const first = await analyseMail(LLM, MAIL, [], { storage });
+    expect(first.tasks[0].assignee).toBeUndefined();
+
+    const cached = await analyseMail(LLM, MAIL, [], {
+      storage,
+      decision: { ...DECISION, assignee: "Stéphane" },
+    });
+    expect(mock).toHaveBeenCalledTimes(1);
+    expect(cached.tasks[0].assignee).toBe("Stéphane");
+  });
 });
 
 describe("analyse · brouillon de réponse", () => {
@@ -417,6 +457,24 @@ describe("analyse · brouillon de réponse", () => {
       { date: DAY, start: "08:00", end: "10:00" },
       { date: DAY, start: "11:00", end: "19:00" },
     ]);
+  });
+
+  it("n'offre au modèle que les créneaux du jour du conflit", async () => {
+    const later = dayOffset(5);
+    const extraction = JSON.stringify({
+      taches: [],
+      evenements: [
+        { titre: "Point maquettes", date: later, debut: "10:00", fin: "10:30", de: "Camille", mailId: "m1" },
+        { titre: "Déjeuner équipe", date: DAY, debut: "12:00", fin: "13:00", de: "Camille", mailId: "m1" },
+      ],
+    });
+    const { calls } = stubFetch([extraction]);
+
+    const result = await analyseMail(LLM, MAIL, [calendarEvent({ date: later })]);
+
+    expect(result.conflicts).toHaveLength(1);
+    expect(calls[1].user).toContain(`${later} 11:00-19:00`);
+    expect(calls[1].user).not.toContain(DAY);
   });
 });
 
