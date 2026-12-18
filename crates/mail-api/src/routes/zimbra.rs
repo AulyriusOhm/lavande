@@ -499,7 +499,7 @@ async fn free_busy(
             "la fin de la plage précède son début",
         ));
     }
-    if request.to - request.from > FREE_BUSY_MAX_SPAN_MS {
+    if i128::from(request.to) - i128::from(request.from) > i128::from(FREE_BUSY_MAX_SPAN_MS) {
         return Err(ApiError::bad_request(
             "zimbra",
             "plage de disponibilités trop large (31 jours au plus)",

@@ -66,14 +66,19 @@ pub struct LlmConfig {
 }
 
 impl LlmConfig {
-    /// Endpoint réellement appelé : celui du fichier, ou `api.openai.com` pour
-    /// le fournisseur `openai` laissé vide.
-    pub fn endpoint_url(&self) -> String {
+    /// Endpoint réellement appelé pour le fournisseur demandé : celui du
+    /// fichier, ou `api.openai.com` pour `openai` laissé vide.
+    pub fn endpoint_url_for(&self, provider: LlmProvider) -> String {
         let endpoint = self.endpoint.trim().trim_end_matches('/');
-        if endpoint.is_empty() && self.provider == LlmProvider::Openai {
+        if endpoint.is_empty() && provider == LlmProvider::Openai {
             return OPENAI_ENDPOINT.to_string();
         }
         endpoint.to_string()
+    }
+
+    /// Endpoint du fournisseur enregistré dans le fichier.
+    pub fn endpoint_url(&self) -> String {
+        self.endpoint_url_for(self.provider)
     }
 
     pub fn normalized(mut self) -> Self {
@@ -425,7 +430,7 @@ async fn reach(
         )
         .await;
     }
-    let endpoint = config.endpoint_url();
+    let endpoint = config.endpoint_url_for(provider);
     if endpoint.is_empty() {
         return Err(ApiError::bad_request(
             "llm",
@@ -497,19 +502,13 @@ async fn reach(
 }
 
 fn answered(payload: &Value) -> Result<(), ApiError> {
-    let answered = payload
-        .get("choices")
-        .and_then(Value::as_array)
-        .is_some_and(|choices| {
-            !choices.is_empty() && choices[0].get("message").is_some_and(Value::is_object)
-        });
-    if !answered {
-        return Err(ApiError::gateway(
-            "llm",
-            "réponse du modèle incomplète : aucun message retourné.",
-        ));
+    if copilot::model_answered(payload) {
+        return Ok(());
     }
-    Ok(())
+    Err(ApiError::gateway(
+        "llm",
+        "réponse du modèle incomplète : aucun message retourné.",
+    ))
 }
 
 fn refusal(status: reqwest::StatusCode, body: &str) -> ApiError {
@@ -547,7 +546,7 @@ pub async fn models(state: &AppState) -> Result<Vec<LlmModel>, ApiError> {
             })
             .collect());
     }
-    let endpoint = config.endpoint_url();
+    let endpoint = config.endpoint_url_for(config.provider);
     if endpoint.is_empty() {
         return Err(ApiError::bad_request(
             "llm",
@@ -589,16 +588,7 @@ pub async fn models(state: &AppState) -> Result<Vec<LlmModel>, ApiError> {
 }
 
 fn model_of(entry: &Value) -> Option<LlmModel> {
-    let id = entry.get("id").and_then(Value::as_str)?.trim();
-    if id.is_empty() {
-        return None;
-    }
-    let name = entry
-        .get("name")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .unwrap_or(id);
+    let (id, name) = copilot::model_fields(entry)?;
     Some(LlmModel {
         id: id.to_string(),
         name: name.to_string(),
@@ -700,6 +690,29 @@ mod tests {
             ..config()
         };
         assert_eq!(custom.endpoint_url(), "https://api.exemple.test/v1");
+    }
+
+    /// L'endpoint suit le fournisseur effectivement demandé : `openai` sur une
+    /// config `custom` vide tombe sur `api.openai.com`, pas sur une erreur.
+    #[test]
+    fn the_endpoint_follows_the_requested_provider() {
+        let empty_custom = LlmConfig {
+            endpoint: String::new(),
+            provider: LlmProvider::Custom,
+            ..config()
+        };
+        assert_eq!(empty_custom.endpoint_url(), "");
+        assert_eq!(
+            empty_custom.endpoint_url_for(LlmProvider::Openai),
+            OPENAI_ENDPOINT
+        );
+        assert_eq!(empty_custom.endpoint_url_for(LlmProvider::Custom), "");
+
+        let filled_custom = config();
+        assert_eq!(
+            filled_custom.endpoint_url_for(LlmProvider::Openai),
+            "https://api.exemple.test/v1"
+        );
     }
 
     /// `system` + `user` composent le dialogue ; `messages` bruts passent tels quels.

@@ -7,11 +7,10 @@ use std::sync::{Mutex, OnceLock};
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use lavande_mail::HTML_POLICY_MARKER;
 use lavande_mail::config::{AccountConfig, FolderMapping};
 use lavande_mail::error::MailError;
 use lavande_mail::imap::{self, ImapSession, SyncReport};
@@ -20,6 +19,7 @@ use lavande_mail::model::{Address, Flags, FolderRole, Message, Thread};
 use lavande_mail::pgp;
 use lavande_mail::smtp::{self, OutgoingMessage};
 use lavande_mail::sync as mail_sync;
+use lavande_mail::HTML_POLICY_MARKER;
 use serde::{Deserialize, Serialize};
 
 use crate::calendar_sources::CalendarSource;
@@ -1088,11 +1088,11 @@ async fn send(
     if let Some((folder_path, uid)) = &answered_target {
         let _ = state.store().mark_answered(&id, folder_path, *uid);
     }
-    let sent_folder = state
-        .store()
-        .list_folders(&id)?
-        .into_iter()
-        .find(|folder| folder.role == FolderRole::Sent);
+    let sent_folder = state.store().list_folders(&id).ok().and_then(|folders| {
+        folders
+            .into_iter()
+            .find(|folder| folder.role == FolderRole::Sent)
+    });
     if sent_folder.is_some() || answered_target.is_some() {
         let state = Arc::clone(&state);
         tokio::spawn(async move {

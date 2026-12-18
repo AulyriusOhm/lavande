@@ -1928,6 +1928,7 @@ async fn an_invalid_calendar_is_a_400_kind_calendar() {
 #[tokio::test]
 async fn an_unreachable_calendar_url_is_a_502() {
     let (_directory, state) = state().await;
+    state.allow_private_calendar_fetch();
     let (status, body) = call(
         &state,
         post(

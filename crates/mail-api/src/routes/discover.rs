@@ -33,15 +33,60 @@ async fn discover(
 
 /// The domain alone decides where the chain looks, so it is checked here.
 fn domain(email: &str) -> Result<String, ApiError> {
-    match email.rsplit_once('@') {
-        Some((local, domain))
-            if !local.is_empty() && !domain.is_empty() && !email.contains(char::is_whitespace) =>
-        {
-            Ok(domain.trim_end_matches('.').to_ascii_lowercase())
+    let invalid = || ApiError::bad_request("config", format!("adresse invalide : « {email} »"));
+    let (local, raw_domain) = email.rsplit_once('@').ok_or_else(invalid)?;
+    if local.is_empty() || email.contains(char::is_whitespace) {
+        return Err(invalid());
+    }
+    let domain = raw_domain.trim_end_matches('.').to_ascii_lowercase();
+    if !valid_hostname(&domain) {
+        return Err(invalid());
+    }
+    Ok(domain)
+}
+
+fn valid_hostname(domain: &str) -> bool {
+    if domain.is_empty() || domain.len() > 253 {
+        return false;
+    }
+    domain.split('.').all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::domain;
+
+    #[test]
+    fn a_valid_domain_is_normalized() {
+        assert_eq!(domain("Roman@Exemple.FR.").expect("domaine"), "exemple.fr");
+        assert_eq!(
+            domain("a@sub.exemple.fr").expect("domaine"),
+            "sub.exemple.fr"
+        );
+    }
+
+    #[test]
+    fn dangerous_characters_and_bad_labels_are_refused() {
+        for email in [
+            "a@exemple.fr/path",
+            "a@exemple.fr:8080",
+            "a@exemple.fr?x=1",
+            "a@exemple.fr#frag",
+            "a@exemple..fr",
+            "a@.exemple.fr",
+            "a@-exemple.fr",
+            "a@exemple-.fr",
+            "a@exem_ple.fr",
+        ] {
+            assert!(domain(email).is_err(), "{email}");
         }
-        _ => Err(ApiError::bad_request(
-            "config",
-            format!("adresse invalide : « {email} »"),
-        )),
     }
 }

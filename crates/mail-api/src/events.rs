@@ -87,20 +87,9 @@ const RING_CAPACITY: usize = 256;
 
 /// Les mails à notifier parmi les uid qui viennent d'arriver, du plus récent au
 /// plus ancien. Un uid absent de la base est ignoré : l'aperçu d'un message
-/// peut échouer sans que la synchro échoue.
-pub fn new_mail_notices(
-    store: &Store,
-    account: &str,
-    label: &str,
-    folder: &str,
-    uids: &[u32],
-    cap: usize,
-) -> Vec<WidgetMail> {
-    new_mail_notices_with_config(store, account, label, folder, uids, cap, None)
-}
-
-/// Variante enrichie avec la configuration du modèle de décision pour calculer
-/// `should_notify` et embarquer catégorie, urgence et code TOTP dans le SSE.
+/// peut échouer sans que la synchro échoue. Avec la configuration du modèle de
+/// décision, `should_notify` est calculé et catégorie, urgence et code TOTP
+/// embarquent le SSE.
 pub fn new_mail_notices_with_config(
     store: &Store,
     account: &str,
@@ -201,9 +190,9 @@ pub async fn triage_selection_uids(
         return;
     }
 
+    // Les uid rendus par la synchro sont déjà du plus récent au plus ancien.
     let messages: Vec<_> = uids
         .iter()
-        .rev()
         .take(config.recent_mail_count)
         .filter_map(|uid| {
             state
@@ -604,12 +593,6 @@ fn report_changed(report: &SyncReport) -> bool {
         || report.uidvalidity_changed
 }
 
-/// Rôles à surveiller quand un compte arrive : l'INBOX d'abord, c'est ce que
-/// l'UI affiche au démarrage.
-pub fn watched_role() -> FolderRole {
-    FolderRole::Inbox
-}
-
 /// Rythme de la synchro douce : l'IDLE pousse la réception, le reste des
 /// dossiers se vérifie par `STATUS` sur ce battement (une seule session IMAP
 /// par compte, sans rafale de logins).
@@ -634,6 +617,21 @@ struct CycleReport {
 /// Démarre les synchros de fond côté serveur : dossiers hors IDLE (`STATUS` 90 s,
 /// passe complète 15 min) et carnets CardDAV (6 h).
 pub fn spawn_periodic_sync(state: &Arc<AppState>) -> JoinHandle<()> {
+    spawn_sync_loop(state, true, "synchro douce terminée")
+}
+
+/// Plafond de nouveaux messages importés par dossier et par passe de synchro
+/// douce : un dossier géant (ex. 50 000+ alertes) se rattrape progressivement
+/// sans affamer les autres dossiers ni les autres comptes.
+const SOFT_SYNC_MAX_IMPORT_PER_FOLDER: usize = 2_000;
+
+/// Boucle commune des synchros de fond : `with_carddav` ajoute les carnets
+/// CardDAV au battement de la synchro douce.
+fn spawn_sync_loop(
+    state: &Arc<AppState>,
+    with_carddav: bool,
+    done_message: &'static str,
+) -> JoinHandle<()> {
     let running = Arc::clone(state);
     tokio::spawn(async move {
         // Le premier tick tombe tout de suite : au démarrage, les dossiers
@@ -651,10 +649,10 @@ pub fn spawn_periodic_sync(state: &Arc<AppState>) -> JoinHandle<()> {
                         folders = report.synced,
                         failures = report.failed,
                         force_full,
-                        "synchro douce terminée"
+                        "{done_message}"
                     );
                 }
-                _ = carddav.tick() => {
+                _ = carddav.tick(), if with_carddav => {
                     let report = carddav_sync(&running).await;
                     tracing::debug!(
                         books = report.synced,
@@ -667,32 +665,11 @@ pub fn spawn_periodic_sync(state: &Arc<AppState>) -> JoinHandle<()> {
     })
 }
 
-/// Plafond de nouveaux messages importés par dossier et par passe de synchro
-/// douce : un dossier géant (ex. 50 000+ alertes) se rattrape progressivement
-/// sans affamer les autres dossiers ni les autres comptes.
-const SOFT_SYNC_MAX_IMPORT_PER_FOLDER: usize = 2_000;
-
 /// Démarre la synchro de fond des dossiers hors réception pour le démon local
 /// (`lavande-maild` / app Tauri) : mêmes garde-fous anti-ban que côté serveur
 /// (une seule session IMAP par compte, pré-contrôle `STATUS` léger).
 pub fn spawn_background_folder_sync(state: &Arc<AppState>) -> JoinHandle<()> {
-    let running = Arc::clone(state);
-    tokio::spawn(async move {
-        let mut soft = tokio::time::interval(SOFT_SYNC_INTERVAL);
-        let mut tick_count: u64 = 0;
-        loop {
-            soft.tick().await;
-            let force_full = tick_count.is_multiple_of(SOFT_FULL_RECONCILE_EVERY);
-            tick_count = tick_count.wrapping_add(1);
-            let report = soft_sync_cycle(&running, force_full).await;
-            tracing::debug!(
-                folders = report.synced,
-                failures = report.failed,
-                force_full,
-                "synchro locale de fond terminée"
-            );
-        }
-    })
+    spawn_sync_loop(state, false, "synchro locale de fond terminée")
 }
 
 /// Une passe de synchro douce complète (point d'entrée conservé pour les tests).
@@ -1233,7 +1210,8 @@ mod tests {
             .upsert_message(&message(7, "Planning", Some("Marc"), 1_731_000_000))
             .expect("mail");
 
-        let notices = new_mail_notices(&store, "perso", "Perso", "INBOX", &[7], 5);
+        let notices =
+            new_mail_notices_with_config(&store, "perso", "Perso", "INBOX", &[7], 5, None);
 
         assert_eq!(notices.len(), 1);
         assert_eq!(notices[0].id, "perso:INBOX:7");
@@ -1253,7 +1231,8 @@ mod tests {
             .upsert_message(&message(7, "Sans nom", None, 1_731_000_000))
             .expect("mail");
 
-        let notices = new_mail_notices(&store, "perso", "Perso", "INBOX", &[7], 5);
+        let notices =
+            new_mail_notices_with_config(&store, "perso", "Perso", "INBOX", &[7], 5, None);
 
         assert_eq!(notices[0].from, "marc@mail.fr");
     }
@@ -1272,7 +1251,8 @@ mod tests {
                 .expect("mail");
         }
 
-        let notices = new_mail_notices(&store, "perso", "Perso", "INBOX", &[1, 2, 3, 4], 2);
+        let notices =
+            new_mail_notices_with_config(&store, "perso", "Perso", "INBOX", &[1, 2, 3, 4], 2, None);
 
         let subjects: Vec<&str> = notices.iter().map(|mail| mail.subject.as_str()).collect();
         assert_eq!(subjects, vec!["Sujet 4", "Sujet 3"]);
@@ -1285,7 +1265,8 @@ mod tests {
             .upsert_message(&message(7, "Connu", Some("Marc"), 1_731_000_000))
             .expect("mail");
 
-        let notices = new_mail_notices(&store, "perso", "Perso", "INBOX", &[7, 8], 5);
+        let notices =
+            new_mail_notices_with_config(&store, "perso", "Perso", "INBOX", &[7, 8], 5, None);
 
         assert_eq!(notices.len(), 1);
         assert_eq!(notices[0].subject, "Connu");
@@ -1294,7 +1275,10 @@ mod tests {
     #[test]
     fn empty_uids_give_no_notice() {
         let store = store();
-        assert!(new_mail_notices(&store, "perso", "Perso", "INBOX", &[], 5).is_empty());
+        assert!(
+            new_mail_notices_with_config(&store, "perso", "Perso", "INBOX", &[], 5, None)
+                .is_empty()
+        );
     }
 
     #[test]

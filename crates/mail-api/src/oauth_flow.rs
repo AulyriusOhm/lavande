@@ -140,7 +140,7 @@ enum Outcome {
     Failed(String),
 }
 
-struct Session {
+pub struct Session {
     state: String,
     verifier: String,
     provider: Provider,
@@ -155,60 +155,83 @@ struct Session {
     reauth: bool,
 }
 
-#[derive(Default)]
-pub struct Sessions {
-    inner: Mutex<HashMap<String, Session>>,
+/// Session dont le store peut purger l'entrée une fois l'échéance passée.
+pub trait Expiring {
+    fn expires_at(&self) -> Instant;
 }
 
-impl Sessions {
-    fn insert(&self, session: Session) -> String {
+impl Expiring for Session {
+    fn expires_at(&self) -> Instant {
+        self.expires_at
+    }
+}
+
+/// Sessions en attente d'un retour du fournisseur, chacune avec son échéance
+/// propre : le flux code vit `SESSION_TTL`, les flux appareil suivent
+/// l'`expires_in` négocié. Partagé par OAuth2 et GitHub Copilot.
+pub struct SessionStore<T> {
+    inner: Mutex<HashMap<String, T>>,
+}
+
+impl<T> Default for SessionStore<T> {
+    fn default() -> Self {
+        Self {
+            inner: Mutex::new(HashMap::new()),
+        }
+    }
+}
+
+impl<T: Expiring> SessionStore<T> {
+    pub fn insert(&self, session: T) -> String {
         let id = token(24);
         let now = Instant::now();
         let mut sessions = self.inner.lock().unwrap_or_else(|error| error.into_inner());
-        sessions.retain(|_, entry| now < entry.expires_at);
+        sessions.retain(|_, entry| now < entry.expires_at());
         sessions.insert(id.clone(), session);
         id
     }
 
-    fn with<F, T>(&self, id: &str, apply: F) -> Option<T>
+    pub fn with<F, R>(&self, id: &str, apply: F) -> Option<R>
     where
-        F: FnOnce(&mut Session) -> Option<T>,
+        F: FnOnce(&mut T) -> Option<R>,
     {
         let now = Instant::now();
         let mut sessions = self.inner.lock().unwrap_or_else(|error| error.into_inner());
-        sessions.retain(|_, entry| now < entry.expires_at);
+        sessions.retain(|_, entry| now < entry.expires_at());
         sessions.get_mut(id).and_then(apply)
     }
 
-    fn by_state<F, T>(&self, state: &str, apply: F) -> Option<T>
+    /// Comme `with`, en désignant la session par un prédicat (le `state` OAuth
+    /// rendu au navigateur).
+    pub fn with_matching<F, R>(&self, predicate: impl Fn(&T) -> bool, apply: F) -> Option<R>
     where
-        F: FnOnce(&mut Session) -> Option<T>,
+        F: FnOnce(&mut T) -> Option<R>,
     {
         let now = Instant::now();
         let mut sessions = self.inner.lock().unwrap_or_else(|error| error.into_inner());
-        sessions.retain(|_, entry| now < entry.expires_at);
+        sessions.retain(|_, entry| now < entry.expires_at());
         sessions
             .values_mut()
-            .find(|session| session.state == state)
+            .find(|entry| predicate(entry))
             .and_then(apply)
     }
+}
 
-    pub fn status(&self, id: &str) -> Option<StatusResponse> {
-        self.with(id, |session| {
-            let (status, account_id, error) = match &session.outcome {
-                Outcome::Pending => ("pending", None, None),
-                Outcome::CodeReceived { .. } => ("code_received", None, None),
-                Outcome::DevicePending { .. } => ("pending", None, None),
-                Outcome::Finishing => ("pending", None, None),
-                Outcome::Done(account) => ("done", Some(account.clone()), None),
-                Outcome::Failed(error) => ("failed", None, Some(error.clone())),
-            };
-            Some(StatusResponse {
-                status,
-                account_id,
-                error,
-            })
-        })
+pub type Sessions = SessionStore<Session>;
+
+fn status_of(session: &Session) -> StatusResponse {
+    let (status, account_id, error) = match &session.outcome {
+        Outcome::Pending => ("pending", None, None),
+        Outcome::CodeReceived { .. } => ("code_received", None, None),
+        Outcome::DevicePending { .. } => ("pending", None, None),
+        Outcome::Finishing => ("pending", None, None),
+        Outcome::Done(account) => ("done", Some(account.clone()), None),
+        Outcome::Failed(error) => ("failed", None, Some(error.clone())),
+    };
+    StatusResponse {
+        status,
+        account_id,
+        error,
     }
 }
 
@@ -238,29 +261,10 @@ pub async fn device_start(
     let config = account_config(&request, &provider);
     let device = request_device_code(
         &provider,
-        request
-            .device_endpoint
-            .as_deref()
-            .unwrap_or(MICROSOFT_DEVICE),
+        device_endpoint_url(request.device_endpoint.as_deref()),
     )
     .await?;
-    let session = Session {
-        // Aucun retour navigateur ne rejouera ce `state` : il ne sert qu'à
-        // rendre la session unique.
-        state: token(24),
-        verifier: String::new(),
-        provider,
-        config,
-        expires_at: Instant::now()
-            + Duration::from_secs(device.expires_in.max(SESSION_TTL.as_secs())),
-        attempts: 0,
-        outcome: Outcome::DevicePending {
-            device_code: device.device_code,
-            interval: device.interval,
-            next_poll: Instant::now(),
-        },
-        reauth: false,
-    };
+    let session = device_session(provider, config, &device, false);
     let id = state.sessions().insert(session);
     tracing::info!(session = %id, "code d'appareil OAuth2 demandé");
     Ok(DeviceStartResponse {
@@ -618,8 +622,9 @@ pub async fn device_reconnect(
     device_endpoint: Option<&str>,
 ) -> Result<DeviceStartResponse, ApiError> {
     let (provider, config) = load_stored_oauth(state, account_id).await?;
+    let endpoint = device_endpoint_url(device_endpoint);
     let endpoint_lower = provider.token_endpoint.to_ascii_lowercase();
-    if device_endpoint.is_none()
+    if endpoint == MICROSOFT_DEVICE
         && !endpoint_lower.contains("microsoftonline.com")
         && !endpoint_lower.contains("live.com")
     {
@@ -628,23 +633,8 @@ pub async fn device_reconnect(
             "la reconnexion par flux appareil n'est disponible que pour Microsoft",
         ));
     }
-    let device =
-        request_device_code(&provider, device_endpoint.unwrap_or(MICROSOFT_DEVICE)).await?;
-    let session = Session {
-        state: token(24),
-        verifier: String::new(),
-        provider,
-        config,
-        expires_at: Instant::now()
-            + Duration::from_secs(device.expires_in.max(SESSION_TTL.as_secs())),
-        attempts: 0,
-        outcome: Outcome::DevicePending {
-            device_code: device.device_code,
-            interval: device.interval,
-            next_poll: Instant::now(),
-        },
-        reauth: true,
-    };
+    let device = request_device_code(&provider, endpoint).await?;
+    let session = device_session(provider, config, &device, true);
     let id = state.sessions().insert(session);
     tracing::info!(session = %id, account = %account_id, "reconnexion OAuth2 par code d'appareil demandée");
     Ok(DeviceStartResponse {
@@ -654,6 +644,42 @@ pub async fn device_reconnect(
         expires_in: device.expires_in,
         interval: device.interval,
     })
+}
+
+/// Point `devicecode` réellement appelé : la surcharge n'est acceptée que sur
+/// la boucle locale (fournisseur factice des tests), jamais vers un hôte
+/// arbitraire choisi par l'appelant — sinon le point Microsoft.
+fn device_endpoint_url(requested: Option<&str>) -> &str {
+    requested
+        .filter(|url| is_loopback_url(url))
+        .unwrap_or(MICROSOFT_DEVICE)
+}
+
+/// Session d'un flux appareil : même gabarit pour un nouveau compte et une
+/// reconnexion, seules la configuration et le marqueur changent.
+fn device_session(
+    provider: Provider,
+    config: AccountConfig,
+    device: &DeviceCode,
+    reauth: bool,
+) -> Session {
+    Session {
+        // Aucun retour navigateur ne rejouera ce `state` : il ne sert qu'à
+        // rendre la session unique.
+        state: token(24),
+        verifier: String::new(),
+        provider,
+        config,
+        expires_at: Instant::now()
+            + Duration::from_secs(device.expires_in.max(SESSION_TTL.as_secs())),
+        attempts: 0,
+        outcome: Outcome::DevicePending {
+            device_code: device.device_code.clone(),
+            interval: device.interval,
+            next_poll: Instant::now(),
+        },
+        reauth,
+    }
 }
 
 /// Ouvre une session de consentement (PKCE + `state`) pour une configuration
@@ -746,16 +772,19 @@ pub async fn callback(state: &AppState, query: CallbackQuery) -> (axum::http::St
     };
 
     let redirect_uri = format!("{}/api/oauth/callback", state.public_url());
-    let found = state.sessions().by_state(&oauth_state, |session| {
-        if !matches!(session.outcome, Outcome::Pending) {
-            return None;
-        }
-        session.outcome = Outcome::CodeReceived {
-            code: code.clone(),
-            redirect_uri: redirect_uri.clone(),
-        };
-        Some(())
-    });
+    let found = state.sessions().with_matching(
+        |session| session.state == oauth_state,
+        |session| {
+            if !matches!(session.outcome, Outcome::Pending) {
+                return None;
+            }
+            session.outcome = Outcome::CodeReceived {
+                code: code.clone(),
+                redirect_uri: redirect_uri.clone(),
+            };
+            Some(())
+        },
+    );
     if found.is_none() {
         return (
             axum::http::StatusCode::UNAUTHORIZED,
@@ -835,7 +864,7 @@ pub async fn complete(state: &AppState, session: &str) -> Result<StatusResponse,
 pub fn status(state: &AppState, session: &str) -> Result<StatusResponse, ApiError> {
     state
         .sessions()
-        .status(session)
+        .with(session, |entry| Some(status_of(entry)))
         .ok_or_else(|| ApiError::not_found("session OAuth2 inconnue ou expirée"))
 }
 
@@ -1254,17 +1283,16 @@ fn mark_by_state(state: &AppState, oauth_state: Option<&str>, outcome: Result<St
     let Some(oauth_state) = oauth_state else {
         return;
     };
-    let sessions = state.sessions();
-    let mut guard = sessions
-        .inner
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    if let Some(session) = guard.values_mut().find(|entry| entry.state == oauth_state) {
-        session.outcome = match outcome {
-            Ok(account) => Outcome::Done(account),
-            Err(error) => Outcome::Failed(error),
-        };
-    }
+    state.sessions().with_matching(
+        |session| session.state == oauth_state,
+        |session| {
+            session.outcome = match outcome {
+                Ok(account) => Outcome::Done(account),
+                Err(error) => Outcome::Failed(error),
+            };
+            Some(())
+        },
+    );
 }
 
 fn page(title: &str, message: &str, success: bool) -> String {
@@ -1418,6 +1446,29 @@ mod tests {
         assert!(!is_loopback_url("https://lavande.int.lanro.eu"));
         assert!(!is_loopback_url("https://127.0.0.1:8790"));
         assert!(!is_loopback_url("not a url"));
+    }
+
+    /// Seule une URL de boucle locale remplace le point `devicecode` Microsoft :
+    /// un hôte arbitraire fourni par l'appelant est ignoré.
+    #[test]
+    fn only_a_loopback_device_endpoint_overrides_the_microsoft_one() {
+        assert_eq!(
+            device_endpoint_url(Some("http://127.0.0.1:8790/devicecode")),
+            "http://127.0.0.1:8790/devicecode"
+        );
+        assert_eq!(
+            device_endpoint_url(Some("http://localhost:9000/devicecode")),
+            "http://localhost:9000/devicecode"
+        );
+        assert_eq!(
+            device_endpoint_url(Some("https://exemple.test/devicecode")),
+            MICROSOFT_DEVICE
+        );
+        assert_eq!(
+            device_endpoint_url(Some("https://127.0.0.1/devicecode")),
+            MICROSOFT_DEVICE
+        );
+        assert_eq!(device_endpoint_url(None), MICROSOFT_DEVICE);
     }
 
     #[test]

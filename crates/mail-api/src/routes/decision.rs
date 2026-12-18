@@ -264,9 +264,15 @@ async fn triage_batch(
     State(state): State<Arc<AppState>>,
     ApiJson(payload): ApiJson<TriageBatchRequest>,
 ) -> Result<Json<TriageBatchResponse>, ApiError> {
+    if payload.targets.len() > MAX_BATCH_TRIAGE {
+        return Err(ApiError::bad_request(
+            "decision",
+            format!("lot de triage trop grand : {MAX_BATCH_TRIAGE} cibles maximum par requête"),
+        ));
+    }
     let mut results = Vec::new();
     let mut errors = Vec::new();
-    for target in payload.targets.into_iter().take(MAX_BATCH_TRIAGE) {
+    for target in payload.targets {
         let Some(message) =
             state
                 .store()

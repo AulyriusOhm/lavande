@@ -6,8 +6,6 @@
 //! acté cette zone grise des conditions d'utilisation de GitHub, un client_id
 //! propre peut le remplacer à la demande.
 
-use std::collections::HashMap;
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use axum::http::{header, StatusCode};
@@ -16,7 +14,7 @@ use serde_json::{json, Value};
 
 use crate::error::ApiError;
 use crate::events::Event;
-use crate::oauth_flow::token;
+use crate::oauth_flow::{Expiring, SessionStore};
 use crate::state::AppState;
 
 pub const SECRET_ID: &str = "llm:copilot";
@@ -28,6 +26,8 @@ pub const EDITOR_VERSION: &str = concat!("Lavande/", env!("CARGO_PKG_VERSION"));
 const EDITOR_PLUGIN_VERSION: &str = "copilot-chat/0.26.7";
 const COPILOT_USER_AGENT: &str = "GitHubCopilotChat/0.26.7";
 const INTEGRATION_ID: &str = "vscode-chat";
+/// Plancher de l'échéance d'une session : GitHub annonce son propre
+/// `expires_in` (900 s par défaut), qui prime.
 const SESSION_TTL: Duration = Duration::from_secs(600);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const REFRESH_MARGIN_SECS: i64 = 60;
@@ -129,13 +129,21 @@ enum Phase {
     Expired,
 }
 
-struct Session {
+pub struct Session {
     device_code: String,
     client_id: String,
     interval: u64,
-    created: Instant,
+    expires_at: Instant,
     phase: Phase,
 }
+
+impl Expiring for Session {
+    fn expires_at(&self) -> Instant {
+        self.expires_at
+    }
+}
+
+pub type Sessions = SessionStore<Session>;
 
 struct Attempt {
     device_code: String,
@@ -155,30 +163,6 @@ enum Polled {
     Denied,
     Failed(String),
     Authorized(String),
-}
-
-#[derive(Default)]
-pub struct Sessions {
-    inner: Mutex<HashMap<String, Session>>,
-}
-
-impl Sessions {
-    fn insert(&self, session: Session) -> String {
-        let id = token(24);
-        let mut sessions = self.inner.lock().unwrap_or_else(|error| error.into_inner());
-        sessions.retain(|_, entry| entry.created.elapsed() < SESSION_TTL);
-        sessions.insert(id.clone(), session);
-        id
-    }
-
-    fn with<F, T>(&self, id: &str, apply: F) -> Option<T>
-    where
-        F: FnOnce(&mut Session) -> Option<T>,
-    {
-        let mut sessions = self.inner.lock().unwrap_or_else(|error| error.into_inner());
-        sessions.retain(|_, entry| entry.created.elapsed() < SESSION_TTL);
-        sessions.get_mut(id).and_then(apply)
-    }
 }
 
 impl Session {
@@ -268,7 +252,7 @@ pub async fn start(state: &AppState, request: StartRequest) -> Result<StartRespo
         device_code,
         client_id,
         interval,
-        created: Instant::now(),
+        expires_at: Instant::now() + Duration::from_secs(expires_in.max(SESSION_TTL.as_secs())),
         phase: Phase::Waiting,
     });
     tracing::info!(session = %id, "connexion GitHub Copilot demandée");
@@ -374,7 +358,13 @@ pub async fn models(state: &AppState) -> Result<Vec<CopilotModel>, ApiError> {
             entries
                 .iter()
                 .filter(|entry| pickable(entry))
-                .filter_map(model_of)
+                .filter_map(|entry| {
+                    let (id, name) = model_fields(entry)?;
+                    Some(CopilotModel {
+                        id: id.to_string(),
+                        name: name.to_string(),
+                    })
+                })
                 .collect()
         })
         .unwrap_or_default();
@@ -456,13 +446,7 @@ pub async fn chat(state: &AppState, request: ChatRequest) -> Result<Value, ApiEr
     let payload: Value = serde_json::from_str(&text).map_err(|error| {
         ApiError::gateway("copilot", format!("réponse du modèle illisible : {error}"))
     })?;
-    let answered = payload
-        .get("choices")
-        .and_then(Value::as_array)
-        .is_some_and(|choices| {
-            !choices.is_empty() && choices[0].get("message").is_some_and(Value::is_object)
-        });
-    if !answered {
+    if !model_answered(&payload) {
         return Err(ApiError::gateway(
             "copilot",
             "réponse du modèle incomplète : aucun message retourné.",
@@ -752,7 +736,20 @@ fn pickable(entry: &Value) -> bool {
     chat && picker && allowed
 }
 
-fn model_of(entry: &Value) -> Option<CopilotModel> {
+/// `true` quand la réponse chat porte le message minimal attendu
+/// (`choices[0].message`), forme commune à OpenAI et à Copilot.
+pub(crate) fn model_answered(payload: &Value) -> bool {
+    payload
+        .get("choices")
+        .and_then(Value::as_array)
+        .is_some_and(|choices| {
+            !choices.is_empty() && choices[0].get("message").is_some_and(Value::is_object)
+        })
+}
+
+/// Identifiant et libellé d'un modèle tels que les listes OpenAI et Copilot
+/// les rendent (`{ id, name? }`), `None` sans identifiant exploitable.
+pub(crate) fn model_fields(entry: &Value) -> Option<(&str, &str)> {
     let id = entry.get("id").and_then(Value::as_str)?.trim();
     if id.is_empty() {
         return None;
@@ -761,11 +758,9 @@ fn model_of(entry: &Value) -> Option<CopilotModel> {
         .get("name")
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|name| !name.is_empty());
-    Some(CopilotModel {
-        id: id.to_string(),
-        name: name.unwrap_or(id).to_string(),
-    })
+        .filter(|name| !name.is_empty())
+        .unwrap_or(id);
+    Some((id, name))
 }
 
 fn refusal(status: reqwest::StatusCode, body: &str) -> ApiError {

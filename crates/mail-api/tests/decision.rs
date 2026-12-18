@@ -1097,6 +1097,135 @@ async fn idle_triage_follows_the_configured_recent_mail_count() {
     assert_eq!(mock.hits.load(Ordering::SeqCst), 22);
 }
 
+/// Les uid rendus par la synchro vont du plus récent au plus ancien : le
+/// plafond « mails récents analysés » garde donc les plus récents, pas les
+/// plus anciens.
+#[tokio::test]
+async fn idle_triage_keeps_the_newest_uids_of_a_descending_batch() {
+    use lavande_mail::config::{AccountConfig, AuthConfig, Encryption, Endpoint};
+    use lavande_mail::model::{Folder, FolderRole};
+    use lavande_mail_api::decision::DecisionConfig;
+    use lavande_mail_api::events::triage_selection_uids;
+
+    let mock = start_mock().await;
+    let (_dir, state, _router, _token) = setup_daemon().await;
+
+    let endpoint = Endpoint {
+        host: "imap.lavande.fr".to_string(),
+        port: 993,
+        encryption: Encryption::Tls,
+    };
+    let config = AccountConfig {
+        id: "perso".to_string(),
+        label: "Perso".to_string(),
+        email: "roman@lavande.fr".to_string(),
+        username: "roman@lavande.fr".to_string(),
+        imap: endpoint.clone(),
+        smtp: Endpoint {
+            port: 465,
+            ..endpoint
+        },
+        auth: AuthConfig::Password {
+            password: "secret".to_string(),
+        },
+        synced_folders: None,
+        ai_folders: None,
+    };
+    state
+        .add_account(
+            &config,
+            &[Folder {
+                account_id: "perso".to_string(),
+                path: "INBOX".to_string(),
+                name: "INBOX".to_string(),
+                role: FolderRole::Inbox,
+                uidvalidity: 1,
+                uidnext: 13,
+                last_sync_at: None,
+                modseq: None,
+                delimiter: Some("/".to_string()),
+            }],
+        )
+        .await
+        .expect("compte");
+    for uid in 1..=12 {
+        state
+            .store()
+            .upsert_message(&Message {
+                spam_score: None,
+                spam_action: None,
+                spam_symbols: Vec::new(),
+                account_id: "perso".into(),
+                folder_path: "INBOX".into(),
+                uid,
+                uidvalidity: 1,
+                thread_id: format!("t-{uid}"),
+                message_id: Some(format!("<{uid}@lavande.fr>")),
+                in_reply_to: None,
+                references: vec![],
+                from: Address {
+                    name: Some("Camille".into()),
+                    email: "camille@lavande.fr".into(),
+                },
+                to: vec![],
+                cc: vec![],
+                subject: format!("Sujet {uid}"),
+                date: None,
+                flags: Flags {
+                    unread: true,
+                    starred: false,
+                    answered: false,
+                },
+                size: 120,
+                pgp: PgpState::None,
+                preview: format!("Aperçu {uid}"),
+                body_text: Some(format!("Corps {uid}")),
+                body_html: None,
+                pgp_detail: None,
+                attachments: vec![],
+            })
+            .expect("msg");
+    }
+    state
+        .set_decision_api_key("nw-secret-key")
+        .await
+        .expect("clé");
+    state
+        .save_decision_config(&DecisionConfig {
+            enabled: true,
+            endpoint: mock.url.clone(),
+            recent_mail_count: 10,
+            ..Default::default()
+        })
+        .expect("config");
+
+    // Liste décroissante, comme `SyncReport::preview_uids`.
+    let descending: Vec<u32> = (1..=12).rev().collect();
+    triage_selection_uids(&state, "perso", "INBOX", &descending).await;
+
+    assert_eq!(mock.hits.load(Ordering::SeqCst), 10);
+    for uid in 3..=12 {
+        assert!(
+            state
+                .store()
+                .get_decision("perso", "INBOX", uid)
+                .expect("query")
+                .is_some(),
+            "le mail récent {uid} doit être trié"
+        );
+    }
+    for uid in 1..=2 {
+        assert!(
+            state
+                .store()
+                .get_decision("perso", "INBOX", uid)
+                .expect("query")
+                .is_none(),
+            "le mail ancien {uid} doit rester hors du lot"
+        );
+    }
+}
+
 /// Un lot de triage n'est plus coupé à 50 cibles : le réglage « mails récents
 /// analysés » monte jusqu'à 200, et le lot suit. Les cibles inconnues reviennent
 /// en erreurs, une par cible — sans appel au modèle.
@@ -1123,6 +1252,32 @@ async fn a_triage_batch_carries_more_than_fifty_targets() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(reply["errors"].as_array().expect("erreurs").len(), 120);
     assert!(reply["results"].as_array().expect("résultats").is_empty());
+}
+
+/// Un lot au-delà du plafond est refusé en 400 au lieu d'être tronqué en
+/// silence.
+#[tokio::test]
+async fn a_triage_batch_above_the_cap_is_refused() {
+    let (_dir, state, router, token) = setup_daemon().await;
+    state
+        .store()
+        .upsert_account("perso", "Perso", "roman@lavande.fr")
+        .expect("account");
+
+    let targets: Vec<Value> = (1..=201)
+        .map(|uid| json!({ "account_id": "perso", "folder_path": "INBOX", "uid": uid }))
+        .collect();
+    let (status, reply) = send_json(
+        &router,
+        &token,
+        Method::POST,
+        "/api/ai/decisions/triage",
+        Some(json!({ "targets": targets })),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(reply["kind"], "decision");
 }
 
 /// Un client qui ne connaît pas encore les champs `rspamd_*` (comme l'UI)

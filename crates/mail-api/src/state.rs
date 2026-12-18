@@ -54,6 +54,8 @@ pub struct AppState {
     pgp: PgpStore,
     public_url: String,
     accounts_cache: std::sync::RwLock<AccountsCache>,
+    accounts_lock: tokio::sync::Mutex<()>,
+    private_calendar_fetch: std::sync::atomic::AtomicBool,
 }
 
 impl AppState {
@@ -104,6 +106,8 @@ impl AppState {
             pgp,
             public_url: env_url(),
             accounts_cache: std::sync::RwLock::new(None),
+            accounts_lock: tokio::sync::Mutex::new(()),
+            private_calendar_fetch: std::sync::atomic::AtomicBool::new(false),
         };
         state.migrate_inline_secrets().await?;
         Ok(state)
@@ -188,6 +192,19 @@ impl AppState {
 
     pub fn pgp(&self) -> &PgpStore {
         &self.pgp
+    }
+
+    /// Autorise le téléchargement d'un calendrier depuis une adresse locale ou
+    /// privée : réservé aux tests, jamais activé par défaut.
+    #[doc(hidden)]
+    pub fn allow_private_calendar_fetch(&self) {
+        self.private_calendar_fetch
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn calendar_fetch_allows_private(&self) -> bool {
+        self.private_calendar_fetch
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     fn accounts_file_stamp(&self) -> Option<(std::time::SystemTime, u64)> {
@@ -289,6 +306,7 @@ impl AppState {
     /// Updates the label of one account only: the email, the endpoints and the
     /// secrets stay untouched.
     pub async fn rename_account(&self, id: &str, label: &str) -> Result<StoredAccount, ApiError> {
+        let _guard = self.accounts_lock.lock().await;
         let mut accounts = self.stored_accounts()?;
         let account = accounts
             .iter_mut()
@@ -318,7 +336,17 @@ impl AppState {
         config: &AccountConfig,
         folders: &[Folder],
     ) -> Result<(), ApiError> {
+        let _guard = self.accounts_lock.lock().await;
         let mut accounts = self.stored_accounts()?;
+        if accounts.iter().any(|known| known.id == config.id) {
+            return Err(ApiError::conflict(
+                "config",
+                format!(
+                    "le compte « {} » est déjà connecté sur cet appareil",
+                    config.id
+                ),
+            ));
+        }
         let mut stored = StoredAccount::from_config(config);
         if let Some(secrets) = stored.take_secrets() {
             self.secrets.put(&config.id, &secrets).await?;
@@ -351,6 +379,7 @@ impl AppState {
     /// The flag is persisted because the daemon may restart before the user
     /// reads it.
     pub async fn mark_reauth_required(&self, id: &str) -> Result<(), ApiError> {
+        let _guard = self.accounts_lock.lock().await;
         let mut accounts = self.stored_accounts()?;
         let account = accounts
             .iter_mut()
@@ -378,6 +407,7 @@ impl AppState {
     /// Clears the flag once a connection went through, without an event: the
     /// front reads it back from the next account listing.
     pub async fn clear_reauth(&self, id: &str) -> Result<(), ApiError> {
+        let _guard = self.accounts_lock.lock().await;
         let mut accounts = self.stored_accounts()?;
         let Some(account) = accounts.iter_mut().find(|account| account.id == id) else {
             return Ok(());
@@ -393,6 +423,7 @@ impl AppState {
     /// store rows are left untouched on purpose: the history is already indexed
     /// and reimporting it would duplicate folders and messages.
     pub async fn complete_reauth(&self, config: &AccountConfig) -> Result<(), ApiError> {
+        let _guard = self.accounts_lock.lock().await;
         let mut accounts = self.stored_accounts()?;
         let Some(account) = accounts.iter_mut().find(|account| account.id == config.id) else {
             return Err(ApiError::not_found(format!(
@@ -410,10 +441,15 @@ impl AppState {
                 ),
             )
         })?;
+        let previous = self.secrets.get(&config.id).await?;
         self.secrets.put(&config.id, &secrets).await?;
         account.auth = stored.auth;
         account.needs_reauth = false;
-        self.save_accounts(&mut accounts).await
+        if let Err(error) = self.save_accounts(&mut accounts).await {
+            self.restore_secret(&config.id, previous).await;
+            return Err(error);
+        }
+        Ok(())
     }
 
     /// Remplace le mot de passe d'un compte existant dans le coffre sans
@@ -425,6 +461,7 @@ impl AppState {
         password: &str,
         username: Option<&str>,
     ) -> Result<StoredAccount, ApiError> {
+        let _guard = self.accounts_lock.lock().await;
         let mut accounts = self.stored_accounts()?;
         let account = accounts
             .iter_mut()
@@ -442,13 +479,17 @@ impl AppState {
         let secrets = AccountSecrets::Password {
             password: password.to_string(),
         };
+        let previous = self.secrets.get(id).await?;
         self.secrets.put(id, &secrets).await?;
         if let Some(next_user) = username.map(str::trim).filter(|value| !value.is_empty()) {
             account.username = next_user.to_string();
         }
         account.needs_reauth = false;
         let updated = account.clone();
-        self.save_accounts(&mut accounts).await?;
+        if let Err(error) = self.save_accounts(&mut accounts).await {
+            self.restore_secret(id, previous).await;
+            return Err(error);
+        }
         Ok(updated)
     }
 
@@ -459,6 +500,7 @@ impl AppState {
         id: &str,
         folders: Option<Vec<String>>,
     ) -> Result<StoredAccount, ApiError> {
+        let _guard = self.accounts_lock.lock().await;
         let mut accounts = self.stored_accounts()?;
         let account = accounts
             .iter_mut()
@@ -477,6 +519,7 @@ impl AppState {
         id: &str,
         folders: Option<Vec<String>>,
     ) -> Result<StoredAccount, ApiError> {
+        let _guard = self.accounts_lock.lock().await;
         let mut accounts = self.stored_accounts()?;
         let account = accounts
             .iter_mut()
@@ -490,6 +533,7 @@ impl AppState {
 
     /// `true` when the account was listed in `accounts.json`.
     pub async fn remove_account(&self, id: &str) -> Result<bool, ApiError> {
+        let _guard = self.accounts_lock.lock().await;
         let accounts = self.stored_accounts()?;
         if !accounts.iter().any(|account| account.id == id) {
             return Ok(false);
@@ -498,14 +542,49 @@ impl AppState {
             .into_iter()
             .filter(|account| account.id != id)
             .collect();
-        self.save_accounts(&mut kept).await?;
+        let previous = self.secrets.get(id).await?;
         self.secrets.delete(id).await?;
+        if let Err(error) = self.save_accounts(&mut kept).await {
+            self.restore_secret(id, previous).await;
+            return Err(error);
+        }
         Ok(true)
     }
 
-    async fn save_accounts(&self, accounts: &mut [StoredAccount]) -> Result<(), ApiError> {
-        self.extract_secrets(accounts).await?;
-        config_file::save(&self.accounts_path, accounts)
+    async fn restore_secret(&self, id: &str, previous: Option<AccountSecrets>) {
+        match previous {
+            Some(secret) => {
+                let _ = self.secrets.put(id, &secret).await;
+            }
+            None => {
+                let _ = self.secrets.delete(id).await;
+            }
+        }
+    }
+
+    pub(crate) async fn save_accounts(
+        &self,
+        accounts: &mut [StoredAccount],
+    ) -> Result<(), ApiError> {
+        let outcome = match self.extract_secrets(accounts).await {
+            Ok(_) => config_file::save(&self.accounts_path, accounts),
+            Err(error) => Err(error),
+        };
+        match outcome {
+            Ok(()) => {
+                let stamp = self.accounts_file_stamp();
+                if let Ok(mut guard) = self.accounts_cache.write() {
+                    *guard = Some((stamp, accounts.to_vec()));
+                }
+                Ok(())
+            }
+            Err(error) => {
+                if let Ok(mut guard) = self.accounts_cache.write() {
+                    *guard = None;
+                }
+                Err(error)
+            }
+        }
     }
 
     /// CalDAV sources without their credentials: listing and existence checks.
@@ -798,12 +877,9 @@ impl AppState {
         &self.accounts_path
     }
 
-    /// Saves a pre-stripped `StoredAccount` list (used by backup/migration import).
-    pub async fn save_stored_accounts(
-        &self,
-        accounts: &mut [StoredAccount],
-    ) -> Result<(), ApiError> {
-        self.save_accounts(accounts).await
+    /// Verrouille les mutations de comptes pour un read-modify-write fait hors de ce module.
+    pub(crate) async fn lock_accounts(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.accounts_lock.lock().await
     }
 
     /// Saves a `CalendarSource` list (used by backup/migration import).
@@ -880,4 +956,123 @@ fn env_url() -> String {
         })
         .trim_end_matches('/')
         .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::discovery::DiscoveryEndpoints;
+    use crate::secrets::SecretBackend;
+    use lavande_mail::config::{Encryption, Endpoint};
+
+    fn config(id: &str, label: &str) -> AccountConfig {
+        let endpoint = Endpoint {
+            host: "imap.lavande.fr".to_string(),
+            port: 993,
+            encryption: Encryption::Tls,
+        };
+        AccountConfig {
+            id: id.to_string(),
+            label: label.to_string(),
+            email: format!("{id}@lavande.fr"),
+            username: format!("{id}@lavande.fr"),
+            imap: endpoint.clone(),
+            smtp: Endpoint {
+                port: 465,
+                ..endpoint
+            },
+            auth: AuthConfig::Password {
+                password: "secret".to_string(),
+            },
+            synced_folders: None,
+            ai_folders: None,
+        }
+    }
+
+    async fn state() -> (tempfile::TempDir, AppState) {
+        let directory = tempfile::tempdir().expect("répertoire temporaire");
+        let state = AppState::open_with(
+            directory.path(),
+            TlsOptions::default(),
+            DiscoveryEndpoints::default(),
+            SecretBackend::File,
+        )
+        .await
+        .expect("état");
+        (directory, state)
+    }
+
+    #[tokio::test]
+    async fn concurrent_additions_of_the_same_id_leave_one_account() {
+        let (_directory, state) = state().await;
+        let candidate = config("perso", "Perso");
+        let (first, second) = tokio::join!(
+            state.add_account(&candidate, &[]),
+            state.add_account(&candidate, &[])
+        );
+        let outcomes = [first, second];
+        assert_eq!(outcomes.iter().filter(|result| result.is_ok()).count(), 1);
+        assert!(outcomes
+            .iter()
+            .any(|result| matches!(result, Err(error) if error.status() == StatusCode::CONFLICT)));
+        assert_eq!(state.stored_accounts().expect("comptes").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_cache_sees_the_new_label_after_a_rename() {
+        let (_directory, state) = state().await;
+        state
+            .add_account(&config("perso", "Perso"), &[])
+            .await
+            .expect("compte");
+        assert_eq!(
+            state.stored_account("perso").expect("compte").label,
+            "Perso"
+        );
+        state
+            .rename_account("perso", "Prosp")
+            .await
+            .expect("renommage");
+        assert_eq!(
+            state.stored_account("perso").expect("compte").label,
+            "Prosp"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_failed_account_write_restores_the_previous_password() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (directory, mut state) = state().await;
+        state
+            .add_account(&config("perso", "Perso"), &[])
+            .await
+            .expect("compte");
+        state.mark_reauth_required("perso").await.expect("drapeau");
+        let read_only = directory.path().join("ro");
+        fs::create_dir(&read_only).expect("répertoire");
+        fs::rename(
+            directory.path().join(ACCOUNTS_FILE),
+            read_only.join(ACCOUNTS_FILE),
+        )
+        .expect("déplacement");
+        state.set_accounts_path(read_only.join(ACCOUNTS_FILE));
+        fs::set_permissions(&read_only, fs::Permissions::from_mode(0o500)).expect("permissions");
+
+        let error = state
+            .update_account_password("perso", "nouveau-mdp", None)
+            .await
+            .expect_err("écriture refusée");
+        fs::set_permissions(&read_only, fs::Permissions::from_mode(0o700)).expect("permissions");
+
+        assert_eq!(error.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(
+            state.secrets().get("perso").await.expect("coffre"),
+            Some(AccountSecrets::Password {
+                password: "secret".to_string()
+            })
+        );
+        assert!(state.stored_account("perso").expect("compte").needs_reauth);
+    }
 }

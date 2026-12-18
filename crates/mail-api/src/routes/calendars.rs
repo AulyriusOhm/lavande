@@ -10,6 +10,7 @@
 //! un compte mail (`/sources/from-account`) n'a pas de secret propre : elle
 //! emprunte le mot de passe du compte, celui que Zimbra demande en Basic.
 
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -33,6 +34,7 @@ use crate::state::AppState;
 /// A calendar server that never answers must not hold a request open.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_REDIRECTS: usize = 10;
 
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
@@ -594,6 +596,7 @@ struct ImportRequest {
 }
 
 async fn import(
+    State(state): State<Arc<AppState>>,
     ApiJson(request): ApiJson<ImportRequest>,
 ) -> Result<Json<Vec<ExternalEvent>>, ApiError> {
     let label = trimmed(request.source);
@@ -601,7 +604,7 @@ async fn import(
         (Some(content), None) => (content, label),
         (None, Some(raw_url)) => {
             let url = calendar_url(&raw_url)?;
-            let content = fetch(&url).await?;
+            let content = fetch(&url, state.calendar_fetch_allows_private()).await?;
             let source = label.or_else(|| Some(url.to_string()));
             (content, source)
         }
@@ -651,40 +654,142 @@ fn calendar_url(raw: &str) -> Result<reqwest::Url, ApiError> {
 }
 
 /// Reads at most [`MAX_ICS_BYTES`] of the calendar, then refuses the rest: the
-/// size announced and the size actually received are both checked.
-async fn fetch(url: &reqwest::Url) -> Result<String, ApiError> {
-    let client = reqwest::Client::builder()
-        .connect_timeout(CONNECT_TIMEOUT)
-        .timeout(FETCH_TIMEOUT)
-        .user_agent(concat!("Lavande/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|error| ApiError::internal("calendar", format!("client HTTP : {error}")))?;
-    let mut response = client.get(url.clone()).send().await.map_err(|error| {
-        ApiError::gateway("calendar", format!("téléchargement impossible : {error}"))
-    })?;
-    if !response.status().is_success() {
+/// size announced and the size actually received are both checked. Redirects
+/// are followed by hand so each destination is checked against private and
+/// loopback networks.
+async fn fetch(url: &reqwest::Url, allow_private: bool) -> Result<String, ApiError> {
+    let mut current = url.clone();
+    for _ in 0..=MAX_REDIRECTS {
+        let client = fetch_client(&current, allow_private).await?;
+        let response = client.get(current.clone()).send().await.map_err(|error| {
+            ApiError::gateway("calendar", format!("téléchargement impossible : {error}"))
+        })?;
+        let status = response.status();
+        if matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308) {
+            let location = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|value| value.to_str().ok())
+                .ok_or_else(|| ApiError::gateway("calendar", "redirection sans destination"))?;
+            let next = current.join(location).map_err(|error| {
+                ApiError::gateway("calendar", format!("redirection invalide : {error}"))
+            })?;
+            if !matches!(next.scheme(), "http" | "https") {
+                return Err(ApiError::bad_request(
+                    "calendar",
+                    format!(
+                        "schéma d'URL refusé : « {} » (http ou https)",
+                        next.scheme()
+                    ),
+                ));
+            }
+            current = next;
+            continue;
+        }
+        if !status.is_success() {
+            return Err(ApiError::gateway(
+                "calendar",
+                format!("le serveur de calendrier répond {status}"),
+            ));
+        }
+        if let Some(announced) = response.content_length() {
+            if announced > MAX_ICS_BYTES as u64 {
+                return Err(too_large());
+            }
+        }
+        let mut buffer = Vec::new();
+        let mut response = response;
+        while let Some(chunk) = response.chunk().await.map_err(|error| {
+            ApiError::gateway("calendar", format!("téléchargement interrompu : {error}"))
+        })? {
+            if buffer.len() + chunk.len() > MAX_ICS_BYTES {
+                return Err(too_large());
+            }
+            buffer.extend_from_slice(&chunk);
+        }
+        return String::from_utf8(buffer).map_err(|_| {
+            ApiError::bad_request("calendar", "le calendrier téléchargé n'est pas de l'UTF-8")
+        });
+    }
+    Err(ApiError::gateway(
+        "calendar",
+        format!("trop de redirections (maximum {MAX_REDIRECTS})"),
+    ))
+}
+
+/// Client HTTP tied to the vetted addresses of `url`: the name cannot resolve
+/// again to a private or loopback address between the check and the connect.
+async fn fetch_client(
+    url: &reqwest::Url,
+    allow_private: bool,
+) -> Result<reqwest::Client, ApiError> {
+    let host = url
+        .host_str()
+        .filter(|host| !host.is_empty())
+        .ok_or_else(|| ApiError::bad_request("calendar", format!("URL sans hôte : « {url} »")))?;
+    let lookup = host.trim_start_matches('[').trim_end_matches(']');
+    let port = url
+        .port_or_known_default()
+        .ok_or_else(|| ApiError::bad_request("calendar", format!("URL sans port : « {url} »")))?;
+    let addrs: Vec<SocketAddr> = tokio::net::lookup_host((lookup, port))
+        .await
+        .map_err(|error| {
+            ApiError::gateway(
+                "calendar",
+                format!("résolution de « {host} » impossible : {error}"),
+            )
+        })?
+        .collect();
+    if addrs.is_empty() {
         return Err(ApiError::gateway(
             "calendar",
-            format!("le serveur de calendrier répond {}", response.status()),
+            format!("« {host} » ne résout vers aucune adresse"),
         ));
     }
-    if let Some(announced) = response.content_length() {
-        if announced > MAX_ICS_BYTES as u64 {
-            return Err(too_large());
-        }
+    if !allow_private && addrs.iter().any(|addr| !is_public_ip(addr.ip())) {
+        return Err(ApiError::bad_request(
+            "calendar",
+            format!("adresse locale ou privée refusée pour « {host} »"),
+        ));
     }
-    let mut buffer = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|error| {
-        ApiError::gateway("calendar", format!("téléchargement interrompu : {error}"))
-    })? {
-        if buffer.len() + chunk.len() > MAX_ICS_BYTES {
-            return Err(too_large());
-        }
-        buffer.extend_from_slice(&chunk);
+    reqwest::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(FETCH_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+        .resolve_to_addrs(host, &addrs)
+        .user_agent(concat!("Lavande/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|error| ApiError::internal("calendar", format!("client HTTP : {error}")))
+}
+
+fn is_public_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_public_v4(v4),
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => is_public_v4(v4),
+            None => is_public_v6(v6),
+        },
     }
-    String::from_utf8(buffer).map_err(|_| {
-        ApiError::bad_request("calendar", "le calendrier téléchargé n'est pas de l'UTF-8")
-    })
+}
+
+fn is_public_v4(v4: Ipv4Addr) -> bool {
+    let [a, b, ..] = v4.octets();
+    !(a == 0
+        || v4.is_private()
+        || v4.is_loopback()
+        || v4.is_link_local()
+        || v4.is_broadcast()
+        || v4.is_documentation()
+        || v4.is_unspecified()
+        || v4.is_multicast()
+        || (a == 100 && (64..=127).contains(&b)))
+}
+
+fn is_public_v6(v6: Ipv6Addr) -> bool {
+    let segments = v6.segments();
+    let is_ula = (segments[0] & 0xfe00) == 0xfc00;
+    let is_link_local = (segments[0] & 0xffc0) == 0xfe80;
+    !(v6.is_loopback() || v6.is_unspecified() || v6.is_multicast() || is_ula || is_link_local)
 }
 
 fn too_large() -> ApiError {

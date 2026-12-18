@@ -40,6 +40,14 @@ async fn state() -> (TempDir, Arc<AppState>) {
     (directory, Arc::new(state))
 }
 
+/// État de test autorisant explicitement le téléchargement depuis la boucle
+/// locale, où le serveur de test écoute.
+async fn local_state() -> (TempDir, Arc<AppState>) {
+    let (directory, state) = state().await;
+    state.allow_private_calendar_fetch();
+    (directory, state)
+}
+
 /// Serves `body` at `/calendrier.ics` on a loopback port.
 async fn serve(body: String) -> String {
     async fn calendar(State(body): State<String>) -> String {
@@ -82,7 +90,7 @@ fn json(body: &Bytes) -> Value {
 
 #[tokio::test]
 async fn a_fetched_calendar_keeps_the_url_as_source() {
-    let (_directory, state) = state().await;
+    let (_directory, state) = local_state().await;
     let url = serve(ICS.to_string()).await;
     let (status, body) = import(&state, json!({ "url": url })).await;
 
@@ -99,10 +107,63 @@ async fn a_fetched_calendar_keeps_the_url_as_source() {
 
 #[tokio::test]
 async fn a_fetched_calendar_above_the_size_limit_is_refused() {
-    let (_directory, state) = state().await;
+    let (_directory, state) = local_state().await;
     let url = serve("A".repeat(MAX_ICS_BYTES + 1)).await;
     let (status, body) = import(&state, json!({ "url": url })).await;
 
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{body:?}");
     assert_eq!(json(&body)["kind"], "calendar");
+}
+
+/// Par défaut, une URL qui vise la boucle locale ou un réseau privé est
+/// refusée avant tout téléchargement.
+#[tokio::test]
+async fn a_loopback_calendar_is_refused_by_default() {
+    let (_directory, state) = state().await;
+    let url = serve(ICS.to_string()).await;
+    let (status, body) = import(&state, json!({ "url": url })).await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body:?}");
+    assert_eq!(json(&body)["kind"], "calendar");
+}
+
+#[tokio::test]
+async fn redirects_are_followed() {
+    let (_directory, state) = local_state().await;
+    async fn calendar() -> String {
+        ICS.to_string()
+    }
+    async fn redirect(
+        State(target): State<String>,
+    ) -> (StatusCode, [(axum::http::HeaderName, String); 1], String) {
+        (
+            StatusCode::FOUND,
+            [(axum::http::header::LOCATION, target)],
+            String::new(),
+        )
+    }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("écoute");
+    let address = listener.local_addr().expect("adresse locale");
+    let target = format!("http://{address}/calendrier.ics");
+    let server = Router::new()
+        .route("/calendrier.ics", get(calendar))
+        .route("/redirection", get(redirect))
+        .with_state(target);
+    tokio::spawn(async move {
+        axum::serve(listener, server)
+            .await
+            .expect("serveur de test");
+    });
+    let (status, body) = import(
+        &state,
+        json!({ "url": format!("http://{address}/redirection") }),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let events = json(&body);
+    assert_eq!(events.as_array().expect("liste").len(), 1);
+    assert_eq!(events[0]["uid"], "distance");
 }

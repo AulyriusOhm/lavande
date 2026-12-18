@@ -321,21 +321,37 @@ pub async fn put_schedule_for(
     state: &AppState,
     req: UpdateScheduleRequest,
 ) -> Result<Json<PublicBackupSchedule>, ApiError> {
-    if req.clear_passphrase {
-        state.remove_backup_passphrase().await?;
-    } else if let Some(passphrase) = req.passphrase.as_deref() {
-        if !passphrase.is_empty() {
-            backup::validate_passphrase(passphrase)?;
-            state.set_backup_passphrase(passphrase).await?;
+    let new_passphrase = if req.clear_passphrase {
+        None
+    } else {
+        match req
+            .passphrase
+            .as_deref()
+            .filter(|passphrase| !passphrase.is_empty())
+        {
+            Some(passphrase) => {
+                backup::validate_passphrase(passphrase)?;
+                Some(passphrase.to_string())
+            }
+            None => None,
         }
-    }
-    let has_passphrase = state.backup_passphrase().await?.is_some();
+    };
+    let has_passphrase = match (&new_passphrase, req.clear_passphrase) {
+        (_, true) => false,
+        (Some(_), false) => true,
+        (None, false) => state.backup_passphrase().await?.is_some(),
+    };
     let mut normalized = req.config.normalized();
     if normalized.enabled && !has_passphrase {
         return Err(ApiError::bad_request(
             "backup",
             "un mot de passe d'au moins 8 caractères est requis pour activer la sauvegarde automatique",
         ));
+    }
+    if req.clear_passphrase {
+        state.remove_backup_passphrase().await?;
+    } else if let Some(passphrase) = new_passphrase.as_deref() {
+        state.set_backup_passphrase(passphrase).await?;
     }
     // Conserve l'horodatage de dernière exécution si l'appelant ne l'a pas réinitialisé.
     let previous = backup::load_schedule(state.backup_path())?;
@@ -456,7 +472,7 @@ async fn put_client_snapshot(
     if let Some(ref client_llm) = snapshot.llm {
         let normalized = client_llm.config.clone().normalized();
         if !normalized.model.is_empty() || !normalized.endpoint.is_empty() {
-            let _ = crate::llm::save_config(state.llm_path(), &normalized);
+            crate::llm::save_config(state.llm_path(), &normalized)?;
         }
         if let Some(key) = client_llm
             .api_key
@@ -464,9 +480,83 @@ async fn put_client_snapshot(
             .map(str::trim)
             .filter(|k| !k.is_empty())
         {
-            let _ = crate::llm::set_api_key(&state, key).await;
+            crate::llm::set_api_key(&state, key).await?;
         }
     }
     backup::save_client_snapshot(state.client_snapshot_path(), snapshot)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::secrets::SecretBackend;
+    use lavande_mail::tls::TlsOptions;
+
+    async fn state() -> (tempfile::TempDir, AppState) {
+        let directory = tempfile::tempdir().expect("répertoire temporaire");
+        let state = AppState::open_with(
+            directory.path(),
+            TlsOptions::default(),
+            Default::default(),
+            SecretBackend::File,
+        )
+        .await
+        .expect("état");
+        (directory, state)
+    }
+
+    #[tokio::test]
+    async fn a_refused_schedule_keeps_the_stored_passphrase() {
+        let (_directory, state) = state().await;
+        state
+            .set_backup_passphrase("ancien-mot-de-passe")
+            .await
+            .expect("mot de passe");
+
+        let error = put_schedule_for(
+            &state,
+            UpdateScheduleRequest {
+                config: BackupScheduleConfig {
+                    enabled: true,
+                    ..Default::default()
+                },
+                passphrase: None,
+                clear_passphrase: true,
+            },
+        )
+        .await
+        .expect_err("refus attendu");
+
+        assert_eq!(error.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            state.backup_passphrase().await.expect("coffre"),
+            Some("ancien-mot-de-passe".to_string())
+        );
+        assert!(
+            !backup::load_schedule(state.backup_path())
+                .expect("planning")
+                .enabled
+        );
+    }
+
+    #[tokio::test]
+    async fn a_new_passphrase_lets_the_schedule_be_enabled() {
+        let (_directory, state) = state().await;
+        let schedule = put_schedule_for(
+            &state,
+            UpdateScheduleRequest {
+                config: BackupScheduleConfig {
+                    enabled: true,
+                    ..Default::default()
+                },
+                passphrase: Some("nouveau-mot-de-passe".to_string()),
+                clear_passphrase: false,
+            },
+        )
+        .await
+        .expect("planning");
+        assert!(schedule.0.has_passphrase);
+        assert!(schedule.0.config.enabled);
+    }
 }

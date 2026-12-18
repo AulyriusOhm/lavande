@@ -5,6 +5,7 @@
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use lavande_mail::pgp::{self, PgpKey, PgpKeyInfo, PgpKeyring};
 use serde::{Deserialize, Serialize};
@@ -33,6 +34,8 @@ struct KeyFile {
 pub struct PgpStore {
     path: PathBuf,
     secrets: Secrets,
+    /// Sérialise les modifications du trousseau (lecture → écriture).
+    lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl PgpStore {
@@ -40,6 +43,7 @@ impl PgpStore {
         Self {
             path: data_dir.as_ref().join(KEYRING_FILE),
             secrets,
+            lock: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
 
@@ -163,6 +167,7 @@ impl PgpStore {
     /// Clears the entire keyring (public entries and stored private keys), used
     /// when a backup restore runs in `replace` mode.
     pub async fn clear_all(&self) -> Result<(), ApiError> {
+        let _guard = self.lock.lock().await;
         let existing = self.load()?;
         for stored in &existing.keys {
             if stored.has_secret {
@@ -175,6 +180,7 @@ impl PgpStore {
     }
 
     pub async fn delete(&self, fingerprint: &str) -> Result<(), ApiError> {
+        let _guard = self.lock.lock().await;
         let mut file = self.load()?;
         let index = file
             .keys
@@ -201,6 +207,7 @@ impl PgpStore {
         public: &str,
         secret: &str,
     ) -> Result<PgpKeyInfo, ApiError> {
+        let _guard = self.lock.lock().await;
         let fingerprint = key.fingerprint();
         if !secret.is_empty() {
             self.secrets
@@ -286,4 +293,40 @@ fn armored_error(error: impl std::fmt::Display) -> ApiError {
 
 fn unknown(fingerprint: &str) -> ApiError {
     ApiError::not_found(format!("clé PGP « {fingerprint} » inconnue"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::secrets::SecretBackend;
+
+    /// Les imports concurrents ne se marchent pas dessus : chaque clé publique
+    /// arrive dans le trousseau (lecture → écriture sérialisées).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_imports_keep_every_key() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let secrets = Secrets::open(SecretBackend::File, dir.path())
+            .await
+            .expect("secrets");
+        let store = PgpStore::open(dir.path(), secrets);
+
+        let mut tasks = Vec::new();
+        for index in 0..8 {
+            let public = lavande_mail::pgp::generate_key(
+                "Camille",
+                &format!("camille-{index}@studio-lilas.fr"),
+            )
+            .expect("génération")
+            .public_armored()
+            .expect("clé publique");
+            let store = store.clone();
+            tasks.push(tokio::spawn(async move {
+                store.import(&public).await.expect("import");
+            }));
+        }
+        for task in tasks {
+            task.await.expect("jointure");
+        }
+        assert_eq!(store.keys().expect("trousseau").len(), 8);
+    }
 }

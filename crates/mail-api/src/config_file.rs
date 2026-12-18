@@ -101,12 +101,15 @@ impl StoredAccount {
                 client_secret,
                 refresh_token,
                 ..
-            } => refresh_token
-                .take()
-                .map(|refresh_token| AccountSecrets::OAuth2 {
+            } => {
+                if client_secret.is_none() && refresh_token.is_none() {
+                    return None;
+                }
+                Some(AccountSecrets::OAuth2 {
                     client_secret: client_secret.take().unwrap_or_default(),
-                    refresh_token,
-                }),
+                    refresh_token: refresh_token.take().unwrap_or_default(),
+                })
+            }
         }
     }
 
@@ -280,5 +283,32 @@ mod tests {
     fn an_account_without_an_ai_selection_reads_as_the_default() {
         let stored = StoredAccount::from_config(&config());
         assert_eq!(stored.ai_folders, None);
+    }
+
+    #[test]
+    fn a_lone_oauth_client_secret_is_extracted_too() {
+        let legacy = serde_json::json!({
+            "id": "gmail",
+            "label": "Gmail",
+            "email": "roman@gmail.com",
+            "username": "roman@gmail.com",
+            "imap": { "host": "imap.gmail.com", "port": 993, "encryption": "tls" },
+            "smtp": { "host": "smtp.gmail.com", "port": 465, "encryption": "tls" },
+            "auth": {
+                "kind": "o_auth2",
+                "client_id": "cid",
+                "client_secret": "secret-client",
+                "token_endpoint": "https://oauth2.googleapis.com/token"
+            }
+        });
+        let mut stored: StoredAccount = serde_json::from_value(legacy).expect("compte");
+        let secrets = stored.take_secrets().expect("secret extrait");
+        assert!(matches!(
+            secrets,
+            AccountSecrets::OAuth2 { ref client_secret, .. } if client_secret == "secret-client"
+        ));
+        let stripped = serde_json::to_value(&stored).expect("sérialisation");
+        assert!(stripped["auth"].get("client_secret").is_none());
+        assert!(stored.take_secrets().is_none());
     }
 }

@@ -77,16 +77,34 @@ async fn put_llm_config(
     ApiJson(payload): ApiJson<UpdateLlmConfig>,
 ) -> Result<Json<PublicLlmConfig>, ApiError> {
     let config = payload.config.normalized();
-    llm::save_config(state.llm_path(), &config)?;
-    if payload.clear_api_key {
-        llm::remove_api_key(&state).await?;
-    } else if let Some(key) = payload
-        .api_key
-        .as_deref()
-        .map(str::trim)
-        .filter(|key| !key.is_empty())
-    {
-        llm::set_api_key(&state, key).await?;
+    let previous_key = crate::llm::api_key(&state).await?;
+    let next_key = if payload.clear_api_key {
+        Some(None)
+    } else {
+        payload
+            .api_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|key| !key.is_empty())
+            .map(|key| Some(key.to_string()))
+    };
+    match next_key.as_ref() {
+        Some(Some(key)) => crate::llm::set_api_key(&state, key).await?,
+        Some(None) => crate::llm::remove_api_key(&state).await?,
+        None => {}
+    }
+    if let Err(error) = crate::llm::save_config(state.llm_path(), &config) {
+        if next_key.is_some() {
+            match previous_key {
+                Some(key) => {
+                    let _ = crate::llm::set_api_key(&state, &key).await;
+                }
+                None => {
+                    let _ = crate::llm::remove_api_key(&state).await;
+                }
+            }
+        }
+        return Err(error);
     }
     state.events().publish(Event {
         kind: "llm-config-updated",

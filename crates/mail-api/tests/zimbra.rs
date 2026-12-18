@@ -1078,6 +1078,14 @@ async fn a_free_busy_window_is_validated() {
             }),
             "31 jours",
         ),
+        (
+            json!({
+                "emails": ["camille@exemple.tld"],
+                "from": i64::MIN,
+                "to": i64::MAX,
+            }),
+            "31 jours",
+        ),
     ] {
         let (status, body) = send(
             &state,

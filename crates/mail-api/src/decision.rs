@@ -18,7 +18,7 @@ use lavande_mail::tls::TlsOptions;
 use lavande_mail::totp;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::error::ApiError;
@@ -1403,7 +1403,8 @@ pub async fn triage_message_with_timeout(
 ///   attendue au-dessus du seuil, ou `urgency >= 1.5`.
 ///
 /// `UrgentOnly` ne garde que le TOTP, `auth_totp`, `login_alert` (seule alerte
-/// pouvant signaler une intrusion) et `urgency >= 2.0`. `All` notifie tout.
+/// pouvant signaler une intrusion), l'hameçonnage (`security == "phishing"`) et
+/// `urgency >= 2.0`. `All` notifie tout.
 pub fn should_notify(config: &DecisionConfig, decision: &MailDecision) -> bool {
     let keep_spam = config.spam_enabled || (config.rspamd_enabled && decision.source == "rspamd");
     let category = if !keep_spam && decision.category == "spam" {
@@ -1411,9 +1412,13 @@ pub fn should_notify(config: &DecisionConfig, decision: &MailDecision) -> bool {
     } else {
         decision.category.as_str()
     };
-    // Garde-fous non overridables : un code TOTP notifie toujours, le spam
-    // jamais. Au-delà, un réglage explicite par tag l'emporte sur le mode.
+    // Garde-fous non overridables : un code TOTP notifie toujours, un mail
+    // identifié comme hameçonnage aussi, le spam jamais. Au-delà, un réglage
+    // explicite par tag l'emporte sur le mode.
     if decision.totp_code.is_some() || category == "auth_totp" {
+        return true;
+    }
+    if decision.security == "phishing" {
         return true;
     }
     if category == "spam" {
@@ -1698,6 +1703,40 @@ mod tests {
             assert!(
                 should_notify(&config, &decision),
                 "{category} doit remonter au-dessus de 2.2"
+            );
+        }
+    }
+
+    /// Un mail identifié comme hameçonnage notifie toujours, aucun mode ni
+    /// réglage de tag ne peut l'éteindre (il arrive en catégorie `info`,
+    /// urgence 0 depuis Rspamd).
+    #[test]
+    fn phishing_always_notifies_whatever_the_mode() {
+        for mode in [
+            NotifFilterMode::Smart,
+            NotifFilterMode::UrgentOnly,
+            NotifFilterMode::All,
+        ] {
+            let mut config = DecisionConfig {
+                notif_mode: mode,
+                ..Default::default()
+            };
+            config.notif_tags.insert("info".to_string(), false);
+            let mut phishing = mail_decision("info");
+            phishing.urgency = 0.0;
+            phishing.needs_reply = 0.0;
+            phishing.security = "phishing".into();
+            assert!(
+                should_notify(&config, &phishing),
+                "mode {mode:?} : l'hameçonnage doit notifier"
+            );
+
+            let mut safe = mail_decision("info");
+            safe.urgency = 0.0;
+            safe.needs_reply = 0.0;
+            assert!(
+                !should_notify(&config, &safe),
+                "mode {mode:?} : le même mail sans hameçonnage reste muet"
             );
         }
     }

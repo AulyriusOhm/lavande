@@ -346,6 +346,35 @@ async fn chat_without_a_server_key_is_a_400() {
     assert_eq!(payload["error"], "clé LLM serveur absente (Réglages → IA)");
 }
 
+/// Le fournisseur demandé pilote l'endpoint : `openai` sur une config `custom`
+/// sans endpoint tombe sur `api.openai.com` et bute donc sur la clé absente,
+/// pas sur « endpoint LLM absent ».
+#[tokio::test]
+async fn chat_with_the_openai_provider_uses_the_public_endpoint() {
+    let (_dir, _state, router, token) = setup().await;
+    configure(
+        &router,
+        &token,
+        json!({
+            "config": { "endpoint": "", "model": "modele-1", "provider": "custom" }
+        }),
+    )
+    .await;
+
+    let (status, payload) = send_json(
+        &router,
+        &token,
+        Method::POST,
+        "/api/ai/chat",
+        Some(json!({ "provider": "openai", "user": "Bonjour" })),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{payload}");
+    assert_eq!(payload["kind"], "llm");
+    assert_eq!(payload["error"], "clé LLM serveur absente (Réglages → IA)");
+}
+
 /// Le chat `custom` relaie vers l'endpoint du serveur avec la clé du coffre et
 /// compose le dialogue depuis `system` + `user`.
 #[tokio::test]

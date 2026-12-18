@@ -67,8 +67,8 @@ const MAX_KDF_T_COST: u32 = 20;
 const MIN_KDF_P_COST: u32 = 1;
 const MAX_KDF_P_COST: u32 = 16;
 
-/// Plafond de décompression JSON (4 Gio) contre les bombes gzip.
-const MAX_DECOMPRESSED_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+/// Plafond de décompression JSON (256 Mio) contre les bombes gzip.
+const MAX_DECOMPRESSED_BYTES: u64 = 256 * 1024 * 1024;
 /// Longueur minimale de la phrase secrète au chiffrement.
 pub const MIN_PASSPHRASE_LEN: usize = 8;
 
@@ -540,7 +540,15 @@ pub fn encrypt_bundle_with_kdf(
         Zeroizing::new(encoder.finish().map_err(|error| {
             ApiError::internal("backup", format!("finalisation gzip : {error}"))
         })?);
+    seal_compressed(&compressed, passphrase, kdf)
+}
 
+/// En-tête, chiffrement et assemblage d'une charge gzip déjà compressée.
+fn seal_compressed(
+    compressed: &[u8],
+    passphrase: &str,
+    kdf: KdfParams,
+) -> Result<Vec<u8>, ApiError> {
     let mut salt = [0u8; SALT_LEN];
     let mut nonce = [0u8; NONCE_LEN];
     rand::rngs::OsRng.fill_bytes(&mut salt);
@@ -561,7 +569,7 @@ pub fn encrypt_bundle_with_kdf(
         .encrypt(
             XNonce::from_slice(&nonce),
             Payload {
-                msg: &compressed,
+                msg: compressed,
                 aad: &header,
             },
         )
@@ -624,17 +632,23 @@ pub fn decrypt_bundle(archive: &[u8], passphrase: &str) -> Result<LavandeBundle,
             })?,
     );
 
-    let decoder = GzDecoder::new(compressed.as_slice());
-    let mut limited = decoder.take(MAX_DECOMPRESSED_BYTES + 1);
+    let mut decoder = GzDecoder::new(compressed.as_slice());
     let mut json = Vec::new();
-    limited
-        .read_to_end(&mut json)
-        .map_err(|error| ApiError::bad_request("backup", format!("archive illisible : {error}")))?;
-    if (json.len() as u64) > MAX_DECOMPRESSED_BYTES {
-        return Err(ApiError::bad_request(
-            "backup",
-            "archive décompressée trop volumineuse",
-        ));
+    let mut chunk = [0u8; 64 * 1024];
+    loop {
+        let read = decoder.read(&mut chunk).map_err(|error| {
+            ApiError::bad_request("backup", format!("archive illisible : {error}"))
+        })?;
+        if read == 0 {
+            break;
+        }
+        if (json.len() as u64) + (read as u64) > MAX_DECOMPRESSED_BYTES {
+            return Err(ApiError::bad_request(
+                "backup",
+                "archive décompressée trop volumineuse",
+            ));
+        }
+        json.extend_from_slice(&chunk[..read]);
     }
     let bundle: LavandeBundle = serde_json::from_slice(&json).map_err(|error| {
         ApiError::bad_request(
@@ -1110,6 +1124,7 @@ pub async fn apply_daemon_bundle(
     // 2. Comptes mail + secrets + détection ré-auth OAuth.
     if scope.accounts {
         if let Some(bundled_accounts) = &bundle.sections.accounts {
+            let accounts_lock = state.lock_accounts().await;
             let mut accounts = state.stored_accounts()?;
             let mut to_watch = Vec::new();
             for bundled in bundled_accounts {
@@ -1183,7 +1198,8 @@ pub async fn apply_daemon_bundle(
                     }
                 }
             }
-            state.save_stored_accounts(&mut accounts).await?;
+            state.save_accounts(&mut accounts).await?;
+            drop(accounts_lock);
             for config in to_watch {
                 crate::events::watch_account(state, config);
             }
@@ -1720,6 +1736,28 @@ mod tests {
     #[test]
     fn phrase_secrete_trop_courte_refusee() {
         assert!(encrypt_bundle_with_kdf(&sample_bundle(), "court", FAST_KDF).is_err());
+    }
+
+    /// Une bombe gzip est refusée dès le dépassement du plafond de décompression,
+    /// sans gonfler la mémoire au-delà.
+    #[test]
+    fn bombe_gzip_refusee_au_dela_du_plafond() {
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::best());
+        let chunk = vec![b' '; 1024 * 1024];
+        let pieces = (MAX_DECOMPRESSED_BYTES / chunk.len() as u64) + 2;
+        for _ in 0..pieces {
+            encoder.write_all(&chunk).expect("compression");
+        }
+        let compressed = encoder.finish().expect("finalisation");
+
+        let archive =
+            seal_compressed(&compressed, "phrase-secrete-robuste", FAST_KDF).expect("archive");
+        let error = decrypt_bundle(&archive, "phrase-secrete-robuste").expect_err("refus");
+        assert!(
+            error.message().contains("trop volumineuse"),
+            "{}",
+            error.message()
+        );
     }
 
     #[test]
