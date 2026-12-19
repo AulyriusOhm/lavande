@@ -336,29 +336,59 @@ impl Discovery {
         let imap_name = format!("_imap._tcp.{domain}");
         let submissions_name = format!("_submissions._tcp.{domain}");
         let submission_name = format!("_submission._tcp.{domain}");
+        let autodiscover_name = format!("_autodiscover._tcp.{domain}");
 
-        let (imaps, imap, submissions, submission) = tokio::join!(
+        let (imaps, imap, submissions, submission, autodiscover) = tokio::join!(
             dns::lookup_srv(&imaps_name),
             dns::lookup_srv(&imap_name),
             dns::lookup_srv(&submissions_name),
             dns::lookup_srv(&submission_name),
+            dns::lookup_srv(&autodiscover_name),
         );
+
+        // OVHcloud Email Pro / Hosted Exchange advertise their cluster host
+        // (`proX.mail.ovh.net` / `exX.mail.ovh.net`) via `_autodiscover._tcp`
+        // while often leaving legacy `ssl0.ovh.net` records in `_imaps`/`_submission`.
+        if let Some(config) = config_from_ovh_autodiscover(&autodiscover) {
+            tracing::debug!(
+                domain,
+                imap = %config.incoming.host,
+                smtp = %config.outgoing.host,
+                "configuration OVH Pro/Exchange détectée par _autodiscover SRV"
+            );
+            return Some(Template {
+                source: Source::DnsSrv,
+                url: None,
+                config,
+            });
+        }
 
         let incoming = imaps
             .first()
             .map(|r| probed(r.target.clone(), r.port, Encryption::Tls))
             .or_else(|| {
-                imap.first()
-                    .map(|r| probed(r.target.clone(), r.port, Encryption::StartTls))
+                imap.first().map(|r| {
+                    let enc = if r.port == IMAP_PORT {
+                        Encryption::Tls
+                    } else {
+                        Encryption::StartTls
+                    };
+                    probed(r.target.clone(), r.port, enc)
+                })
             })?;
 
         let outgoing = submissions
             .first()
             .map(|r| probed(r.target.clone(), r.port, Encryption::Tls))
             .or_else(|| {
-                submission
-                    .first()
-                    .map(|r| probed(r.target.clone(), r.port, Encryption::StartTls))
+                submission.first().map(|r| {
+                    let enc = if r.port == SMTP_TLS_PORT {
+                        Encryption::Tls
+                    } else {
+                        Encryption::StartTls
+                    };
+                    probed(r.target.clone(), r.port, enc)
+                })
             })?;
 
         tracing::debug!(
@@ -508,6 +538,42 @@ fn normalize_template(config: &mut Config, email: &str) {
     {
         config.provider = None;
     }
+}
+
+/// Detects OVHcloud Email Pro (`proX.mail.ovh.net`) or Hosted Exchange
+/// (`exX.mail.ovh.net`) cluster hosts from `_autodiscover._tcp` SRV records.
+pub fn config_from_ovh_autodiscover(records: &[dns::SrvRecord]) -> Option<Config> {
+    let target = records.iter().find_map(|record| {
+        let host = record.target.trim().trim_end_matches('.').to_ascii_lowercase();
+        let prefix = host.strip_suffix(".mail.ovh.net")?;
+        let digits = prefix
+            .strip_prefix("pro")
+            .or_else(|| prefix.strip_prefix("ex"))?;
+        if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+            Some(host)
+        } else {
+            None
+        }
+    })?;
+
+    Some(Config {
+        provider: Some("OVHcloud".to_string()),
+        display_name: Some("OVHcloud".to_string()),
+        incoming: Server {
+            host: target.clone(),
+            port: IMAP_PORT,
+            encryption: Encryption::Tls,
+            username: EMAIL_ADDRESS.to_string(),
+            auth: vec![AuthKind::Password],
+        },
+        outgoing: Server {
+            host: target,
+            port: SMTP_STARTTLS_PORT,
+            encryption: Encryption::StartTls,
+            username: EMAIL_ADDRESS.to_string(),
+            auth: vec![AuthKind::Password],
+        },
+    })
 }
 
 /// Maps well-known mail hosting MX hostnames (Exchange Online / Microsoft 365,

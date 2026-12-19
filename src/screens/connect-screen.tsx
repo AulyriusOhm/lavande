@@ -36,7 +36,6 @@ import {
 import { SwitchTrack, ToggleRow } from "@/components/ui/primitives";
 import { cn } from "@/lib/utils";
 import { IconButton } from "@/components/ui/primitives";
-import { MeshGlow } from "@/components/ui/backdrops";
 import { BlurFade } from "@/components/ui/blur-fade";
 import { ShimmerButton } from "@/components/ui/shimmer-button";
 
@@ -188,15 +187,10 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
   {
     id: "ovh",
     name: "OVHcloud",
-    subtitle: "ssl0.ovh.net · IMAP/SMTP",
+    subtitle: "Email Pro (proX) · MX Plan",
     label: "OVH",
-    imapHost: "ssl0.ovh.net",
-    imapPort: 993,
-    imapEncryption: "tls",
-    smtpHost: "ssl0.ovh.net",
-    smtpPort: 465,
-    smtpEncryption: "tls",
     authHint: "password",
+    note: "OVHcloud utilise proX.mail.ovh.net (SMTP 587 STARTTLS) pour Email Pro / Exchange, ou ssl0.ovh.net pour MX Plan. Saisis ton adresse puis clique sur « Détecter les serveurs ».",
   },
   {
     id: "icloud",
@@ -299,6 +293,7 @@ export function ConnectScreen({
   const [deviceRemaining, setDeviceRemaining] = useState(0);
   const [deviceCopied, setDeviceCopied] = useState(false);
   const deviceRun = useRef(0);
+  const previewAbortRef = useRef<AbortController | null>(null);
   const [connected, setConnected] = useState(false);
   const [serverOAuthProviders, setServerOAuthProviders] = useState<string[]>([]);
   const [redirectUri, setRedirectUri] = useState(() => {
@@ -332,6 +327,8 @@ export function ConnectScreen({
   useEffect(
     () => () => {
       deviceRun.current += 1;
+      previewAbortRef.current?.abort();
+      previewAbortRef.current = null;
     },
     [],
   );
@@ -345,10 +342,22 @@ export function ConnectScreen({
     return () => window.clearInterval(timer);
   }, [device]);
 
+  const cancelPreview = () => {
+    previewAbortRef.current?.abort();
+    previewAbortRef.current = null;
+    setBusy(false);
+  };
+
+  const resetFormError = () => {
+    if (error) setError(null);
+    if (previewAbortRef.current) cancelPreview();
+  };
+
   const selectPreset = (item: ProviderPreset) => {
     setPreset(item.id);
     setOauthError(null);
-    setError(null);
+    resetFormError();
+    if (item.label) setLabel((current) => current.trim() || item.label!);
     if (item.imapHost && item.smtpHost) {
       setImapHost(item.imapHost);
       setImapPort(String(item.imapPort ?? 993));
@@ -356,11 +365,13 @@ export function ConnectScreen({
       setSmtpHost(item.smtpHost);
       setSmtpPort(String(item.smtpPort ?? 465));
       setSmtpEncryption(item.smtpEncryption ?? "tls");
-      if (item.label) setLabel((current) => current.trim() || item.label!);
       setDiscovery({ tone: "ok", text: `Serveurs ${item.name} préconfigurés` });
       setServersOpen(false);
     } else {
       setServersOpen(true);
+      if (item.id === "ovh" && email.trim().includes("@")) {
+        void applyDiscovery();
+      }
     }
   };
 
@@ -369,6 +380,7 @@ export function ConnectScreen({
     if (discovering || !address.includes("@")) return;
     setDiscovering(true);
     setDiscovery(null);
+    resetFormError();
     try {
       const found = await mailApi.discover(address);
       const incoming = found.incoming;
@@ -383,8 +395,9 @@ export function ConnectScreen({
         });
         return;
       }
-      const name = found.display_name || found.provider || "Configuration trouvée";
-      setLabel((current) => current.trim() || name);
+      const detectedName = found.display_name || found.provider;
+      const name = detectedName || "Configuration trouvée";
+      setLabel((current) => current.trim() || detectedName || defaultLabelFromEmail(address));
       setUsername((current) => current.trim() || incoming.username || address);
       setImapHost(incoming.host);
       setImapPort(String(incoming.port));
@@ -414,11 +427,13 @@ export function ConnectScreen({
   };
 
   const changeImapEncryption = (value: Encryption) => {
+    resetFormError();
     setImapEncryption(value);
     setImapPort(String(portsOf(value).imap));
   };
 
   const changeSmtpEncryption = (value: Encryption) => {
+    resetFormError();
     setSmtpEncryption(value);
     setSmtpPort(String(portsOf(value).smtp));
   };
@@ -622,10 +637,13 @@ export function ConnectScreen({
       smtp: { host: smtpHost.trim(), port: Number(smtpPort), encryption: smtpEncryption },
       auth: { kind: "password", password },
     };
+    const controller = new AbortController();
+    previewAbortRef.current = controller;
     setBusy(true);
     setError(null);
     try {
-      const found = await mailApi.previewFolders(input);
+      const found = await mailApi.previewFolders(input, controller.signal);
+      if (controller.signal.aborted) return;
       setOauthAccount(null);
       setDraft(input);
       setPerimeter({ ...DEFAULT_PERIMETER });
@@ -634,9 +652,16 @@ export function ConnectScreen({
       setSelected(found.map((folder) => folder.path));
       setStep("folders");
     } catch (failure: unknown) {
+      if (controller.signal.aborted || (failure instanceof ApiError && failure.kind === "aborted")) {
+        return;
+      }
+      setServersOpen(true);
       setError(failureText(failure));
     } finally {
-      setBusy(false);
+      if (previewAbortRef.current === controller) {
+        previewAbortRef.current = null;
+        setBusy(false);
+      }
     }
   };
 
@@ -687,12 +712,12 @@ export function ConnectScreen({
   };
 
   const errorBlock = error ? (
-    <p
+    <div
       role="alert"
-      className="mt-4 rounded-2xl border border-rose-200 bg-rose-500/10 px-3.5 py-2.5 text-[11.5px] leading-relaxed font-semibold break-words text-rose-600 dark:border-rose-500/30 dark:text-rose-300"
+      className="mt-4 rounded-xl border border-rose-500/30 bg-rose-50 px-4 py-3 text-[12px] leading-relaxed font-semibold break-words text-rose-700 dark:bg-rose-950/40 dark:text-rose-300"
     >
       {error}
-    </p>
+    </div>
   ) : null;
 
   if (connected) {
@@ -703,7 +728,6 @@ export function ConnectScreen({
           desktop ? "grid h-full w-full place-items-center" : "flex h-full flex-col items-center justify-center px-6",
         )}
       >
-        <MeshGlow className="h-44" />
         <div className="relative flex flex-col items-center text-center">
           <span className="grid size-14 place-items-center rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
             <CheckCircle2 className="size-7" strokeWidth={2.4} />
@@ -728,7 +752,6 @@ export function ConnectScreen({
         desktop ? "h-full w-full overflow-y-auto" : "flex h-full flex-col",
       )}
     >
-      <MeshGlow className={desktop ? "h-52" : "h-36"} />
 
       <header
         className={cn(
@@ -1334,7 +1357,10 @@ export function ConnectScreen({
                       id="connect-username"
                       className={cn(FIELD, "mt-1.5")}
                       value={username}
-                      onChange={(event) => setUsername(event.target.value)}
+                      onChange={(event) => {
+                        resetFormError();
+                        setUsername(event.target.value);
+                      }}
                       placeholder="souvent l'adresse complète"
                       autoComplete="username"
                     />
@@ -1348,7 +1374,10 @@ export function ConnectScreen({
                       type="password"
                       className={cn(FIELD, "mt-1.5")}
                       value={password}
-                      onChange={(event) => setPassword(event.target.value)}
+                      onChange={(event) => {
+                        resetFormError();
+                        setPassword(event.target.value);
+                      }}
                       placeholder="••••••••"
                       autoComplete="current-password"
                       required
@@ -1359,170 +1388,218 @@ export function ConnectScreen({
             </div>
           </BlurFade>
 
-          <div className="mt-5">
-            {imapHost.trim() && smtpHost.trim() && !serversOpen ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-500/30 bg-emerald-500/8 px-3.5 py-2.5">
-                <div className="flex min-w-0 items-center gap-2 text-[11.5px] font-semibold text-emerald-800 dark:text-emerald-300">
-                  <CheckCircle2 className="size-4 shrink-0" />
-                  <span className="truncate">
-                    Serveurs prêts · IMAP {imapHost}:{imapPort} · SMTP {smtpHost}:{smtpPort}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setServersOpen(true)}
-                  className="focus-ring inline-flex items-center gap-1 rounded-full border border-line bg-surface px-2.5 py-1 text-[11px] font-bold text-ink-soft hover:border-accent-ring hover:text-ink"
+          {(() => {
+            const serversCollapsed = Boolean(imapHost.trim() && smtpHost.trim() && !serversOpen && !error);
+            return (
+              <div className="mt-5">
+                {serversCollapsed ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-line bg-surface px-4 py-3">
+                    <div className="flex min-w-0 items-center gap-2 text-[12px] font-semibold text-ink-soft">
+                      <Server className="size-4 shrink-0 text-accent-ink" />
+                      <span className="truncate">
+                        Serveurs configurés · IMAP {imapHost}:{imapPort} · SMTP {smtpHost}:{smtpPort}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setServersOpen(true)}
+                      className="focus-ring inline-flex items-center gap-1 rounded-full border border-line bg-canvas px-3 py-1 text-[11px] font-bold text-ink-soft hover:border-accent-ring hover:text-ink"
+                    >
+                      Modifier
+                      <ChevronDown className="size-3" />
+                    </button>
+                  </div>
+                ) : null}
+                <div
+                  className={
+                    serversCollapsed
+                      ? "hidden"
+                      : desktop
+                        ? "grid grid-cols-2 gap-3"
+                        : "space-y-3"
+                  }
                 >
-                  Modifier
-                  <ChevronDown className="size-3" />
-                </button>
-              </div>
-            ) : null}
-            <div
-              className={cn(
-                imapHost.trim() && smtpHost.trim() && !serversOpen && "hidden",
-                desktop ? "grid grid-cols-2 gap-3" : "space-y-3",
-              )}
-            >
-          <BlurFade delay={0.08}>
-            <fieldset className="rounded-2xl border border-line bg-surface p-3.5">
-              <legend className="flex items-center gap-1.5 px-1 text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
-                <Server className="size-3.5" />
-                Réception IMAP
-              </legend>
-              <div className="mt-2 space-y-3">
-                <div>
-                  <label htmlFor="connect-imap-host" className={LABEL}>
-                    Hôte IMAP
-                  </label>
-                  <input
-                    id="connect-imap-host"
-                    className={cn(FIELD, "mt-1.5")}
-                    value={imapHost}
-                    onChange={(event) => setImapHost(event.target.value)}
-                    placeholder="imap.domaine.fr"
-                    autoComplete="off"
-                    required
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <div className="w-[104px] shrink-0">
-                    <label htmlFor="connect-imap-port" className={LABEL}>
-                      Port
-                    </label>
-                    <input
-                      id="connect-imap-port"
-                      type="number"
-                      inputMode="numeric"
-                      min={1}
-                      max={65535}
-                      className={cn(FIELD, "mt-1.5 tabular-nums")}
-                      value={imapPort}
-                      onChange={(event) => setImapPort(event.target.value)}
-                      required
-                    />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <label htmlFor="connect-imap-encryption" className={LABEL}>
-                      Chiffrement
-                    </label>
-                    <select
-                      id="connect-imap-encryption"
-                      className={cn(FIELD, "mt-1.5 cursor-pointer")}
-                      value={imapEncryption}
-                      onChange={(event) => changeImapEncryption(event.target.value as Encryption)}
+                  <BlurFade delay={0.08}>
+                    <div
+                      role="group"
+                      aria-labelledby="connect-imap-heading"
+                      className="rounded-2xl border border-line bg-surface p-4"
                     >
-                      {ENCRYPTIONS.map((entry) => (
-                        <option key={entry.value} value={entry.value}>
-                          {entry.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-              </div>
-            </fieldset>
-          </BlurFade>
+                      <p
+                        id="connect-imap-heading"
+                        className="mb-3 flex items-center gap-1.5 text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase"
+                      >
+                        <Server className="size-3.5" />
+                        Réception IMAP
+                      </p>
+                      <div className="space-y-3">
+                        <div>
+                          <label htmlFor="connect-imap-host" className={LABEL}>
+                            Hôte IMAP
+                          </label>
+                          <input
+                            id="connect-imap-host"
+                            className={cn(FIELD, "mt-1.5")}
+                            value={imapHost}
+                            onChange={(event) => {
+                              resetFormError();
+                              setImapHost(event.target.value);
+                            }}
+                            placeholder="imap.domaine.fr"
+                            autoComplete="off"
+                            required
+                          />
+                        </div>
+                        <div className="flex gap-2.5">
+                          <div className="w-[100px] shrink-0">
+                            <label htmlFor="connect-imap-port" className={LABEL}>
+                              Port
+                            </label>
+                            <input
+                              id="connect-imap-port"
+                              type="number"
+                              inputMode="numeric"
+                              min={1}
+                              max={65535}
+                              className={cn(FIELD, "mt-1.5 tabular-nums")}
+                              value={imapPort}
+                              onChange={(event) => {
+                                resetFormError();
+                                setImapPort(event.target.value);
+                              }}
+                              required
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <label htmlFor="connect-imap-encryption" className={LABEL}>
+                              Chiffrement
+                            </label>
+                            <select
+                              id="connect-imap-encryption"
+                              className={cn(FIELD, "mt-1.5 cursor-pointer bg-surface")}
+                              value={imapEncryption}
+                              onChange={(event) => changeImapEncryption(event.target.value as Encryption)}
+                            >
+                              {ENCRYPTIONS.map((entry) => (
+                                <option key={entry.value} value={entry.value}>
+                                  {entry.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </BlurFade>
 
-          <BlurFade delay={0.12}>
-            <fieldset className="rounded-2xl border border-line bg-surface p-3.5">
-              <legend className="flex items-center gap-1.5 px-1 text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
-                <PlugZap className="size-3.5" />
-                Envoi SMTP
-              </legend>
-              <div className="mt-2 space-y-3">
-                <div>
-                  <label htmlFor="connect-smtp-host" className={LABEL}>
-                    Hôte SMTP
-                  </label>
-                  <input
-                    id="connect-smtp-host"
-                    className={cn(FIELD, "mt-1.5")}
-                    value={smtpHost}
-                    onChange={(event) => setSmtpHost(event.target.value)}
-                    placeholder="smtp.domaine.fr"
-                    autoComplete="off"
-                    required
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <div className="w-[104px] shrink-0">
-                    <label htmlFor="connect-smtp-port" className={LABEL}>
-                      Port
-                    </label>
-                    <input
-                      id="connect-smtp-port"
-                      type="number"
-                      inputMode="numeric"
-                      min={1}
-                      max={65535}
-                      className={cn(FIELD, "mt-1.5 tabular-nums")}
-                      value={smtpPort}
-                      onChange={(event) => setSmtpPort(event.target.value)}
-                      required
-                    />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <label htmlFor="connect-smtp-encryption" className={LABEL}>
-                      Chiffrement
-                    </label>
-                    <select
-                      id="connect-smtp-encryption"
-                      className={cn(FIELD, "mt-1.5 cursor-pointer")}
-                      value={smtpEncryption}
-                      onChange={(event) => changeSmtpEncryption(event.target.value as Encryption)}
+                  <BlurFade delay={0.12}>
+                    <div
+                      role="group"
+                      aria-labelledby="connect-smtp-heading"
+                      className="rounded-2xl border border-line bg-surface p-4"
                     >
-                      {ENCRYPTIONS.map((entry) => (
-                        <option key={entry.value} value={entry.value}>
-                          {entry.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                      <p
+                        id="connect-smtp-heading"
+                        className="mb-3 flex items-center gap-1.5 text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase"
+                      >
+                        <PlugZap className="size-3.5" />
+                        Envoi SMTP
+                      </p>
+                      <div className="space-y-3">
+                        <div>
+                          <label htmlFor="connect-smtp-host" className={LABEL}>
+                            Hôte SMTP
+                          </label>
+                          <input
+                            id="connect-smtp-host"
+                            className={cn(FIELD, "mt-1.5")}
+                            value={smtpHost}
+                            onChange={(event) => {
+                              resetFormError();
+                              setSmtpHost(event.target.value);
+                            }}
+                            placeholder="smtp.domaine.fr"
+                            autoComplete="off"
+                            required
+                          />
+                        </div>
+                        <div className="flex gap-2.5">
+                          <div className="w-[100px] shrink-0">
+                            <label htmlFor="connect-smtp-port" className={LABEL}>
+                              Port
+                            </label>
+                            <input
+                              id="connect-smtp-port"
+                              type="number"
+                              inputMode="numeric"
+                              min={1}
+                              max={65535}
+                              className={cn(FIELD, "mt-1.5 tabular-nums")}
+                              value={smtpPort}
+                              onChange={(event) => {
+                                resetFormError();
+                                setSmtpPort(event.target.value);
+                              }}
+                              required
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <label htmlFor="connect-smtp-encryption" className={LABEL}>
+                              Chiffrement
+                            </label>
+                            <select
+                              id="connect-smtp-encryption"
+                              className={cn(FIELD, "mt-1.5 cursor-pointer bg-surface")}
+                              value={smtpEncryption}
+                              onChange={(event) => changeSmtpEncryption(event.target.value as Encryption)}
+                            >
+                              {ENCRYPTIONS.map((entry) => (
+                                <option key={entry.value} value={entry.value}>
+                                  {entry.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </BlurFade>
                 </div>
               </div>
-            </fieldset>
-          </BlurFade>
-            </div>
-          </div>
+            );
+          })()}
 
           {errorBlock}
 
-          <div className={cn("mt-5 flex gap-2", desktop ? "flex-row items-center" : "flex-col")}>
-            <ShimmerButton
+          <div className={cn("mt-5 flex flex-wrap gap-2", desktop ? "flex-row items-center" : "flex-col")}>
+            <button
               type="submit"
               disabled={busy}
-              shimmerDuration={4}
-              className={desktop ? "w-[260px]" : "w-full"}
+              className={cn(
+                "focus-ring inline-flex h-11 cursor-pointer items-center justify-center gap-2 rounded-full bg-accent px-5 text-sm font-semibold text-accent-contrast transition-colors hover:brightness-105 disabled:pointer-events-none disabled:opacity-60",
+                desktop ? "min-w-[220px]" : "w-full",
+              )}
             >
               {busy ? <Loader2 className="size-4 animate-spin" /> : <PlugZap className="size-4" />}
-              {busy ? "Connexion en cours…" : "Prévisualiser les dossiers"}
-            </ShimmerButton>
+              {busy ? "Test de connexion…" : "Tester et continuer"}
+            </button>
+            {busy ? (
+              <button
+                type="button"
+                onClick={cancelPreview}
+                className={cn(
+                  "focus-ring inline-flex h-11 cursor-pointer items-center justify-center rounded-full border border-line bg-surface px-4 text-[13px] font-semibold text-ink-soft transition-colors hover:border-accent-ring hover:text-ink",
+                  !desktop && "w-full",
+                )}
+              >
+                Annuler
+              </button>
+            ) : null}
             {import.meta.env.VITE_DISTRIBUTION === "1" ? null : (
               <button
                 type="button"
                 onClick={useDemo}
-                className="focus-ring inline-flex min-h-11 items-center justify-center gap-2 rounded-full text-[11.5px] font-bold text-ink-soft transition-colors hover:bg-surface-2 hover:text-ink"
+                className="focus-ring inline-flex min-h-11 items-center justify-center gap-2 rounded-full px-3 text-[11.5px] font-bold text-ink-soft transition-colors hover:bg-surface-2 hover:text-ink"
               >
                 <Sparkles className="size-3.5" />
                 Voir la démo avec les données de la maquette

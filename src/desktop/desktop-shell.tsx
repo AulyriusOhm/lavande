@@ -261,7 +261,7 @@ function DesktopMain() {
     const showWelcome = !welcomeDismissed && !isRemote();
     return (
       <div data-desktop className="grid h-full w-full place-items-center bg-canvas p-6">
-        <div className="h-[min(760px,100%)] w-[min(900px,100%)] overflow-hidden rounded-[28px] border border-line bg-canvas shadow-[0_40px_100px_-50px_var(--accent)]">
+        <div className="h-[min(760px,100%)] w-[min(900px,100%)] overflow-hidden rounded-[28px] border border-line bg-canvas shadow-xl shadow-black/10 dark:shadow-black/40">
           {showWelcome ? (
             <WelcomeOnboarding
               variant="desktop"
@@ -369,7 +369,7 @@ function DesktopMain() {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 12, scale: 0.98 }}
               transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-              className="h-[min(760px,100%)] w-[min(900px,100%)] overflow-hidden rounded-[28px] border border-line bg-canvas shadow-[0_44px_96px_-48px_var(--accent)]"
+              className="h-[min(760px,100%)] w-[min(900px,100%)] overflow-hidden rounded-[28px] border border-line bg-canvas shadow-xl shadow-black/10 dark:shadow-black/40"
             >
               <Suspense fallback={null}>
                 <PgpScreen onClose={() => setPgpOpen(false)} />
@@ -394,7 +394,7 @@ function DesktopMain() {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 12, scale: 0.98 }}
               transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-              className="h-[min(760px,100%)] w-[min(900px,100%)] overflow-hidden rounded-[28px] border border-line bg-canvas shadow-[0_44px_96px_-48px_var(--accent)]"
+              className="h-[min(760px,100%)] w-[min(900px,100%)] overflow-hidden rounded-[28px] border border-line bg-canvas shadow-xl shadow-black/10 dark:shadow-black/40"
             >
               <ConnectScreen variant="desktop" onClose={closeConnect} />
             </motion.div>

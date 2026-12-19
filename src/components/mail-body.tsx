@@ -47,8 +47,9 @@ const DEFAULT_ACCENT = "#8b7cf6";
 const HEX = /^#[0-9a-f]{3,8}$/i;
 const MAX_HEIGHT = 32_000;
 const MOBILE_WIDTH = 720;
-const MAX_ZOOM = 1.8;
+const MAX_ZOOM = 1.25;
 const ZOOM_DEADBAND = 1.05;
+const MIN_FIXED_LAYOUT_PX = 320;
 
 const UNIT_PX: Record<string, number> = {
   px: 1,
@@ -177,9 +178,54 @@ export function mailZoomScale(available: number, design: number): number {
   return scale < ZOOM_DEADBAND ? 1 : scale;
 }
 
+function hasFixedWidthLayout(contentDocument: Document): boolean {
+  const isFixedSize = (value: string | null | undefined) => {
+    if (!value) return false;
+    const size = absolutePx(/^\d+(\.\d+)?$/.test(value.trim()) ? `${value.trim()}px` : value);
+    return size !== null && size >= MIN_FIXED_LAYOUT_PX;
+  };
+
+  for (const element of [contentDocument.body, ...Array.from(contentDocument.body.querySelectorAll<HTMLElement>("*"))]) {
+    if (!element) continue;
+    if (
+      isFixedSize(element.style.getPropertyValue("width")) ||
+      isFixedSize(element.style.getPropertyValue("max-width")) ||
+      isFixedSize(element.getAttribute("width"))
+    ) {
+      return true;
+    }
+  }
+
+  for (const sheet of Array.from(contentDocument.styleSheets)) {
+    try {
+      const checkRules = (rules: CSSRuleList): boolean => {
+        for (const rule of Array.from(rules)) {
+          const nested = (rule as CSSGroupingRule).cssRules;
+          if (nested && checkRules(nested)) return true;
+          const style = (rule as CSSStyleRule).style;
+          if (!style) continue;
+          if (
+            isFixedSize(style.getPropertyValue("width")) ||
+            isFixedSize(style.getPropertyValue("max-width"))
+          ) {
+            return true;
+          }
+        }
+        return false;
+      };
+      if (sheet.cssRules && checkRules(sheet.cssRules)) return true;
+    } catch {
+      continue;
+    }
+  }
+
+  return false;
+}
+
 /**
- * Met à l'échelle les mails étroits sur panneau large via CSS `zoom` (affecte le layout,
- * donc `measure()` suit : garder l'ordre `fitMailWidth` → `fitMailZoom` → `measure`).
+ * Met à l'échelle les mails à gabarit fixe étroit (newsletters) sur panneau large via CSS `zoom`
+ * (affecte le layout, donc `measure()` suit : garder l'ordre `fitMailWidth` → `fitMailZoom` → `measure`).
+ * Les mails fluides ou en `<pre>` ne sont jamais agrandis.
  */
 export function fitMailZoom(contentDocument: Document, available: number) {
   const body = contentDocument.body;
@@ -187,6 +233,7 @@ export function fitMailZoom(contentDocument: Document, available: number) {
 
   body.style.removeProperty("zoom");
   if (!(available > 0) || available < MOBILE_WIDTH) return;
+  if (!hasFixedWidthLayout(contentDocument)) return;
 
   const root = contentDocument.documentElement;
   const saved = [body, root].map((element) => ({

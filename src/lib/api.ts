@@ -1360,8 +1360,8 @@ export const mailApi = {
   createAccount: (input: NewAccount) =>
     request<ApiAccount>("/accounts", { method: "POST", body: input }),
 
-  previewFolders: (input: NewAccount) =>
-    request<ApiFolder[]>("/accounts/preview", { method: "POST", body: input, timeout: LONG_TIMEOUT }),
+  previewFolders: (input: NewAccount, signal?: AbortSignal) =>
+    request<ApiFolder[]>("/accounts/preview", { method: "POST", body: input, timeout: LONG_TIMEOUT, signal }),
 
 
   renameAccount: (id: string, label: string) =>

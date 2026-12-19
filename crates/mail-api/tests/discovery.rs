@@ -8,7 +8,10 @@ use axum::http::{Request, StatusCode};
 use lavande_mail::config::Encryption;
 use lavande_mail::tls::TlsOptions;
 use lavande_mail_api::app;
-use lavande_mail_api::discovery::{config_from_mx, parse, DiscoveryEndpoints};
+use lavande_mail_api::discovery::{
+    config_from_mx, config_from_ovh_autodiscover, parse, DiscoveryEndpoints,
+};
+use lavande_mail_api::dns::SrvRecord;
 use lavande_mail_api::dto::AuthKind;
 use lavande_mail_api::secrets::SecretBackend;
 use lavande_mail_api::state::AppState;
@@ -446,6 +449,50 @@ fn mx_recognizes_microsoft_365_exchange_online_and_ovh() {
     assert_eq!(ovh.outgoing.port, 465);
 
     assert!(config_from_mx("mx.inexistant.example").is_none());
+}
+
+#[test]
+fn autodiscover_srv_detects_ovh_pro_and_exchange_clusters() {
+    let records = vec![
+        SrvRecord {
+            priority: 0,
+            weight: 0,
+            port: 443,
+            target: "mailconfig.ovh.net".to_string(),
+        },
+        SrvRecord {
+            priority: 0,
+            weight: 0,
+            port: 443,
+            target: "pro1.mail.ovh.net.".to_string(),
+        },
+    ];
+    let pro = config_from_ovh_autodiscover(&records).expect("ovh pro");
+    assert_eq!(pro.provider.as_deref(), Some("OVHcloud"));
+    assert_eq!(pro.incoming.host, "pro1.mail.ovh.net");
+    assert_eq!(pro.incoming.port, 993);
+    assert_eq!(pro.incoming.encryption, Encryption::Tls);
+    assert_eq!(pro.outgoing.host, "pro1.mail.ovh.net");
+    assert_eq!(pro.outgoing.port, 587);
+    assert_eq!(pro.outgoing.encryption, Encryption::StartTls);
+
+    let ex = config_from_ovh_autodiscover(&[SrvRecord {
+        priority: 0,
+        weight: 0,
+        port: 443,
+        target: "ex3.mail.ovh.net".to_string(),
+    }])
+    .expect("ovh exchange");
+    assert_eq!(ex.incoming.host, "ex3.mail.ovh.net");
+    assert_eq!(ex.outgoing.host, "ex3.mail.ovh.net");
+
+    assert!(config_from_ovh_autodiscover(&[SrvRecord {
+        priority: 0,
+        weight: 0,
+        port: 443,
+        target: "mailconfig.ovh.net".to_string(),
+    }])
+    .is_none());
 }
 
 #[tokio::test]

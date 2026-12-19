@@ -165,7 +165,7 @@ pub async fn connect_with(
 ) -> Result<ImapSession, MailError> {
     let gate = connect_gate(&cfg.id);
     let _guard = gate.lock().await;
-    let failure = match connect_once(cfg, tls_options).await {
+    let failure = match connect_once(cfg, tls_options, CONNECT_TIMEOUT).await {
         Ok(session) => return Ok(session),
         Err(failure) => failure,
     };
@@ -178,7 +178,19 @@ pub async fn connect_with(
         "connexion imap interrompue par le réseau, nouvelle tentative"
     );
     tokio::time::sleep(CONNECT_RETRY_DELAY).await;
-    connect_once(cfg, tls_options)
+    connect_once(cfg, tls_options, CONNECT_TIMEOUT)
+        .await
+        .map_err(|failure| failure.error)
+}
+
+/// Single-attempt connection for interactive account testing (shorter timeout, no retry).
+pub async fn connect_probe(
+    cfg: &AccountConfig,
+    tls_options: &TlsOptions,
+) -> Result<ImapSession, MailError> {
+    let gate = connect_gate(&cfg.id);
+    let _guard = gate.lock().await;
+    connect_once(cfg, tls_options, Duration::from_secs(10))
         .await
         .map_err(|failure| failure.error)
 }
@@ -186,9 +198,10 @@ pub async fn connect_with(
 async fn connect_once(
     cfg: &AccountConfig,
     tls_options: &TlsOptions,
+    connect_timeout: Duration,
 ) -> Result<ImapSession, ConnectFailure> {
     let tcp = timeout(
-        CONNECT_TIMEOUT,
+        connect_timeout,
         TcpStream::connect((cfg.imap.host.as_str(), cfg.imap.port)),
     )
     .await

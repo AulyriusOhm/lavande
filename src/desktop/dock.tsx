@@ -39,7 +39,8 @@ export function DesktopDock({
   onNewEvent: () => void;
   onSearch: () => void;
 }) {
-  const { calendarEnabled, planningEnabled, inboxPanes } = usePrefs();
+  const { calendarEnabled, planningEnabled, inboxPanes, mailDensity } = usePrefs();
+  const compact = mailDensity === "compact";
   const { folderStats, readOnly } = useMailStore();
   const { brand, dark, setDark } = useTheme();
   const unread = folderStats("inbox").unread;
@@ -52,24 +53,50 @@ export function DesktopDock({
     active === "inbox" ? onCompose : active === "calendar" ? onNewEvent : active === "planning" ? onNewTask : undefined;
 
   return (
-    <header className="flex h-[72px] shrink-0 bg-surface max-[981px]:h-[62px] [@media(max-height:820px)]:h-[63px]">
+    <header
+      data-density={mailDensity}
+      className={cn(
+        "flex shrink-0 bg-surface",
+        compact ? "h-[40px]" : "h-[52px] max-[981px]:h-[48px]",
+      )}
+    >
       <div
         style={{ width: `clamp(160px, ${inboxPanes.rail}px, 480px)` }}
         className={cn(
-          "flex shrink-0 items-center gap-2.5 border-b border-line pl-[25px]",
-          "max-[1100px]:max-w-[217px] max-[1100px]:pl-5 max-[981px]:max-w-16 max-[981px]:pl-3 max-[390px]:hidden",
+          "flex shrink-0 items-center border-b border-line",
+          compact ? "gap-2 pl-4" : "gap-2.5 pl-5",
+          "max-[1100px]:max-w-[217px] max-[1100px]:pl-4 max-[981px]:max-w-14 max-[981px]:pl-3 max-[390px]:hidden",
           active === "inbox" &&
             "group-has-[[data-tier=wide]]/desktop:border-r group-has-[[data-tier=wide]]/desktop:border-b-0 group-has-[[data-tier=wide]]/desktop:bg-sidebar",
         )}
       >
-        <BrandMark size={35} className="shrink-0 rounded-lg" />
-        <strong className="truncate text-[23px] font-extrabold tracking-[-0.035em] max-[981px]:sr-only">{brand}</strong>
+        <BrandMark size={compact ? 22 : 26} className="shrink-0 rounded-md" />
+        <strong
+          className={cn(
+            "truncate font-extrabold tracking-[-0.035em] max-[981px]:sr-only",
+            compact ? "text-[15.5px]" : "text-[18px]",
+          )}
+        >
+          {brand}
+        </strong>
       </div>
       <div className="@container min-w-0 flex-1 border-b border-line">
-        <div className="flex h-full items-center gap-1 px-1 @min-[590px]:gap-3 @min-[590px]:px-4 @min-[960px]:gap-[clamp(20px,3vw,52px)] @min-[960px]:px-[2.2vw]">
+        <div
+          className={cn(
+            "flex h-full items-center gap-1 px-1 @min-[590px]:gap-3 @min-[590px]:px-4",
+            compact
+              ? "@min-[960px]:gap-[clamp(14px,2vw,32px)] @min-[960px]:px-4"
+              : "@min-[960px]:gap-[clamp(18px,2.5vw,40px)] @min-[960px]:px-[1.8vw]",
+          )}
+        >
           <nav
             aria-label="Navigation principale"
-            className="flex h-full shrink-0 @min-[590px]:gap-4 @min-[960px]:gap-[clamp(20px,2.25vw,42px)]"
+            className={cn(
+              "flex h-full shrink-0",
+              compact
+                ? "@min-[590px]:gap-3 @min-[960px]:gap-[clamp(14px,1.6vw,28px)]"
+                : "@min-[590px]:gap-4 @min-[960px]:gap-[clamp(18px,2vw,34px)]",
+            )}
           >
             {tabs.map(({ id, label, icon: Icon }) => (
               <button
@@ -79,14 +106,20 @@ export function DesktopDock({
                 onClick={() => onChange(id)}
                 aria-current={active === id ? "page" : undefined}
                 className={cn(
-                  "focus-ring relative flex h-full min-w-10 items-center justify-center gap-1.5 text-[13px] font-[650] transition-colors",
-                  "focus-visible:outline-offset-[-3px] @min-[960px]:gap-2.5 @min-[960px]:text-sm",
+                  "focus-ring relative flex h-full items-center justify-center font-[650] transition-colors",
+                  "focus-visible:outline-offset-[-3px]",
+                  compact
+                    ? "min-w-8 gap-1 text-[12px] @min-[960px]:gap-1.5"
+                    : "min-w-9 gap-1.5 text-[13px] @min-[960px]:gap-2",
                   active === id
-                    ? "text-accent after:absolute after:inset-x-0 after:-bottom-px after:h-[3px] after:rounded-full after:bg-accent dark:text-accent-ink"
+                    ? cn(
+                        "text-accent after:absolute after:inset-x-0 after:-bottom-px after:rounded-full after:bg-accent dark:text-accent-ink",
+                        compact ? "after:h-[2px]" : "after:h-[2.5px]",
+                      )
                     : "text-ink-muted hover:text-accent-ink",
                 )}
               >
-                <Icon className="size-[19px]" strokeWidth={1.8} />
+                <Icon className={compact ? "size-[15px]" : "size-[17px]"} strokeWidth={1.8} />
                 {id === "inbox" && <span className="sr-only">Boîte{unread > 0 && ` ${unread}`}</span>}
                 <span aria-hidden={id === "inbox"} className="sr-only @min-[590px]:not-sr-only">{label}</span>
               </button>
@@ -99,17 +132,24 @@ export function DesktopDock({
             aria-haspopup="dialog"
             title={`Rechercher (${searchKey})`}
             className={cn(
-              "focus-ring ml-auto flex size-10 min-w-10 items-center justify-center gap-2.5 rounded-xl text-ink-muted transition-colors hover:bg-surface-2 hover:text-ink",
+              "focus-ring ml-auto flex items-center justify-center gap-2 rounded-lg text-ink-muted transition-colors hover:bg-surface-2 hover:text-ink",
+              compact ? "h-7 min-w-7 px-1.5" : "h-8.5 min-w-8.5 px-2",
               "@min-[760px]:w-[25vw] @min-[760px]:justify-start @min-[760px]:border @min-[760px]:border-line @min-[760px]:bg-reader-canvas",
-              "@min-[760px]:pr-3 @min-[760px]:pl-3.5 @min-[760px]:hover:border-accent-ring @min-[960px]:w-[min(28vw,500px)]",
+              "@min-[760px]:pr-2.5 @min-[760px]:pl-3 @min-[760px]:hover:border-accent-ring @min-[960px]:w-[min(28vw,460px)]",
             )}
           >
-            <Search className="size-[17px] shrink-0" strokeWidth={1.8} />
-            <span className="hidden truncate text-[13px] font-medium @min-[760px]:block">Rechercher dans les mails</span>
+            <Search className={cn("shrink-0", compact ? "size-[14px]" : "size-[15px]")} strokeWidth={1.8} />
+            <span className={cn("hidden truncate font-medium @min-[760px]:block", compact ? "text-[12px]" : "text-[12.5px]")}>
+              Rechercher dans les mails
+            </span>
             <span className="ml-auto hidden shrink-0 @min-[960px]:block"><Kbd>{searchKey}</Kbd></span>
           </button>
-          <DIconButton label={dark ? "Passer en thème clair" : "Passer en thème sombre"} onClick={() => setDark(!dark)}>
-            {dark ? <Sun className="size-5" /> : <Moon className="size-5" />}
+          <DIconButton
+            label={dark ? "Passer en thème clair" : "Passer en thème sombre"}
+            onClick={() => setDark(!dark)}
+            className={compact ? "size-7 rounded-lg" : "size-8 rounded-lg"}
+          >
+            {dark ? <Sun className={compact ? "size-4" : "size-[17px]"} /> : <Moon className={compact ? "size-4" : "size-[17px]"} />}
           </DIconButton>
           {!readOnly && create && createRun && (
             <DButton
@@ -117,9 +157,12 @@ export function DesktopDock({
               aria-label={create.label}
               title={create.label}
               onClick={createRun}
-              className={cn("px-2.5 @min-[1160px]:px-3.5", active === "inbox" && "group-has-[[data-tier=wide]]/desktop:hidden")}
+              className={cn(
+                compact ? "h-7 px-2 text-[12px] @min-[1160px]:px-2.5" : "h-8.5 px-2.5 text-[12.5px] @min-[1160px]:px-3",
+                active === "inbox" && "group-has-[[data-tier=wide]]/desktop:hidden",
+              )}
             >
-              <create.icon className="size-5" />
+              <create.icon className={compact ? "size-3.5" : "size-4"} />
               <span className="hidden @min-[1160px]:inline">{create.label}</span>
             </DButton>
           )}

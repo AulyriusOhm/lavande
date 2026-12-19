@@ -528,7 +528,7 @@ function fillForm() {
 }
 
 const preview = async () => {
-  fireEvent.click(screen.getByRole("button", { name: /Prévisualiser les dossiers/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Tester et continuer/ }));
   await waitFor(() => expect(previewFolders).toHaveBeenCalledTimes(1));
 };
 
@@ -881,17 +881,53 @@ describe("Assistant d'ajout de compte · périmètre, IA et dossiers (#96)", () 
     });
   });
 
-  it("préremplit les serveurs OVH via le preset et replie les réglages techniques (#98)", () => {
+  it("ne hardcode pas ssl0.ovh.net sur le preset OVH et guide vers la détection", () => {
     renderConnect();
 
     fireEvent.click(screen.getByTestId("preset-ovh"));
 
-    expect((screen.getByLabelText("Hôte IMAP") as HTMLInputElement).value).toBe("ssl0.ovh.net");
-    expect((screen.getByLabelText("Hôte SMTP") as HTMLInputElement).value).toBe("ssl0.ovh.net");
-    expect(screen.getByText(/Serveurs prêts · IMAP ssl0\.ovh\.net:993/)).toBeTruthy();
+    expect((screen.getByLabelText("Hôte IMAP") as HTMLInputElement).value).toBe("");
+    expect((screen.getByLabelText("Hôte SMTP") as HTMLInputElement).value).toBe("");
+    expect(screen.getByText(/proX\.mail\.ovh\.net/)).toBeTruthy();
+  });
+
+  it("préremplit les serveurs iCloud via le preset et replie les réglages techniques (#98)", () => {
+    renderConnect();
+
+    fireEvent.click(screen.getByTestId("preset-icloud"));
+
+    expect((screen.getByLabelText("Hôte IMAP") as HTMLInputElement).value).toBe("imap.mail.me.com");
+    expect((screen.getByLabelText("Hôte SMTP") as HTMLInputElement).value).toBe("smtp.mail.me.com");
+    expect(screen.getByText(/Serveurs configurés · IMAP imap\.mail\.me\.com:993/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Modifier" }));
-    expect(screen.queryByText(/Serveurs prêts/)).toBeNull();
+    expect(screen.queryByText(/Serveurs configurés/)).toBeNull();
+  });
+
+  it("permet d'annuler un test de connexion bloqué sans attendre le timeout", async () => {
+    let capturedSignal: AbortSignal | undefined;
+    previewFolders.mockImplementation(
+      (_input: unknown, signal?: AbortSignal) =>
+        new Promise((_resolve, reject) => {
+          capturedSignal = signal;
+          signal?.addEventListener("abort", () =>
+            reject(new DOMException("requête annulée", "AbortError")),
+          );
+        }),
+    );
+
+    renderConnect();
+    fillForm();
+    fireEvent.click(screen.getByRole("button", { name: /Tester et continuer/ }));
+
+    const cancel = await screen.findByRole("button", { name: "Annuler" });
+    fireEvent.click(cancel);
+
+    expect(capturedSignal?.aborted).toBe(true);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Tester et continuer/ })).toBeTruthy(),
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("lance OAuth Google avec uniquement l'adresse e-mail en utilisant imap/smtp.gmail.com (#98)", async () => {

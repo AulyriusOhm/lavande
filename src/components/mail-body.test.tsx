@@ -349,8 +349,8 @@ describe("largeur du cadre", () => {
 });
 
 describe("zoom adaptatif", () => {
-  it("plafonne l'agrandissement à 1,8", () => {
-    expect(mailZoomScale(2400, 600)).toBe(1.8);
+  it("plafonne l'agrandissement à 1,25", () => {
+    expect(mailZoomScale(2400, 600)).toBe(1.25);
   });
 
   it("suit la largeur disponible quand elle dépasse le design de peu", () => {
@@ -372,6 +372,19 @@ describe("zoom adaptatif", () => {
 
   it("ne zoome pas un mail dont le design remplit déjà le panneau", () => {
     expect(mailZoomScale(1200, 1200)).toBe(1);
+  });
+
+  it("ne zoome jamais un mail fluide ou en <pre> sans gabarit fixe", () => {
+    const contentDocument = document.implementation.createHTMLDocument("message");
+    contentDocument.body.innerHTML = "<pre>Proxmox Backup Server was not able to renew a TLS certificate.</pre>";
+    Object.defineProperty(contentDocument.body, "scrollWidth", {
+      configurable: true,
+      value: 460,
+    });
+
+    fitMailZoom(contentDocument, 1200);
+
+    expect(contentDocument.body.style.getPropertyValue("zoom")).toBe("");
   });
 
   it("laisse le zoom vide quand jsdom ne sait pas mesurer le design", () => {
@@ -396,14 +409,14 @@ describe("zoom adaptatif", () => {
 
     fitMailZoom(contentDocument, 2400);
 
-    expect(contentDocument.body.style.getPropertyValue("zoom")).toBe("1.8");
+    expect(contentDocument.body.style.getPropertyValue("zoom")).toBe("1.25");
     expect(contentDocument.body.style.getPropertyValue("width")).toBe("600px");
     expect(contentDocument.documentElement.style.getPropertyValue("width")).toBe("");
   });
 
   it("retire le zoom quand le cadre repasse sous le point de rupture mobile", () => {
     const contentDocument = document.implementation.createHTMLDocument("message");
-    contentDocument.body.style.setProperty("zoom", "1.8");
+    contentDocument.body.style.setProperty("zoom", "1.25");
 
     fitMailZoom(contentDocument, 412);
 
@@ -414,7 +427,7 @@ describe("zoom adaptatif", () => {
     const { container } = renderBody('<p style="width:600px">Soldes du mois</p>');
     const element = frame(container);
     const contentDocument = loadedDocument(container, '<p style="width:600px">Soldes du mois</p>');
-    contentDocument.body.style.setProperty("zoom", "1.8");
+    contentDocument.body.style.setProperty("zoom", "1.25");
     Object.defineProperty(contentDocument.body, "scrollWidth", {
       configurable: true,
       value: 600,
@@ -423,7 +436,7 @@ describe("zoom adaptatif", () => {
 
     fireEvent.load(element);
 
-    expect(contentDocument.body.style.getPropertyValue("zoom")).toBe("1.8");
+    expect(contentDocument.body.style.getPropertyValue("zoom")).toBe("1.25");
 
     Object.defineProperty(contentDocument.body, "scrollWidth", {
       configurable: true,

@@ -97,7 +97,7 @@ async fn preview(
 
 /// The connection test: nothing is stored unless the server answers.
 async fn probe(state: &AppState, config: &AccountConfig) -> Result<Vec<Folder>, ApiError> {
-    let mut session = imap::connect_with(config, state.tls()).await?;
+    let mut session = imap::connect_probe(config, state.tls()).await?;
     let folders = imap::list_folders(&mut session, &config.id).await?;
     if let Err(error) = session.logout().await {
         tracing::debug!(error = %error, "fermeture de la session imap");

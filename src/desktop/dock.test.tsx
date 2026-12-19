@@ -149,4 +149,12 @@ describe("Navigation PC · Brise", () => {
       rendered.unmount();
     }
   });
+
+  it("réduit nettement la hauteur de la barre en mode compact", () => {
+    window.localStorage.setItem("lavande.prefs", JSON.stringify({ mailDensity: "compact" }));
+    mount();
+    const header = screen.getByRole("banner");
+    expect(header.dataset.density).toBe("compact");
+    expect(header.className).toContain("h-[40px]");
+  });
 });
