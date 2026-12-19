@@ -82,7 +82,7 @@ describe("Réglages PC · vérification des mises à jour", () => {
     openSection("Mise à jour");
 
     const history = screen.getByTestId("release-history");
-    expect(within(history).getByText("Historique des versions")).toBeTruthy();
+    expect(history.textContent).toMatch(/^Historique des versions/);
     expect(within(history).getByText("Installée")).toBeTruthy();
   });
 });

@@ -20,6 +20,23 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [1.0.2] — 2026-12-19 — Nouvel accueil et menus plus lisibles
+
+Dès le premier lancement, choisis entre ajouter une boîte mail et connecter ton serveur Lavande. Les réglages et les menus restent lisibles même sur les petits écrans.
+
+### Améliorations
+- **Accueil illustré** — Le paysage passe du jour à la nuit selon ton thème. Les deux choix de connexion sont visibles sans faire défiler l’écran, même sur un petit téléphone.
+- **Ajout de compte simplifié** — Choisis ton fournisseur pour voir les options de connexion adaptées. Pour Gmail et Outlook, la saisie d’un mot de passe d’application reste accessible sur demande.
+- **Connexion à un serveur Lavande** — Les instructions indiquent où trouver le code dans le webmail. Les libellés de l’adresse et du code restent visibles pendant la saisie.
+- **Aperçu de la couleur d’accent** — Dans Réglages → Apparence, un exemple de boîte de réception montre la couleur choisie sur le texte, l’icône et le compteur de messages.
+- **Actions des mails sur mobile** — Après un appui long, la liste des actions défile sans masquer le sujet ni le bouton Annuler.
+
+### Correctifs
+- **Code Microsoft sur petit écran** — Le code reste sur une ligne et le bouton pour ouvrir le site de Microsoft ne dépasse plus du cadre.
+- **Menu des dossiers sur PC** — La commande « Marquer les messages chargés comme lus » s’affiche en entier et le menu reste dans la fenêtre quand tu la redimensionnes.
+- **Nom du compte sur mobile** — Quand la place manque, le bouton de signature passe sous le nom du compte au lieu de le couper.
+- **Historique des versions** — Les titres longs passent à la ligne sous la date et le numéro de version au lieu d’être tronqués.
+
 ## [1.0.1] — 2026-12-19 — Détection OVH Pro, assistant de connexion et barre compacte
 
 Correctifs issus des premiers retours sur la 1.0 : détection fiable des serveurs OVH Email Pro / Exchange, assistant de connexion plus lisible et annulable, barre supérieure affinée et fin du zoom excessif sur les mails en texte simple.

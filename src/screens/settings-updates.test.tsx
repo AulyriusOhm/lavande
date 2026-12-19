@@ -74,8 +74,8 @@ describe("Réglages mobile · vérification des mises à jour", () => {
   it("affiche l'historique des notes de version dans l'onglet Mise à jour", () => {
     mount();
 
-    expect(screen.getByTestId("release-history")).toBeTruthy();
-    expect(screen.getByText("Historique des versions")).toBeTruthy();
+    const history = screen.getByTestId("release-history");
+    expect(history.textContent).toMatch(/^Historique des versions/);
     expect(screen.getByText("Installée")).toBeTruthy();
   });
 });
