@@ -20,6 +20,19 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [1.0.1] — 2026-12-19 — Détection OVH Pro, assistant de connexion et barre compacte
+
+Correctifs issus des premiers retours sur la 1.0 : détection fiable des serveurs OVH Email Pro / Exchange, assistant de connexion plus lisible et annulable, barre supérieure affinée et fin du zoom excessif sur les mails en texte simple.
+
+### Améliorations
+- **Barre supérieure affinée et mode compact réduit** — La barre de navigation sur PC est nettement moins haute au quotidien et se resserre encore davantage lorsque la densité compacte est activée dans les réglages.
+- **Assistant de connexion plus sobre et annulable** — Le bouton de vérification est renommé « Tester et continuer », un bouton « Annuler » permet d'interrompre immédiatement une tentative de connexion sans attendre le délai d'expiration, et les effets lumineux excessifs autour de la fenêtre ont été retirés.
+
+### Correctifs
+- **Détection automatique des comptes OVH Email Pro et Exchange** — La détection identifie désormais les serveurs de cluster OVH (`proX.mail.ovh.net` / `exX.mail.ovh.net`) au lieu d'imposer l'ancien serveur `ssl0.ovh.net`, associe le bon chiffrement TLS au port 465 et n'écrase plus le libellé du compte par « Configuration trouvée ».
+- **Mise en page et état d'erreur de l'assistant de connexion** — Les cartes IMAP et SMTP ne s'affichent plus en même temps que le bandeau résumé, leurs marges et bordures sont alignées, le bandeau n'affiche plus « Serveurs prêts » en cas d'erreur et modifier un champ efface immédiatement l'erreur précédente.
+- **Taille du texte dans les mails en texte simple ou préformatés** — Les messages sans mise en page à largeur fixe (notifications système, blocs préformatés, réponses courtes) ne sont plus agrandis à près de 200 % dans le lecteur.
+
 ## [1.0.0] — 2026-12-18 — Première version stable
 
 Lavande passe en version 1.0 : une grande passe de stabilisation sur le courrier, l'agenda, la planification, l'IA et le mode client-serveur sur PC, Android et webmail.
