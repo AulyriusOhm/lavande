@@ -45,13 +45,13 @@ export function MenuItem({
         onSelect?.();
       }}
       className={cn(
-        "focus-ring flex w-full items-center gap-2.5 rounded-[12px] px-2.5 text-left font-semibold transition-colors hover:bg-surface-2",
+        "focus-ring flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left leading-snug font-semibold transition-colors hover:bg-surface-2 focus-visible:-outline-offset-2",
         compact ? "min-h-9 text-[12.5px]" : "min-h-11 text-[13px]",
         action.danger ? "text-red-600 dark:text-red-300" : "text-ink-soft hover:text-ink",
       )}
     >
       <action.icon className="size-4 shrink-0" strokeWidth={2.2} />
-      <span className="truncate">{action.label}</span>
+      <span className="min-w-0 wrap-anywhere">{action.label}</span>
     </button>
   );
 }
@@ -81,12 +81,22 @@ export function AnchoredMenu({
   }, []);
 
   useLayoutEffect(() => {
-    if (!panelRef.current) return;
-    const box = panelRef.current.getBoundingClientRect();
-    setClamped({
-      x: Math.max(MARGIN, Math.min(ancre.x, window.innerWidth - box.width - MARGIN)),
-      y: Math.max(MARGIN, Math.min(ancre.y, window.innerHeight - box.height - MARGIN)),
-    });
+    const panel = panelRef.current;
+    if (!panel) return;
+    const position = () => {
+      setClamped({
+        x: Math.max(MARGIN, Math.min(ancre.x, window.innerWidth - panel.offsetWidth - MARGIN)),
+        y: Math.max(MARGIN, Math.min(ancre.y, window.innerHeight - panel.offsetHeight - MARGIN)),
+      });
+    };
+    position();
+    window.addEventListener("resize", position);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(position);
+    observer?.observe(panel);
+    return () => {
+      window.removeEventListener("resize", position);
+      observer?.disconnect();
+    };
   }, [ancre.x, ancre.y]);
 
   useEffect(() => {
@@ -122,7 +132,7 @@ export function AnchoredMenu({
       animate={{ opacity: 1, scale: 1 }}
       transition={{ duration: 0.12 }}
       style={{ left: (clamped ?? ancre).x, top: (clamped ?? ancre).y, width }}
-      className="fixed z-[80] space-y-0.5 rounded-[18px] border border-line bg-canvas p-1 shadow-[0_30px_80px_-30px_var(--accent)]"
+      className="fixed z-[80] max-h-[calc(100dvh-16px)] max-w-[calc(100vw-16px)] space-y-0.5 overflow-y-auto overscroll-contain rounded-[14px] border border-line bg-surface p-1 shadow-[0_8px_32px_-12px_var(--scrim)]"
     >
       {children}
     </motion.div>

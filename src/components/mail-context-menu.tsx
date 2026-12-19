@@ -140,35 +140,27 @@ export function MailContextMenu({
           initial={{ y: "100%" }}
           animate={{ y: 0 }}
           transition={{ type: "spring", stiffness: 320, damping: 32 }}
-          className="absolute inset-x-0 bottom-0 max-h-[80%] overflow-hidden rounded-t-[32px] border-t border-line bg-canvas shadow-[0_-20px_60px_-20px_rgba(40,20,80,0.35)]"
+          className="absolute inset-x-0 bottom-0 flex max-h-[90%] flex-col overflow-hidden rounded-t-3xl border-t border-line bg-surface"
         >
-          <div className="mx-auto mt-2.5 h-1 w-10 rounded-full bg-line" />
-          <div className="flex items-baseline justify-between px-5 pt-3 pb-2">
-            <h2 className="truncate text-[15px] font-bold tracking-tight text-ink">{mail.subject}</h2>
-            <button
-              type="button"
-              onClick={onClose}
-              className="ml-3 shrink-0 text-[11.5px] font-bold text-accent-ink"
-            >
-              Fermer
-            </button>
-          </div>
+          <h2 className="shrink-0 border-b border-line px-5 py-4 text-[15px] font-bold tracking-tight text-ink">
+            <span className="line-clamp-2 wrap-anywhere">{mail.subject}</span>
+          </h2>
           <div
             ref={sheetRef}
             role="menu"
             aria-label="Actions du message"
             onKeyDown={onKeyDown}
-            className="max-h-[52vh] space-y-0.5 overflow-y-auto no-scrollbar px-3 pb-1"
+            className="min-h-0 overflow-y-auto overscroll-contain px-3 py-1"
           >
             {actions.map((action) => (
               <MenuItem key={action.label} action={action} compact={false} onSelect={onClose} />
             ))}
           </div>
-          <div className="px-3 pt-2 pb-[calc(env(safe-area-inset-bottom,0px)+0.75rem)]">
+          <div className="shrink-0 border-t border-line px-3 pt-2 pb-[calc(env(safe-area-inset-bottom,0px)+0.75rem)]">
             <button
               type="button"
               onClick={onClose}
-              className="focus-ring min-h-11 w-full rounded-2xl border border-line text-[12.5px] font-bold text-ink-soft transition-colors hover:text-ink"
+              className="focus-ring min-h-11 w-full rounded-xl bg-surface-2 text-[13px] font-bold text-ink-soft transition-colors hover:text-ink"
             >
               Annuler
             </button>

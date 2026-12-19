@@ -229,7 +229,7 @@ export function ReleaseHistory({
         <div
           role="group"
           aria-label="Filtrer l'historique par catégorie"
-          className="flex flex-wrap gap-1.5"
+          className={mobile ? "grid grid-cols-2 gap-1.5" : "flex flex-wrap gap-1.5"}
         >
           <button
             type="button"
@@ -239,8 +239,8 @@ export function ReleaseHistory({
               setVisibleCount(initialVisible);
             }}
             className={cn(
-              "focus-ring rounded-full px-3 text-[11px] font-bold transition-colors",
-              mobile ? "min-h-9" : "h-7",
+              "focus-ring rounded-lg px-2 text-[11.5px] font-semibold transition-colors",
+              mobile ? "col-span-2 min-h-11" : "h-8",
               filter === "all"
                 ? "bg-accent-soft text-accent-ink ring-1 ring-accent-ring/60"
                 : "border border-line bg-surface text-ink-soft hover:border-accent-ring hover:text-ink",
@@ -261,8 +261,8 @@ export function ReleaseHistory({
                   setVisibleCount(initialVisible);
                 }}
                 className={cn(
-                  "focus-ring inline-flex items-center gap-1 rounded-full px-3 text-[11px] font-bold transition-colors",
-                  mobile ? "min-h-9" : "h-7",
+                  "focus-ring inline-flex items-center justify-center gap-1 rounded-lg px-1.5 text-[11.5px] font-semibold transition-colors",
+                  mobile ? "min-h-11" : "h-8",
                   active
                     ? "bg-accent-soft text-accent-ink ring-1 ring-accent-ring/60"
                     : "border border-line bg-surface text-ink-soft hover:border-accent-ring hover:text-ink",
@@ -290,7 +290,7 @@ export function ReleaseHistory({
                 aria-expanded={isOpen}
                 onClick={() => toggleVersion(entry.version)}
                 className={cn(
-                  "focus-ring flex w-full items-center justify-between gap-2 bg-surface-2/70 px-3.5 text-left transition-colors hover:bg-surface-2",
+                  "focus-ring flex w-full flex-wrap items-center gap-x-2 gap-y-1 bg-surface-2/70 px-3.5 text-left transition-colors hover:bg-surface-2",
                   mobile ? "min-h-12 py-2.5" : "py-2.5",
                 )}
               >
@@ -302,11 +302,6 @@ export function ReleaseHistory({
                     {isInstalled ? (
                       <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[10px] font-extrabold text-accent-ink">
                         Installée
-                      </span>
-                    ) : null}
-                    {entry.title ? (
-                      <span className="truncate text-[11.5px] font-semibold text-ink-soft">
-                        {entry.title}
                       </span>
                     ) : null}
                   </div>
@@ -321,6 +316,11 @@ export function ReleaseHistory({
                     strokeWidth={2.2}
                   />
                 </div>
+                {entry.title && (
+                  <span className="w-full text-[12px] leading-snug font-semibold wrap-anywhere text-ink-soft">
+                    {entry.title}
+                  </span>
+                )}
               </button>
 
               {isOpen ? (

@@ -157,7 +157,7 @@ export function ToggleRow({
 
 export function SectionTitle({ children, hint }: { children: React.ReactNode; hint?: string }) {
   return (
-    <div className="flex items-baseline justify-between px-5 pt-6 pb-2.5">
+    <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 px-5 pt-6 pb-2.5">
       <h2 className="text-[11px] font-bold tracking-[0.16em] text-ink-soft uppercase">{children}</h2>
       {hint ? <span className="text-[11px] text-ink-muted">{hint}</span> : null}
     </div>

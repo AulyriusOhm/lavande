@@ -260,8 +260,11 @@ function DesktopMain() {
   if (mode === "api" && phase === "empty") {
     const showWelcome = !welcomeDismissed && !isRemote();
     return (
-      <div data-desktop className="grid h-full w-full place-items-center bg-canvas p-6">
-        <div className="h-[min(760px,100%)] w-[min(900px,100%)] overflow-hidden rounded-[28px] border border-line bg-canvas shadow-xl shadow-black/10 dark:shadow-black/40">
+      <div data-desktop className="flex h-full w-full items-center justify-center bg-canvas p-3 sm:p-6">
+        <div
+          className="w-full max-w-[900px] overflow-hidden rounded-[24px] border border-line bg-canvas shadow-[0_12px_48px_-20px_var(--scrim)]"
+          style={{ height: showWelcome ? "min(560px, 100%)" : "min(760px, 100%)" }}
+        >
           {showWelcome ? (
             <WelcomeOnboarding
               variant="desktop"

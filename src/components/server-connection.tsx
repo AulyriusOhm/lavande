@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, Loader2, LogOut, Server, Unplug } from "lucide-react";
+import { AlertTriangle, Loader2, LogOut, Server } from "lucide-react";
 import { errorText, mailApi, type BackupInventory, type ClientBackupData } from "@/lib/api";
 import { collectLocalClientData, hasLocalDataToMigrate } from "@/lib/backup";
 import {
@@ -40,7 +40,13 @@ async function restartApp(): Promise<boolean> {
   }
 }
 
-export function ServerConnection({ variant = "mobile" }: { variant?: "mobile" | "desktop" }) {
+export function ServerConnection({
+  variant = "mobile",
+  setup = false,
+}: {
+  variant?: "mobile" | "desktop";
+  setup?: boolean;
+}) {
   const [state, setState] = useState<ConnectionState | null>(null);
   const [serverUrl, setServerUrl] = useState("");
   const [code, setCode] = useState("");
@@ -67,30 +73,27 @@ export function ServerConnection({ variant = "mobile" }: { variant?: "mobile" | 
     };
   }, []);
 
-  const apply = useCallback(
-    async (key: "connect" | "disconnect", action: () => Promise<ConnectionState>) => {
-      setBusy(key);
-      setError(null);
-      setNotice(null);
-      try {
-        const next = await action();
-        setState(next);
-        setServerUrl(next.serverUrl ?? "");
-        setCode("");
-        const restarted = await restartApp();
-        setNotice(
-          restarted
-            ? "Lavande redémarre pour appliquer le nouveau mode."
-            : "Redémarre Lavande pour appliquer le nouveau mode.",
-        );
-      } catch (failure) {
-        setError(errorText(failure));
-      } finally {
-        setBusy(null);
-      }
-    },
-    [],
-  );
+  const apply = useCallback(async (key: "connect" | "disconnect", action: () => Promise<ConnectionState>) => {
+    setBusy(key);
+    setError(null);
+    setNotice(null);
+    try {
+      const next = await action();
+      setState(next);
+      setServerUrl(next.serverUrl ?? "");
+      setCode("");
+      const restarted = await restartApp();
+      setNotice(
+        restarted
+          ? "Lavande redémarre pour appliquer le nouveau mode."
+          : "Redémarre Lavande pour appliquer le nouveau mode.",
+      );
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setBusy(null);
+    }
+  }, []);
 
   const finalize = useCallback(async (url: string, token: string) => {
     const next = await commitServerConnection(url, token);
@@ -164,70 +167,67 @@ export function ServerConnection({ variant = "mobile" }: { variant?: "mobile" | 
   const remote = state?.mode === "remote";
   const ready = serverUrl.trim() !== "" && code.trim().length === CODE_LENGTH;
   const field = mobile ? "min-h-11" : "";
-  const action = mobile ? "min-h-11 flex-1 rounded-full" : "";
+  const action = "h-auto min-h-11 max-w-full shrink py-2 whitespace-normal";
   const hint = "text-[12px] leading-relaxed font-medium text-ink-muted";
 
   return (
-    <div className="space-y-3">
-      <Surface className="p-3.5">
-        <SectionLabel>Mode de connexion</SectionLabel>
-        <div className="mt-1.5 flex flex-wrap items-center gap-2">
-          <Badge tone={remote ? "green" : "neutral"}>
-            {state === null ? "lecture…" : remote ? "Connecté au serveur" : "Mode local"}
-          </Badge>
-          {state?.serverUrl ? (
-            <span className="min-w-0 truncate font-mono text-[11.5px] font-semibold text-ink-muted">
-              {state.serverUrl}
-            </span>
-          ) : null}
-        </div>
-        <p className={cn("mt-2", hint)}>
-          {remote
-            ? "Cet appareil est connecté à ton serveur Lavande ; le service local reste arrêté."
-            : "Cet appareil relève tes boîtes en local. Appaire-le à un serveur Lavande pour partager comptes, planning et préférences avec le webmail et tes autres appareils."}
-        </p>
-        {remote ? (
-          confirmDisconnect ? (
-            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+    <div className="space-y-3 wrap-anywhere">
+      {(!setup || remote) && (
+        <Surface className="p-3.5">
+          <SectionLabel>Mode de connexion</SectionLabel>
+          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+            <Badge tone={remote ? "green" : "neutral"}>
+              {state === null ? "lecture…" : remote ? "Connecté au serveur" : "Mode local"}
+            </Badge>
+            {state?.serverUrl ? (
+              <span className="min-w-0 truncate font-mono text-[11.5px] font-semibold text-ink-muted">
+                {state.serverUrl}
+              </span>
+            ) : null}
+          </div>
+          <p className={cn("mt-2", hint)}>
+            {remote
+              ? "Cet appareil est connecté à ton serveur Lavande ; le service local reste arrêté."
+              : "Cet appareil relève tes boîtes en local. Appaire-le à un serveur Lavande pour partager comptes, planning et préférences avec le webmail et tes autres appareils."}
+          </p>
+          {remote ? (
+            confirmDisconnect ? (
+              <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                <DButton variant="danger" className={action} disabled={busy !== null} onClick={disconnect}>
+                  {busy === "disconnect" ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : (
+                    <LogOut className="size-3.5" />
+                  )}
+                  Confirmer la déconnexion (redémarre l'app)
+                </DButton>
+                <DButton
+                  variant="ghost"
+                  className={mobile ? "min-h-11 rounded-full" : ""}
+                  disabled={busy !== null}
+                  onClick={() => setConfirmDisconnect(false)}
+                >
+                  Annuler
+                </DButton>
+              </div>
+            ) : (
               <DButton
                 variant="danger"
-                className={action}
+                className={cn("mt-2.5", action)}
                 disabled={busy !== null}
-                onClick={disconnect}
+                onClick={() => setConfirmDisconnect(true)}
               >
                 {busy === "disconnect" ? (
                   <Loader2 className="size-3.5 animate-spin" />
                 ) : (
                   <LogOut className="size-3.5" />
                 )}
-                Confirmer la déconnexion (redémarre l'app)
+                Déconnecter du serveur
               </DButton>
-              <DButton
-                variant="ghost"
-                className={mobile ? "min-h-11 rounded-full" : ""}
-                disabled={busy !== null}
-                onClick={() => setConfirmDisconnect(false)}
-              >
-                Annuler
-              </DButton>
-            </div>
-          ) : (
-            <DButton
-              variant="danger"
-              className={cn("mt-2.5", action)}
-              disabled={busy !== null}
-              onClick={() => setConfirmDisconnect(true)}
-            >
-              {busy === "disconnect" ? (
-                <Loader2 className="size-3.5 animate-spin" />
-              ) : (
-                <LogOut className="size-3.5" />
-              )}
-              Déconnecter du serveur
-            </DButton>
-          )
-        ) : null}
-      </Surface>
+            )
+          ) : null}
+        </Surface>
+      )}
 
       {remote ? null : pendingMigration ? (
         <MigrationWizard
@@ -242,46 +242,56 @@ export function ServerConnection({ variant = "mobile" }: { variant?: "mobile" | 
           onCancel={() => setPendingMigration(null)}
         />
       ) : (
-        <Surface className="p-3.5">
-          <div className="flex items-center gap-1.5">
-            <Server className="size-3.5 text-ink-muted" />
-            <SectionLabel>Appairer un serveur</SectionLabel>
-          </div>
-          <p className={cn("mt-1.5", hint)}>
-            Dans le webmail, ouvre Réglages → Appareils connectés → Ajouter un appareil, puis
-            recopie ici l'URL et le code à 6 caractères.
+        <Surface className={setup ? "rounded-none border-0 bg-transparent" : "p-3.5"}>
+          {setup ? (
+            <p className="text-[13px] leading-relaxed font-medium text-ink-soft">
+              Retrouve les comptes, les tâches et les réglages de ton serveur sur cet appareil.
+            </p>
+          ) : (
+            <div className="flex items-center gap-1.5">
+              <Server className="size-3.5 text-ink-muted" />
+              <SectionLabel>Appairer un serveur</SectionLabel>
+            </div>
+          )}
+          <p className={cn("mt-2", hint)}>
+            Dans le webmail, ouvre <strong>Réglages → Appareils connectés → Ajouter un appareil</strong> pour
+            obtenir le code à 6 caractères.
           </p>
-          <div className="mt-2 space-y-2">
-            <TextInput
-              aria-label="URL du serveur"
-              className={field}
-              value={serverUrl}
-              placeholder="https://lavande.exemple"
-              autoComplete="off"
-              spellCheck={false}
-              onChange={(event) => setServerUrl(event.target.value)}
-            />
-            <TextInput
-              aria-label="Code d'appairage"
-              className={cn(field, "font-mono tracking-[0.2em] uppercase")}
-              maxLength={CODE_LENGTH}
-              value={code}
-              placeholder="ABC123"
-              autoComplete="off"
-              spellCheck={false}
-              onChange={(event) => setCode(event.target.value.toUpperCase())}
-            />
+          <div className="mt-5 space-y-4">
+            <label className="block space-y-1.5 text-[12.5px] font-semibold text-ink-soft">
+              <span>URL du serveur</span>
+              <TextInput
+                inputMode="url"
+                autoCapitalize="none"
+                aria-label="URL du serveur"
+                className={field}
+                value={serverUrl}
+                placeholder="https://lavande.exemple"
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(event) => setServerUrl(event.target.value)}
+              />
+            </label>
+            <label className="block space-y-1.5 text-[12.5px] font-semibold text-ink-soft">
+              <span>Code d'appairage</span>
+              <TextInput
+                aria-label="Code d'appairage"
+                className={cn(field, "font-mono tracking-[0.2em] uppercase")}
+                maxLength={CODE_LENGTH}
+                value={code}
+                placeholder="ABC123"
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(event) => setCode(event.target.value.toUpperCase())}
+              />
+            </label>
             <DButton
               variant="primary"
-              className={action}
+              className={cn(action, "shadow-none", mobile && "w-full")}
               disabled={busy !== null || !ready}
               onClick={() => void connect()}
             >
-              {busy === "connect" ? (
-                <Loader2 className="size-3.5 animate-spin" />
-              ) : (
-                <Unplug className="size-3.5" />
-              )}
+              {busy === "connect" && <Loader2 className="size-3.5 animate-spin" />}
               Connecter
             </DButton>
           </div>

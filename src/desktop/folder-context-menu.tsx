@@ -103,7 +103,7 @@ export function FolderContextMenu({
   }
 
   return (
-    <AnchoredMenu ancre={ancre} onClose={onClose} label="Actions du dossier">
+    <AnchoredMenu ancre={ancre} onClose={onClose} label="Actions du dossier" width={336}>
       {actions.map((action, index) => (
         <MenuItem key={index} action={action} compact />
       ))}

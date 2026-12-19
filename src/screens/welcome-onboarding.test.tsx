@@ -28,9 +28,8 @@ describe("WelcomeOnboarding (#98)", () => {
     const onAddAccount = vi.fn();
     render(<WelcomeOnboarding variant="desktop" onAddAccount={onAddAccount} />);
 
-    expect(screen.getByText("Bienvenue dans Lavande")).toBeTruthy();
-    expect(screen.getByText("Tes boîtes réunies")).toBeTruthy();
-    expect(screen.getByText("Agenda & Kanban intégrés")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Bienvenue dans Lavande" })).toBeTruthy();
+    expect(screen.getByText(/tes mails, ton agenda et tes tâches/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Connecter un serveur Lavande/ })).toBeNull();
     expect(hasCompletedWelcome()).toBe(false);
 

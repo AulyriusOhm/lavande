@@ -124,6 +124,7 @@ import { useMailStore } from "@/lib/store";
 import { MCP_SERVERS, mcpCounts } from "@/lib/mcp";
 import type { Mail } from "@/lib/mail";
 import { cn } from "@/lib/utils";
+import { AccentPreview } from "@/components/accent-preview";
 import { Avatar, Card, SectionTitle, ToggleRow } from "@/components/ui/primitives";
 import { CaldavCollectionPicker } from "@/components/caldav-collection-picker";
 import { FolderRow } from "@/components/folder-row";
@@ -560,18 +561,18 @@ export function SettingsScreen({
       {openGroup === "comptes" ? (
         <>
           <BlurFade delay={0.05}>
-            <Card className="mx-5 mt-5 flex items-center gap-3 p-3.5">
+            <Card className="mx-5 mt-5 flex flex-wrap items-center gap-3 p-3.5">
               <Avatar
                 name={accounts.find((entry) => entry.id === account)?.label ?? "Compte"}
                 size={48}
                 rounded="rounded-2xl"
                 tone={0}
               />
-              <div className="min-w-0 flex-1 leading-tight">
-                <p className="truncate text-[14px] font-bold text-ink">
+              <div className="min-w-0 flex-1 basis-36 leading-tight wrap-anywhere">
+                <p className="text-[14px] font-bold text-ink">
                   {accounts.find((entry) => entry.id === account)?.label ?? "Tous les comptes"}
                 </p>
-                <p className="truncate text-[11.5px] font-medium text-ink-muted">
+                <p className="mt-1 text-[12px] font-medium text-ink-muted">
                   {accounts.find((entry) => entry.id === account)?.email ??
                     `${accounts.length} compte${accounts.length > 1 ? "s" : ""}`}
                 </p>
@@ -583,7 +584,7 @@ export function SettingsScreen({
                   if (target) setSignatureAccount(target.id);
                   signaturesRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
                 }}
-                className="focus-ring inline-flex min-h-11 shrink-0 items-center gap-1 rounded-full bg-accent-soft px-3 py-1.5 text-[11px] font-bold text-accent-ink transition-colors hover:bg-accent-soft/80"
+                className="focus-ring inline-flex min-h-11 grow items-center justify-center gap-2 rounded-xl bg-accent-soft px-3 py-2 text-[12.5px] font-semibold text-accent-ink hover:bg-accent-ring/40"
               >
                 <PenLine className="size-3.5" />
                 Signature e-mail
@@ -598,14 +599,14 @@ export function SettingsScreen({
                 <div key={item.id}>
                   <div
                     className={cn(
-                      "flex items-center gap-1 pr-1.5 transition-colors",
+                      "flex flex-wrap items-center justify-end gap-1 pr-1.5 transition-colors",
                       item.id === account && "bg-accent-soft/40",
                     )}
                   >
                     <button
                       type="button"
                       onClick={onOpenAccounts}
-                      className="focus-row flex min-w-0 flex-1 items-center gap-3 py-3 pr-1 pl-3.5 text-left transition-colors hover:bg-surface-2/70"
+                      className="focus-row flex min-w-0 flex-1 basis-full items-center gap-2 py-3 pr-1 pl-3.5 text-left min-[400px]:basis-56 transition-colors hover:bg-surface-2/70"
                     >
                       <span
                         className="grid size-8 shrink-0 place-items-center rounded-xl text-[11px] font-black"
@@ -614,14 +615,14 @@ export function SettingsScreen({
                         {item.label[0]}
                       </span>
                       <span className="min-w-0 flex-1 leading-tight">
-                        <span className="block truncate text-[12.5px] font-bold text-ink">{item.label}</span>
-                        <span className="block truncate text-[12px] font-medium text-ink-muted">{item.email}</span>
+                        <span className="block wrap-anywhere text-[12.5px] font-bold text-ink">{item.label}</span>
+                        <span className="block wrap-anywhere text-[12px] font-medium text-ink-muted">{item.email}</span>
+                        {item.needsReauth && (
+                          <span className="mt-1 block text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                            {item.oauth ? "Connexion expirée" : "Mot de passe requis"}
+                          </span>
+                        )}
                       </span>
-                      {item.needsReauth ? (
-                        <span className="shrink-0 rounded-full bg-amber-500/14 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
-                          {item.oauth ? "Connexion expirée" : "Mot de passe requis"}
-                        </span>
-                      ) : null}
                       {unreadFor(item.id) > 0 && (
                         <span className="rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-bold text-accent-ink">
                           {unreadFor(item.id)}
@@ -1160,22 +1161,10 @@ export function SettingsScreen({
 
       {openGroup === "apparence" ? (
         <>
-          <SectionTitle hint="personnalisable">Couleur d'accent</SectionTitle>
+          <SectionTitle hint={accent.toUpperCase()}>Couleur d'accent</SectionTitle>
           <BlurFade delay={0.08}>
             <Card className="mx-5 p-4">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <span className="grid size-7 place-items-center rounded-xl bg-accent-soft text-accent-ink">
-                    <Palette className="size-3.5" />
-                  </span>
-                  <p className="text-[12.5px] font-bold text-ink">Couleur d'accent</p>
-                </div>
-                <span className="font-mono text-[11px] font-semibold tracking-wide text-ink-muted uppercase">
-                  {accent}
-                </span>
-              </div>
-
-              <div className="mt-2.5 flex flex-wrap gap-0.5">
+              <div className="grid grid-cols-5 justify-items-center gap-y-1">
                 {ACCENT_PRESETS.map((preset) => {
                   const selected = preset.value.toLowerCase() === accent.toLowerCase();
                   return (
@@ -1215,24 +1204,13 @@ export function SettingsScreen({
                     type="color"
                     value={accent}
                     onChange={(event) => setAccent(event.target.value)}
-                    className="absolute inset-0 cursor-pointer opacity-0"
+                    className="absolute inset-0 size-full cursor-pointer opacity-0"
                     aria-label="Choisir une couleur personnalisée"
                   />
                 </label>
               </div>
 
-              <div className="mt-4 flex items-center gap-2 rounded-2xl bg-surface-2 p-3">
-                <Avatar name="C" tone={0} size={32} />
-                <div className="min-w-0 flex-1 leading-tight">
-                  <p className="text-[12px] font-bold text-ink">Aperçu de l'accent</p>
-                  <p className="text-[12px] leading-relaxed font-medium text-ink-muted">
-                    Boutons, badges et surlignages suivent cette teinte
-                  </p>
-                </div>
-                <span className="shrink-0 rounded-full bg-accent px-2.5 py-1 text-[10px] font-bold text-accent-contrast">
-                  {accent}
-                </span>
-              </div>
+              <AccentPreview />
             </Card>
           </BlurFade>
 
@@ -1737,7 +1715,7 @@ export function SettingsScreen({
                 checked={decision.enabled}
                 onChange={(value) => updateDecision({ enabled: value })}
               />
-              <div role="group" aria-label="Fournisseur du modèle de décision" className="flex flex-wrap gap-1.5">
+              <div role="group" aria-label="Fournisseur du modèle de décision" className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
                 {DECISION_PROVIDERS.map((entry) => (
                   <button
                     key={entry.id}
@@ -1745,7 +1723,7 @@ export function SettingsScreen({
                     aria-pressed={decision.provider === entry.id}
                     onClick={() => pickDecisionProvider(entry.id)}
                     className={cn(
-                      "focus-ring min-h-11 rounded-full border px-3 text-[12px] font-bold transition-colors",
+                      "focus-ring min-h-11 rounded-xl border px-2 text-[12px] font-semibold wrap-anywhere transition-colors",
                       decision.provider === entry.id
                         ? "border-accent bg-accent-soft text-accent-ink"
                         : "border-line bg-surface text-ink-soft",
@@ -2213,7 +2191,7 @@ export function SettingsScreen({
                     ? "Google Cloud Vertex AI répond par le démon (clé API Express Mode ou compte de service JSON avec jeton OAuth2 auto-renouvelé)."
                     : "Branche un modèle compatible OpenAI pour les suggestions de réponse, la réécriture et les résumés. Sans configuration, Lavande propose des réponses locales."}
               </p>
-              <div role="group" aria-label="Fournisseur du modèle IA" className="flex flex-wrap gap-1.5">
+              <div role="group" aria-label="Fournisseur du modèle IA" className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
                 {LLM_PROVIDERS.map((entry) => (
                   <button
                     key={entry.id}
@@ -2221,7 +2199,7 @@ export function SettingsScreen({
                     aria-pressed={providerOf(llm) === entry.id}
                     onClick={() => pickProvider(entry.id)}
                     className={cn(
-                      "focus-ring min-h-11 rounded-full border px-3 text-[12px] font-bold transition-colors",
+                      "focus-ring min-h-11 rounded-xl border px-2 text-[12px] font-semibold wrap-anywhere transition-colors",
                       providerOf(llm) === entry.id
                         ? "border-accent bg-accent-soft text-accent-ink"
                         : "border-line bg-surface text-ink-soft",

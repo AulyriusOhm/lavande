@@ -167,6 +167,7 @@ import { useMailStore } from "@/lib/store";
 import { detectModKey } from "@/lib/shortcuts";
 import { shortcutCatalog } from "@/lib/app-shortcuts";
 import { cn } from "@/lib/utils";
+import { AccentPreview } from "@/components/accent-preview";
 import { Avatar, Switch, ToggleRow } from "@/components/ui/primitives";
 import { FolderRow } from "@/components/folder-row";
 import { SignatureEditor } from "@/components/signature-editor";
@@ -2078,7 +2079,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
               </Block>
 
               <Block id="apparence" label="Apparence" hint={brand}>
-                <div className="grid gap-3 md:grid-cols-2">
+                <div className="grid gap-3 min-[1080px]:grid-cols-2">
                   <Surface className="p-4">
                     <SectionLabel>Thème</SectionLabel>
                     <div className="mt-2 grid grid-cols-3 gap-1.5">
@@ -2129,8 +2130,12 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                       />
                     </div>
 
-                    <SectionLabel className="mt-4">Couleur d'accent</SectionLabel>
-                    <div className="mt-2 grid grid-cols-3 gap-1.5">
+                    <SectionLabel className="mt-4">Aperçu</SectionLabel>
+                    <AccentPreview />
+                  </Surface>
+                  <Surface className="@container p-4">
+                    <SectionLabel>Couleur d'accent</SectionLabel>
+                    <div className="mt-2 grid grid-cols-2 gap-1.5 @min-[396px]:grid-cols-3">
                       {ACCENT_PRESETS.map((preset) => {
                         const selected = preset.value.toLowerCase() === accent.toLowerCase();
                         return (
@@ -2140,7 +2145,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                             aria-pressed={selected}
                             onClick={() => setAccent(preset.value)}
                             className={cn(
-                              "focus-ring flex h-9 items-center gap-1.5 rounded-[12px] border px-2 text-[11px] font-bold transition-colors duration-200",
+                              "focus-ring flex min-h-10 items-center gap-1.5 rounded-xl border px-2 py-1 text-left text-[12px] font-semibold transition-colors",
                               selected
                                 ? "border-accent-ring bg-accent-soft text-accent-ink"
                                 : "border-line bg-surface text-ink-soft hover:border-accent-ring hover:text-ink",
@@ -2150,7 +2155,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                               className="size-3.5 shrink-0 rounded-full"
                               style={{ backgroundColor: preset.value }}
                             />
-                            <span className="truncate">{preset.name}</span>
+                            <span>{preset.name}</span>
                             {selected ? <Check className="ml-auto size-3 shrink-0" strokeWidth={3} /> : null}
                           </button>
                         );
@@ -2171,7 +2176,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                           value={accent}
                           aria-label="Couleur personnalisée"
                           onChange={(event) => setAccent(event.target.value)}
-                          className="absolute inset-0 cursor-pointer opacity-0"
+                          className="absolute inset-0 size-full cursor-pointer opacity-0"
                         />
                       </label>
                       <TextInput
@@ -2184,33 +2189,6 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                         <RotateCcw className="size-3.5" />
                         Réinitialiser
                       </DButton>
-                    </div>
-                  </Surface>
-
-                  <Surface className="p-4">
-                    <SectionLabel>Aperçu</SectionLabel>
-                    <div className="mt-3 space-y-3">
-                      <div className="flex items-center gap-2">
-                        <span className="size-7 shrink-0 rounded-full bg-accent shadow-[0_8px_20px_-8px_var(--accent)]" />
-                        <span className="rounded-md bg-accent-soft px-2 py-0.5 text-[10px] font-bold text-accent-ink">
-                          badge accent
-                        </span>
-                        <span className="text-[12px] font-bold text-accent-ink">texte accent-ink</span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <DButton variant="primary" size="sm">
-                          Bouton principal
-                        </DButton>
-                        <DButton variant="soft" size="sm">
-                          Secondaire
-                        </DButton>
-                      </div>
-                      <div className="flex items-center gap-2 rounded-[16px] border border-accent-ring/50 bg-accent-soft/40 px-2.5 py-2">
-                        <Lock className="size-3.5 shrink-0 text-accent-ink" />
-                        <span className="truncate text-[10.5px] font-semibold text-accent-ink">
-                          ligne accentuée · {accent}
-                        </span>
-                      </div>
                     </div>
                   </Surface>
                 </div>
