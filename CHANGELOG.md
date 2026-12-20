@@ -20,6 +20,17 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [1.0.3] — 2026-12-20 — Couleurs des libellés Gmail et connexion simplifiée
+
+Les libellés Gmail affichent désormais leurs couleurs dans les dossiers et sur tes messages. En mode serveur ou webmail, ajouter un compte Gmail se fait directement avec un mot de passe d'application, sans configuration Google Cloud.
+
+### Nouveautés
+- **Couleurs des libellés Gmail** — Les libellés colorés définis dans Gmail s'affichent avec leur couleur d'origine dans la liste des dossiers et sous forme de pastilles sur les conversations et dans le lecteur, sur PC, mobile et webmail.
+- **Identifiants OAuth Google dans les réglages avancés** — Les administrateurs d'un serveur Lavande peuvent enregistrer ou retirer un client Google « Application Web » directement depuis les options avancées de Réglages → Comptes, sans modifier la configuration du serveur.
+
+### Améliorations
+- **Ajout d'un compte Gmail simplifié en mode serveur** — Lorsque le serveur ne dispose pas de client Google Cloud configuré, l'assistant propose directement la connexion par mot de passe d'application avec un lien vers la page Google dédiée, et replie l'option OAuth2 avancée.
+
 ## [1.0.2] — 2026-12-19 — Nouvel accueil et menus plus lisibles
 
 Dès le premier lancement, choisis entre ajouter une boîte mail et connecter ton serveur Lavande. Les réglages et les menus restent lisibles même sur les petits écrans.
