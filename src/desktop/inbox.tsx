@@ -153,6 +153,7 @@ import { useAttachmentActions } from "@/desktop/use-attachment-actions";
 import { EmptyTrashButton } from "@/components/empty-trash";
 import { HiddenFoldersRail } from "@/components/folder-row";
 import { useFolderTree } from "@/components/folder-tree";
+import { FolderLabelPills } from "@/components/folder-label-pills";
 import { moveFolderPath } from "@/lib/folder-tree";
 import {
   Badge,
@@ -343,6 +344,7 @@ function ActionIcon({ action, size }: { action: QuickAction; size: string }) {
 function RailItem({
   active,
   icon,
+  color,
   label,
   count,
   onClick,
@@ -352,6 +354,7 @@ function RailItem({
 }: {
   active: boolean;
   icon: React.ReactNode;
+  color?: string | null;
   label: string;
   count: number;
   onClick?: () => void;
@@ -359,6 +362,15 @@ function RailItem({
   expanded?: boolean;
   onToggle?: () => void;
 }) {
+  const iconContent = color ? (
+    <span
+      data-folder-color={color}
+      className="size-2.5 rounded-full ring-1 ring-black/10 dark:ring-white/15"
+      style={{ backgroundColor: color }}
+    />
+  ) : (
+    icon
+  );
   const row = onClick ? (
     <button
       type="button"
@@ -369,7 +381,7 @@ function RailItem({
         active ? "bg-accent-soft text-accent-ink" : "text-ink-soft hover:bg-surface hover:text-ink",
       )}
     >
-      <span className="grid w-4 shrink-0 place-items-center">{icon}</span>
+      <span className="grid w-4 shrink-0 place-items-center">{iconContent}</span>
       <span className="truncate">{label}</span>
       {count > 0 ? (
         <span
@@ -384,7 +396,7 @@ function RailItem({
     </button>
   ) : (
     <span className="flex h-9 min-w-0 flex-1 items-center gap-2.5 truncate rounded-[11px] px-2.5 text-[12.5px] font-semibold text-ink-muted">
-      <span className="grid w-4 shrink-0 place-items-center">{icon}</span>
+      <span className="grid w-4 shrink-0 place-items-center">{iconContent}</span>
       <span className="truncate">{label}</span>
     </span>
   );
@@ -1415,6 +1427,7 @@ const ThreadRow = memo(function ThreadRow({
                 {replyBadgeLabel(replyStatus)}
               </span>
             ) : null}
+            <FolderLabelPills labels={thread.labels} max={3} compact />
             {aiMode && suspect ? (
               <span className="inline-flex shrink-0 items-center rounded-full bg-rose-500/12 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300">
                 Suspect
@@ -3010,6 +3023,7 @@ export function DesktopInbox({
                         label={entry?.label ?? row.node.name}
                         count={count}
                         icon={<Icon className="size-4" />}
+                        color={entry?.color}
                         depth={row.depth}
                         expanded={row.expanded}
                         onToggle={row.hasChildren ? row.toggle : undefined}
@@ -3032,6 +3046,7 @@ export function DesktopInbox({
                       label={entry.label}
                       count={folderStats("other", entry.path).unread}
                       icon={<FOLDER_ICONS.other className="size-4" />}
+                      color={entry.color}
                     />
                   ))}
                 </HiddenFoldersRail>

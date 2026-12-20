@@ -9,6 +9,7 @@ import type { Account } from "@/lib/accounts";
 import { cn } from "@/lib/utils";
 import { Avatar } from "@/components/ui/primitives";
 import { PgpBadge } from "@/components/ui/pgp-badge";
+import { FolderLabelPills } from "@/components/folder-label-pills";
 import { SwipeAction, type SwipeActionDef } from "@/components/ui/swipe-action";
 import { ShinyText } from "@/components/ui/animated-text";
 import {
@@ -381,6 +382,7 @@ function ThreadRowView({
                 ))}
               </div>
             )}
+            <FolderLabelPills labels={thread.labels} max={2} compact />
             <span className={cn("ml-auto flex min-h-[21px] shrink-0 items-center gap-1.5 text-[11.5px]", unread ? "font-bold text-accent dark:text-accent-ink" : "font-[550] text-ink-muted")}>
               {decision?.category === "calendar_invite" && <CalendarDays className="size-[13px]" />}
               {mail.pgp !== "none" ? (

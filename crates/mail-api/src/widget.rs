@@ -270,6 +270,8 @@ mod tests {
             last_sync_at: None,
             modseq: None,
             delimiter: Some("/".to_string()),
+            color: None,
+            text_color: None,
         }
     }
 

@@ -251,6 +251,13 @@ export type ApiMessage = {
   attachments: ApiAttachment[];
 };
 
+export type ApiFolderLabel = {
+  path: string;
+  name: string;
+  color: string;
+  text_color?: string | null;
+};
+
 export type ApiThread = {
   id: string;
   account_id: string;
@@ -265,6 +272,7 @@ export type ApiThread = {
   subject: string;
   preview: string;
   sent_reply?: ApiMessage | null;
+  labels?: ApiFolderLabel[];
 };
 
 export type ApiFolder = {
@@ -277,6 +285,10 @@ export type ApiFolder = {
   last_sync_at: string | null;
   /** Délimiteur de hiérarchie IMAP ; `null` quand le serveur n'en publie pas. */
   delimiter?: string | null;
+  /** Couleur de fond hex (`#rrggbb`) d'un libellé Gmail, si définie. */
+  color?: string | null;
+  /** Couleur de texte hex (`#rrggbb`) associée au libellé Gmail, si définie. */
+  text_color?: string | null;
 };
 
 export type ApiFolderCount = {
@@ -458,6 +470,19 @@ export type ApiOAuthStatus = {
   status: "pending" | "code_received" | "done" | "failed";
   account_id?: string;
   error?: string;
+};
+
+export type OAuthProviderStatus = {
+  provider: "google" | "microsoft";
+  configured: boolean;
+  source: "env" | "saved" | "none";
+  client_id?: string | null;
+  has_secret: boolean;
+};
+
+export type OAuthProvidersResponse = {
+  redirect_uri: string;
+  providers: OAuthProviderStatus[];
 };
 
 /**
@@ -1655,6 +1680,22 @@ export const mailApi = {
 
   oauthStatus: (session: string) =>
     request<ApiOAuthStatus>(`/oauth/status?session=${encodeURIComponent(session)}`),
+
+  oauthProviders: () => request<OAuthProvidersResponse>("/oauth/providers"),
+
+  saveOAuthProvider: (
+    provider: "google" | "microsoft",
+    input: { client_id: string; client_secret?: string },
+  ) =>
+    request<OAuthProviderStatus>(`/oauth/providers/${encodeURIComponent(provider)}`, {
+      method: "PUT",
+      body: input,
+    }),
+
+  deleteOAuthProvider: (provider: "google" | "microsoft") =>
+    request<OAuthProviderStatus>(`/oauth/providers/${encodeURIComponent(provider)}`, {
+      method: "DELETE",
+    }),
 
   copilotStart: (clientId?: string) =>
     request<ApiCopilotStart>("/ai/copilot/start", {

@@ -3,10 +3,10 @@
 
 use std::sync::Arc;
 
-use axum::extract::{Query, State};
-use axum::routing::{get, post};
+use axum::extract::{Path, Query, State};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::dto::ApiJson;
 use crate::error::ApiError;
@@ -39,6 +39,11 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/api/oauth/device/start", post(device_start))
         .route("/api/oauth/device/reconnect", post(device_reconnect))
         .route("/api/oauth/device/poll", post(device_poll))
+        .route("/api/oauth/providers", get(list_providers))
+        .route(
+            "/api/oauth/providers/{provider}",
+            put(save_provider).delete(delete_provider),
+        )
 }
 
 async fn start(
@@ -120,4 +125,132 @@ async fn device_poll(
         crate::events::watch_all(&state).await;
     }
     Ok(Json(response))
+}
+
+#[derive(Serialize)]
+pub struct OAuthProviderStatus {
+    pub provider: &'static str,
+    pub configured: bool,
+    /// `"env"` (variable serveur), `"saved"` (coffre chiffré) ou `"none"`.
+    pub source: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    pub has_secret: bool,
+}
+
+#[derive(Serialize)]
+pub struct OAuthProvidersResponse {
+    pub redirect_uri: String,
+    pub providers: Vec<OAuthProviderStatus>,
+}
+
+#[derive(Deserialize)]
+pub struct SaveOAuthProviderRequest {
+    pub client_id: String,
+    #[serde(default)]
+    pub client_secret: Option<String>,
+}
+
+fn canonical_provider(raw: &str) -> Result<&'static str, ApiError> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "google" => Ok("google"),
+        "microsoft" => Ok("microsoft"),
+        other => Err(ApiError::bad_request(
+            "config",
+            format!("fournisseur OAuth2 inconnu : « {other} »"),
+        )),
+    }
+}
+
+async fn provider_status(
+    state: &AppState,
+    provider: &'static str,
+) -> Result<OAuthProviderStatus, ApiError> {
+    let (env_id, env_secret) = oauth_flow::env_provider_credentials(provider);
+    if let Some(id) = env_id {
+        return Ok(OAuthProviderStatus {
+            provider,
+            configured: true,
+            source: "env",
+            client_id: Some(id),
+            has_secret: env_secret.is_some(),
+        });
+    }
+    if let Some((saved_id, saved_secret)) = state.oauth_provider_credentials(provider).await? {
+        return Ok(OAuthProviderStatus {
+            provider,
+            configured: true,
+            source: "saved",
+            client_id: Some(saved_id),
+            has_secret: !saved_secret.is_empty(),
+        });
+    }
+    Ok(OAuthProviderStatus {
+        provider,
+        configured: false,
+        source: "none",
+        client_id: None,
+        has_secret: false,
+    })
+}
+
+async fn list_providers(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<OAuthProvidersResponse>, ApiError> {
+    let mut providers = Vec::with_capacity(2);
+    for provider in ["google", "microsoft"] {
+        providers.push(provider_status(&state, provider).await?);
+    }
+    Ok(Json(OAuthProvidersResponse {
+        redirect_uri: format!("{}/api/oauth/callback", state.public_url()),
+        providers,
+    }))
+}
+
+async fn save_provider(
+    State(state): State<Arc<AppState>>,
+    Path(raw_provider): Path<String>,
+    ApiJson(request): ApiJson<SaveOAuthProviderRequest>,
+) -> Result<Json<OAuthProviderStatus>, ApiError> {
+    let provider = canonical_provider(&raw_provider)?;
+    let client_id = request.client_id.trim();
+    if client_id.is_empty() {
+        return Err(ApiError::bad_request(
+            "config",
+            "l'identifiant d'application (client_id) est obligatoire",
+        ));
+    }
+    let existing_secret = state
+        .oauth_provider_credentials(provider)
+        .await?
+        .map(|(_, secret)| secret)
+        .unwrap_or_default();
+    let client_secret = match request.client_secret.as_deref().map(str::trim) {
+        Some(secret) if !secret.is_empty() => secret.to_string(),
+        _ => existing_secret,
+    };
+    if provider == "google"
+        && !oauth_flow::is_loopback_url(state.public_url())
+        && client_secret.is_empty()
+    {
+        return Err(ApiError::bad_request(
+            "config",
+            "un client Google « Application Web » exige aussi le secret du client (client_secret)",
+        ));
+    }
+    state
+        .set_oauth_provider_credentials(provider, client_id, &client_secret)
+        .await?;
+    tracing::info!(provider, "identifiants OAuth2 du fournisseur enregistrés");
+    Ok(Json(provider_status(&state, provider).await?))
+}
+
+async fn delete_provider(
+    State(state): State<Arc<AppState>>,
+    Path(raw_provider): Path<String>,
+) -> Result<Json<OAuthProviderStatus>, ApiError> {
+    let provider = canonical_provider(&raw_provider)?;
+    state.remove_oauth_provider_credentials(provider).await?;
+    tracing::info!(provider, "identifiants OAuth2 du fournisseur supprimés");
+    Ok(Json(provider_status(&state, provider).await?))
 }

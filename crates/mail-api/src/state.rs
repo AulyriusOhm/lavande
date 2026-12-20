@@ -915,6 +915,72 @@ impl AppState {
         self.secrets.delete(BACKUP_SECRET_ID).await
     }
 
+    pub async fn oauth_provider_credentials(
+        &self,
+        provider: &str,
+    ) -> Result<Option<(String, String)>, ApiError> {
+        let key = format!("oauth:provider:{}", provider.to_ascii_lowercase());
+        match self.secrets.get(&key).await? {
+            Some(AccountSecrets::OAuthProvider {
+                client_id,
+                client_secret,
+            }) => {
+                let id = client_id.trim().to_string();
+                let secret = client_secret.trim().to_string();
+                Ok((!id.is_empty()).then_some((id, secret)))
+            }
+            Some(_) => Err(ApiError::internal(
+                "oauth",
+                "secret fournisseur OAuth2 incompatible",
+            )),
+            None => Ok(None),
+        }
+    }
+
+    pub async fn set_oauth_provider_credentials(
+        &self,
+        provider: &str,
+        client_id: &str,
+        client_secret: &str,
+    ) -> Result<(), ApiError> {
+        let key = format!("oauth:provider:{}", provider.to_ascii_lowercase());
+        self.secrets
+            .put(
+                &key,
+                &AccountSecrets::OAuthProvider {
+                    client_id: client_id.trim().to_string(),
+                    client_secret: client_secret.trim().to_string(),
+                },
+            )
+            .await
+    }
+
+    pub async fn remove_oauth_provider_credentials(&self, provider: &str) -> Result<(), ApiError> {
+        let key = format!("oauth:provider:{}", provider.to_ascii_lowercase());
+        self.secrets.delete(&key).await
+    }
+
+    /// Fournisseurs OAuth2 prêts sur ce serveur (variable d'environnement ou
+    /// identifiants enregistrés dans le coffre).
+    pub async fn configured_oauth_providers(&self) -> Vec<&'static str> {
+        let mut providers = Vec::new();
+        for provider in ["google", "microsoft"] {
+            let has_env = crate::oauth_flow::env_provider_credentials(provider)
+                .0
+                .is_some();
+            let has_saved = self
+                .oauth_provider_credentials(provider)
+                .await
+                .ok()
+                .flatten()
+                .is_some();
+            if has_env || has_saved {
+                providers.push(provider);
+            }
+        }
+        providers
+    }
+
     pub async fn decision_api_key(&self) -> Result<Option<String>, ApiError> {
         match self.secrets.get(decision::SECRET_ID).await? {
             Some(AccountSecrets::AiDecision { api_key }) => {

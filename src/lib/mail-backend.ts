@@ -9,7 +9,7 @@ import type { ApiAccount, ApiFolder, ApiMessage, ApiThread, ApiFolderRole, SendI
 import type { Account } from "@/lib/accounts";
 import type { ComposeDraft } from "@/lib/draft";
 import { formatBytes } from "@/lib/draft";
-import type { FolderId, Mail, MailSource } from "@/lib/mail";
+import type { FolderId, FolderLabel, Mail, MailSource } from "@/lib/mail";
 import { TONES, UNIFIED_FOLDERS, folderLabel, splitAddresses } from "@/lib/mail";
 import { ensureHtml, htmlToText } from "@/lib/rich-text";
 
@@ -34,6 +34,8 @@ export type FolderRecord = {
   name: string;
   role: FolderId;
   delimiter?: string | null;
+  color?: string | null;
+  textColor?: string | null;
 };
 
 export type FolderOption = {
@@ -41,6 +43,8 @@ export type FolderOption = {
   label: string;
   path: string;
   delimiter?: string | null;
+  color?: string | null;
+  textColor?: string | null;
 };
 
 export function toAccount(account: ApiAccount, index: number): Account {
@@ -70,6 +74,8 @@ export function toFolderRecord(folder: ApiFolder): FolderRecord {
     name: folder.name,
     role: ROLE_TO_FOLDER[folder.role],
     delimiter: folder.delimiter ?? null,
+    color: folder.color ?? null,
+    textColor: folder.text_color ?? null,
   };
 }
 
@@ -109,6 +115,8 @@ export function folderOptions(records: FolderRecord[], accountId: string): Folde
       path: record.path,
       label: record.role === "other" ? record.name : folderLabel(record.role),
       delimiter: record.delimiter ?? null,
+      color: record.color ?? null,
+      textColor: record.textColor ?? null,
     });
   }
   return options;
@@ -312,11 +320,23 @@ export function threadToMails(
   folderIndex?: ReadonlyMap<string, FolderRecord>,
 ): Mail[] {
   const index = folderIndex ?? buildFolderRecordIndex(records);
-  const list = thread.messages.map((message) => messageToMail(message, records, index));
+  const labels: FolderLabel[] | undefined =
+    thread.labels && thread.labels.length > 0
+      ? thread.labels.map((label) => ({
+          path: label.path,
+          name: label.name,
+          color: label.color,
+          textColor: label.text_color ?? null,
+        }))
+      : undefined;
+  const list = thread.messages.map((message) => {
+    const mail = messageToMail(message, records, index);
+    return labels ? { ...mail, labels } : mail;
+  });
   if (thread.sent_reply) {
     const reply = messageToMail(thread.sent_reply, records, index);
     if (!list.some((entry) => entry.id === reply.id)) {
-      list.push(reply);
+      list.push(labels ? { ...reply, labels } : reply);
     }
   }
   return list;

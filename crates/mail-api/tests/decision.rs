@@ -1021,6 +1021,8 @@ async fn idle_triage_follows_the_configured_recent_mail_count() {
                 last_sync_at: None,
                 modseq: None,
                 delimiter: Some("/".to_string()),
+                color: None,
+                text_color: None,
             }],
         )
         .await
@@ -1144,6 +1146,8 @@ async fn idle_triage_keeps_the_newest_uids_of_a_descending_batch() {
                 last_sync_at: None,
                 modseq: None,
                 delimiter: Some("/".to_string()),
+                color: None,
+                text_color: None,
             }],
         )
         .await

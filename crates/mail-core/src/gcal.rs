@@ -423,7 +423,7 @@ fn text(value: Option<&str>) -> Option<String> {
 
 /// The token endpoint names the provider: only the Google one reaches the
 /// Calendar API.
-fn google_account(token_endpoint: &str) -> bool {
+pub(crate) fn google_account(token_endpoint: &str) -> bool {
     token_endpoint
         .trim()
         .trim_end_matches('/')

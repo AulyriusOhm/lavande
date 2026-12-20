@@ -351,6 +351,8 @@ pub async fn list_folders(
             last_sync_at: None,
             modseq: None,
             delimiter,
+            color: None,
+            text_color: None,
         });
     }
     Ok(folders)
@@ -593,6 +595,8 @@ fn record_sync(
         last_sync_at: Some(Utc::now()),
         modseq,
         delimiter: stored.and_then(|folder| folder.delimiter.clone()),
+        color: stored.and_then(|folder| folder.color.clone()),
+        text_color: stored.and_then(|folder| folder.text_color.clone()),
     })
 }
 
@@ -2090,6 +2094,8 @@ mod tests {
             last_sync_at: None,
             modseq: Some(9),
             delimiter: None,
+            color: None,
+            text_color: None,
         };
         assert_eq!(resumable_modseq(None, false), None);
         assert_eq!(resumable_modseq(Some(&folder), true), None);

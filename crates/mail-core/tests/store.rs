@@ -28,6 +28,8 @@ fn open() -> Store {
             last_sync_at: None,
             modseq: None,
             delimiter: None,
+            color: None,
+            text_color: None,
         };
         store.upsert_folder(&folder).expect("folder");
     }
@@ -514,6 +516,8 @@ fn threads_in_folder_attaches_newer_sent_reply_without_altering_counts() {
             uidnext: 10,
             modseq: None,
             last_sync_at: None,
+            color: None,
+            text_color: None,
         })
         .expect("dossier Sent");
 
@@ -1081,6 +1085,8 @@ fn delete_folder_drops_the_folder_and_its_messages() {
         last_sync_at: Some(date(10)),
         modseq: Some(90060115205545359),
         delimiter: None,
+        color: None,
+        text_color: None,
     };
     store.upsert_folder(&custom).expect("folder");
     let mut first = message(1, "t1", "Marc", "A", 10);
@@ -1596,6 +1602,8 @@ fn eviction_drops_old_bodies_but_keeps_the_preview() {
             last_sync_at: None,
             modseq: None,
             delimiter: None,
+            color: None,
+            text_color: None,
         })
         .expect("brouillons");
 
@@ -2071,6 +2079,8 @@ fn add_folder(store: &Store, account_id: &str, path: &str, role: FolderRole) {
             last_sync_at: None,
             modseq: None,
             delimiter: None,
+            color: None,
+            text_color: None,
         })
         .expect("folder");
 }
@@ -2397,6 +2407,8 @@ fn recent_uids_without_body_lists_the_newest_missing_bodies() {
             last_sync_at: None,
             modseq: None,
             delimiter: None,
+            color: None,
+            text_color: None,
         })
         .expect("archive");
     let parsed = mime::parse_message(RAW_BODY).expect("parse");
@@ -2446,4 +2458,97 @@ fn recent_uids_without_body_lists_the_newest_missing_bodies() {
         .recent_uids_without_body("perso", "INBOX", 0)
         .expect("uids")
         .is_empty());
+}
+
+#[test]
+fn folder_colors_persist_and_attach_labels_to_threads() {
+    use std::collections::HashMap;
+    let store = open();
+    store
+        .upsert_folder(&Folder {
+            account_id: "perso".to_string(),
+            path: "Factures".to_string(),
+            name: "Factures".to_string(),
+            role: FolderRole::Other,
+            uidvalidity: 1,
+            uidnext: 10,
+            last_sync_at: None,
+            modseq: None,
+            delimiter: Some("/".to_string()),
+            color: None,
+            text_color: None,
+        })
+        .expect("dossier Factures");
+
+    let mut colors = HashMap::new();
+    colors.insert(
+        "Factures".to_string(),
+        ("#fb4c2f".to_string(), Some("#ffffff".to_string())),
+    );
+    let updated = store
+        .set_folder_colors("perso", &colors)
+        .expect("couleurs enregistrées");
+    assert_eq!(updated, 1);
+
+    // Un upsert_folder sans couleur ne doit pas écraser la couleur stockée.
+    store
+        .upsert_folder(&Folder {
+            account_id: "perso".to_string(),
+            path: "Factures".to_string(),
+            name: "Factures".to_string(),
+            role: FolderRole::Other,
+            uidvalidity: 1,
+            uidnext: 11,
+            last_sync_at: None,
+            modseq: None,
+            delimiter: Some("/".to_string()),
+            color: None,
+            text_color: None,
+        })
+        .expect("re-upsert");
+
+    let loaded = store
+        .get_folder("perso", "Factures")
+        .expect("get_folder")
+        .expect("present");
+    assert_eq!(loaded.color.as_deref(), Some("#fb4c2f"));
+    assert_eq!(loaded.text_color.as_deref(), Some("#ffffff"));
+
+    // Même message présent dans INBOX et dans le libellé coloré Factures.
+    let mut inbox_msg = message(1, "t-bill", "EDF", "Facture décembre", 10);
+    inbox_msg.message_id = Some("<edf-dec@example.test>".to_string());
+    store.upsert_message(&inbox_msg).expect("inbox");
+
+    let mut label_msg = message(2, "t-bill", "EDF", "Facture décembre", 10);
+    label_msg.folder_path = "Factures".to_string();
+    label_msg.message_id = Some("<edf-dec@example.test>".to_string());
+    store.upsert_message(&label_msg).expect("factures");
+
+    // En lisant INBOX, le fil porte la pastille colorée Factures.
+    let inbox_threads = store
+        .threads_in_folder("perso", "INBOX", 20, 0)
+        .expect("threads inbox");
+    assert_eq!(inbox_threads.len(), 1);
+    assert_eq!(inbox_threads[0].labels.len(), 1);
+    assert_eq!(inbox_threads[0].labels[0].name, "Factures");
+    assert_eq!(inbox_threads[0].labels[0].color, "#fb4c2f");
+    assert_eq!(
+        inbox_threads[0].labels[0].text_color.as_deref(),
+        Some("#ffffff")
+    );
+
+    // En lisant Factures lui-même, le dossier courant n'est pas répété en pastille.
+    let label_threads = store
+        .threads_in_folder("perso", "Factures", 20, 0)
+        .expect("threads factures");
+    assert_eq!(label_threads.len(), 1);
+    assert!(label_threads[0].labels.is_empty());
+
+    // En vue fil complet (lecteur), la pastille colorée est bien présente.
+    let full = store
+        .thread_full("perso", "t-bill")
+        .expect("thread_full")
+        .expect("present");
+    assert_eq!(full.labels.len(), 1);
+    assert_eq!(full.labels[0].path, "Factures");
 }

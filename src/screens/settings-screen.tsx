@@ -78,6 +78,7 @@ import { ContactsSyncRow } from "@/components/contacts-sync-row";
 import { TrustedWhitelistSection } from "@/components/trusted-whitelist";
 import { ImagesAllowedSection } from "@/components/images-allowed";
 import { EnvironmentsSettings } from "@/components/environments-settings";
+import { OAuthProviderSettings } from "@/components/oauth-provider-settings";
 import { KanbanSettings } from "@/components/kanban-settings";
 import { SignatureEditor } from "@/components/signature-editor";
 import { errorText, isWebmail, mailApi } from "@/lib/api";
@@ -789,6 +790,17 @@ export function SettingsScreen({
               </Row>
             </Card>
           </BlurFade>
+
+          {!readOnly && (isWebmail || connectionMode() === "remote") ? (
+            <>
+              <SectionTitle hint="Application Web · serveur">Connexion Google / Gmail</SectionTitle>
+              <BlurFade delay={0.07}>
+                <Card className="mx-5 overflow-hidden">
+                  <OAuthProviderSettings compact />
+                </Card>
+              </BlurFade>
+            </>
+          ) : null}
 
           {mode === "api" && accounts.length > 0 ? (
             <>

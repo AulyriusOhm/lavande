@@ -276,6 +276,7 @@ export function ConnectScreen({
     microsoft: "",
     custom: "",
   });
+  const [saveServerOAuth, setSaveServerOAuth] = useState(true);
   const [oauthBusy, setOauthBusy] = useState<string | null>(null);
   const [oauthError, setOauthError] = useState<string | null>(null);
   const [pendingUrl, setPendingUrl] = useState<string | null>(null);
@@ -344,8 +345,13 @@ export function ConnectScreen({
     if (previewAbortRef.current) cancelPreview();
   };
 
+  const loopbackRedirect = isLoopbackRedirect(redirectUri);
+  const hasReadyClient = (provider: OAuthProvider) =>
+    Boolean(builtInClientId(provider, import.meta.env, loopbackRedirect)) ||
+    serverOAuthProviders.includes(provider);
   const selectedProvider = PROVIDER_PRESETS.find((item) => item.id === preset);
-  const prefersOAuth = preset === "gmail" || preset === "microsoft";
+  const gmailAppPasswordMode = preset === "gmail" && !hasReadyClient("google");
+  const prefersOAuth = (preset === "gmail" && hasReadyClient("google")) || preset === "microsoft";
   const showPassword = !prefersOAuth || manualOpen;
   const selectPreset = (item: ProviderPreset) => {
     setManualOpen(false);
@@ -439,10 +445,6 @@ export function ConnectScreen({
     setSmtpPort(String(portsOf(value).smtp));
   };
 
-  const loopbackRedirect = isLoopbackRedirect(redirectUri);
-  const hasReadyClient = (provider: OAuthProvider) =>
-    Boolean(builtInClientId(provider, import.meta.env, loopbackRedirect)) ||
-    serverOAuthProviders.includes(provider);
   const oauthProviders = OAUTH_PROVIDERS.filter(
     (entry) => !selectedProvider || preset === "other" || entry.value === selectedProvider.authHint,
   );
@@ -452,6 +454,15 @@ export function ConnectScreen({
     if (!email.trim().includes("@")) return "Renseigne d'abord l'adresse e-mail.";
     if (provider === "custom" && (!imapHost.trim() || !smtpHost.trim())) {
       return "Renseigne d'abord les serveurs (bouton « Détecter les serveurs » sous l'adresse).";
+    }
+    if (
+      provider === "google" &&
+      !loopbackRedirect &&
+      manualProviders.some((entry) => entry.value === "google") &&
+      manualClientIds.google.trim() &&
+      !manualClientSecrets.google.trim()
+    ) {
+      return "Un client Google « Application Web » exige aussi le secret du client (client_secret).";
     }
     return null;
   };
@@ -531,6 +542,21 @@ export function ConnectScreen({
     setOauthError(null);
     setPendingUrl(null);
     try {
+      if (
+        provider === "google" &&
+        !loopbackRedirect &&
+        saveServerOAuth &&
+        manualProviders.some((entry) => entry.value === "google") &&
+        manualClientIds.google.trim()
+      ) {
+        await mailApi.saveOAuthProvider("google", {
+          client_id: manualClientIds.google.trim(),
+          client_secret: manualClientSecrets.google.trim() || undefined,
+        });
+        setServerOAuthProviders((current) =>
+          current.includes("google") ? current : [...current, "google"],
+        );
+      }
       const started = await mailApi.oauthStart(oauthInput(provider));
       if (tab) {
         tab.location.replace(started.auth_url);
@@ -1029,6 +1055,22 @@ export function ConnectScreen({
                     {selectedProvider.note}
                   </p>
                 ) : null}
+                {gmailAppPasswordMode ? (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-accent-ring/40 bg-accent-soft/50 px-3.5 py-2.5">
+                    <p className="min-w-0 flex-1 text-[12px] leading-relaxed font-medium text-ink-soft">
+                      Connecte Gmail simplement avec un <strong>mot de passe d'application</strong> (validation
+                      en 2 étapes activée sur ton compte Google) — aucune configuration Google Cloud requise.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => openExternal("https://myaccount.google.com/apppasswords")}
+                      className="focus-ring inline-flex shrink-0 items-center gap-1.5 rounded-full border border-accent-ring/60 bg-surface px-3 py-1.5 text-[11.5px] font-bold text-accent-ink transition-colors hover:bg-accent-soft"
+                    >
+                      <ExternalLink className="size-3" strokeWidth={2.5} />
+                      Créer un mot de passe d'app
+                    </button>
+                  </div>
+                ) : null}
               </div>
 
               <div className="mt-5 grid gap-3 sm:grid-cols-2">
@@ -1091,7 +1133,7 @@ export function ConnectScreen({
                     autoComplete="off"
                   />
                 </div>
-                {oauthProviders.length > 0 && (
+                {oauthProviders.length > 0 && !gmailAppPasswordMode && (
                   <div className="mt-2 border-t border-line pt-4 sm:col-span-2">
                     <p className={LABEL}>Connexion sans mot de passe</p>
                     {manualProviders.length > 0 && (
@@ -1124,10 +1166,25 @@ export function ConnectScreen({
                               [entry.value]: event.target.value,
                             }))
                           }
-                          placeholder="Client secret (si requis)"
+                          placeholder={
+                            entry.value === "google" && !loopbackRedirect
+                              ? "Client secret (obligatoire pour Application Web)"
+                              : "Client secret (si requis)"
+                          }
                           autoComplete="off"
                           aria-label={`Secret d'application ${entry.label} (client_secret)`}
                         />
+                        {entry.value === "google" && !loopbackRedirect ? (
+                          <label className="mt-2 flex cursor-pointer items-center gap-2 text-[11.5px] font-medium text-ink-soft">
+                            <input
+                              type="checkbox"
+                              checked={saveServerOAuth}
+                              onChange={(event) => setSaveServerOAuth(event.target.checked)}
+                              className="size-3.5 accent-accent"
+                            />
+                            Mémoriser ces identifiants sur le serveur pour les prochains comptes
+                          </label>
+                        ) : null}
                       </div>
                     ))}
                     {manualProviders.some((entry) => entry.value !== "microsoft") ? (
@@ -1269,7 +1326,7 @@ export function ConnectScreen({
                     </div>
                     <div>
                       <label htmlFor="connect-password" className={LABEL}>
-                        Mot de passe
+                        {gmailAppPasswordMode ? "Mot de passe d'application" : "Mot de passe"}
                       </label>
                       <input
                         id="connect-password"
@@ -1280,12 +1337,87 @@ export function ConnectScreen({
                           resetFormError();
                           setPassword(event.target.value);
                         }}
-                        placeholder="••••••••"
+                        placeholder={gmailAppPasswordMode ? "xxxx xxxx xxxx xxxx" : "••••••••"}
                         autoComplete="current-password"
                         required
                       />
                     </div>
                   </>
+                )}
+                {gmailAppPasswordMode && (
+                  <details className="mt-2 rounded-xl border border-line bg-surface/60 px-3.5 py-2.5 sm:col-span-2">
+                    <summary className="cursor-pointer text-[12px] font-semibold text-ink-soft hover:text-ink">
+                      Connexion OAuth2 avancée (Google Cloud — agenda & couleurs de libellés)
+                    </summary>
+                    <div className="mt-3 space-y-2">
+                      {manualProviders.map((entry) => (
+                        <div key={entry.value}>
+                          <input
+                            className={cn(FIELD, "h-9 text-[12px]")}
+                            value={manualClientIds[entry.value]}
+                            onChange={(event) =>
+                              setManualClientIds((current) => ({
+                                ...current,
+                                [entry.value]: event.target.value,
+                              }))
+                            }
+                            placeholder="Application (client) ID"
+                            autoComplete="off"
+                            aria-label={`Identifiant d'application ${entry.label} (client_id)`}
+                          />
+                          <input
+                            className={cn(FIELD, "mt-2 h-9 text-[12px]")}
+                            value={manualClientSecrets[entry.value]}
+                            onChange={(event) =>
+                              setManualClientSecrets((current) => ({
+                                ...current,
+                                [entry.value]: event.target.value,
+                              }))
+                            }
+                            placeholder={
+                              !loopbackRedirect
+                                ? "Client secret (obligatoire pour Application Web)"
+                                : "Client secret (si requis)"
+                            }
+                            autoComplete="off"
+                            aria-label={`Secret d'application ${entry.label} (client_secret)`}
+                          />
+                          {!loopbackRedirect ? (
+                            <label className="mt-2 flex cursor-pointer items-center gap-2 text-[11.5px] font-medium text-ink-soft">
+                              <input
+                                type="checkbox"
+                                checked={saveServerOAuth}
+                                onChange={(event) => setSaveServerOAuth(event.target.checked)}
+                                className="size-3.5 accent-accent"
+                              />
+                              Mémoriser ces identifiants sur le serveur pour les prochains comptes
+                            </label>
+                          ) : null}
+                        </div>
+                      ))}
+                      <OAuthGuide redirectUri={redirectUri} />
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => void startOAuth("google")}
+                          disabled={oauthBusy !== null || discovering}
+                          className="focus-ring inline-flex min-h-10 flex-1 items-center justify-center gap-2 rounded-xl border border-line bg-surface px-3 text-[12.5px] font-semibold text-ink transition-colors hover:border-accent-ring disabled:opacity-60"
+                        >
+                          {oauthBusy === "google" ? (
+                            <Loader2 className="size-3.5 animate-spin" />
+                          ) : (
+                            <ExternalLink className="size-3.5 shrink-0" />
+                          )}
+                          Google
+                        </button>
+                      </div>
+                      {oauthError ? (
+                        <p className="text-[11.5px] font-semibold text-rose-700 dark:text-rose-300">
+                          {oauthError}
+                        </p>
+                      ) : null}
+                    </div>
+                  </details>
                 )}
               </div>
             </BlurFade>

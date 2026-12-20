@@ -881,20 +881,22 @@ describe("Assistant d'ajout de compte · périmètre, IA et dossiers (#96)", () 
     });
   });
 
-  it("propose la connexion du fournisseur choisi et garde le mot de passe accessible", () => {
+  it("propose le mot de passe d'application pour Gmail sans client OAuth prêt, et OAuth pour Microsoft", () => {
     renderConnect();
     fireEvent.click(screen.getByTestId("preset-gmail"));
-    expect(screen.getByRole("button", { name: "Google" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Microsoft" })).toBeNull();
+    expect(screen.getByLabelText("Mot de passe d'application")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Tester et continuer" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Créer un mot de passe d'app/ })).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("preset-microsoft"));
+    expect(screen.getByRole("button", { name: "Microsoft" })).toBeTruthy();
     expect(screen.queryByLabelText("Mot de passe")).toBeNull();
     expect(screen.queryByRole("button", { name: "Tester et continuer" })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: /Utiliser un mot de passe/ }));
     expect(screen.getByLabelText("Mot de passe")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Tester et continuer" })).toBeTruthy();
-    fireEvent.click(screen.getByTestId("preset-microsoft"));
-    expect(screen.getByRole("button", { name: "Microsoft" })).toBeTruthy();
-    expect(screen.queryByLabelText("Mot de passe")).toBeNull();
   });
 
   it("ne conserve pas les serveurs iCloud après le choix d’OVH et respecte le libellé saisi", () => {

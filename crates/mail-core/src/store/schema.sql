@@ -15,6 +15,8 @@ CREATE TABLE IF NOT EXISTS folders (
     last_sync_at TEXT,
     modseq INTEGER,
     delimiter TEXT,
+    color TEXT,
+    text_color TEXT,
     PRIMARY KEY (account_id, path)
 );
 

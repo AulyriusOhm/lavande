@@ -53,6 +53,7 @@ import { BlurFade } from "@/components/ui/blur-fade";
 import { MailBody, MailBodyLoading, type MailSelectionContext } from "@/components/mail-body";
 import { MailRecipients } from "@/components/mail-recipients";
 import { MessageTags } from "@/components/message-tags";
+import { FolderLabelPills } from "@/components/folder-label-pills";
 import { PgpNotice, PgpStatusBadge } from "@/components/ui/pgp-badge";
 import { InvitationBanner } from "@/components/invitation-banner";
 
@@ -607,6 +608,7 @@ export function MessageScreen({
               </span>
             ) : null}
             {linkedTask ? <TaskStatusPill task={linkedTask} /> : null}
+            <FolderLabelPills labels={thread.labels ?? mail.labels} />
             {thread.attachments > 0 ? (
               <span className="ml-auto inline-flex items-center gap-1 text-accent-ink">
                 <Paperclip className="size-[15px]" />

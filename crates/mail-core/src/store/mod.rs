@@ -12,10 +12,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::MailError;
 use crate::mime::ParsedMessage;
-use crate::model::{Address, AttachmentMeta, Flags, Folder, FolderRole, Message, PgpState, Thread};
+use crate::model::{
+    Address, AttachmentMeta, Flags, Folder, FolderLabel, FolderRole, Message, PgpState, Thread,
+};
 
 const SCHEMA: &str = include_str!("schema.sql");
-const SCHEMA_VERSION: i64 = 14;
+const SCHEMA_VERSION: i64 = 15;
 
 const REINDEX_BATCH: i64 = 5000;
 
@@ -248,12 +250,14 @@ impl Store {
     pub fn upsert_folder(&self, folder: &Folder) -> Result<(), MailError> {
         let conn = self.conn()?;
         conn.execute(
-            "INSERT INTO folders (account_id, path, name, role, uidvalidity, uidnext, last_sync_at, modseq, delimiter) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
+            "INSERT INTO folders (account_id, path, name, role, uidvalidity, uidnext, last_sync_at, modseq, delimiter, color, text_color) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) \
              ON CONFLICT(account_id, path) DO UPDATE SET name = excluded.name, \
              role = excluded.role, uidvalidity = excluded.uidvalidity, \
              uidnext = excluded.uidnext, last_sync_at = excluded.last_sync_at, \
-             modseq = excluded.modseq, delimiter = excluded.delimiter",
+             modseq = excluded.modseq, delimiter = excluded.delimiter, \
+             color = COALESCE(excluded.color, folders.color), \
+             text_color = COALESCE(excluded.text_color, folders.text_color)",
             params![
                 folder.account_id,
                 folder.path,
@@ -264,9 +268,38 @@ impl Store {
                 folder.last_sync_at.map(format_date),
                 folder.modseq,
                 folder.delimiter,
+                folder.color,
+                folder.text_color,
             ],
         )?;
         Ok(())
+    }
+
+    /// Met à jour les couleurs de dossiers/libellés d'un compte (efface celles
+    /// absentes de `colors`). Retourne le nombre de dossiers colorés mis à jour.
+    pub fn set_folder_colors(
+        &self,
+        account_id: &str,
+        colors: &HashMap<String, (String, Option<String>)>,
+    ) -> Result<usize, MailError> {
+        let conn = self.conn()?;
+        let tx = conn.unchecked_transaction()?;
+        tx.execute(
+            "UPDATE folders SET color = NULL, text_color = NULL WHERE account_id = ?1",
+            params![account_id],
+        )?;
+        let mut updated = 0;
+        {
+            let mut stmt = tx.prepare(
+                "UPDATE folders SET color = ?3, text_color = ?4 \
+                 WHERE account_id = ?1 AND path = ?2",
+            )?;
+            for (path, (bg, fg)) in colors {
+                updated += stmt.execute(params![account_id, path, bg, fg])?;
+            }
+        }
+        tx.commit()?;
+        Ok(updated)
     }
 
     pub fn get_folder(&self, account_id: &str, path: &str) -> Result<Option<Folder>, MailError> {
@@ -279,7 +312,7 @@ impl Store {
         let conn = self.read_conn()?;
         let mut statement = conn.prepare(
             "SELECT account_id, path, name, role, uidvalidity, uidnext, last_sync_at, modseq, \
-             delimiter FROM folders WHERE account_id = ?1 ORDER BY path",
+             delimiter, color, text_color FROM folders WHERE account_id = ?1 ORDER BY path",
         )?;
         let rows = statement.query_map(params![account_id], FolderRow::read)?;
         let mut folders = Vec::new();
@@ -1349,6 +1382,8 @@ impl Store {
             }
         }
 
+        let mut thread_labels = folder_labels_for_threads_on(&conn, account_id, folder_path, &ids)?;
+
         let mut threads = Vec::new();
         for id in ids {
             let Some(messages) = groups.remove(&id) else {
@@ -1359,6 +1394,9 @@ impl Store {
                     if reply.date >= thread.primary.date {
                         thread.sent_reply = Some(reply);
                     }
+                }
+                if let Some(labels) = thread_labels.remove(&thread.id) {
+                    thread.labels = labels;
                 }
                 threads.push(thread);
             }
@@ -1401,12 +1439,12 @@ impl Store {
                 message.attachments = attachments.remove(&message.uid).unwrap_or_default();
             }
         }
-        Ok(build_thread(
-            account_id,
-            thread_id.to_string(),
-            messages,
-            false,
-        ))
+        let labels = folder_labels_for_thread_full_on(&conn, account_id, thread_id)?;
+        let mut thread = build_thread(account_id, thread_id.to_string(), messages, false);
+        if let Some(ref mut built) = thread {
+            built.labels = labels;
+        }
+        Ok(thread)
     }
 
     /// Total number of cached messages across all accounts and folders.
@@ -1611,6 +1649,7 @@ fn build_thread(
         messages,
         primary,
         sent_reply: None,
+        labels: Vec::new(),
     })
 }
 
@@ -1743,13 +1782,102 @@ fn get_folder_on(
 ) -> Result<Option<Folder>, MailError> {
     conn.query_row(
         "SELECT account_id, path, name, role, uidvalidity, uidnext, last_sync_at, modseq, \
-         delimiter FROM folders WHERE account_id = ?1 AND path = ?2",
+         delimiter, color, text_color FROM folders WHERE account_id = ?1 AND path = ?2",
         params![account_id, path],
         FolderRow::read,
     )
     .optional()?
     .map(FolderRow::into_folder)
     .transpose()
+}
+
+/// Libellés colorés (dossiers `role = 'other'` avec `color IS NOT NULL`) portés
+/// par les fils d'une page, en joignant les copies du même `message_id` dans
+/// les autres dossiers du compte.
+fn folder_labels_for_threads_on(
+    conn: &Connection,
+    account_id: &str,
+    folder_path: &str,
+    thread_ids: &[String],
+) -> Result<HashMap<String, Vec<FolderLabel>>, MailError> {
+    if thread_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let placeholders = vec!["?"; thread_ids.len()].join(", ");
+    let sql = format!(
+        "SELECT DISTINCT m1.thread_id, f.path, f.name, f.color, f.text_color \
+         FROM messages m1 \
+         JOIN messages m2 \
+           ON m2.account_id = m1.account_id \
+          AND m2.message_id = m1.message_id \
+          AND m2.folder_path != m1.folder_path \
+         JOIN folders f \
+           ON f.account_id = m2.account_id \
+          AND f.path = m2.folder_path \
+         WHERE m1.account_id = ?1 \
+           AND m1.folder_path = ?2 \
+           AND m1.message_id IS NOT NULL \
+           AND m1.thread_id IN ({placeholders}) \
+           AND f.role = 'other' \
+           AND f.color IS NOT NULL \
+         ORDER BY f.name COLLATE NOCASE ASC"
+    );
+    let mut values: Vec<&dyn ToSql> = vec![&account_id, &folder_path];
+    for id in thread_ids {
+        values.push(id);
+    }
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(values.as_slice(), |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            FolderLabel {
+                path: row.get(1)?,
+                name: row.get(2)?,
+                color: row.get(3)?,
+                text_color: row.get(4)?,
+            },
+        ))
+    })?;
+    let mut out: HashMap<String, Vec<FolderLabel>> = HashMap::new();
+    for row in rows {
+        let (thread_id, label) = row?;
+        out.entry(thread_id).or_default().push(label);
+    }
+    Ok(out)
+}
+
+/// Tous les libellés colorés (`role = 'other'` et `color IS NOT NULL`) portant
+/// au moins un message de `thread_id`.
+fn folder_labels_for_thread_full_on(
+    conn: &Connection,
+    account_id: &str,
+    thread_id: &str,
+) -> Result<Vec<FolderLabel>, MailError> {
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT f.path, f.name, f.color, f.text_color \
+         FROM messages m \
+         JOIN folders f \
+           ON f.account_id = m.account_id \
+          AND f.path = m.folder_path \
+         WHERE m.account_id = ?1 \
+           AND m.thread_id = ?2 \
+           AND f.role = 'other' \
+           AND f.color IS NOT NULL \
+         ORDER BY f.name COLLATE NOCASE ASC",
+    )?;
+    let rows = stmt.query_map(params![account_id, thread_id], |row| {
+        Ok(FolderLabel {
+            path: row.get(0)?,
+            name: row.get(1)?,
+            color: row.get(2)?,
+            text_color: row.get(3)?,
+        })
+    })?;
+    let mut labels = Vec::new();
+    for row in rows {
+        labels.push(row?);
+    }
+    Ok(labels)
 }
 
 fn messages_in_folder_on(
@@ -1903,6 +2031,8 @@ struct FolderRow {
     last_sync_at: Option<String>,
     modseq: Option<u64>,
     delimiter: Option<String>,
+    color: Option<String>,
+    text_color: Option<String>,
 }
 
 impl FolderRow {
@@ -1917,6 +2047,8 @@ impl FolderRow {
             last_sync_at: row.get(6)?,
             modseq: row.get(7)?,
             delimiter: row.get(8)?,
+            color: row.get(9)?,
+            text_color: row.get(10)?,
         })
     }
 
@@ -1931,6 +2063,8 @@ impl FolderRow {
             last_sync_at: parse_date(self.last_sync_at.as_deref())?,
             modseq: self.modseq,
             delimiter: self.delimiter,
+            color: self.color,
+            text_color: self.text_color,
         })
     }
 }
@@ -2439,6 +2573,12 @@ fn add_missing_columns(conn: &Connection) -> Result<(), MailError> {
     }
     if !column_exists(conn, "folders", "delimiter")? {
         conn.execute("ALTER TABLE folders ADD COLUMN delimiter TEXT", [])?;
+    }
+    if !column_exists(conn, "folders", "color")? {
+        conn.execute("ALTER TABLE folders ADD COLUMN color TEXT", [])?;
+    }
+    if !column_exists(conn, "folders", "text_color")? {
+        conn.execute("ALTER TABLE folders ADD COLUMN text_color TEXT", [])?;
     }
     if !column_exists(conn, "messages", "has_attachment")? {
         conn.execute(

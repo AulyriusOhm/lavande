@@ -4,6 +4,7 @@ use chrono::{Duration, SecondsFormat, Utc};
 
 use crate::config::{AccountConfig, FolderMapping};
 use crate::error::MailError;
+use crate::gmail;
 use crate::imap::{self, SyncReport};
 use crate::model::Folder;
 use crate::store::Store;
@@ -52,8 +53,21 @@ pub async fn sync_account_selected(
             record.uidnext = stored.uidnext;
             record.modseq = stored.modseq;
             record.last_sync_at = stored.last_sync_at;
+            record.color = stored.color;
+            record.text_color = stored.text_color;
         }
         store.upsert_folder(&record)?;
+    }
+
+    if gmail::is_gmail_account(cfg) {
+        match gmail::sync_label_colors(store, cfg).await {
+            Ok(updated) => {
+                tracing::debug!(account = %cfg.id, updated, "couleurs de libellés Gmail synchronisées");
+            }
+            Err(error) => {
+                tracing::debug!(account = %cfg.id, %error, "couleurs de libellés Gmail indisponibles");
+            }
+        }
     }
 
     let mut reports = Vec::new();
@@ -138,6 +152,8 @@ mod tests {
             last_sync_at: None,
             modseq: None,
             delimiter: None,
+            color: None,
+            text_color: None,
         }
     }
 

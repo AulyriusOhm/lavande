@@ -66,6 +66,8 @@ fn setup(directory: &Path, state: &Arc<AppState>) {
                     last_sync_at: None,
                     modseq: None,
                     delimiter: None,
+                    color: None,
+                    text_color: None,
                 })
                 .expect("dossier");
         }

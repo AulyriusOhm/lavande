@@ -86,6 +86,12 @@ pub enum AccountSecrets {
     BackupPassphrase {
         passphrase: String,
     },
+    /// Identifiants OAuth2 d'un fournisseur configurés côté serveur
+    /// (`oauth:provider:<provider>`, ex. `oauth:provider:google`).
+    OAuthProvider {
+        client_id: String,
+        client_secret: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1032,3 +1032,73 @@ async fn device_reconnect_refuses_non_microsoft_account() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{payload}");
     assert_eq!(payload["kind"], "config");
 }
+
+#[tokio::test]
+async fn oauth_providers_crud_updates_vault_and_health() {
+    if std::env::var("LAVANDE_MAIL_GOOGLE_CLIENT_ID").is_ok() {
+        return;
+    }
+    let (_directory, state) = state().await;
+
+    let router = app(state.clone());
+    let req = Request::builder()
+        .method("PUT")
+        .uri("/api/oauth/providers/google")
+        .header("authorization", format!("Bearer {}", state.token()))
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "client_id": "web-id.apps.googleusercontent.com",
+                "client_secret": "GOCSPX-test-secret"
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let res = router.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let saved: Value = serde_json::from_slice(
+        &axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(saved["provider"], "google");
+    assert_eq!(saved["configured"], true);
+    assert_eq!(saved["source"], "saved");
+    assert_eq!(saved["has_secret"], true);
+
+    // /api/health annonce désormais "google" dans oauth_providers.
+    let health_req = Request::builder()
+        .method("GET")
+        .uri("/api/health")
+        .body(Body::empty())
+        .unwrap();
+    let health_res = router.clone().oneshot(health_req).await.unwrap();
+    assert_eq!(health_res.status(), StatusCode::OK);
+    let health: Value = serde_json::from_slice(
+        &axum::body::to_bytes(health_res.into_body(), usize::MAX)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let providers = health["oauth_providers"].as_array().unwrap();
+    assert!(providers.iter().any(|v| v == "google"), "{health}");
+
+    // DELETE retire les identifiants du coffre.
+    let del_req = Request::builder()
+        .method("DELETE")
+        .uri("/api/oauth/providers/google")
+        .header("authorization", format!("Bearer {}", state.token()))
+        .body(Body::empty())
+        .unwrap();
+    let del_res = router.oneshot(del_req).await.unwrap();
+    assert_eq!(del_res.status(), StatusCode::OK);
+    let deleted: Value = serde_json::from_slice(
+        &axum::body::to_bytes(del_res.into_body(), usize::MAX)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(deleted["configured"], false);
+    assert_eq!(deleted["source"], "none");
+}

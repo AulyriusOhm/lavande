@@ -273,6 +273,8 @@ fn seed_mail_contact(state: &Arc<AppState>) {
         last_sync_at: None,
         modseq: None,
         delimiter: None,
+        color: None,
+        text_color: None,
     };
     state.store().upsert_folder(&folder).expect("dossier");
     let message = Message {

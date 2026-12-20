@@ -1,4 +1,4 @@
-import type { FolderId, Mail } from "@/lib/mail";
+import type { FolderId, FolderLabel, Mail } from "@/lib/mail";
 import { UNIFIED_FOLDERS } from "@/lib/mail";
 import { ALL_ACCOUNTS } from "@/lib/accounts";
 
@@ -16,6 +16,7 @@ export type Thread = {
   preview: string;
   time: string;
   order: number;
+  labels?: FolderLabel[];
 };
 
 export function threadKey(mail: Mail): string {
@@ -49,6 +50,14 @@ export function buildThreads(mails: Mail[]): Thread[] {
         participants.push(message.name);
       });
 
+      const labelMap = new Map<string, FolderLabel>();
+      chronological.forEach((message) => {
+        message.labels?.forEach((label) => {
+          if (!labelMap.has(label.path)) labelMap.set(label.path, label);
+        });
+      });
+      const labels = labelMap.size > 0 ? Array.from(labelMap.values()) : undefined;
+
       return {
         id,
         messages: chronological,
@@ -63,6 +72,7 @@ export function buildThreads(mails: Mail[]): Thread[] {
         preview: previewOf(primary),
         time: primary.time,
         order: entries.reduce((best, entry) => Math.min(best, entry.index), Number.MAX_SAFE_INTEGER),
+        labels,
       };
     })
     .sort((a, b) => a.order - b.order);

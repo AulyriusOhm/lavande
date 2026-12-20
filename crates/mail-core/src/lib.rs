@@ -7,6 +7,7 @@ pub mod config;
 mod dav;
 pub mod error;
 pub mod gcal;
+pub mod gmail;
 pub mod ics;
 pub mod imap;
 pub mod itip;
@@ -37,7 +38,8 @@ pub use mime::{
     ParsedMessage, HTML_POLICY_MARKER,
 };
 pub use model::{
-    thread_key, Address, AttachmentMeta, Flags, Folder, FolderRole, Message, PgpState, Thread,
+    thread_key, Address, AttachmentMeta, Flags, Folder, FolderLabel, FolderRole, Message, PgpState,
+    Thread,
 };
 pub use oauth::{xoauth2_payload, OAuth2Provider, XOAuth2Authenticator};
 pub use pgp::{PgpDetail, PgpKey, PgpKeyInfo, PgpKeyring};

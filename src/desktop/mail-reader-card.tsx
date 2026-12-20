@@ -13,6 +13,7 @@ import type { MailSelectionContext } from "@/components/mail-body";
 import { MailBody, MailBodyLoading } from "@/components/mail-body";
 import { MailRecipients } from "@/components/mail-recipients";
 import { MessageTags } from "@/components/message-tags";
+import { FolderLabelPills } from "@/components/folder-label-pills";
 import { InvitationBanner } from "@/components/invitation-banner";
 import { PgpNotice } from "@/components/ui/pgp-badge";
 import { Avatar } from "@/components/ui/primitives";
@@ -129,6 +130,7 @@ export function MailReaderCard({
         </div>
 
         <MailRecipients mail={mail} className="mt-2" />
+        <FolderLabelPills labels={mail.labels} className="mt-2" />
         <MessageTags
           source={mail.source}
           zimbra={Boolean(account?.zimbra)}

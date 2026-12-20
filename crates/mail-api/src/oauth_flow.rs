@@ -236,7 +236,8 @@ fn status_of(session: &Session) -> StatusResponse {
 }
 
 pub async fn start(state: &AppState, request: StartRequest) -> Result<StartResponse, ApiError> {
-    let provider = provider_of(&request, state.public_url())?;
+    let saved = load_saved_provider_credentials(state, &request.provider).await?;
+    let provider = provider_of(&request, state.public_url(), saved)?;
     let config = account_config(&request, &provider);
     let response = begin(state, provider, config, false)?;
     tracing::info!(session = %response.session, "consentement OAuth2 demandé");
@@ -257,7 +258,8 @@ pub async fn device_start(
             "le flux appareil n'est disponible que pour Microsoft",
         ));
     }
-    let provider = provider_of(&request, state.public_url())?;
+    let saved = load_saved_provider_credentials(state, &request.provider).await?;
+    let provider = provider_of(&request, state.public_url(), saved)?;
     let config = account_config(&request, &provider);
     let device = request_device_code(
         &provider,
@@ -1167,7 +1169,25 @@ pub(crate) fn env_provider_credentials(provider: &str) -> (Option<String>, Optio
     (client_id, client_secret)
 }
 
-fn provider_of(request: &StartRequest, public_url: &str) -> Result<Provider, ApiError> {
+async fn load_saved_provider_credentials(
+    state: &AppState,
+    provider: &str,
+) -> Result<Option<(String, String)>, ApiError> {
+    if matches!(
+        provider.to_ascii_lowercase().as_str(),
+        "google" | "microsoft"
+    ) {
+        state.oauth_provider_credentials(provider).await
+    } else {
+        Ok(None)
+    }
+}
+
+fn provider_of(
+    request: &StartRequest,
+    public_url: &str,
+    saved_creds: Option<(String, String)>,
+) -> Result<Provider, ApiError> {
     let provider = request.provider.to_ascii_lowercase();
     let (auth_default, token_default, scope_default) = match provider.as_str() {
         "google" => (GOOGLE_AUTH, GOOGLE_TOKEN, GOOGLE_SCOPE),
@@ -1195,6 +1215,10 @@ fn provider_of(request: &StartRequest, public_url: &str) -> Result<Provider, Api
         ));
     }
     let (env_id, env_secret) = env_provider_credentials(&provider);
+    let (saved_id, saved_secret) = match saved_creds {
+        Some((id, secret)) => (Some(id), (!secret.is_empty()).then_some(secret)),
+        None => (None, None),
+    };
     let req_id = request
         .client_id
         .as_deref()
@@ -1208,12 +1232,14 @@ fn provider_of(request: &StartRequest, public_url: &str) -> Result<Provider, Api
         .filter(|value| !value.is_empty())
         .map(str::to_string);
     // En mode client/serveur (URL publique non-loopback), le serveur Google
-    // configuré (client « Application Web ») prime sur tout identifiant envoyé
-    // par le client : un client ancien embarquant le client Desktop échouerait
-    // autrement chez Google avec « Accès bloqué : demande non valide ».
+    // configuré (client « Application Web » via env ou coffre) prime sur tout
+    // identifiant envoyé par le client : un client ancien embarquant le client
+    // Desktop échouerait autrement chez Google avec « Accès bloqué : demande non valide ».
     let (client_id, client_secret) = if provider == "google" && !is_loopback_url(public_url) {
         if let Some(server_id) = env_id {
             (server_id, env_secret)
+        } else if let Some(vault_id) = saved_id {
+            (vault_id, saved_secret)
         } else if let Some(manual_id) = req_id {
             (manual_id, req_secret)
         } else {
@@ -1222,13 +1248,13 @@ fn provider_of(request: &StartRequest, public_url: &str) -> Result<Provider, Api
                 format!(
                     "aucun identifiant Google « Application Web » configuré pour ce serveur : \
                      crée un client Web avec l'URI de redirection {public_url}/api/oauth/callback, \
-                     puis renseigne client_id et client_secret (ou LAVANDE_MAIL_GOOGLE_CLIENT_ID \
-                     et LAVANDE_MAIL_GOOGLE_CLIENT_SECRET sur le serveur)"
+                     puis renseigne client_id et client_secret (ou configure-les dans Réglages → Comptes, \
+                     ou via LAVANDE_MAIL_GOOGLE_CLIENT_ID et LAVANDE_MAIL_GOOGLE_CLIENT_SECRET sur le serveur)"
                 ),
             ));
         }
     } else {
-        let client_id = req_id.or(env_id).ok_or_else(|| {
+        let client_id = req_id.or(env_id).or(saved_id).ok_or_else(|| {
             ApiError::bad_request(
                 "config",
                 format!(
@@ -1238,7 +1264,7 @@ fn provider_of(request: &StartRequest, public_url: &str) -> Result<Provider, Api
                 ),
             )
         })?;
-        let client_secret = req_secret.or(env_secret);
+        let client_secret = req_secret.or(env_secret).or(saved_secret);
         (client_id, client_secret)
     };
     Ok(Provider {
@@ -1497,7 +1523,7 @@ mod tests {
         };
         // Sans variable d'env serveur ni client_id manuel : message actionnable.
         if env::var("LAVANDE_MAIL_GOOGLE_CLIENT_ID").is_err() {
-            let Err(error) = provider_of(&request, "https://lavande.int.lanro.eu") else {
+            let Err(error) = provider_of(&request, "https://lavande.int.lanro.eu", None) else {
                 panic!("erreur attendue sans client Web Google");
             };
             assert!(
@@ -1513,6 +1539,49 @@ mod tests {
                 error.message()
             );
         }
+    }
+
+    #[test]
+    fn google_on_https_server_accepts_saved_vault_web_client() {
+        if env::var("LAVANDE_MAIL_GOOGLE_CLIENT_ID").is_ok() {
+            return;
+        }
+        let request = StartRequest {
+            provider: "google".to_string(),
+            email: "roman@gmail.com".to_string(),
+            label: "Gmail".to_string(),
+            id: None,
+            imap: Endpoint {
+                host: "imap.gmail.com".to_string(),
+                port: 993,
+                encryption: lavande_mail::config::Encryption::Tls,
+            },
+            smtp: Endpoint {
+                host: "smtp.gmail.com".to_string(),
+                port: 465,
+                encryption: lavande_mail::config::Encryption::Tls,
+            },
+            client_id: None,
+            client_secret: None,
+            scope: None,
+            token_endpoint: None,
+            auth_endpoint: None,
+            device_endpoint: None,
+        };
+        let provider = provider_of(
+            &request,
+            "https://lavande.int.lanro.eu",
+            Some((
+                "vault-web.apps.googleusercontent.com".to_string(),
+                "GOCSPX-vault-secret".to_string(),
+            )),
+        )
+        .expect("client Web du coffre accepté");
+        assert_eq!(provider.client_id, "vault-web.apps.googleusercontent.com");
+        assert_eq!(
+            provider.client_secret.as_deref(),
+            Some("GOCSPX-vault-secret")
+        );
     }
 
     #[test]
@@ -1542,8 +1611,8 @@ mod tests {
             auth_endpoint: None,
             device_endpoint: None,
         };
-        let provider =
-            provider_of(&request, "https://lavande.int.lanro.eu").expect("client Web accepté");
+        let provider = provider_of(&request, "https://lavande.int.lanro.eu", None)
+            .expect("client Web accepté");
         assert_eq!(provider.client_id, "web-client.apps.googleusercontent.com");
         assert_eq!(provider.client_secret.as_deref(), Some("GOCSPX-web-secret"));
     }

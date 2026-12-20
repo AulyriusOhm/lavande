@@ -442,7 +442,7 @@ pub async fn require_session_or_token(
 ) -> Response {
     let path = request.uri().path();
     if path == "/api/health" {
-        return (StatusCode::OK, Json(crate::health::payload(&state))).into_response();
+        return (StatusCode::OK, Json(crate::health::payload(&state).await)).into_response();
     }
     if path == "/api/oauth/callback" {
         return next.run(request).await;

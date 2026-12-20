@@ -92,6 +92,22 @@ pub struct Folder {
     /// server: `path` split on it gives the tree.
     #[serde(default)]
     pub delimiter: Option<String>,
+    /// Couleur de fond hex (`#rrggbb`) du dossier / libellé (ex. libellé Gmail).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// Couleur de texte hex (`#rrggbb`) associée au libellé (si annoncée par Gmail).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_color: Option<String>,
+}
+
+/// Libellé coloré porté par un fil (ex. libellé Gmail synchronisé comme dossier IMAP).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderLabel {
+    pub path: String,
+    pub name: String,
+    pub color: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_color: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -163,6 +179,9 @@ pub struct Thread {
     /// fils d'un autre dossier pour afficher immédiatement « Répondu » et la réponse.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sent_reply: Option<Message>,
+    /// Libellés colorés (ex. libellés Gmail) portés par ce fil dans d'autres dossiers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<FolderLabel>,
 }
 
 /// Composite thread key used by the UI: `account_id:thread_id`.

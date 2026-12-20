@@ -168,12 +168,21 @@ export type MailAttachment = {
   data?: string;
 };
 
+export type FolderLabel = {
+  path: string;
+  name: string;
+  color: string;
+  textColor?: string | null;
+};
+
 export type Mail = {
   id: string;
   account: string;
   folder: FolderId;
   /** Nom réel du dossier quand il n'a pas de rôle (dossier personnalisé). */
   folderName?: string;
+  /** Libellés colorés (ex. libellés Gmail) associés au fil. */
+  labels?: FolderLabel[];
   threadId?: string;
   previousFolder?: FolderId;
   source?: MailSource;

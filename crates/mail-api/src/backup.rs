@@ -848,7 +848,9 @@ pub async fn daemon_inventory(
     Ok(BackupInventory {
         source_kind,
         public_url: state.public_url().to_string(),
-        oauth_providers: oauth_flow::server_configured_providers()
+        oauth_providers: state
+            .configured_oauth_providers()
+            .await
             .into_iter()
             .map(str::to_string)
             .collect(),

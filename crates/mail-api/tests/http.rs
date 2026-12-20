@@ -97,6 +97,8 @@ fn folder(path: &str, modseq: Option<u64>) -> lavande_mail::model::Folder {
         last_sync_at: None,
         modseq,
         delimiter: None,
+        color: None,
+        text_color: None,
     }
 }
 

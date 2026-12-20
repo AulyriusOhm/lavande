@@ -177,6 +177,7 @@ import { LocalAuthSettings } from "@/components/local-auth-settings";
 import { AntispamSettings } from "@/components/antispam-settings";
 import { BackupSettings } from "@/components/backup-settings";
 import { EnvironmentsSettings } from "@/components/environments-settings";
+import { OAuthProviderSettings } from "@/components/oauth-provider-settings";
 import { KanbanSettings } from "@/components/kanban-settings";
 import { ServerConnection } from "@/components/server-connection";
 import { connectionMode, inTauriShell } from "@/lib/connection";
@@ -1904,6 +1905,11 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                       </button>
                     )}
                   </div>
+                  {!readOnly && (isWebmail || connectionMode() === "remote") ? (
+                    <Surface className="mt-3">
+                      <OAuthProviderSettings />
+                    </Surface>
+                  ) : null}
                 </BlurFade>
               </Block>
 

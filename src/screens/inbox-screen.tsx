@@ -1918,6 +1918,7 @@ const FOLDER_ICONS = {
 function SheetFolderRow({
   path,
   icon: Icon,
+  color,
   label,
   total,
   unread = 0,
@@ -1932,6 +1933,7 @@ function SheetFolderRow({
 }: {
   path: string;
   icon: LucideIcon;
+  color?: string | null;
   label: string;
   total?: number;
   unread?: number;
@@ -1959,7 +1961,15 @@ function SheetFolderRow({
           active ? "bg-surface text-accent-ink" : "bg-surface-2 text-ink-soft",
         )}
       >
-        <Icon className="size-4" />
+        {color ? (
+          <span
+            data-folder-color={color}
+            className="size-3 rounded-full ring-1 ring-black/10 dark:ring-white/15"
+            style={{ backgroundColor: color }}
+          />
+        ) : (
+          <Icon className="size-4" />
+        )}
       </span>
       <span className="min-w-0 flex-1 truncate text-[13px] font-bold text-ink">{label}</span>
       {total === undefined ? null : (
@@ -2103,6 +2113,7 @@ export function MailboxSheet({
               key={row.node.path}
               path={row.node.path}
               icon={entry ? FOLDER_ICONS[entry.id] : FOLDER_ICONS.other}
+              color={entry?.color}
               label={entry?.label ?? row.node.name}
               total={stats?.total}
               unread={stats?.unread ?? 0}
