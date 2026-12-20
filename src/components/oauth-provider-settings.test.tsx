@@ -47,11 +47,9 @@ describe("OAuthProviderSettings", () => {
     render(<OAuthProviderSettings />);
 
     await waitFor(() =>
-      expect(
-        screen.getAllByText("https://lavande.int.lanro.eu/api/oauth/callback").length,
-      ).toBeGreaterThan(0),
+      expect(screen.getByText(/Options avancées · OAuth Google/i)).toBeTruthy(),
     );
-    expect(screen.getByText("Non configuré")).toBeTruthy();
+    expect(screen.getByText("Facultatif")).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText(/Client ID/i), {
       target: { value: "web-id.apps.googleusercontent.com" },
@@ -61,14 +59,14 @@ describe("OAuthProviderSettings", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: /Enregistrer/i }));
 
-    await waitFor(() => expect(screen.getByText("Configuré (coffre)")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Configuré")).toBeTruthy());
     expect(mailApi.saveOAuthProvider).toHaveBeenCalledWith("google", {
       client_id: "web-id.apps.googleusercontent.com",
       client_secret: "GOCSPX-secret",
     });
 
     fireEvent.click(screen.getByRole("button", { name: /Supprimer/i }));
-    await waitFor(() => expect(screen.getByText("Non configuré")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Facultatif")).toBeTruthy());
     expect(mailApi.deleteOAuthProvider).toHaveBeenCalledWith("google");
   });
 

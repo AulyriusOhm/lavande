@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, Copy, KeyRound, Loader2, Trash2 } from "lucide-react";
+import { Check, ChevronDown, Copy, KeyRound, Loader2, Trash2 } from "lucide-react";
 import { errorText, mailApi, type OAuthProviderStatus } from "@/lib/api";
 import { OAuthGuide } from "@/components/oauth-guide";
 import { cn } from "@/lib/utils";
@@ -96,136 +96,135 @@ export function OAuthProviderSettings({ compact = false }: { compact?: boolean }
     }
   };
 
-  if (loading) {
-    return (
-      <div className="flex items-center gap-2 text-[12px] font-medium text-ink-muted">
-        <Loader2 className="size-3.5 animate-spin" />
-        Vérification des identifiants OAuth…
-      </div>
-    );
-  }
+  if (loading) return null;
 
-  const badge =
+  const configuredBadge =
     google?.source === "env"
-      ? { label: "Configuré (serveur)", tone: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300" }
+      ? "Configuré (serveur)"
       : google?.source === "saved"
-        ? { label: "Configuré (coffre)", tone: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300" }
-        : { label: "Non configuré", tone: "bg-amber-500/12 text-amber-800 dark:text-amber-300" };
+        ? "Configuré"
+        : null;
 
   return (
-    <div className={cn("space-y-3", compact ? "p-3.5" : "p-4")}>
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="flex items-center gap-2.5">
-          <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent-ink">
-            <KeyRound className="size-4" strokeWidth={2.2} />
-          </span>
-          <div>
-            <p className="text-[13px] font-bold text-ink">Google / Gmail (Application Web)</p>
-            <p className="text-[11.5px] font-medium text-ink-muted">
-              Requis pour ajouter des comptes Gmail en mode serveur ou webmail.
-            </p>
-          </div>
-        </div>
-        <span className={cn("rounded-full px-2.5 py-0.5 text-[11px] font-bold", badge.tone)}>
-          {badge.label}
+    <details className={cn("group", compact ? "px-3.5 py-2.5" : "px-4 py-3")}>
+      <summary className="flex cursor-pointer list-none items-center gap-2.5 text-[12px] font-semibold text-ink-soft transition-colors hover:text-ink [&::-webkit-details-marker]:hidden">
+        <KeyRound className="size-3.5 shrink-0 text-ink-muted" strokeWidth={2.2} />
+        <span className="min-w-0 flex-1 truncate">
+          Options avancées · OAuth Google (Google Cloud)
         </span>
-      </div>
+        {configuredBadge ? (
+          <span className="shrink-0 rounded-full bg-emerald-500/12 px-2 py-0.5 text-[10.5px] font-bold text-emerald-700 dark:text-emerald-300">
+            {configuredBadge}
+          </span>
+        ) : (
+          <span className="shrink-0 text-[11px] font-medium text-ink-muted">Facultatif</span>
+        )}
+        <ChevronDown className="size-4 shrink-0 text-ink-muted transition-transform group-open:rotate-180" />
+      </summary>
 
-      {redirectUri ? (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-surface-2 px-3 py-2">
-          <div className="min-w-0">
-            <p className="text-[10px] font-bold tracking-[0.08em] text-ink-muted uppercase">
-              URI de redirection autorisée
-            </p>
-            <p className="truncate font-mono text-[11.5px] font-semibold text-ink">{redirectUri}</p>
-          </div>
-          <button
-            type="button"
-            onClick={copyUri}
-            className="focus-ring inline-flex shrink-0 items-center gap-1 rounded-lg border border-line bg-surface px-2.5 py-1 text-[11px] font-bold text-ink transition-colors hover:border-accent-ring"
-          >
-            {copied ? <Check className="size-3 text-emerald-600" /> : <Copy className="size-3" />}
-            {copied ? "Copié" : "Copier"}
-          </button>
-        </div>
-      ) : null}
-
-      {google?.source === "env" ? (
-        <p className="text-[12px] leading-relaxed font-medium text-ink-soft">
-          Défini par les variables d'environnement <code>LAVANDE_MAIL_GOOGLE_CLIENT_ID</code> et{" "}
-          <code>LAVANDE_MAIL_GOOGLE_CLIENT_SECRET</code> sur le serveur.
+      <div className="mt-3 space-y-3 border-t border-line pt-3">
+        <p className="text-[11.5px] leading-relaxed font-medium text-ink-muted">
+          Inutile pour un compte Gmail classique (un mot de passe d'application suffit). À renseigner
+          uniquement si tu veux connecter Gmail via ton propre client OAuth2 « Application Web »
+          Google Cloud (agenda Google et couleurs de libellés).
         </p>
-      ) : (
-        <form onSubmit={(event) => void handleSave(event)} className="space-y-2.5">
-          <div className="grid gap-2 sm:grid-cols-2">
-            <div>
-              <label htmlFor="oauth-google-client-id" className="text-[11px] font-bold text-ink-soft">
-                Client ID (Application Web)
-              </label>
-              <input
-                id="oauth-google-client-id"
-                className={cn(FIELD, "mt-1")}
-                value={clientId}
-                onChange={(event) => setClientId(event.target.value)}
-                placeholder="xxxx.apps.googleusercontent.com"
-                autoComplete="off"
-              />
-            </div>
-            <div>
-              <label htmlFor="oauth-google-client-secret" className="text-[11px] font-bold text-ink-soft">
-                Client secret {google?.has_secret ? "(inchangé si vide)" : "(obligatoire)"}
-              </label>
-              <input
-                id="oauth-google-client-secret"
-                type="password"
-                className={cn(FIELD, "mt-1")}
-                value={clientSecret}
-                onChange={(event) => setClientSecret(event.target.value)}
-                placeholder={google?.has_secret ? "••••••••••••" : "GOCSPX-…"}
-                autoComplete="new-password"
-              />
-            </div>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+        {redirectUri ? (
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-surface-2 px-3 py-2">
+            <div className="min-w-0">
+              <p className="text-[10px] font-bold tracking-[0.08em] text-ink-muted uppercase">
+                URI de redirection autorisée
+              </p>
+              <p className="truncate font-mono text-[11.5px] font-semibold text-ink">{redirectUri}</p>
+            </div>
             <button
-              type="submit"
-              disabled={saving || deleting}
-              className="focus-ring inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-accent px-3.5 text-[12px] font-bold text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-50"
+              type="button"
+              onClick={copyUri}
+              className="focus-ring inline-flex shrink-0 items-center gap-1 rounded-lg border border-line bg-surface px-2.5 py-1 text-[11px] font-bold text-ink transition-colors hover:border-accent-ring"
             >
-              {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
-              Enregistrer
+              {copied ? <Check className="size-3 text-emerald-600" /> : <Copy className="size-3" />}
+              {copied ? "Copié" : "Copier"}
             </button>
-            {google?.source === "saved" ? (
-              <button
-                type="button"
-                onClick={() => void handleDelete()}
-                disabled={saving || deleting}
-                className="focus-ring inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-line bg-surface px-3 text-[12px] font-bold text-rose-600 transition-colors hover:border-rose-400 disabled:opacity-50 dark:text-rose-400"
-              >
-                {deleting ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
-                Supprimer
-              </button>
-            ) : null}
           </div>
+        ) : null}
 
-          {redirectUri ? <OAuthGuide redirectUri={redirectUri} /> : null}
-        </form>
-      )}
+        {google?.source === "env" ? (
+          <p className="text-[12px] leading-relaxed font-medium text-ink-soft">
+            Défini par les variables d'environnement <code>LAVANDE_MAIL_GOOGLE_CLIENT_ID</code> et{" "}
+            <code>LAVANDE_MAIL_GOOGLE_CLIENT_SECRET</code> sur le serveur.
+          </p>
+        ) : (
+          <form onSubmit={(event) => void handleSave(event)} className="space-y-2.5">
+            <div className="grid gap-2 sm:grid-cols-2">
+              <div>
+                <label htmlFor="oauth-google-client-id" className="text-[11px] font-bold text-ink-soft">
+                  Client ID (Application Web)
+                </label>
+                <input
+                  id="oauth-google-client-id"
+                  className={cn(FIELD, "mt-1")}
+                  value={clientId}
+                  onChange={(event) => setClientId(event.target.value)}
+                  placeholder="xxxx.apps.googleusercontent.com"
+                  autoComplete="off"
+                />
+              </div>
+              <div>
+                <label htmlFor="oauth-google-client-secret" className="text-[11px] font-bold text-ink-soft">
+                  Client secret {google?.has_secret ? "(inchangé si vide)" : "(obligatoire)"}
+                </label>
+                <input
+                  id="oauth-google-client-secret"
+                  type="password"
+                  className={cn(FIELD, "mt-1")}
+                  value={clientSecret}
+                  onChange={(event) => setClientSecret(event.target.value)}
+                  placeholder={google?.has_secret ? "••••••••••••" : "GOCSPX-…"}
+                  autoComplete="new-password"
+                />
+              </div>
+            </div>
 
-      {notice ? (
-        <p
-          role="status"
-          className={cn(
-            "text-[12px] font-semibold",
-            notice.tone === "ok"
-              ? "text-emerald-700 dark:text-emerald-300"
-              : "text-rose-600 dark:text-rose-400",
-          )}
-        >
-          {notice.text}
-        </p>
-      ) : null}
-    </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="submit"
+                disabled={saving || deleting}
+                className="focus-ring inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-accent px-3.5 text-[12px] font-bold text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-50"
+              >
+                {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
+                Enregistrer
+              </button>
+              {google?.source === "saved" ? (
+                <button
+                  type="button"
+                  onClick={() => void handleDelete()}
+                  disabled={saving || deleting}
+                  className="focus-ring inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-line bg-surface px-3 text-[12px] font-bold text-rose-600 transition-colors hover:border-rose-400 disabled:opacity-50 dark:text-rose-400"
+                >
+                  {deleting ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
+                  Supprimer
+                </button>
+              ) : null}
+            </div>
+
+            {redirectUri ? <OAuthGuide redirectUri={redirectUri} /> : null}
+          </form>
+        )}
+
+        {notice ? (
+          <p
+            role="status"
+            className={cn(
+              "text-[12px] font-semibold",
+              notice.tone === "ok"
+                ? "text-emerald-700 dark:text-emerald-300"
+                : "text-rose-600 dark:text-rose-400",
+            )}
+          >
+            {notice.text}
+          </p>
+        ) : null}
+      </div>
+    </details>
   );
 }
