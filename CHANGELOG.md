@@ -20,6 +20,14 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [1.0.4] — 2026-12-22 — Notifications respectant le périmètre des comptes
+
+Un compte dont les mails sont désactivés dans son périmètre (par exemple un compte Google ajouté uniquement pour l'agenda) ne déclenche plus aucune notification sur téléphone.
+
+### Correctifs
+- **Notifications coupées quand les mails d'un compte sont désactivés** — Désactiver le périmètre Mails d'un compte (à l'ajout ou depuis les réglages sur PC, mobile ou webmail) coupe immédiatement les notifications mobiles, les alertes de code de connexion et le réveil push pour ce compte.
+- **Veille et synchronisation de fond alignées sur le périmètre** — Les comptes sans dossier de réception synchronisé ou dont les mails sont désactivés ne maintiennent plus de veille en arrière-plan ni de relevé inutile de la boîte de réception.
+
 ## [1.0.3] — 2026-12-20 — Couleurs des libellés Gmail et connexion simplifiée
 
 Les libellés Gmail affichent désormais leurs couleurs dans les dossiers et sur tes messages. En mode serveur ou webmail, ajouter un compte Gmail se fait directement avec un mot de passe d'application, sans configuration Google Cloud.
