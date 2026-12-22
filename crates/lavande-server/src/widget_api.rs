@@ -29,9 +29,11 @@ pub fn router() -> Router<Arc<ServerState>> {
 }
 
 async fn summary(State(state): State<Arc<ServerState>>) -> Result<Json<Value>, ApiError> {
+    let disabled = crate::prefs::mail_disabled_accounts(&state);
     let accounts = state.mail.accounts().await?;
     let labels: Vec<(String, String)> = accounts
         .iter()
+        .filter(|account| !disabled.contains(&account.id))
         .map(|account| (account.id.clone(), account.label.clone()))
         .collect();
     let mut mail = widget::summarize(state.mail.store(), &labels, MAIL_LIMIT, None)

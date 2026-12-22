@@ -41,6 +41,13 @@ export async function syncMutedAccounts(
   const ids = accounts
     .filter((account) => !perimeterOf(perimeters, account.id).mails)
     .map((account) => account.id);
+  const seen = new Set(ids);
+  for (const [accountId, perimeter] of Object.entries(perimeters)) {
+    if (perimeter && perimeter.mails === false && !seen.has(accountId)) {
+      ids.push(accountId);
+      seen.add(accountId);
+    }
+  }
   const key = [...ids].sort().join("\n");
   if (key === pushed) return;
   await call("set_muted_accounts", { ids });

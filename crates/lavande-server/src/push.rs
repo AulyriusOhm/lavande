@@ -62,7 +62,10 @@ pub fn spawn_dispatcher(state: Arc<ServerState>) -> Option<JoinHandle<()>> {
                 Err(broadcast::error::RecvError::Lagged(_)) => continue,
                 Err(broadcast::error::RecvError::Closed) => break,
             };
-            if !mail_arrival(&event) || !wake_worthy(&event) {
+            if !mail_arrival(&event)
+                || !wake_worthy(&event)
+                || crate::prefs::mail_disabled_accounts(&state).contains(&event.account_id)
+            {
                 continue;
             }
             let targets = match state.db.push_targets() {

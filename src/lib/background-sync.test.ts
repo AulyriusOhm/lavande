@@ -78,6 +78,17 @@ describe("synchronisation de fond Android", () => {
     });
   });
 
+  it("conserve les comptes muets des périmètres même avant le chargement de la liste des comptes", async () => {
+    const { syncMutedAccounts } = await load();
+
+    await syncMutedAccounts([], { google: perimeter(false), pro: perimeter(true) });
+
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    expect(invokeMock).toHaveBeenCalledWith("plugin:lavandebgsync|set_muted_accounts", {
+      ids: ["google"],
+    });
+  });
+
   it("repousse l'agenda du widget à chaque tranche de 5 minutes", async () => {
     const { useWidgetAgendaSync } = await load();
     const { renderHook, act } = await import("@testing-library/react");

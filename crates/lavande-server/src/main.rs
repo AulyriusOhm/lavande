@@ -145,7 +145,8 @@ async fn run() -> Result<(), String> {
         "lavande-server écoute"
     );
 
-    events::watch_all(&mail).await;
+    let disabled = prefs::mail_disabled_accounts(&server);
+    events::watch_all_except(&mail, &disabled).await;
     calendar::spawn_poller(Arc::clone(&server));
     match push::spawn_dispatcher(Arc::clone(&server)) {
         Some(_) => tracing::info!(

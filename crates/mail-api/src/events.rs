@@ -1,7 +1,7 @@
 //! Veille IDLE et diffusion SSE (numéros de séquence monotones, anneau borné
 //! pour `Last-Event-ID`, flux étiquetables par appareil pour fermeture à la révocation).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -371,17 +371,36 @@ impl Events {
     }
 }
 
+/// Indique si la boîte de réception (`INBOX`) fait partie des dossiers
+/// synchronisés du compte (`None` = tous les dossiers ; `Some([])` = aucun).
+pub fn inbox_synced(synced_folders: Option<&[String]>) -> bool {
+    match synced_folders {
+        None => true,
+        Some(paths) => paths.iter().any(|path| path.eq_ignore_ascii_case("INBOX")),
+    }
+}
+
 /// Démarre une veille par compte (une seule par compte) : IDLE sur INBOX, puis
 /// synchro du dossier dès que le serveur signale du nouveau. Les comptes en
-/// attente de reconnexion / nouveau mot de passe ne sont pas démarrés tant que
-/// leurs identifiants n'ont pas été mis à jour.
+/// attente de reconnexion / nouveau mot de passe ou dont `INBOX` est exclue
+/// des dossiers synchronisés ne sont pas démarrés.
 pub async fn watch_all(state: &Arc<AppState>) {
+    watch_all_except(state, &HashSet::new()).await;
+}
+
+/// Comme [`watch_all`], en ignorant les comptes listés dans `excluded`
+/// (par exemple ceux dont le périmètre « Mails » est coupé côté serveur).
+pub async fn watch_all_except(state: &Arc<AppState>, excluded: &HashSet<String>) {
     let Ok(stored) = state.stored_accounts() else {
         return;
     };
     for account in stored {
         if account.needs_reauth {
             tracing::debug!(account = %account.id, "veille IDLE en pause (authentification requise)");
+            continue;
+        }
+        if excluded.contains(&account.id) || !inbox_synced(account.synced_folders.as_deref()) {
+            tracing::debug!(account = %account.id, "veille IDLE ignorée (mails désactivés ou INBOX non synchronisée)");
             continue;
         }
         if let Ok(config) = state.account(&account.id).await {
@@ -1283,6 +1302,18 @@ mod tests {
             new_mail_notices_with_config(&store, "perso", "Perso", "INBOX", &[], 5, None)
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn inbox_synced_respects_explicit_folder_selection() {
+        assert!(inbox_synced(None));
+        assert!(!inbox_synced(Some(&[])));
+        assert!(!inbox_synced(Some(&["Archive".to_string()])));
+        assert!(inbox_synced(Some(&["INBOX".to_string()])));
+        assert!(inbox_synced(Some(&[
+            "inbox".to_string(),
+            "Sent".to_string()
+        ])));
     }
 
     #[test]

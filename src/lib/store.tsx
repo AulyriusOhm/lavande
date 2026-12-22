@@ -1465,7 +1465,11 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
             }
             const inserted = payload.report?.inserted ?? 0;
             const notices = payload.new_mails ?? [];
-            if (notices.length > 0 && decisionPrefsRef.current.totpPopup) {
+            if (
+              notices.length > 0 &&
+              decisionPrefsRef.current.totpPopup &&
+              perimeterOf(notifyEnvs.current.perimeters, payload.account_id).mails
+            ) {
               const totpNotice = notices.find(
                 (entry) => typeof entry.totp_code === "string" && entry.totp_code.trim() !== "",
               );

@@ -1,5 +1,6 @@
 //! `/api/prefs` : préférences utilisateur (JSON à schéma libre, synchronisées entre clients).
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::extract::State;
@@ -9,7 +10,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use lavande_mail_api::error::ApiError;
-use lavande_mail_api::events::Event;
+use lavande_mail_api::events::{self, Event};
 
 use crate::db::{now_seconds, store_error};
 use crate::state::ServerState;
@@ -57,6 +58,7 @@ async fn put_prefs(
         .db
         .set_prefs(&serialized, now_seconds())
         .map_err(store_error)?;
+    reconcile_mail_watchers(&state, &mail_disabled_from_value(&document)).await;
     state.mail.events().publish(Event {
         kind: "prefs-updated",
         account_id: String::new(),
@@ -65,6 +67,53 @@ async fn put_prefs(
         new_mails: Vec::new(),
     });
     Ok(Json(json!({ "prefs": document })))
+}
+
+/// Comptes dont le périmètre « Mails » est explicitement coupé dans `prefs.perimeters`.
+pub fn mail_disabled_accounts(state: &ServerState) -> HashSet<String> {
+    let Ok(Some(stored)) = state.db.prefs() else {
+        return HashSet::new();
+    };
+    let Ok(document) = serde_json::from_str::<Value>(&stored) else {
+        return HashSet::new();
+    };
+    mail_disabled_from_value(&document)
+}
+
+pub fn mail_disabled_from_value(document: &Value) -> HashSet<String> {
+    let Some(perimeters) = document.get("perimeters").and_then(Value::as_object) else {
+        return HashSet::new();
+    };
+    perimeters
+        .iter()
+        .filter_map(|(id, entry)| {
+            let mails = entry.get("mails").and_then(Value::as_bool)?;
+            (!mails).then(|| id.clone())
+        })
+        .collect()
+}
+
+/// Arrête la veille IDLE des comptes dont le périmètre Mails est coupé et la
+/// relance pour ceux réactivés (hors comptes en attente d'authentification ou
+/// sans INBOX synchronisée).
+async fn reconcile_mail_watchers(state: &ServerState, disabled: &HashSet<String>) {
+    for account_id in disabled {
+        events::unwatch(&state.mail, account_id);
+    }
+    let Ok(stored) = state.mail.stored_accounts() else {
+        return;
+    };
+    for account in stored {
+        if account.needs_reauth || disabled.contains(&account.id) {
+            continue;
+        }
+        if !events::inbox_synced(account.synced_folders.as_deref()) {
+            continue;
+        }
+        if let Ok(config) = state.mail.account(&account.id).await {
+            events::watch_account(&state.mail, config);
+        }
+    }
 }
 
 /// Document validé, avec sa forme sérialisée : le contrôle porte sur ce qui sera
@@ -127,5 +176,21 @@ mod tests {
             "{}",
             error.message()
         );
+    }
+
+    #[test]
+    fn mail_disabled_extrait_uniquement_les_comptes_avec_mails_false() {
+        let document = json!({
+            "perimeters": {
+                "google-cal": { "mails": false, "calendar": true, "contacts": false },
+                "pro": { "mails": true, "calendar": true, "contacts": false },
+                "incomplet": { "calendar": true }
+            }
+        });
+        let disabled = mail_disabled_from_value(&document);
+        assert!(disabled.contains("google-cal"));
+        assert!(!disabled.contains("pro"));
+        assert!(!disabled.contains("incomplet"));
+        assert!(mail_disabled_from_value(&json!({})).is_empty());
     }
 }

@@ -70,7 +70,9 @@ async fn add(
     config.synced_folders = selected_folders(config.synced_folders.take(), &paths)?;
     config.ai_folders = selected_folders(config.ai_folders.take(), &paths)?;
     state.add_account(&config, &folders).await?;
-    crate::events::watch_account(&state, config.clone());
+    if crate::events::inbox_synced(config.synced_folders.as_deref()) {
+        crate::events::watch_account(&state, config.clone());
+    }
     state.events().publish(Event::accounts_updated(&config.id));
     tracing::info!(account = %config.id, folders = folders.len(), "compte ajouté");
     Ok((
@@ -261,6 +263,13 @@ async fn set_sync_folders(
     let known = folder_paths(&state.store().list_folders(&id)?);
     let selected = selected_folders(request.folders, &known)?;
     let updated = state.update_sync_folders(&id, selected).await?;
+    if !crate::events::inbox_synced(updated.synced_folders.as_deref()) {
+        crate::events::unwatch(&state, &id);
+    } else if !updated.needs_reauth {
+        if let Ok(config) = state.account(&id).await {
+            crate::events::watch_account(&state, config);
+        }
+    }
     let folders = known.len();
     tracing::info!(
         account = %id,

@@ -58,7 +58,7 @@ import {
   useZimbraCalendarAutoAttach,
 } from "@/lib/ics";
 import { isZimbraAccount, useZimbraContactsAutoSync } from "@/lib/zimbra";
-import { useWidgetAgendaSync } from "@/lib/background-sync";
+import { useMutedAccountsSync, useWidgetAgendaSync } from "@/lib/background-sync";
 import { useAiSync } from "@/lib/ai-sync";
 import { haptic } from "@/lib/haptics";
 import { AccountRemoveDialog, BackendBanner, BackendLoading, ReadOnlyBanner } from "@/components/backend-status";
@@ -554,6 +554,7 @@ export function PhoneApp({ native }: { native?: boolean }) {
   );
 
   const widgetEvents = useMemo(() => [...events, ...externalEvents], [events, externalEvents]);
+  useMutedAccountsSync(accounts, prefs.perimeters);
   useWidgetAgendaSync(widgetEvents, calendars);
   useGoogleCalendarAutoAttach(notify);
   useZimbraCalendarAutoAttach(notify);

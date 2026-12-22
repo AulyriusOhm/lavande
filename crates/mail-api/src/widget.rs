@@ -197,6 +197,9 @@ pub async fn sync_and_summarize(
                 continue;
             }
         };
+        if selection.as_deref().is_some_and(|paths| paths.is_empty()) {
+            continue;
+        }
         match mail_sync::sync_account_selected(
             state.store(),
             config,
@@ -220,6 +223,13 @@ pub async fn sync_and_summarize(
     }
     let accounts: Vec<(String, String)> = configs
         .iter()
+        .filter(|config| {
+            !state
+                .sync_folders(&config.id)
+                .ok()
+                .flatten()
+                .is_some_and(|paths| paths.is_empty())
+        })
         .map(|config| (config.id.clone(), config.label.clone()))
         .collect();
     let decision_config = match state.decision_config() {
