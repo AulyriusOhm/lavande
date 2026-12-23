@@ -309,7 +309,7 @@ describe("préférences · synchronisation", () => {
     expect(result.current.summary).toEqual(DEFAULT_SUMMARY);
     expect(result.current.aiTasks).toEqual({ enabled: true, windowHours: 48, excludedAccounts: [], events: false });
     expect(result.current.calendarEnabled).toBe(true);
-    expect(result.current.pgpEncrypt).toBe(true);
+    expect(result.current.pgpEncrypt).toBe(false);
   });
 
   it("expose un parseur tolérant pour les tests et la migration", () => {
@@ -368,13 +368,13 @@ describe("préférences · toujours autoriser MCP", () => {
 });
 
 describe("préférences · PGP par compte", () => {
-  it("démarre sans réglage explicite et suit les défauts globaux", () => {
+  it("démarre sans réglage explicite avec PGP désactivé par défaut", () => {
     const { result } = mount();
 
     expect(result.current.pgpAccounts).toEqual({});
-    expect(accountPgp(result.current, "perso")).toEqual({ enabled: true, encrypt: true, sign: true });
-    expect(resolvePgp(result.current, "perso")).toEqual({ enabled: true, encrypt: true, sign: true });
-    expect(resolvePgp(result.current, undefined)).toEqual({ enabled: true, encrypt: true, sign: true });
+    expect(accountPgp(result.current, "perso")).toEqual({ enabled: false, encrypt: false, sign: false });
+    expect(resolvePgp(result.current, "perso")).toEqual({ enabled: false, encrypt: false, sign: false });
+    expect(resolvePgp(result.current, undefined)).toEqual({ enabled: false, encrypt: false, sign: false });
   });
 
   it("relit un record partiel et complète avec les défauts globaux", () => {
@@ -416,11 +416,15 @@ describe("préférences · PGP par compte", () => {
     const prefs = {
       pgpEncrypt: true,
       pgpSign: true,
-      pgpAccounts: { pro: { enabled: false, encrypt: true, sign: true } },
+      pgpAccounts: {
+        pro: { enabled: false, encrypt: true, sign: true },
+        perso: { enabled: true, encrypt: true, sign: true },
+      },
     };
 
     expect(resolvePgp(prefs, "pro")).toEqual({ enabled: false, encrypt: false, sign: false });
     expect(resolvePgp(prefs, "perso")).toEqual({ enabled: true, encrypt: true, sign: true });
+    expect(resolvePgp(prefs, "autre")).toEqual({ enabled: false, encrypt: false, sign: false });
     expect(accountPgp(prefs, "pro")).toEqual({ enabled: false, encrypt: true, sign: true });
   });
 
@@ -431,18 +435,18 @@ describe("préférences · PGP par compte", () => {
     );
     const { result } = mount();
 
-    act(() => result.current.setAccountPgp("perso", { sign: false }));
+    act(() => result.current.setAccountPgp("perso", { enabled: true, sign: true }));
 
     expect(result.current.pgpAccounts).toEqual({
       pro: { enabled: false, encrypt: true, sign: true },
-      perso: { enabled: true, encrypt: true, sign: false },
+      perso: { enabled: true, encrypt: false, sign: true },
     });
     expect(stored().pgpAccounts).toEqual(result.current.pgpAccounts);
     expect(result.current.pgpSign).toBe(false);
 
     act(() => result.current.setAccountPgp("perso", { enabled: false }));
 
-    expect(result.current.pgpAccounts.perso).toEqual({ enabled: false, encrypt: true, sign: false });
+    expect(result.current.pgpAccounts.perso).toEqual({ enabled: false, encrypt: false, sign: true });
     expect(resolvePgp(result.current, "perso")).toEqual({ enabled: false, encrypt: false, sign: false });
   });
 });

@@ -69,8 +69,8 @@ describe("interrupteur PGP poussé au démon", () => {
     await waitFor(() => expect(pgp).toHaveLength(2), { timeout: 3000 });
     expect(pgp).toEqual(
       expect.arrayContaining([
-        { id: "perso", enabled: true },
-        { id: "pro", enabled: true },
+        { id: "perso", enabled: false },
+        { id: "pro", enabled: false },
       ]),
     );
 
@@ -81,7 +81,7 @@ describe("interrupteur PGP poussé au démon", () => {
   it("tient compte du réglage du compte et le rejoue quand il change", async () => {
     window.localStorage.setItem(
       "lavande.prefs",
-      JSON.stringify({ pgpAccounts: { pro: { enabled: false } } }),
+      JSON.stringify({ pgpAccounts: { perso: { enabled: true }, pro: { enabled: false } } }),
     );
     const pgp = mockBackend(["perso", "pro"]);
     const { result } = mount();

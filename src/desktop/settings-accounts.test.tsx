@@ -329,22 +329,22 @@ describe("Réglages · dossiers synchronisés", () => {
 describe("Réglages · PGP par compte", () => {
   const saved = () => JSON.parse(window.localStorage.getItem("lavande.prefs") ?? "{}") as Record<string, unknown>;
 
-  it("affiche l'interrupteur du compte et enregistre sa coupure", async () => {
+  it("affiche l'interrupteur du compte et enregistre son activation", async () => {
     stubFetch();
     mount();
     openSection("Sécurité & PGP");
 
     const master = await screen.findByRole("switch", { name: /PGP pour Perso/ });
-    expect(master.getAttribute("aria-checked")).toBe("true");
-    expect(screen.queryByText(/PGP désactivé : ce compte/)).toBeNull();
+    expect(master.getAttribute("aria-checked")).toBe("false");
+    expect(screen.getByText(/PGP désactivé : ce compte/)).toBeTruthy();
 
     fireEvent.click(master);
 
-    expect(await screen.findByText(/PGP désactivé : ce compte/)).toBeTruthy();
     await waitFor(() =>
-      expect(saved().pgpAccounts).toEqual({ a1: { enabled: false, encrypt: true, sign: true } }),
+      expect(saved().pgpAccounts).toEqual({ a1: { enabled: true, encrypt: false, sign: false } }),
     );
-    expect(screen.getByRole("switch", { name: /PGP pour Perso/ }).getAttribute("aria-checked")).toBe("false");
+    expect(screen.queryByText(/PGP désactivé : ce compte/)).toBeNull();
+    expect(screen.getByRole("switch", { name: /PGP pour Perso/ }).getAttribute("aria-checked")).toBe("true");
   });
 
   it("règle la signature du compte sans toucher au chiffrement", async () => {
@@ -355,10 +355,10 @@ describe("Réglages · PGP par compte", () => {
     fireEvent.click(await screen.findByRole("switch", { name: /Signer ses messages/ }));
 
     await waitFor(() =>
-      expect(saved().pgpAccounts).toEqual({ a1: { enabled: true, encrypt: true, sign: false } }),
+      expect(saved().pgpAccounts).toEqual({ a1: { enabled: false, encrypt: false, sign: true } }),
     );
     expect(screen.getByRole("switch", { name: /Chiffrer ses messages/ }).getAttribute("aria-checked")).toBe(
-      "true",
+      "false",
     );
   });
 });

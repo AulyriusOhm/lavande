@@ -178,13 +178,13 @@ describe("PgpScreen", () => {
 
     expect(await screen.findByText("PGP pour Perso")).toBeTruthy();
     expect(screen.getByRole("switch", { name: /PGP pour Perso/ }).getAttribute("aria-checked")).toBe(
-      "true",
+      "false",
     );
     fireEvent.click(screen.getByRole("switch", { name: /Signer ses messages/ }));
     fireEvent.click(screen.getByRole("switch", { name: /PGP pour Perso/ }));
 
     expect(setAccountPgp).toHaveBeenCalledWith("perso", { sign: false });
-    expect(setAccountPgp).toHaveBeenCalledWith("perso", { enabled: false });
+    expect(setAccountPgp).toHaveBeenCalledWith("perso", { enabled: true });
 
     fireEvent.click(screen.getByRole("button", { name: /Studio/ }));
     expect(await screen.findByText("PGP pour Studio")).toBeTruthy();

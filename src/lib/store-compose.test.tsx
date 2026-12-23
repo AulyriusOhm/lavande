@@ -288,13 +288,13 @@ describe("PGP du compte à la composition", () => {
     expect(result.current.composeDraft?.pgpSign).toBe(false);
   });
 
-  it("sans réglage de compte, les défauts globaux restent la référence", () => {
-    window.localStorage.setItem("lavande.prefs", JSON.stringify({ pgpEncrypt: false, pgpSign: true }));
+  it("sans réglage explicite du compte, les protections PGP restent désactivées par défaut", () => {
+    window.localStorage.setItem("lavande.prefs", JSON.stringify({ pgpEncrypt: true, pgpSign: true }));
     const { result } = mount();
 
     act(() => result.current.startBlankDraft());
 
     expect(result.current.composeDraft?.pgpEncrypt).toBe(false);
-    expect(result.current.composeDraft?.pgpSign).toBe(true);
+    expect(result.current.composeDraft?.pgpSign).toBe(false);
   });
 });

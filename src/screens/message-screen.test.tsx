@@ -98,6 +98,10 @@ describe("bandeau PGP coupé", () => {
   });
 
   it("disparaît quand le compte a PGP activé", () => {
+    window.localStorage.setItem(
+      "lavande.prefs",
+      JSON.stringify({ pgpAccounts: { perso: { enabled: true, encrypt: false, sign: false } } }),
+    );
     renderScreen({ ...MAIL, pgp: "encrypted" });
 
     expect(screen.queryByText(BANNER)).toBeNull();

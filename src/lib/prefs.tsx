@@ -234,8 +234,8 @@ export type Prefs = {
 const DEFAULTS: Prefs = {
   swipeLeft: "delete",
   swipeRight: "reply",
-  pgpEncrypt: true,
-  pgpSign: true,
+  pgpEncrypt: false,
+  pgpSign: false,
   attachPublicKey: false,
   mcpConfirmSend: true,
   calendarEnabled: true,
@@ -799,14 +799,14 @@ export function activeSignature(
   return entry.html;
 }
 
-/** Réglage PGP explicite d'un compte, sinon les défauts globaux (migration douce). */
+/** Réglage PGP explicite d'un compte ; sans réglage, PGP reste désactivé par défaut. */
 export function accountPgp(
   prefs: Pick<Prefs, "pgpEncrypt" | "pgpSign" | "pgpAccounts">,
   accountId: string | null | undefined,
 ): AccountPgp {
   const entry = accountId ? prefs.pgpAccounts[accountId] : undefined;
   if (entry) return { ...entry };
-  return { enabled: true, encrypt: prefs.pgpEncrypt, sign: prefs.pgpSign };
+  return { enabled: false, encrypt: prefs.pgpEncrypt, sign: prefs.pgpSign };
 }
 
 /** PGP effectif d'un compte : l'interrupteur maître coupe chiffrement, signature et déchiffrement. */
