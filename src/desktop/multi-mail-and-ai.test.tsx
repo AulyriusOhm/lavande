@@ -168,7 +168,8 @@ describe("actions IA sur sélection de texte et prompt multi-actions", () => {
 
     await openDesktop();
     fireEvent.click(rows()[0]);
-    const promptBtn = await screen.findByRole("button", { name: "Prompt IA" });
+    const promptBtn = await screen.findByRole("button", { name: "Prompt IA pour ce message" });
+    expect(screen.getByRole("button", { name: "Prompt IA" })).toBeTruthy();
     fireEvent.click(promptBtn);
 
     const bar = await screen.findByTestId("selection-prompt-bar");

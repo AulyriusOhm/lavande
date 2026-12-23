@@ -43,6 +43,49 @@ describe("Notice", () => {
     vi.useRealTimers();
   });
 
+  it("ne repousse pas l’échéance lors de suppressions successives", () => {
+    vi.useFakeTimers();
+    try {
+      const onClose = vi.fn();
+      const notice = { id: 1, message: "Message déplacé vers la corbeille" };
+      const view = render(<Notice notice={notice} onClose={onClose} />);
+      for (let count = 2; count <= 6; count++) {
+        act(() => vi.advanceTimersByTime(500));
+        view.rerender(<Notice notice={{ ...notice, count }} onClose={onClose} />);
+      }
+      expect(onClose).not.toHaveBeenCalled();
+      act(() => vi.advanceTimersByTime(100));
+      expect(onClose).toHaveBeenCalledTimes(1);
+
+      view.rerender(<Notice notice={{ ...notice, id: 2, brief: true }} onClose={onClose} />);
+      act(() => vi.advanceTimersByTime(2500));
+      expect(onClose).toHaveBeenCalledTimes(1);
+      act(() => vi.advanceTimersByTime(100));
+      expect(onClose).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("laisse le délai complet pour annuler une nouvelle action groupée", () => {
+    vi.useFakeTimers();
+    try {
+      const onClose = vi.fn();
+      const notice = { id: 1, message: "Tâche ajoutée", actionLabel: "Annuler", onAction: vi.fn() };
+      const view = render(<Notice notice={notice} onClose={onClose} />);
+      act(() => vi.advanceTimersByTime(4100));
+      const onAction = vi.fn();
+      view.rerender(<Notice notice={{ ...notice, count: 2, onAction }} onClose={onClose} />);
+      act(() => vi.advanceTimersByTime(4100));
+      expect(onClose).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
+      expect(onAction).toHaveBeenCalledOnce();
+      expect(notice.onAction).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("affiche le compteur groupé et se referme plus vite sans action", () => {
     vi.useFakeTimers();
     const onClose = vi.fn();

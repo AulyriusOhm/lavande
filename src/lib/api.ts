@@ -1460,6 +1460,11 @@ export const mailApi = {
   search: (id: string, query: string, limit = 50, filter: SearchFilter & { offset?: number } = {}) =>
     request<ApiMessage[]>(`${accountPath(id)}/search?${searchParams(query, limit, filter)}`),
 
+  messageHeader: (id: string, folderPath: string, uid: number) =>
+    request<ApiMessage>(
+      `${accountPath(id)}/folders/${encodeURIComponent(folderPath)}/messages/${uid}?fetch_body=false`,
+    ),
+
   message: (id: string, folderPath: string, uid: number) =>
     request<ApiMessage>(
       `${accountPath(id)}/folders/${encodeURIComponent(folderPath)}/messages/${uid}?fetch_body=true`,

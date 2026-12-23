@@ -177,6 +177,43 @@ describe("task-reply-updates", () => {
     expect(afterNewReply.get("task-1")?.replyId).toBe("pro:INBOX:3");
   });
 
+  it("ne déduit aucune chronologie de l'ordre des pages, des copies ou des brouillons", () => {
+    const origin = makeMail({ messageId: "<origin>" });
+    const noise = [
+      makeMail({ id: "equal" }),
+      makeMail({ id: "before", timestamp: 999 }),
+      makeMail({ id: "missing", timestamp: undefined }),
+      makeMail({ id: "invalid", timestamp: NaN }),
+      makeMail({ id: "draft", folder: "drafts", timestamp: 6000 }),
+      makeMail({ id: "copy", messageId: "<origin>", timestamp: 7000 }),
+      makeMail({ id: "other", account: "perso", timestamp: 8000 }),
+    ];
+    const ctx = { accounts: ACCOUNTS, teamContext: TEAM };
+    const task = makeTask({});
+    expect(detectAllTaskReplyUpdates([task], [...noise, origin], ctx).size).toBe(0);
+    const reply = makeMail({ id: "latest", timestamp: 3000 });
+    const older = makeMail({ id: "older", timestamp: 2000 });
+    const page = [reply, ...noise, older, origin, reply];
+    for (const mails of [page, [...page].reverse()]) {
+      expect(detectAllTaskReplyUpdates([task], mails, ctx).get(task.id)?.replyId).toBe(reply.id);
+    }
+    expect(detectAllTaskReplyUpdates([task], [reply, { ...origin, timestamp: undefined }], ctx).size).toBe(0);
+  });
+
+  it("complète l'origine partielle et ne repropose ni une copie acquittée ni le repli IMAP", () => {
+    const origin = makeMail({ answered: true });
+    const partial = { ...origin, timestamp: undefined, threadId: undefined };
+    const reply = makeMail({ id: "pro:INBOX:2", timestamp: 2000, messageId: "<reply>" });
+    const copy = { ...reply, id: "pro:Archive:3", timestamp: 3000 };
+    const ctx = { accounts: ACCOUNTS, teamContext: TEAM };
+    expect(detectAllTaskReplyUpdates([makeTask({})], [partial, origin, reply], ctx).size).toBe(1);
+    const task = makeTask({ mailReplyAck: reply.id });
+    expect(detectAllTaskReplyUpdates([task], [origin, reply, copy], ctx).size).toBe(0);
+    expect(detectAllTaskReplyUpdates([task], [origin], ctx).size).toBe(0);
+    const newer = makeMail({ id: "pro:INBOX:4", timestamp: 4000 });
+    expect(detectAllTaskReplyUpdates([task], [newer, origin, reply, copy], ctx).get(task.id)?.replyId).toBe(newer.id);
+  });
+
   it("ignore les tâches déjà terminées et utilise le repli IMAP answered", () => {
     const origin = makeMail({ id: "pro:INBOX:1", answered: true, timestamp: 1000 });
     expect(
@@ -260,6 +297,25 @@ describe("cache des suggestions LLM", () => {
     aiRefined: false,
     suggestAssignee: null,
   };
+
+  it("partage une analyse entre écrans et ne l'annule qu'au départ du dernier", async () => {
+    clearTaskReplyLlmCache();
+    const task = makeTask({ id: UPDATE.taskId });
+    const inbox = new AbortController();
+    const planning = new AbortController();
+    vi.mocked(llmChat).mockClear();
+    const first = suggestTaskReplyWithLlm(CONFIG, task, UPDATE, inbox.signal);
+    const second = suggestTaskReplyWithLlm(CONFIG, task, UPDATE, planning.signal);
+    expect(llmChat).toHaveBeenCalledTimes(1);
+    inbox.abort();
+    expect(vi.mocked(llmChat).mock.calls[0][3]?.aborted).toBe(false);
+    expect(await first).toBeNull();
+    expect((await second)?.recommendedState).toBe("waiting");
+    const last = suggestTaskReplyWithLlm(CONFIG, task, { ...UPDATE, replyId: "next" }, planning.signal);
+    planning.abort();
+    expect(vi.mocked(llmChat).mock.calls[1][3]?.aborted).toBe(true);
+    expect(await last).toBeNull();
+  });
 
   it("borne le cache mémoire et évince la plus ancienne entrée", async () => {
     clearTaskReplyLlmCache();

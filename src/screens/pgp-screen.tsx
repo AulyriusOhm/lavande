@@ -20,12 +20,15 @@ import {
 } from "lucide-react";
 import { errorText } from "@/lib/api";
 import { useMailStore } from "@/lib/store";
-import { accountPgp, resolvePgp, usePrefs } from "@/lib/prefs";
+import { accountPgp, usePrefs } from "@/lib/prefs";
+import { PgpAccountPicker } from "@/components/pgp-account-picker";
 import {
   PGP_STATE,
+  accountKeyring,
   formatFingerprint,
   formatKeyDate,
   isExpired,
+  keyHint,
   keyLabel,
   keyState,
   keyUsage,
@@ -64,8 +67,19 @@ async function copy(text: string) {
   await navigator.clipboard.writeText(text);
 }
 
-export function PgpScreen({ onClose }: { onClose: () => void }) {
-  const { notify, accounts } = useMailStore();
+export type PgpPanelOptions = {
+  initialAccountId?: string;
+  onAccountChange?: (id: string) => void;
+  onKeysChanged?: () => void;
+};
+
+export function PgpScreen({
+  onClose,
+  initialAccountId,
+  onAccountChange,
+  onKeysChanged,
+}: PgpPanelOptions & { onClose: () => void }) {
+  const { notify, accounts, account } = useMailStore();
   const {
     pgpEncrypt,
     pgpSign,
@@ -74,12 +88,13 @@ export function PgpScreen({ onClose }: { onClose: () => void }) {
     attachPublicKey,
     setAttachPublicKey,
   } = usePrefs();
-  const [pgpAccount, setPgpAccount] = useState<string | null>(null);
+  const [pgpAccount, setPgpAccount] = useState(initialAccountId ?? account);
 
   const [keys, setKeys] = useState<PgpKey[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [panel, setPanel] = useState<"none" | "generate" | "import">("none");
-  const [busy, setBusy] = useState<"generate" | "import" | "refresh" | null>(null);
+  const [busy, setBusy] = useState<"generate" | "import" | "refresh" | "export" | "delete" | null>(null);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [armored, setArmored] = useState("");
@@ -92,16 +107,17 @@ export function PgpScreen({ onClose }: { onClose: () => void }) {
   const load = useCallback(
     async (signal?: AbortSignal) => {
       setError(null);
+      setLoadError(null);
       setBusy("refresh");
       try {
         const next = await listKeys(signal);
-        if (alive.current) setKeys(next);
+        if (alive.current && !signal?.aborted) setKeys(next);
       } catch (failure) {
-        if (!alive.current || (failure instanceof DOMException && failure.name === "AbortError")) return;
-        setKeys([]);
-        setError(errorText(failure));
+        if (!alive.current || signal?.aborted) return;
+        setKeys(null);
+        setLoadError(errorText(failure));
       } finally {
-        if (alive.current) setBusy(null);
+        if (alive.current && !signal?.aborted) setBusy(null);
       }
     },
     [],
@@ -120,6 +136,17 @@ export function PgpScreen({ onClose }: { onClose: () => void }) {
   const payload = { pgpEncrypt, pgpSign, pgpAccounts };
   const pgpTarget = accounts.find((item) => item.id === pgpAccount) ?? accounts[0] ?? null;
   const pgpEntry = pgpTarget ? accountPgp(payload, pgpTarget.id) : null;
+  const generationEmail = pgpTarget?.email || email;
+
+  useEffect(() => {
+    setPanel("none");
+    setArmored("");
+    setOpenKey(null);
+    setConfirmDelete(null);
+    setExported(null);
+    setCopied(null);
+    setError(null);
+  }, [pgpTarget?.id, pgpTarget?.email]);
 
   const feedback = (text: string) => {
     try {
@@ -131,7 +158,7 @@ export function PgpScreen({ onClose }: { onClose: () => void }) {
 
   const runGenerate = async () => {
     const cleanName = name.trim();
-    const cleanEmail = email.trim();
+    const cleanEmail = generationEmail.trim();
     if (!cleanName || !cleanEmail) {
       setError("Nom et adresse e-mail requis pour générer une clé.");
       return;
@@ -141,6 +168,7 @@ export function PgpScreen({ onClose }: { onClose: () => void }) {
     try {
       const result = await generateKey({ name: cleanName, email: cleanEmail });
       setKeys((current) => [result.key, ...(current ?? []).filter((k) => k.fingerprint !== result.key.fingerprint)]);
+      onKeysChanged?.();
       setExported({ fingerprint: result.key.fingerprint, armored: result.public_key });
       setOpenKey(result.key.fingerprint);
       setPanel("none");
@@ -171,6 +199,7 @@ export function PgpScreen({ onClose }: { onClose: () => void }) {
     try {
       const key = await importKey(clean);
       setKeys((current) => [key, ...(current ?? []).filter((k) => k.fingerprint !== key.fingerprint)]);
+      onKeysChanged?.();
       setPanel("none");
       setArmored("");
       feedback(`Clé importée · ${keyLabel(key)}`);
@@ -182,6 +211,7 @@ export function PgpScreen({ onClose }: { onClose: () => void }) {
   };
 
   const runExport = async (key: PgpKey) => {
+    setBusy("export");
     setError(null);
     try {
       const publicKey = await exportKey(key.fingerprint);
@@ -191,19 +221,25 @@ export function PgpScreen({ onClose }: { onClose: () => void }) {
       feedback(`Clé publique de ${keyLabel(key)} prête`);
     } catch (failure) {
       setError(errorText(failure));
+    } finally {
+      setBusy(null);
     }
   };
 
   const runDelete = async (key: PgpKey) => {
+    setBusy("delete");
     setError(null);
     try {
       await deleteKey(key.fingerprint);
       setKeys((current) => (current ?? []).filter((entry) => entry.fingerprint !== key.fingerprint));
+      onKeysChanged?.();
       if (exported?.fingerprint === key.fingerprint) setExported(null);
       setConfirmDelete(null);
       feedback(`Clé supprimée · ${keyLabel(key)}`);
     } catch (failure) {
       setError(errorText(failure));
+    } finally {
+      setBusy(null);
     }
   };
 
@@ -218,8 +254,7 @@ export function PgpScreen({ onClose }: { onClose: () => void }) {
   };
 
   const list = keys ?? [];
-  const secret = list.filter((key) => key.has_secret);
-  const contacts = list.filter((key) => !key.has_secret);
+  const ring = accountKeyring(list, pgpTarget?.email);
 
   const renderKey = (key: PgpKey, index: number) => {
     const state = keyState(key);
@@ -243,6 +278,9 @@ export function PgpScreen({ onClose }: { onClose: () => void }) {
             <Avatar name={keyLabel(key)} size={38} tone={index % 4} />
             <span className="min-w-0 flex-1 leading-tight">
               <span className="block truncate text-[12.5px] font-bold text-ink">{keyLabel(key)}</span>
+              {key.email && key.email !== keyLabel(key) && (
+                <span className="block break-all text-[11px] text-ink-soft">{key.email}</span>
+              )}
               <span className="mt-0.5 block font-mono text-[10px] font-medium text-ink-muted">
                 {shortFingerprint(key.fingerprint)}
               </span>
@@ -305,7 +343,7 @@ export function PgpScreen({ onClose }: { onClose: () => void }) {
                 </div>
               </dl>
               <p className="mt-2.5 text-[10px] leading-relaxed font-medium text-ink-muted">
-                {PGP_STATE[state].hint}
+                {keyHint(key, state)}
               </p>
 
               <div className="mt-3 grid grid-cols-2 gap-2">
@@ -313,7 +351,7 @@ export function PgpScreen({ onClose }: { onClose: () => void }) {
                   {copied === key.fingerprint ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
                   {copied === key.fingerprint ? "Copiée" : "Empreinte"}
                 </button>
-                <button type="button" onClick={() => void runExport(key)} className={ACTION}>
+                <button type="button" disabled={busy !== null} onClick={() => void runExport(key)} className={ACTION}>
                   <Download className="size-3.5" />
                   Exporter
                 </button>
@@ -347,9 +385,9 @@ export function PgpScreen({ onClose }: { onClose: () => void }) {
 
               <div className="mt-3 border-t border-line/70 pt-2.5">
                 {pending ? (
-                  <div className="flex items-center gap-2">
-                    <p className="min-w-0 flex-1 text-[10.5px] leading-snug font-semibold text-ink-soft">
-                      Supprimer définitivement cette clé du trousseau ?
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    <p className="w-full text-[11px] leading-snug font-semibold text-ink-soft">
+                      Supprimer définitivement cette clé du trousseau partagé par tous les comptes ?
                     </p>
                     <button
                       type="button"
@@ -361,6 +399,7 @@ export function PgpScreen({ onClose }: { onClose: () => void }) {
                     </button>
                     <button
                       type="button"
+                      disabled={busy !== null}
                       onClick={() => void runDelete(key)}
                       className="focus-ring flex min-h-11 items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 text-[11px] font-bold text-rose-700 dark:text-rose-300"
                     >
@@ -397,33 +436,59 @@ export function PgpScreen({ onClose }: { onClose: () => void }) {
         <h1 className="ml-1 text-[15px] font-bold tracking-tight text-ink">Chiffrement PGP</h1>
         <span className="ml-auto inline-flex items-center gap-1 rounded-full bg-surface-2 px-2 py-1 text-[10px] font-bold text-ink-soft">
           <KeyRound className="size-3" />
-          {keys === null ? "…" : `${list.length} clés`}
+          {keys === null ? "…" : `${list.length} clé${list.length > 1 ? "s" : ""}`}
         </span>
-        <IconButton aria-label="Recharger les clés" onClick={() => void load()} disabled={busy === "refresh"}>
+        <IconButton aria-label="Recharger les clés" onClick={() => void load()} disabled={busy !== null}>
           <RefreshCw className={cn("size-4.5", busy === "refresh" && "animate-spin")} />
         </IconButton>
       </header>
 
       <div className="relative flex-1 overflow-y-auto no-scrollbar pb-8">
-        {error ? (
+        {pgpTarget && (
+          <>
+            <SectionTitle>Compte PGP</SectionTitle>
+            <div className="mx-4">
+              <PgpAccountPicker
+                accounts={accounts}
+                selected={pgpTarget}
+                disabled={busy !== null && busy !== "refresh"}
+                onSelect={(id) => {
+                  setPgpAccount(id);
+                  onAccountChange?.(id);
+                }}
+              />
+              <Card className="mt-2 px-3.5 py-3">
+                <p className="break-all text-[12px] font-bold text-ink">{pgpTarget.email}</p>
+                <p role="status" className="mt-1 text-[11.5px] font-semibold text-ink-soft">
+                  <span>{loadError ? "Trousseau indisponible" : keys === null ? "Chargement…" : ring.status}</span>
+                  {pgpEntry?.enabled ? " · PGP activé" : " · PGP désactivé"}
+                </p>
+              </Card>
+            </div>
+          </>
+        )}
+        {error || loadError ? (
           <BlurFade delay={0.03}>
             <Card className="mx-4 mt-3 border-amber-500/40 bg-amber-500/[0.06] px-3.5 py-2.5">
               <p className="flex items-start gap-1.5 text-[10.5px] leading-relaxed font-semibold text-amber-700 dark:text-amber-300">
                 <AlertTriangle className="mt-px size-3.5 shrink-0" />
-                {error}
+                {error ?? loadError}
               </p>
             </Card>
           </BlurFade>
         ) : null}
 
-        <SectionTitle hint={keys === null ? "chargement" : `${secret.length} secrètes · ${contacts.length} publiques`}>
-          Trousseau
-        </SectionTitle>
+        <SectionTitle>Trousseau partagé</SectionTitle>
 
         <div className="mx-4 grid grid-cols-2 gap-2">
           <button
             type="button"
-            onClick={() => setPanel(panel === "generate" ? "none" : "generate")}
+            disabled={busy !== null || keys === null}
+            onClick={() => {
+              setName(pgpTarget?.label ?? "");
+              setEmail("");
+              setPanel(panel === "generate" ? "none" : "generate");
+            }}
             aria-expanded={panel === "generate"}
             className={ACTION}
           >
@@ -432,6 +497,7 @@ export function PgpScreen({ onClose }: { onClose: () => void }) {
           </button>
           <button
             type="button"
+            disabled={busy !== null || keys === null}
             onClick={() => setPanel(panel === "import" ? "none" : "import")}
             aria-expanded={panel === "import"}
             className={ACTION}
@@ -470,7 +536,8 @@ export function PgpScreen({ onClose }: { onClose: () => void }) {
                     id="pgp-email"
                     type="email"
                     className={cn(FIELD, "mt-1.5 text-[12.5px]")}
-                    value={email}
+                    value={generationEmail}
+                    readOnly={!!pgpTarget?.email}
                     onChange={(event) => setEmail(event.target.value)}
                     placeholder="nom@exemple.fr"
                     autoComplete="email"
@@ -480,7 +547,7 @@ export function PgpScreen({ onClose }: { onClose: () => void }) {
               <button
                 type="button"
                 onClick={() => void runGenerate()}
-                disabled={busy === "generate"}
+                disabled={busy !== null || keys === null}
                 className="focus-ring mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-accent text-[12px] font-bold text-accent-contrast disabled:opacity-60"
               >
                 {busy === "generate" ? <Loader2 className="size-3.5 animate-spin" /> : <KeyRound className="size-3.5" />}
@@ -512,7 +579,7 @@ export function PgpScreen({ onClose }: { onClose: () => void }) {
               <button
                 type="button"
                 onClick={() => void runImport()}
-                disabled={busy === "import"}
+                disabled={busy !== null || keys === null}
                 className="focus-ring mt-2.5 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-accent text-[12px] font-bold text-accent-contrast disabled:opacity-60"
               >
                 {busy === "import" ? <Loader2 className="size-3.5 animate-spin" /> : <Upload className="size-3.5" />}
@@ -523,7 +590,12 @@ export function PgpScreen({ onClose }: { onClose: () => void }) {
         ) : null}
 
         <div className="mx-4 mt-2 space-y-2">
-          {keys === null ? (
+          {loadError ? (
+            <button type="button" className={cn(ACTION, "w-full")} onClick={() => void load()}>
+              <RefreshCw className="size-3.5" />
+              Réessayer
+            </button>
+          ) : keys === null ? (
             <Card className="flex items-center justify-center gap-2 px-3 py-6">
               <Loader2 className="size-4 animate-spin text-ink-muted" />
               <p className="text-[11.5px] font-semibold text-ink-muted">Lecture du trousseau…</p>
@@ -538,38 +610,20 @@ export function PgpScreen({ onClose }: { onClose: () => void }) {
               </p>
             </Card>
           ) : (
-            list.map((key, index) => renderKey(key, index))
+            ring.groups.map((group) => (
+              <section key={group.label} aria-label={group.label} className="space-y-2">
+                <h2 className="mt-4 text-[11.5px] font-bold text-ink-soft">{group.label} · {group.keys.length}</h2>
+                {group.keys.map(renderKey)}
+              </section>
+            ))
           )}
         </div>
 
-        <SectionTitle hint={`${accounts.length} compte${accounts.length > 1 ? "s" : ""}`}>
-          Par compte
-        </SectionTitle>
+        <SectionTitle>Protections du compte</SectionTitle>
         <BlurFade delay={0.1}>
           {pgpTarget && pgpEntry ? (
             <>
-              <div className="mx-4 mb-2 flex flex-wrap gap-1.5">
-                {accounts.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    aria-pressed={pgpTarget.id === item.id}
-                    onClick={() => setPgpAccount(item.id)}
-                    className={cn(
-                      "focus-ring inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10.5px] font-bold transition-colors",
-                      pgpTarget.id === item.id
-                        ? "border-accent-ring bg-accent-soft text-accent-ink"
-                        : "border-line bg-surface text-ink-soft",
-                    )}
-                  >
-                    <span className="size-2 rounded-full" style={{ backgroundColor: item.color }} />
-                    {item.label}
-                    {resolvePgp(payload, item.id).enabled ? (
-                      <Check className="size-3" strokeWidth={3} />
-                    ) : null}
-                  </button>
-                ))}
-              </div>
+              <p className="mx-4 mb-2 break-all text-[12px] font-bold text-ink">{pgpTarget.email}</p>
               <Card className="mx-4 divide-y divide-line/80 overflow-hidden">
                 <ToggleRow
                   icon={<ShieldCheck className="size-4" />}

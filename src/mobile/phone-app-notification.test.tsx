@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, waitFor } from "@testing-library/react";
-import type { ApiAccount, ApiFolder, ApiMessage, ApiThread } from "@/lib/api";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { mailApi, type ApiAccount, type ApiFolder, type ApiMessage, type ApiThread } from "@/lib/api";
 import { PhoneApp } from "@/mobile/phone-app";
 import { MailStoreProvider } from "@/lib/store";
 import { PlanningProvider } from "@/lib/planning-store";
@@ -198,6 +198,47 @@ describe("ouverture depuis une notification Android dans PhoneApp", () => {
 
     await waitFor(() => expect(document.body.textContent).toContain("Corps du message ciblé"));
     expect(document.body.textContent).toContain("Cible notification");
+  });
+
+  it("affiche le mail récupéré par UID même si ni sa liste ni son fil ne le contiennent", async () => {
+    const message = vi.spyOn(mailApi, "message")
+      .mockRejectedValueOnce({ status: 404 })
+      .mockResolvedValueOnce(apiMessage(11, "<m11@x>", "Cible isolée"));
+    pendingPayloads = [{ kind: "mail", account: ALPHA, messageId: "<m11@x>", uid: 11 }];
+    mount();
+    await waitFor(() => expect(document.body.textContent).toContain("Cible isolée"));
+    expect(document.body.textContent).toContain("Corps du message ciblé");
+    expect(document.body.textContent).not.toContain("Cible notification");
+    expect(message).toHaveBeenCalledTimes(2);
+  });
+
+  it("au toucher depuis un autre compte, revient sur la réception ciblée sans ouvrir le fil étranger", async () => {
+    mount();
+    const accountButton = await screen.findByLabelText("Changer de compte");
+    fireEvent.click(accountButton);
+    fireEvent.click(await screen.findByText("alpha@test.fr"));
+    await waitFor(() => expect(accountButton.textContent).toContain("Perso"));
+    const lists = vi.spyOn(mailApi, "threads");
+    pendingPayloads = [{ kind: "mail", account: BETA, threadId: "t9", messageId: "<m9@x>" }];
+    window.dispatchEvent(new Event(NOTIFICATION_OPEN_EVENT));
+    await waitFor(() => expect(accountButton.textContent).toContain("Travail"));
+    expect(lists.mock.calls.some(([id, path, limit]) => id === BETA && path === "INBOX" && limit !== 200)).toBe(true);
+    expect(document.body.textContent).not.toContain("Corps du message ciblé");
+  });
+
+  it("n'ouvre pas une réponse tardive après un second toucher sur le groupe", async () => {
+    let release!: (value: ApiThread) => void;
+    const pending = new Promise<ApiThread>((resolve) => { release = resolve; });
+    const read = vi.spyOn(mailApi, "thread").mockReturnValueOnce(pending);
+    pendingPayloads = [{ kind: "mail", account: ALPHA, threadId: "t9", messageId: "<m9@x>" }];
+    mount();
+    await waitFor(() => expect(read).toHaveBeenCalledWith(ALPHA, "t9"));
+    pendingPayloads = [{ kind: "inbox" }];
+    window.dispatchEvent(new Event(NOTIFICATION_OPEN_EVENT));
+    await waitFor(() => expect(pendingPayloads).toHaveLength(0));
+    await act(async () => release(thread()));
+    expect(document.body.textContent).not.toContain("Corps du message ciblé");
+    expect(read).toHaveBeenCalledTimes(1);
   });
 
   it("ouvre la boîte de réception rafraîchie pour une notification de groupe", async () => {

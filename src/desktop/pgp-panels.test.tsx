@@ -9,6 +9,7 @@ import { PrefsProvider } from "@/lib/prefs";
 import { ThemeProvider } from "@/lib/theme";
 import { createMemoryStorage } from "@/lib/sync/storage";
 import type { PgpKey } from "@/lib/pgp";
+import * as pgpApi from "@/lib/pgp-api";
 
 vi.stubEnv("VITE_MAIL_BACKEND", "demo");
 
@@ -91,13 +92,58 @@ describe("Réglages · Sécurité & PGP", () => {
     expect(screen.getByText("secrète")).toBeTruthy();
   });
 
+  it("change de clé et préremplit la génération pour la boîte sélectionnée, sans activer PGP", async () => {
+    const onOpenPgp = vi.fn();
+    const studio = { ...SECRET, email: "roman@studio-lilas.fr", fingerprint: "AABBCCDD", revoked: true };
+    stubKeys([studio, SECRET, CONTACT]);
+    mount(<DesktopSettings onOpenPgp={onOpenPgp} />);
+    openSection("Sécurité & PGP");
+    expect(await screen.findByText("Clé secrète utilisable")).toBeTruthy();
+    expect(screen.getByText("9F3A 71C4 D0B8 5E62 4A17 88CD 2B90 7F31 AE45 6C08")).toBeTruthy();
+    const picker = within(screen.getByRole("group", { name: "Compte PGP" }));
+    fireEvent.click(picker.getByRole("button", { name: /Studio/ }));
+    expect(screen.getByText("Aucune clé secrète utilisable")).toBeTruthy();
+    expect(screen.queryByText("9F3A 71C4 D0B8 5E62 4A17 88CD 2B90 7F31 AE45 6C08")).toBeNull();
+    expect(within(screen.getByRole("region", { name: "Clés publiques des contacts" })).getByText("Camille")).toBeTruthy();
+    fireEvent.click(screen.getByText("Générer ma clé"));
+    expect((screen.getByLabelText("Nom de la clé") as HTMLInputElement).value).toBe("Studio");
+    expect((screen.getByLabelText("Adresse e-mail de la clé") as HTMLInputElement).value).toBe(studio.email);
+    expect(screen.getByRole("switch", { name: /PGP pour Studio/ }).getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(picker.getByRole("button", { name: /Gmail/ }));
+    expect(screen.getByText("Aucune clé secrète")).toBeTruthy();
+    expect(screen.queryByLabelText("Adresse e-mail de la clé")).toBeNull();
+    fireEvent.click(screen.getByText("Gérer mes clés PGP"));
+    expect(onOpenPgp).toHaveBeenCalledWith(expect.objectContaining({ initialAccountId: "gmail" }));
+  });
+
+  it("génère pour Studio, recharge le trousseau et laisse l’activation explicite", async () => {
+    const keys = [SECRET, CONTACT];
+    stubKeys(keys);
+    const generate = vi.spyOn(pgpApi, "generateKey").mockImplementation(async ({ name, email }) => {
+      const key = { ...SECRET, name, email, fingerprint: "AABBCCDD112233445566", expires_at: null };
+      keys.push(key);
+      return { key, public_key: "armored" };
+    });
+    mount(<DesktopSettings />);
+    openSection("Sécurité & PGP");
+    fireEvent.click(await screen.findByRole("button", { name: /Studio.*roman@studio-lilas.fr/ }));
+    fireEvent.click(await screen.findByText("Générer ma clé"));
+    fireEvent.click(screen.getByText("Générer"));
+    expect(await screen.findByText("AABB CCDD 1122 3344 5566")).toBeTruthy();
+    expect(generate).toHaveBeenCalledWith({ name: "Studio", email: "roman@studio-lilas.fr" });
+    expect(screen.getByRole("switch", { name: /PGP pour Studio/ }).getAttribute("aria-checked")).toBe("false");
+    expect(screen.getByText("Roman")).toBeTruthy();
+    expect(screen.getByText("Camille")).toBeTruthy();
+  });
+
   it("propose de générer une clé quand le service est injoignable", async () => {
     stubKeys(null);
     mount(<DesktopSettings />);
     openSection("Sécurité & PGP");
 
     await waitFor(() => expect(screen.getByText("Générer ma clé")).toBeTruthy());
-    expect(screen.getByText("Aucune clé secrète")).toBeTruthy();
+    expect(screen.getByText("Trousseau indisponible")).toBeTruthy();
+    expect(screen.queryByText("Aucune clé secrète")).toBeNull();
     expect(screen.getByText("network down")).toBeTruthy();
     expect(screen.getByText("Réessayer")).toBeTruthy();
   });

@@ -63,11 +63,10 @@ export function DesktopDock({
       <div
         style={{ width: `clamp(160px, ${inboxPanes.rail}px, 480px)` }}
         className={cn(
-          "flex shrink-0 items-center border-b border-line",
+          "flex shrink-0 items-center border-r border-b border-line bg-sidebar",
           compact ? "gap-2 pl-4" : "gap-2.5 pl-5",
           "max-[1100px]:max-w-[217px] max-[1100px]:pl-4 max-[981px]:max-w-14 max-[981px]:pl-3 max-[390px]:hidden",
-          active === "inbox" &&
-            "group-has-[[data-tier=wide]]/desktop:border-r group-has-[[data-tier=wide]]/desktop:border-b-0 group-has-[[data-tier=wide]]/desktop:bg-sidebar",
+          active === "inbox" && "group-has-[[data-tier=wide]]/desktop:border-b-0",
         )}
       >
         <BrandMark size={compact ? 22 : 26} className="shrink-0 rounded-md" />

@@ -52,9 +52,11 @@ import type { ApiAccount, ApiFolder, GoogleCalendar } from "@/lib/api";
 import type { Account } from "@/lib/accounts";
 import {
   PGP_STATE,
+  accountKeyring,
   formatFingerprint,
   formatKeyDate,
   isExpired,
+  keyHint,
   keyLabel,
   keyState,
   keyUsage,
@@ -62,6 +64,8 @@ import {
   type PgpKey,
 } from "@/lib/pgp";
 import { exportKey, generateKey, listKeys } from "@/lib/pgp-api";
+import { PgpAccountPicker } from "@/components/pgp-account-picker";
+import type { PgpPanelOptions } from "@/screens/pgp-screen";
 import {
   MCP_ACTION_TYPES,
   MCP_SCOPES,
@@ -530,11 +534,12 @@ function usePgpKeys() {
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async (signal?: AbortSignal) => {
-    setError(null);
     setLoading(true);
     try {
       const next = await listKeys(signal);
-      if (!signal?.aborted) setKeys(next);
+      if (signal?.aborted) return;
+      setError(null);
+      setKeys(next);
     } catch (failure) {
       if (signal?.aborted || (failure instanceof DOMException && failure.name === "AbortError")) return;
       setKeys([]);
@@ -1093,7 +1098,7 @@ function CalendarsSection() {
   );
 }
 
-export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
+export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: (options: PgpPanelOptions) => void }) {
   const updater = useUpdater();
   const updateState = phaseLabel(updater.phase);
   const installedVersion = updater.current ?? APP_VERSION;
@@ -1147,6 +1152,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
   const {
     notify,
     accounts,
+    account,
     mails,
     mode,
     readOnly,
@@ -1175,7 +1181,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
   const [openServer, setOpenServer] = useState<string | null>(null);
   const [signatureAccount, setSignatureAccount] = useState<string | null>(null);
   const [teamAccount, setTeamAccount] = useState<string | null>(null);
-  const [pgpAccount, setPgpAccount] = useState<string | null>(null);
+  const [pgpAccount, setPgpAccount] = useState(account);
   const [notificationAccount, setNotificationAccount] = useState<string | null>(null);
   const [generateForm, setGenerateForm] = useState(false);
   const [generateName, setGenerateName] = useState("");
@@ -1223,10 +1229,11 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
   const counts = mcpCounts((server) => enabled[server.id]);
   const log = useMcpLog();
   const allowances = { alwaysAllow: mcpAlwaysAllow, confirmSend: mcpConfirmSend };
-  const myKey = keys?.find((key) => key.has_secret) ?? null;
+  const pgpTarget = accounts.find((item) => item.id === pgpAccount) ?? accounts[0] ?? null;
+  const ring = accountKeyring(keys ?? [], pgpTarget?.email);
+  const myKey = ring.preview;
   const myState = myKey ? keyState(myKey) : null;
-  const expiringSoon = myKey ? !isExpired(myKey) && isExpired(myKey, new Date(Date.now() + 90 * 864e5)) : false;
-  const publicKeys = keys?.filter((key) => !key.has_secret).length ?? 0;
+  const expiringSoon = ring.usable && isExpired(ring.usable, new Date(Date.now() + 90 * 864e5));
   const analyzedAccounts = accounts.filter((item) => !aiTasks.excludedAccounts.includes(item.id));
   const notifyingAccounts = accounts.filter((item) => notifications.accounts[item.id] !== false).length;
   const notificationTarget = accounts.find((item) => item.id === notificationAccount) ?? accounts[0] ?? null;
@@ -1248,19 +1255,22 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
   const removeMember = (index: number) =>
     updateTeam({ members: team.members.filter((_, position) => position !== index) });
   const pgpSettings = { pgpEncrypt, pgpSign, pgpAccounts };
-  const pgpTarget = accounts.find((item) => item.id === pgpAccount) ?? accounts[0] ?? null;
   const pgpEntry = pgpTarget ? accountPgp(pgpSettings, pgpTarget.id) : null;
   const pgpAccountsOn = accounts.filter((item) => accountPgp(pgpSettings, item.id).enabled).length;
 
+  useEffect(() => {
+    setGenerateForm(false);
+  }, [pgpTarget?.id, pgpTarget?.email]);
+
   const openGenerate = () => {
-    setGenerateName(accounts[0]?.label ?? "");
-    setGenerateEmail(accounts[0]?.email ?? "");
+    setGenerateName(pgpTarget?.label ?? "");
+    setGenerateEmail("");
     setGenerateForm(true);
   };
 
   const runGenerate = async () => {
     const name = generateName.trim();
-    const email = generateEmail.trim();
+    const email = (pgpTarget?.email || generateEmail).trim();
     if (!name || !email) {
       notify("Nom et adresse e-mail requis pour générer une clé");
       return;
@@ -2521,10 +2531,20 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                       : `${keys.length} clé${keys.length > 1 ? "s" : ""}`
                 }
               >
+                {pgpTarget && (
+                  <div className="mb-3">
+                    <PgpAccountPicker
+                      accounts={accounts}
+                      selected={pgpTarget}
+                      disabled={generating}
+                      onSelect={setPgpAccount}
+                    />
+                  </div>
+                )}
                 <div className="grid gap-3 md:grid-cols-2">
-                  <Surface className={cn("p-4", expiringSoon && "border-amber-500/40 bg-amber-500/[0.04]")}>
+                  <Surface className={cn("min-w-0 p-4", expiringSoon && "border-amber-500/40 bg-amber-500/[0.04]")}>
                     <div className="flex items-center gap-1.5">
-                      <SectionLabel>Ma clé</SectionLabel>
+                      <SectionLabel>Clé du compte</SectionLabel>
                       {myKey && myState ? (
                         <Badge tone={KEY_TONE[myState]} className="ml-auto">
                           {PGP_STATE[myState].label}
@@ -2532,6 +2552,14 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                       ) : null}
                     </div>
 
+                    {pgpTarget && (
+                      <p className="mt-2 break-all text-[12px] font-semibold text-ink-soft">{pgpTarget.email}</p>
+                    )}
+                    {keys !== null && (
+                      <p role="status" className="mt-2 text-[12.5px] font-bold text-ink">
+                        {keysError ? "Trousseau indisponible" : pgpTarget ? ring.status : "Aucun compte"}
+                      </p>
+                    )}
                     {keys === null ? (
                       <div className="mt-3 space-y-2">
                         <div className="h-3.5 w-2/3 animate-pulse rounded-full bg-surface-2" />
@@ -2541,12 +2569,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                       </div>
                     ) : myKey && myState ? (
                       <>
-                        <p className="mt-2.5 text-[13px] font-bold text-ink">
-                          {keyLabel(myKey)}
-                          {myKey.email ? (
-                            <span className="font-medium text-ink-soft">{` <${myKey.email}>`}</span>
-                          ) : null}
-                        </p>
+                        <p className="mt-2.5 break-all text-[13px] font-bold text-ink">{keyLabel(myKey)}</p>
                         <p className="mt-1.5 font-mono text-[11.5px] leading-relaxed font-semibold break-all text-ink-soft">
                           {formatFingerprint(myKey.fingerprint)}
                         </p>
@@ -2577,7 +2600,9 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                         {myState !== "valid" || expiringSoon ? (
                           <p className="mt-2.5 flex items-start gap-1.5 rounded-xl bg-amber-500/12 px-2.5 py-2 text-[12px] leading-snug font-semibold text-amber-700 dark:text-amber-300">
                             <AlertTriangle className="mt-px size-3.5 shrink-0" />
-                            {PGP_STATE[myState].hint}
+                            {expiringSoon
+                              ? "Cette clé expire dans moins de 90 jours."
+                              : keyHint(myKey, myState)}
                           </p>
                         ) : null}
                         <DButton
@@ -2595,12 +2620,14 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                           Exporter la clé publique
                         </DButton>
                       </>
-                    ) : (
+                    ) : null}
+                    {keys !== null && !ring.usable && (
                       <>
-                        <p className="mt-2.5 text-[12.5px] font-bold text-ink">Aucune clé secrète</p>
-                        <p className="mt-0.5 text-[11px] font-medium text-ink-muted">
-                          Génère une paire de clés pour chiffrer et signer tes messages depuis ce compte.
-                        </p>
+                        {!keysError && pgpTarget && (
+                          <p className="mt-1 text-[11px] font-medium text-ink-muted">
+                            Générer une paire de clés pour cette adresse ne modifie pas les protections du compte.
+                          </p>
+                        )}
                         {keysError ? (
                           <div className="mt-2.5 rounded-xl bg-rose-500/10 px-2.5 py-2">
                             <p className="flex items-start gap-1.5 text-[10.5px] font-semibold text-rose-600 dark:text-rose-300">
@@ -2611,7 +2638,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                               variant="plain"
                               size="sm"
                               className="-ml-2 mt-0.5"
-                              disabled={keysLoading}
+                              disabled={keysLoading || generating}
                               onClick={() => void loadKeys()}
                             >
                               <RefreshCw className={cn("size-3.5", keysLoading && "animate-spin")} />
@@ -2631,14 +2658,15 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                               aria-label="Adresse e-mail de la clé"
                               type="email"
                               placeholder="adresse@exemple.fr"
-                              value={generateEmail}
+                              value={pgpTarget?.email || generateEmail}
+                              readOnly={!!pgpTarget?.email}
                               onChange={(event) => setGenerateEmail(event.target.value)}
                             />
                             <div className="flex items-center gap-1.5">
                               <DButton
                                 variant="primary"
                                 size="sm"
-                                disabled={generating}
+                                disabled={generating || keysLoading}
                                 onClick={() => void runGenerate()}
                               >
                                 {generating ? (
@@ -2676,26 +2704,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                           {pgpAccountsOn} sur {accounts.length}
                         </span>
                       </div>
-                      {accounts.length > 0 ? (
-                        <div className="mt-2 flex flex-wrap gap-1.5">
-                          {accounts.map((item) => (
-                            <DChip
-                              key={item.id}
-                              active={pgpTarget?.id === item.id}
-                              onClick={() => setPgpAccount(item.id)}
-                            >
-                              <span
-                                className="size-2 rounded-full"
-                                style={{ backgroundColor: item.color }}
-                              />
-                              {item.label}
-                              {accountPgp(pgpSettings, item.id).enabled ? (
-                                <Check className="size-3" strokeWidth={3} />
-                              ) : null}
-                            </DChip>
-                          ))}
-                        </div>
-                      ) : (
+                      {!pgpTarget && (
                         <p className="mt-1 text-[11px] font-medium text-ink-muted">
                           Ajoute un compte pour régler son PGP.
                         </p>
@@ -2746,14 +2755,22 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
 
                 <Surface className="mt-3 overflow-hidden">
                   <div className="flex items-center gap-2 border-b border-line px-3.5 py-2">
-                    <SectionLabel>Clés</SectionLabel>
-                    <span className="text-[12px] font-semibold text-ink-muted">
-                      {keys === null
-                        ? "chargement…"
-                        : `${keys.filter((key) => key.has_secret).length} secrète(s) · ${publicKeys} publique(s)`}
-                    </span>
+                    <SectionLabel>Trousseau partagé</SectionLabel>
                     {onOpenPgp ? (
-                      <DButton variant="soft" size="sm" className="ml-auto" onClick={onOpenPgp}>
+                      <DButton
+                        variant="soft"
+                        size="sm"
+                        className="ml-auto"
+                        disabled={generating || keysLoading}
+                        onClick={() => {
+                          setGenerateForm(false);
+                          onOpenPgp({
+                            initialAccountId: pgpTarget?.id,
+                            onAccountChange: setPgpAccount,
+                            onKeysChanged: loadKeys,
+                          });
+                        }}
+                      >
                         <KeyRound className="size-3.5" />
                         Gérer mes clés PGP
                       </DButton>
@@ -2762,7 +2779,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                       variant="ghost"
                       size="sm"
                       className={onOpenPgp ? undefined : "ml-auto"}
-                      disabled={keysLoading}
+                      disabled={keysLoading || generating}
                       onClick={() => void loadKeys()}
                     >
                       <RefreshCw className={cn("size-3.5", keysLoading && "animate-spin")} />
@@ -2777,45 +2794,56 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                         {keysError ? "Clés PGP indisponibles pour le moment." : "Aucune clé PGP."}
                       </p>
                     ) : (
-                      keys.map((key, index) => {
-                        const state = keyState(key);
-                        const pending = exporting === key.fingerprint;
-                        return (
-                          <div key={key.fingerprint} className="flex items-center gap-2.5 px-3.5 py-2.5">
-                            <Avatar name={keyLabel(key)} size={28} tone={index % 4} rounded="rounded-[10px]" />
-                            <div className="min-w-0 flex-1 leading-tight">
-                              <p className="truncate text-[12px] font-bold text-ink">{keyLabel(key)}</p>
-                              <p className="truncate font-mono text-[11.5px] font-medium text-ink-muted">
-                                {shortFingerprint(key.fingerprint)}
-                              </p>
-                            </div>
-                            <span className="hidden shrink-0 text-[10.5px] font-semibold text-ink-muted lg:block">
-                              {key.algorithm}
-                            </span>
-                            <span className="hidden shrink-0 text-[10.5px] font-semibold text-ink-muted xl:block">
-                              {key.expires_at
-                                ? `${isExpired(key) ? "expirée" : "expire"} le ${formatKeyDate(key.expires_at)}`
-                                : "sans expiration"}
-                            </span>
-                            <Badge tone={key.has_secret ? "accent" : "neutral"}>{keyUsage(key)}</Badge>
-                            <Badge tone={KEY_TONE[state]}>{PGP_STATE[state].label}</Badge>
-                            <DButton
-                              variant="plain"
-                              size="sm"
-                              className="size-8 px-0"
-                              aria-label={`Exporter la clé publique de ${keyLabel(key)}`}
-                              disabled={pending}
-                              onClick={() => void copyPublicKey(key)}
-                            >
-                              {pending ? (
-                                <Loader2 className="size-3.5 animate-spin" />
-                              ) : (
-                                <Download className="size-3.5" />
-                              )}
-                            </DButton>
-                          </div>
-                        );
-                      })
+                      ring.groups.map((group) => (
+                        <section key={group.label} aria-label={group.label} className="divide-y divide-line">
+                          <h3 className="bg-surface-2 px-3.5 py-2 text-[11.5px] font-bold text-ink-soft">
+                            {group.label} · {group.keys.length}
+                          </h3>
+                          {group.keys.map((key, index) => {
+                            const state = keyState(key);
+                            const pending = exporting === key.fingerprint;
+                            const label = keyLabel(key);
+                            return (
+                              <div key={key.fingerprint} className="flex items-center gap-2.5 px-3.5 py-2.5">
+                                <Avatar name={label} size={28} tone={index % 4} rounded="rounded-[10px]" />
+                                <div className="min-w-0 flex-1 leading-tight">
+                                  <p className="truncate text-[12px] font-bold text-ink">{label}</p>
+                                  {key.email && key.email !== label && (
+                                    <p className="break-all text-[11px] font-medium text-ink-soft">{key.email}</p>
+                                  )}
+                                  <p className="truncate font-mono text-[11.5px] font-medium text-ink-muted">
+                                    {shortFingerprint(key.fingerprint)}
+                                  </p>
+                                </div>
+                                <span className="hidden shrink-0 text-[10.5px] font-semibold text-ink-muted lg:block">
+                                  {key.algorithm}
+                                </span>
+                                <span className="hidden shrink-0 text-[10.5px] font-semibold text-ink-muted xl:block">
+                                  {key.expires_at
+                                    ? `${isExpired(key) ? "expirée" : "expire"} le ${formatKeyDate(key.expires_at)}`
+                                    : "sans expiration"}
+                                </span>
+                                <Badge tone={key.has_secret ? "accent" : "neutral"}>{keyUsage(key)}</Badge>
+                                <Badge tone={KEY_TONE[state]}>{PGP_STATE[state].label}</Badge>
+                                <DButton
+                                  variant="plain"
+                                  size="sm"
+                                  className="size-8 px-0"
+                                  aria-label={`Exporter la clé publique de ${key.email || label} · ${key.key_id}`}
+                                  disabled={pending}
+                                  onClick={() => void copyPublicKey(key)}
+                                >
+                                  {pending ? (
+                                    <Loader2 className="size-3.5 animate-spin" />
+                                  ) : (
+                                    <Download className="size-3.5" />
+                                  )}
+                                </DButton>
+                              </div>
+                            );
+                          })}
+                        </section>
+                      ))
                     )}
                   </div>
                 </Surface>

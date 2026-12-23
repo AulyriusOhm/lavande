@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { cn } from "@/lib/utils";
 
@@ -6,6 +6,7 @@ export type NoticeData = {
   id: number;
   message: string;
   count?: number;
+  brief?: boolean;
   actionLabel?: string;
   onAction?: () => void;
 };
@@ -31,15 +32,23 @@ export function Notice({
   onClose: () => void;
   duration?: number;
 }) {
+  const startedAt = useRef(0);
+  const id = notice?.id;
+  const action = notice?.onAction;
+  const brief = !notice?.actionLabel && (notice?.brief || (notice?.count ?? 0) > 1);
+  const timeout = noticeDuration(notice?.message ?? "", brief ? Math.min(duration, REPEAT_DURATION) : duration);
+
+  // Une nouvelle action mérite le délai entier, un simple compteur non.
   useEffect(() => {
-    if (!notice) return;
-    const base =
-      notice.count && notice.count > 1 && !notice.actionLabel
-        ? Math.min(duration, REPEAT_DURATION)
-        : duration;
-    const timer = window.setTimeout(onClose, noticeDuration(notice.message, base));
+    startedAt.current = performance.now();
+  }, [id, action]);
+
+  useEffect(() => {
+    if (id === undefined) return;
+    const elapsed = performance.now() - startedAt.current;
+    const timer = window.setTimeout(onClose, Math.max(0, timeout - elapsed));
     return () => window.clearTimeout(timer);
-  }, [notice, duration, onClose]);
+  }, [id, action, timeout, onClose]);
 
   const long = notice !== null && notice.message.length > COMFORT_CHARS;
 

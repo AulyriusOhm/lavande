@@ -3,7 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Archive, Check, ChevronDown, ChevronRight, ChevronUp, Copy, CornerUpLeft, ExternalLink, Folder, FolderInput, Inbox, KeyRound, Layers, Loader2, Menu, PenLine, Plus, RefreshCw, RotateCcw, Search, Send, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, Tag, Trash2, WandSparkles, X, type LucideIcon } from "lucide-react";
 import type { FolderId, Mail } from "@/lib/mail";
 import { folderLabel } from "@/lib/mail";
-import { currentPeriod, ISO_DAY, summarySourceLabel, type SummaryRef } from "@/lib/summary";
+import { ISO_DAY } from "@/lib/summary";
 import { dueToneFor, formatDueDate } from "@/lib/tasks";
 import { threadsInFolder, type Thread } from "@/lib/threads";
 import { decisionMailKey } from "@/lib/decision-db";
@@ -37,9 +37,10 @@ import { useBackLayer } from "@/lib/back";
 import type { NewEventDraft } from "@/screens/new-event-sheet";
 import type { NewTaskDraft } from "@/screens/new-task-sheet";
 import { formatTotpCode } from "@/components/totp-popup";
-import briseWave from "@/assets/brise-wave.svg";
+import { InboxSummaryCard, SummaryFold, SummaryGroupTitle, SummarySubject, useSummaryRows, type SummaryRow } from "@/components/inbox-summary";
 import { usePrefs, type MailDensity, type MailPreview, type MailPreviewStyle } from "@/lib/prefs";
 import { useInboxPaging } from "@/lib/use-inbox-paging";
+import { InboxPromptButton } from "@/components/inbox-prompt";
 import { useMailStore } from "@/lib/store";
 import type { MailNavigation } from "@/lib/app-shortcuts";
 import { accentContrast, useOptionalTheme } from "@/lib/theme";
@@ -114,17 +115,6 @@ const SUMMARY_DUE_TONE: Record<ReturnType<typeof dueToneFor>, string> = {
 
 function summaryClock(mail: Mail) {
   return typeof mail.timestamp === "number" ? clockOf(mail.timestamp) : mail.time;
-}
-
-function SummaryTitle({ label, count }: { label: string; count: number }) {
-  return (
-    <div className="mb-1 flex items-center gap-1.5 px-0.5 text-[9.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
-      <span>{label}</span>
-      <span className="rounded-full bg-surface px-1.5 py-0.5 text-[9.5px] font-bold tracking-normal text-ink-soft tabular-nums">
-        {count}
-      </span>
-    </div>
-  );
 }
 
 type InboxThreadRowProps = {
@@ -265,7 +255,6 @@ export function InboxScreen({
     swipeRight,
     teamContext,
   } = usePrefs();
-  const summaryLabel = currentPeriod(summaryConfig).label;
   const {
     mode,
     readOnly,
@@ -318,8 +307,6 @@ export function InboxScreen({
   const [balMenuOpen, setBalMenuOpen] = useState(false);
   useBackLayer(balMenuOpen, () => setBalMenuOpen(false));
   const [scrolled, setScrolled] = useState(false);
-  const [infosOpen, setInfosOpen] = useState(false);
-  const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [openCatFolder, setOpenCatFolder] = useState<string | null>(null);
   const [cursor, setCursor] = useState<number | null>(null);
   const [proposed, setProposed] = useState<Record<string, "added" | "existing">>({});
@@ -618,12 +605,8 @@ export function InboxScreen({
         : 0,
     [smartActive, mails, account, decisions, cleanupReviews, cleanupProtected, decisionPrefs.thresholds, decisionPrefs.customCategories],
   );
-  const summaryById = useMemo(() => new Map(summaryMails.map((mail) => [mail.id, mail])), [summaryMails]);
-  const summaryRows = (refs: SummaryRef[]) =>
-    refs.flatMap((ref) => {
-      const mail = summaryById.get(ref.mailId);
-      return mail && mail.unread ? [{ ref, mail }] : [];
-    });
+  const showSummary = reception && summaryConfig.enabled;
+  const summaryRows = useSummaryRows(showSummary ? summary : null, summaryMails);
   const summaryMetaFor = (mail: Mail) => {
     const rawDec = triageDecisionFor(mail, decisionIndex.byKey, decisionIndex.byMessageId);
     const dec = rawDec ? applyTrustRules(rawDec, mail.email, decisionPrefs) : undefined;
@@ -634,10 +617,9 @@ export function InboxScreen({
       decisionPrefs.customCategories,
     );
   };
-  const allActionRows = summary ? summaryRows(summary.groups.actions) : [];
-  const authRows: { ref: SummaryRef; mail: Mail }[] = [];
-  const actionRows: { ref: SummaryRef; mail: Mail }[] = [];
-  for (const row of allActionRows) {
+  const authRows: SummaryRow[] = [];
+  const actionRows: SummaryRow[] = [];
+  for (const row of summaryRows.actions) {
     const meta = summaryMetaFor(row.mail);
     if (!meta.suspect && (meta.totpCode || meta.authLink)) {
       authRows.push(row);
@@ -645,13 +627,6 @@ export function InboxScreen({
       actionRows.push(row);
     }
   }
-  const infoRows = summary ? summaryRows(summary.groups.infos) : [];
-  const notificationRows = summary ? summaryRows(summary.groups.notifications) : [];
-  const hasGroupedRows =
-    authRows.length > 0 || actionRows.length > 0 || infoRows.length > 0 || notificationRows.length > 0;
-  const showSummaryHeadline = Boolean(
-    summary?.headline && hasGroupedRows && summary.source !== "decision",
-  );
   const moveSummaryMail = (targetMail: Mail, target: string) => {
     const accId = targetMail.source?.accountId ?? targetMail.account;
     const match = folderRecords.find(
@@ -659,25 +634,17 @@ export function InboxScreen({
     );
     moveToFolder(targetMail, match?.path ?? target);
   };
-  const summaryRow = ({ ref, mail }: { ref: SummaryRef; mail: Mail }, variant: "card" | "list" = "card") => {
+  const summaryRow = ({ ref, mail }: SummaryRow) => {
     const meta = summaryMetaFor(mail);
     return (
-      <div
-        key={ref.mailId}
-        className={cn(
-          "flex min-h-[34px] items-center gap-1.5",
-          variant === "card"
-            ? "rounded-[11px] border border-line bg-surface/90 px-2.5 py-1"
-            : "px-2.5 py-1.5",
-        )}
-      >
+      <div key={ref.mailId} className="flex min-h-11 flex-wrap items-center gap-1.5 px-2 py-1">
         <span className="grid size-5 shrink-0 place-items-center rounded-[6px] bg-surface-2 text-[8.5px] font-bold text-ink-soft">
           {initials(mail.name)}
         </span>
         <button
           type="button"
           onClick={() => onOpen(mail)}
-          className="focus-ring min-w-0 flex-1 truncate text-left text-[11.5px] font-semibold text-ink"
+          className="focus-ring min-w-0 flex-[1_0_7rem] truncate text-left text-[12.5px] font-semibold text-ink"
         >
           {mail.subject}
         </button>
@@ -902,6 +869,11 @@ export function InboxScreen({
               <RefreshCw className={cn("size-4", syncing && "animate-spin")} />
             </button>
           )}
+          {active && reception && !readOnly && (
+            <InboxPromptButton mobile threads={visible} decisions={decisionIndex}
+              selected={cursor !== null && visible[cursor] ? [visible[cursor].primary] : undefined}
+              onTask={onPlanMail} onEvent={onScheduleMail} />
+          )}
           <button type="button" aria-label="Rechercher" onClick={onSearch} className="focus-ring grid size-[34px] shrink-0 place-items-center rounded-full border border-line bg-surface text-ink-soft">
             <Search className="size-[18px]" />
           </button>
@@ -1029,56 +1001,25 @@ export function InboxScreen({
             </div>
           )}
         </div>
-        {reception && summaryConfig.enabled && (
-          <div className="mx-[17px] mt-[10px] mb-1.5 overflow-hidden rounded-[15px] bg-linear-[104deg] from-accent-soft from-20% to-accent/20">
-            <button
-              type="button"
-              aria-expanded={summaryOpen}
-              onClick={() => setSummaryOpen(!summaryOpen)}
-              className="focus-row flex min-h-[61px] w-full items-center gap-3 bg-contain bg-right-bottom bg-no-repeat px-3.5 py-[11px] text-left text-accent dark:text-accent-ink"
-              style={{ backgroundImage: `url("${briseWave}")` }}
-            >
-              <span className="grid size-9 shrink-0 place-items-center rounded-[12px] bg-accent bg-linear-to-br from-white/25 to-transparent text-accent-contrast shadow-[0_3px_10px_var(--accent-ring)]">
-                <Sparkles className={cn("size-5", summaryLoading && "animate-pulse")} strokeWidth={1.8} />
-              </span>
-              <span className="min-w-0">
-                <span className="flex items-center gap-1.5 text-[13.5px] font-[750]">
-                  <span className="truncate">{summary?.period.label ?? summaryLabel}</span>
-                  {summary && (
-                    <span data-testid="summary-source-mobile" className="rounded-[5px] bg-surface px-[5px] py-px text-[10px] font-extrabold">
-                      {summarySourceLabel(summary.source)}
-                    </span>
-                  )}
-                </span>
-                <span className="mt-px block truncate text-[12px] font-[550] text-ink-soft">
-                  {summaryLoading ? (
-                    <span data-testid="summary-loading-mobile">Enrichissement…</span>
-                  ) : (
-                    <>{unreadCount} non lu{unreadCount > 1 ? "s" : ""}{summary && ` · ${actionRows.length} à traiter`}</>
-                  )}
-                </span>
-              </span>
-              <ChevronRight className={cn("ml-auto size-[17px] shrink-0", summaryOpen && "rotate-90")} />
-            </button>
-            {summaryOpen && summary && (
-              <div className="px-3.5 pb-3.5">
-                {showSummaryHeadline ? (
-                  <p className="mt-1.5 text-[12px] leading-relaxed font-medium text-ink">
-                    {summary.headline}
-                  </p>
-                ) : null}
-                <div
-                  data-testid="summary-attachments-mobile"
-                  className="mt-2 space-y-2"
-                >
-                  {!hasGroupedRows ? (
-                    <p className="py-2 text-center text-[11.5px] font-medium text-ink-muted">
-                      Tout a été lu sur la période.
-                    </p>
-                  ) : null}
+        {showSummary && (
+          <InboxSummaryCard
+            mobile
+            open={summaryOpen}
+            loading={summaryLoading}
+            summary={summary}
+            unread={unreadCount}
+            attachments={attachmentCount}
+            encrypted={encryptedCount}
+            actionCount={actionRows.length}
+            rows={summaryRows}
+            onToggle={() => setSummaryOpen(!summaryOpen)}
+            onRefresh={() => void refreshSummary(true)}
+          >
+            {summaryOpen && (
+              <>
                   {authRows.length > 0 ? (
                     <section>
-                      <SummaryTitle label="Vérification & accès" count={authRows.length} />
+                      <SummaryGroupTitle label="Vérification & accès" count={authRows.length} />
                       <div className="space-y-1">
                         {authRows.map(({ ref, mail }) => {
                           const meta = summaryMetaFor(mail);
@@ -1110,13 +1051,7 @@ export function InboxScreen({
                                       {summaryClock(mail)}
                                     </span>
                                   </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => onOpen(mail)}
-                                    className="focus-ring mt-0.5 block max-w-full truncate text-left text-[12px] leading-[1.35] font-bold text-accent-ink underline decoration-[1.5px] underline-offset-2"
-                                  >
-                                    {mail.subject}
-                                  </button>
+                                  <SummarySubject subject={mail.subject} onOpen={() => onOpen(mail)} />
                                 </div>
                               </div>
                               <div className="flex flex-wrap items-center gap-1.5 pl-[30px]">
@@ -1151,7 +1086,7 @@ export function InboxScreen({
                   ) : null}
                   {actionRows.length > 0 ? (
                     <section>
-                      <SummaryTitle label="À traiter" count={actionRows.length} />
+                      <SummaryGroupTitle label="À traiter" count={actionRows.length} />
                       <div className="space-y-1">
                         {actionRows.map(({ ref, mail }) => {
                           const due = ref.due && ISO_DAY.test(ref.due) ? ref.due : null;
@@ -1201,21 +1136,7 @@ export function InboxScreen({
                                         {summaryClock(mail)}
                                       </span>
                                     </div>
-                                    <div className="mt-0.5 flex min-w-0 items-baseline gap-1">
-                                      <button
-                                        type="button"
-                                        onClick={() => onOpen(mail)}
-                                        className="focus-ring min-w-0 max-w-full truncate text-left text-[12px] leading-[1.35] font-bold text-accent-ink underline decoration-[1.5px] underline-offset-2"
-                                      >
-                                        {mail.subject}
-                                      </button>
-                                      <span aria-hidden="true" className="shrink-0 text-[11px] text-ink-muted">
-                                        —
-                                      </span>
-                                      <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-ink-soft">
-                                        {suspectReason}
-                                      </span>
-                                    </div>
+                                    <SummarySubject subject={mail.subject} reason={suspectReason} onOpen={() => onOpen(mail)} />
                                   </div>
                                 </div>
                                 {!readOnly ? (
@@ -1242,59 +1163,10 @@ export function InboxScreen({
                             );
                           }
 
-                          if (meta.totpCode) {
-                            const copied = Boolean(copiedCodes[ref.mailId]);
-                            return (
-                              <article
-                                key={ref.mailId}
-                                className="flex flex-col gap-1.5 rounded-[12px] border border-accent-ring/55 bg-surface px-2.5 py-1.5"
-                              >
-                                <div className="flex min-w-0 items-center gap-2">
-                                  <span className="grid size-[22px] shrink-0 place-items-center rounded-[7px] border border-accent-ring bg-accent-soft text-accent-ink">
-                                    <KeyRound className="size-3" strokeWidth={2.4} />
-                                  </span>
-                                  <div className="min-w-0 flex-1">
-                                    <div className="flex items-center gap-1.5">
-                                      <span className="min-w-0 truncate text-[11px] font-bold text-ink">
-                                        {mail.name}
-                                      </span>
-                                      <span className="inline-flex h-4 shrink-0 items-center rounded-full bg-accent-soft px-1.5 text-[9.5px] font-bold text-accent-ink">
-                                        {meta.totpService ? `Code · ${meta.totpService}` : "Code"}
-                                      </span>
-                                      <span className="ml-auto shrink-0 text-[10px] font-semibold text-ink-muted tabular-nums">
-                                        {summaryClock(mail)}
-                                      </span>
-                                    </div>
-                                    <button
-                                      type="button"
-                                      onClick={() => onOpen(mail)}
-                                      className="focus-ring mt-0.5 block max-w-full truncate text-left text-[12px] leading-[1.35] font-bold text-accent-ink underline decoration-[1.5px] underline-offset-2"
-                                    >
-                                      {mail.subject}
-                                    </button>
-                                  </div>
-                                </div>
-                                <div className="flex flex-wrap items-center gap-1.5 pl-[30px]">
-                                  {totpChip(ref.mailId, meta.totpCode, copied)}
-                                  {!readOnly ? (
-                                    <button
-                                      type="button"
-                                      onClick={() => onMailAction("delete", mail)}
-                                      className={SUMMARY_CHIP}
-                                    >
-                                      <Trash2 className="size-3" strokeWidth={2.4} />
-                                      Supprimer
-                                    </button>
-                                  ) : null}
-                                </div>
-                              </article>
-                            );
-                          }
-
                           return (
                             <article
                               key={ref.mailId}
-                              className="flex flex-col gap-1.5 rounded-[12px] border border-line bg-surface px-2.5 py-1.5"
+                              className="flex flex-col gap-2 rounded-xl border border-line bg-surface px-2.5 py-2"
                             >
                               <div className="flex min-w-0 items-center gap-2">
                                 <span className="grid size-[22px] shrink-0 place-items-center rounded-[7px] bg-accent/15 text-[9.5px] font-bold text-accent-ink">
@@ -1334,28 +1206,10 @@ export function InboxScreen({
                                       {summaryClock(mail)}
                                     </span>
                                   </div>
-                                  <div className="mt-0.5 flex min-w-0 items-baseline gap-1">
-                                    <button
-                                      type="button"
-                                      onClick={() => onOpen(mail)}
-                                      className="focus-ring min-w-0 max-w-full truncate text-left text-[12px] leading-[1.35] font-bold text-accent-ink underline decoration-[1.5px] underline-offset-2"
-                                    >
-                                      {mail.subject}
-                                    </button>
-                                    {ref.reason ? (
-                                      <>
-                                        <span aria-hidden="true" className="shrink-0 text-[11px] text-ink-muted">
-                                          —
-                                        </span>
-                                        <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-ink-soft">
-                                          {ref.reason}
-                                        </span>
-                                      </>
-                                    ) : null}
-                                  </div>
+                                  <SummarySubject subject={mail.subject} reason={ref.reason} onOpen={() => onOpen(mail)} />
                                 </div>
                               </div>
-                              <div className="flex flex-wrap items-center gap-1.5 pl-[30px]">
+                              <div className="flex flex-wrap items-center gap-1.5">
                                 {!onPlanMail && proposed[ref.mailId] ? (
                                   <button type="button" disabled className={SUMMARY_CHIP_DONE}>
                                     <Check className="size-3 shrink-0" strokeWidth={2.8} />
@@ -1462,85 +1316,11 @@ export function InboxScreen({
                     </section>
                   ) : null}
 
-                  {infoRows.length > 0 ? (
-                    <section>
-                      <button
-                        type="button"
-                        onClick={() => setInfosOpen(!infosOpen)}
-                        aria-expanded={infosOpen}
-                        className="focus-ring flex w-full items-center gap-2 rounded-[11px] border border-line bg-surface/65 px-2.5 py-1.5 text-left"
-                      >
-                        <span className="shrink-0 text-[10px] font-bold text-ink">
-                          Pour info
-                        </span>
-                        <span className="rounded-full bg-surface-2 px-1.5 py-0.5 text-[9.5px] font-bold text-ink-muted tabular-nums">
-                          {infoRows.length}
-                        </span>
-                        <span className="min-w-0 flex-1 truncate text-[10px] font-semibold text-ink-muted">
-                          {[...new Set(infoRows.map((row) => row.mail.name))].slice(0, 2).join(", ")}
-                          {new Set(infoRows.map((row) => row.mail.name)).size > 2 ? "…" : ""}
-                        </span>
-                        <ChevronDown
-                          className={cn(
-                            "size-3.5 shrink-0 text-ink-muted transition-transform duration-200",
-                            infosOpen && "rotate-180",
-                          )}
-                        />
-                      </button>
-                      {infosOpen ? (
-                        <div className="mt-1 space-y-1">{infoRows.map((row) => summaryRow(row, "card"))}</div>
-                      ) : null}
-                    </section>
-                  ) : null}
-
-                  {notificationRows.length > 0 ? (
-                    <section>
-                      <button
-                        type="button"
-                        onClick={() => setNotificationsOpen(!notificationsOpen)}
-                        aria-expanded={notificationsOpen}
-                        className="focus-ring flex w-full items-center gap-2 rounded-[11px] border border-dashed border-accent-ring bg-surface/60 px-2.5 py-1.5 text-left"
-                      >
-                        <span className="shrink-0 text-[10px] font-bold text-accent-ink">
-                          Notifications &amp; listes · {notificationRows.length}
-                        </span>
-                        <span className="min-w-0 flex-1 truncate text-[10px] font-semibold text-ink-muted">
-                          {[...new Set(notificationRows.map((row) => row.mail.name))].slice(0, 2).join(", ")}
-                          {new Set(notificationRows.map((row) => row.mail.name)).size > 2 ? "…" : ""}
-                        </span>
-                        <ChevronDown
-                          className={cn(
-                            "size-3.5 shrink-0 text-accent-ink transition-transform duration-200",
-                            notificationsOpen && "rotate-180",
-                          )}
-                        />
-                      </button>
-                      {notificationsOpen ? (
-                        <div className="mt-1 divide-y divide-line/70 rounded-[11px] border border-line bg-surface">
-                          {notificationRows.map((row) => summaryRow(row, "list"))}
-                        </div>
-                      ) : null}
-                    </section>
-                  ) : null}
-                </div>
-              <div
-                data-testid="summary-footer-mobile"
-                className="mt-2 flex items-center gap-1.5 text-[10px] font-bold text-ink-muted"
-              >
-                <span>{summaryLoading ? "Mise à jour…" : `Généré à ${clockOf(summary.generatedAt)}`}</span>
-                <button
-                  type="button"
-                  onClick={() => void refreshSummary(true)}
-                  disabled={summaryLoading}
-                  aria-label="Régénérer le résumé"
-                  className="focus-ring ml-auto grid size-9 place-items-center rounded-full bg-surface/80 text-accent-ink"
-                >
-                  <RefreshCw className={cn("size-3.5", summaryLoading && "animate-spin")} />
-                </button>
-              </div>
-              </div>
+                <SummaryFold label="Pour info" rows={summaryRows.infos} renderRow={summaryRow} />
+                <SummaryFold label="Notifications & listes" rows={summaryRows.notifications} renderRow={summaryRow} />
+              </>
             )}
-          </div>
+          </InboxSummaryCard>
         )}
 
         <div

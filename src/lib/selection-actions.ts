@@ -9,6 +9,7 @@ import {
   llmReady,
   type LlmConfig,
   type LlmToolCall,
+  type LlmToolChatResult,
   type LlmToolChoice,
   type LlmToolDefinition,
 } from "@/lib/llm";
@@ -79,7 +80,7 @@ const MAX_MAIL_BODY = 6000;
 const MAX_PROMPT = 1000;
 const MAX_ASSIGNEE = 100;
 const MAX_ATTENDEES = 10;
-const MAX_ACTIONS = 6;
+export const MAX_ACTIONS = 6;
 const MINUTES_PER_DAY = 24 * 60;
 
 const DATE_ANCHOR_FMT = new Intl.DateTimeFormat("fr-FR", {
@@ -367,14 +368,9 @@ export function validateToolCall(
   return null;
 }
 
-export function parseFallbackJsonActions(
-  raw: string,
-  mail: Mail,
-  allowed: Set<string>,
-): SelectionAiPlan {
-  const parsed = parseJsonObject(raw) as { note?: unknown; actions?: unknown };
-  const note = sanitizeText(parsed.note, 400) || undefined;
-  const actions: PreparedAction[] = [];
+export function parseFallbackToolCalls(raw: string): LlmToolChatResult {
+  const parsed = parseJsonObject(raw);
+  const toolCalls: LlmToolCall[] = [];
   if (Array.isArray(parsed.actions)) {
     for (let index = 0; index < Math.min(parsed.actions.length, MAX_ACTIONS); index += 1) {
       const entry = parsed.actions[index];
@@ -387,19 +383,26 @@ export function parseFallbackJsonActions(
           : item.arguments && typeof item.arguments === "object" && !Array.isArray(item.arguments)
             ? (item.arguments as Record<string, unknown>)
             : {};
-      const action = validateToolCall(
-        { id: `json-${index + 1}`, name, arguments: argsObj },
-        mail,
-        index,
-        allowed,
-      );
-      if (action) actions.push(action);
+      toolCalls.push({ id: `json-${index + 1}`, name, arguments: argsObj });
     }
   }
+  return { content: typeof parsed.note === "string" ? parsed.note : "", toolCalls };
+}
+
+export function parseFallbackJsonActions(
+  raw: string,
+  mail: Mail,
+  allowed: Set<string>,
+): SelectionAiPlan {
+  const { content, toolCalls } = parseFallbackToolCalls(raw);
+  const note = sanitizeText(content, 400) || undefined;
+  const actions = toolCalls
+    .map((call, index) => validateToolCall(call, mail, index, allowed))
+    .filter((action): action is PreparedAction => action !== null);
   return { actions, ...(note ? { note } : {}), usedFallback: true };
 }
 
-function shouldFallbackToJson(error: unknown): boolean {
+export function shouldFallbackToJson(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   if (error.name === "AbortError") return false;
   const message = error.message.toLowerCase();

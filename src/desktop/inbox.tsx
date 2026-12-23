@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import wave from "@/assets/brise-wave.svg";
+import { InboxSummaryCard, SummaryFold, SummaryGroupTitle, SummarySubject, useSummaryRows, type SummaryRow } from "@/components/inbox-summary";
 import { ThreadSummary } from "@/components/thread-summary";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
@@ -8,7 +8,6 @@ import {
   Check,
   ChevronDown,
   ChevronLeft,
-  ChevronUp,
   Copy,
   CornerUpLeft,
   CornerUpRight,
@@ -47,7 +46,7 @@ import type { FolderId, Mail, MailAttachment } from "@/lib/mail";
 import { canReplyAll, folderLabel, mailFolderLabel } from "@/lib/mail";
 import { TaskReplyCard, TaskStatusPill } from "@/components/task-reply-card";
 import { useTaskReplyUpdates } from "@/lib/use-task-reply-updates";
-import { ISO_DAY, currentPeriod, summarySourceLabel, type SummaryRef, type SummaryResult } from "@/lib/summary";
+import { ISO_DAY, type SummaryRef, type SummaryResult } from "@/lib/summary";
 import { dueToneFor, formatDueDate } from "@/lib/tasks";
 import type { Thread } from "@/lib/threads";
 import { threadsInFolder } from "@/lib/threads";
@@ -93,6 +92,7 @@ import { DesktopEnvironmentBar } from "@/components/environment-bar";
 import { BrandMark } from "@/components/brand-mark";
 import { copyConversation } from "@/lib/copy-conversation";
 import { useInboxPaging } from "@/lib/use-inbox-paging";
+import { InboxPromptButton } from "@/components/inbox-prompt";
 import { useMailStore, type BulkKind } from "@/lib/store";
 import {
   DEFAULT_INBOX_PANES,
@@ -111,7 +111,6 @@ import { useTheme } from "@/lib/theme";
 import { clockOf, cn, initials } from "@/lib/utils";
 import { Avatar } from "@/components/ui/primitives";
 import { ShinyText } from "@/components/ui/animated-text";
-import { BorderBeam } from "@/components/ui/border-beam";
 import { ShimmerButton } from "@/components/ui/shimmer-button";
 import { MailBody, MailBodyLoading } from "@/components/mail-body";
 import { isZimbraAccount } from "@/lib/zimbra";
@@ -226,8 +225,6 @@ const SUMMARY_CHIP_FILLED =
   "focus-ring inline-flex h-6 shrink-0 items-center gap-1 rounded-full bg-accent px-2.5 text-[10.5px] font-bold text-accent-contrast transition-colors duration-200 hover:bg-accent-ink";
 const SUMMARY_CHIP_DONE =
   "inline-flex h-6 shrink-0 cursor-default items-center gap-1 rounded-full border border-accent-ring/60 bg-accent-soft px-2.5 text-[10.5px] font-bold text-accent-ink";
-const SUMMARY_SUBJECT =
-  "focus-ring min-w-0 max-w-full truncate text-left text-[12px] leading-[1.35] font-bold text-accent-ink underline decoration-[1.5px] underline-offset-2 transition-colors duration-200 hover:text-accent";
 
 function summaryClock(mail: Mail): string {
   return typeof mail.timestamp === "number" ? clockOf(mail.timestamp) : mail.time;
@@ -333,8 +330,6 @@ const ACCOUNT_TONE: Record<string, "accent" | "sky" | "rose"> = {
 
 const accountTone = (id: string): "accent" | "sky" | "rose" => ACCOUNT_TONE[id] ?? "accent";
 
-const TO_DO = 3;
-
 type QuickAction = { label: string; icon: LucideIcon; filled?: boolean; run: () => void };
 
 function ActionIcon({ action, size }: { action: QuickAction; size: string }) {
@@ -425,25 +420,11 @@ function RailItem({
   );
 }
 
-type SummaryRow = { ref: SummaryRef; mail: Mail };
-
-function SummaryGroupTitle({ label, count }: { label: string; count: number }) {
-  return (
-    <div className="mb-1.5 flex items-center gap-1.5 px-1 text-[10px] font-bold tracking-[0.16em] text-ink-muted uppercase">
-      <span>{label}</span>
-      <span className="rounded-full bg-surface-2 px-1.5 py-0.5 text-[10px] font-bold tracking-normal text-ink-soft tabular-nums">
-        {count}
-      </span>
-    </div>
-  );
-}
-
 export function MorningSummary({
   open,
   unread,
   attachments,
   encrypted,
-  demo,
   summary,
   mails,
   loading,
@@ -469,7 +450,6 @@ export function MorningSummary({
   unread: number;
   attachments: number;
   encrypted: number;
-  demo: boolean;
   summary: SummaryResult | null;
   mails: Mail[];
   loading: boolean;
@@ -491,9 +471,6 @@ export function MorningSummary({
   onArchive?: (mail: Mail) => void;
   onMoveToFolder?: (mail: Mail, folderPath: string) => void;
 }) {
-  const { summary: summaryConfig } = usePrefs();
-  const [infosOpen, setInfosOpen] = useState(false);
-  const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [proposed, setProposed] = useState<Record<string, "added" | "existing">>({});
   const [proposedEvents, setProposedEvents] = useState<Record<string, "added" | "existing">>({});
   const [copiedCodes, setCopiedCodes] = useState<Record<string, boolean>>({});
@@ -521,16 +498,8 @@ export function MorningSummary({
       delete copyTimers.current[mailId];
     }, 2000);
   };
-  const label = summary?.period.label ?? currentPeriod(summaryConfig).label;
-  const source = summary ? summarySourceLabel(summary.source) : null;
   const decisionLookup = useMemo(() => (decisions ? asDecisionIndex(decisions) : null), [decisions]);
-  const byId = useMemo(() => new Map(mails.map((mail) => [mail.id, mail])), [mails]);
-  const generatedClock = summary ? clockOf(summary.generatedAt) : "";
-  const rowsOf = (refs: SummaryRef[]): SummaryRow[] =>
-    refs.flatMap((ref) => {
-      const mail = byId.get(ref.mailId);
-      return mail && mail.unread ? [{ ref, mail }] : [];
-    });
+  const rows = useSummaryRows(summary, mails);
   const metaFor = (mail: Mail) => {
     const rawDec = decisionLookup
       ? triageDecisionFor(mail, decisionLookup.byKey, decisionLookup.byMessageId)
@@ -543,10 +512,9 @@ export function MorningSummary({
       : undefined;
     return summaryDecisionMeta(mail, dec, decisionThresholds, customCategories);
   };
-  const allActions = summary ? rowsOf(summary.groups.actions) : [];
   const authRows: SummaryRow[] = [];
   const actions: SummaryRow[] = [];
-  for (const row of allActions) {
+  for (const row of rows.actions) {
     const meta = metaFor(row.mail);
     if (!meta.suspect && (meta.totpCode || meta.authLink)) {
       authRows.push(row);
@@ -554,33 +522,13 @@ export function MorningSummary({
       actions.push(row);
     }
   }
-  const infos = summary ? rowsOf(summary.groups.infos) : [];
-  const notifications = summary ? rowsOf(summary.groups.notifications) : [];
-  const hasGroupedRows =
-    authRows.length > 0 || actions.length > 0 || infos.length > 0 || notifications.length > 0;
-  const showHeadline = Boolean(
-    summary?.headline && hasGroupedRows && summary.source !== "decision",
-  );
-  const senders = [...new Set(notifications.map((row) => row.mail.name))];
-  const notified = senders
-    .slice(0, 2)
-    .map((name) => {
-      const count = notifications.filter((row) => row.mail.name === name).length;
-      return count > 1 ? `${name} ×${count}` : name;
-    })
-    .join(", ");
 
-  const infoRow = ({ ref, mail }: SummaryRow, variant: "card" | "list" = "card") => {
+  const infoRow = ({ ref, mail }: SummaryRow) => {
     const meta = metaFor(mail);
     return (
       <div
         key={ref.mailId}
-        className={cn(
-          "flex min-h-[34px] items-center gap-2 transition-colors duration-200",
-          variant === "card"
-            ? "rounded-[11px] border border-line bg-surface/90 px-2.5 py-1 hover:bg-surface"
-            : "px-2.5 py-1.5 hover:bg-surface-2/45",
-        )}
+        className="flex min-h-9 flex-wrap items-center gap-1.5 px-2.5 py-1.5 transition-colors hover:bg-surface-2/45"
       >
         <span className="grid size-5 shrink-0 place-items-center rounded-[6px] bg-surface-2 text-[9px] font-bold text-ink-soft">
           {initials(mail.name)}
@@ -591,7 +539,7 @@ export function MorningSummary({
         <button
           type="button"
           onClick={() => onOpen(mail.id)}
-          className="focus-ring min-w-0 flex-1 truncate text-left text-[12px] font-semibold text-ink transition-colors duration-200 hover:text-accent-ink hover:underline"
+          className="focus-ring min-w-0 flex-[1_0_8rem] truncate text-left text-[12.5px] font-semibold text-ink hover:text-accent-ink hover:underline"
         >
           {mail.subject}
         </button>
@@ -666,9 +614,7 @@ export function MorningSummary({
             <KeyRound className="size-3" strokeWidth={2.4} />
           </span>
           <Badge tone="accent">{badgeLabel}</Badge>
-          <button type="button" onClick={() => onOpen(mail.id)} className={SUMMARY_SUBJECT}>
-            {mail.subject}
-          </button>
+          <SummarySubject subject={mail.subject} onOpen={() => onOpen(mail.id)} />
           <span className="ml-auto shrink-0 text-[10px] font-semibold text-ink-muted tabular-nums @[480px]:ml-0">
             {summaryClock(mail)}
           </span>
@@ -712,94 +658,21 @@ export function MorningSummary({
     );
   };
 
-  if (!open) {
-    return (
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-label={`Déplier le ${label.toLowerCase()}`}
-        aria-expanded={false}
-        style={{ backgroundImage: `url("${wave}")` }}
-        className="focus-ring flex min-h-16 w-full items-center gap-3 rounded-2xl bg-accent-soft bg-size-[auto_100%] bg-right bg-no-repeat px-3.5 py-2 text-left text-accent-ink transition-colors hover:bg-accent-ring/60"
-      >
-        <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-accent text-accent-contrast shadow-md shadow-accent/25">
-          <Sparkles className={cn("size-5", loading && "animate-pulse")} />
-        </span>
-        <span className="min-w-0">
-          <span className="block truncate text-[13px] font-bold">{label}</span>
-          <span className="block truncate text-xs font-medium text-ink-soft">
-            {loading
-              ? "Enrichissement…"
-              : `${unread} non lu${unread > 1 ? "s" : ""}${summary ? ` · ${summary.mailCount} analysé${summary.mailCount > 1 ? "s" : ""}` : ""}`}
-          </span>
-        </span>
-        <ChevronDown className="ml-auto size-4 shrink-0 -rotate-90" />
-      </button>
-    );
-  }
-
   return (
-    <div
-      data-testid="morning-summary"
-      className="@container relative overflow-hidden rounded-[20px] border border-accent-ring/60 bg-[linear-gradient(105deg,var(--surface),var(--accent-soft))]"
+    <InboxSummaryCard
+      open={open}
+      loading={loading}
+      summary={summary}
+      unread={unread}
+      attachments={attachments}
+      encrypted={encrypted}
+      actionCount={actions.length}
+      rows={rows}
+      onToggle={onToggle}
+      onRefresh={onRefresh}
     >
-      <BorderBeam duration={9} />
-
-      <div className="relative px-3.5 pt-3 pb-1.5">
-        <div className="flex items-center gap-2">
-          <span className="grid size-7 shrink-0 place-items-center rounded-[9px] bg-accent text-accent-contrast">
-            <Sparkles className={cn("size-4", loading && "animate-pulse")} strokeWidth={2.4} />
-          </span>
-          <p className="min-w-0 truncate text-[11px] font-bold tracking-[0.16em] text-accent-ink uppercase">
-            {label}
-          </p>
-          {loading ? (
-            <span
-              data-testid="summary-loading"
-              className="ml-auto inline-flex shrink-0 animate-pulse items-center gap-1 rounded-full border border-accent-ring/60 bg-accent-soft px-2 py-0.5 text-[10px] font-bold text-accent-ink"
-            >
-              <Sparkles className="size-3" strokeWidth={2.4} />
-              Enrichissement…
-            </span>
-          ) : null}
-          <span
-            data-testid={source ? "summary-source" : "summary-badge"}
-            className={cn(
-              "shrink-0 rounded-full border border-accent-ring/60 bg-surface/80 px-2 py-0.5 text-[10px] font-bold text-accent-ink",
-              !loading && "ml-auto",
-            )}
-          >
-            {source ?? (demo ? `${TO_DO} à traiter` : `${attachments} fichiers`)}
-          </span>
-          {summary ? (
-            <DIconButton
-              label="Régénérer le résumé"
-              onClick={onRefresh}
-              className="size-7"
-              disabled={loading}
-            >
-              <RefreshCw className={cn("size-4", loading && "animate-spin")} />
-            </DIconButton>
-          ) : null}
-          <DIconButton label={`Replier le ${label.toLowerCase()}`} onClick={onToggle} className="size-7">
-            <ChevronUp className="size-4" />
-          </DIconButton>
-        </div>
-
-        {summary ? (
-          <>
-            {showHeadline ? (
-              <p className="mt-1 text-[12.5px] leading-[1.55] font-medium text-ink-soft">{summary.headline}</p>
-            ) : null}
-            <div
-              data-testid="summary-attachments"
-              className="mt-2 space-y-2"
-            >
-              {!hasGroupedRows ? (
-                <p className="py-2 text-center text-[12px] font-medium text-ink-muted">
-                  Tout a été lu sur la période.
-                </p>
-              ) : null}
+      {open && (
+        <>
               {authRows.length > 0 ? (
                 <section>
                   <SummaryGroupTitle label="Vérification & accès" count={authRows.length} />
@@ -856,17 +729,7 @@ export function MorningSummary({
                                     {summaryClock(mail)}
                                   </span>
                                 </div>
-                                <div className="mt-0.5 flex min-w-0 items-baseline gap-1">
-                                  <button type="button" onClick={() => onOpen(mail.id)} className={SUMMARY_SUBJECT}>
-                                    {mail.subject}
-                                  </button>
-                                  <span aria-hidden="true" className="shrink-0 text-[11px] text-ink-muted">
-                                    —
-                                  </span>
-                                  <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-ink-soft">
-                                    {suspectReason}
-                                  </span>
-                                </div>
+                                <SummarySubject subject={mail.subject} reason={suspectReason} onOpen={() => onOpen(mail.id)} />
                               </div>
                             </div>
                             {onDelete || onTrustSender ? (
@@ -897,14 +760,10 @@ export function MorningSummary({
                         );
                       }
 
-                      if (meta.totpCode) {
-                        return renderAuthBanner(row, meta);
-                      }
-
                       return (
                         <article
                           key={ref.mailId}
-                          className="flex min-h-[44px] flex-col gap-1.5 rounded-[12px] border border-line bg-surface px-2.5 py-1.5 @[480px]:flex-row @[480px]:items-center @[480px]:justify-between @[480px]:gap-3"
+                          className="flex flex-col gap-2 rounded-xl border border-line bg-surface px-2.5 py-2 @[640px]:flex-row @[640px]:items-center"
                         >
                           <div className="flex min-w-0 flex-1 items-center gap-2">
                             <span className="grid size-[22px] shrink-0 place-items-center rounded-[7px] border border-accent-ring bg-accent-soft text-[9.5px] font-bold text-accent-ink">
@@ -931,24 +790,10 @@ export function MorningSummary({
                                   {summaryClock(mail)}
                                 </span>
                               </div>
-                              <div className="mt-0.5 flex min-w-0 items-baseline gap-1">
-                                <button type="button" onClick={() => onOpen(mail.id)} className={SUMMARY_SUBJECT}>
-                                  {mail.subject}
-                                </button>
-                                {ref.reason ? (
-                                  <>
-                                    <span aria-hidden="true" className="shrink-0 text-[11px] text-ink-muted">
-                                      —
-                                    </span>
-                                    <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-ink-soft">
-                                      {ref.reason}
-                                    </span>
-                                  </>
-                                ) : null}
-                              </div>
+                              <SummarySubject subject={mail.subject} reason={ref.reason} onOpen={() => onOpen(mail.id)} />
                             </div>
                           </div>
-                          <div className="flex shrink-0 flex-wrap items-center gap-1 @[480px]:justify-end">
+                          <div className="flex flex-wrap items-center gap-1.5 @[640px]:max-w-[52%] @[640px]:justify-end">
                             {!onPlanMail && proposed[ref.mailId] ? (
                               <button type="button" disabled className={SUMMARY_CHIP_DONE}>
                                 <Check className="size-3 shrink-0" strokeWidth={2.8} />
@@ -1041,87 +886,11 @@ export function MorningSummary({
                 </section>
               ) : null}
 
-              {infos.length > 0 ? (
-                <section>
-                  <button
-                    type="button"
-                    onClick={() => setInfosOpen(!infosOpen)}
-                    aria-expanded={infosOpen}
-                    className="focus-ring flex w-full items-center gap-2 rounded-[11px] border border-line bg-surface/65 px-2.5 py-1.5 text-left transition-colors duration-200 hover:border-accent-ring"
-                  >
-                    <span className="shrink-0 text-[10.5px] font-bold tracking-[0.04em] text-ink">
-                      Pour info
-                    </span>
-                    <span className="rounded-full bg-surface-2 px-1.5 py-0.5 text-[10px] font-bold text-ink-muted tabular-nums">
-                      {infos.length}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate text-[10.5px] font-semibold text-ink-muted">
-                      {[...new Set(infos.map((row) => row.mail.name))].slice(0, 2).join(", ")}
-                      {new Set(infos.map((row) => row.mail.name)).size > 2 ? "…" : ""}
-                    </span>
-                    <ChevronDown
-                      className={cn(
-                        "size-3.5 shrink-0 text-ink-muted transition-transform duration-200",
-                        infosOpen && "rotate-180",
-                      )}
-                    />
-                  </button>
-                  {infosOpen ? (
-                    <div className="mt-1 space-y-1">{infos.map((row) => infoRow(row, "card"))}</div>
-                  ) : null}
-                </section>
-              ) : null}
-
-              {notifications.length > 0 ? (
-                <section>
-                  <button
-                    type="button"
-                    onClick={() => setNotificationsOpen(!notificationsOpen)}
-                    aria-expanded={notificationsOpen}
-                    className="focus-ring flex w-full items-center gap-2 rounded-[11px] border border-dashed border-accent-ring/70 bg-surface/55 px-2.5 py-1.5 text-left transition-colors duration-200 hover:border-accent-ring"
-                  >
-                    <span className="shrink-0 text-[10.5px] font-bold tracking-[0.04em] text-accent-ink">
-                      Notifications &amp; listes · {notifications.length}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate text-[10.5px] font-semibold text-ink-muted">
-                      {notified}
-                      {senders.length > 2 ? "…" : ""}
-                    </span>
-                    <ChevronDown
-                      className={cn(
-                        "size-3.5 shrink-0 text-accent-ink transition-transform duration-200",
-                        notificationsOpen && "rotate-180",
-                      )}
-                    />
-                  </button>
-                  {notificationsOpen ? (
-                    <div className="mt-1 divide-y divide-line/70 rounded-[11px] border border-line bg-surface">
-                      {notifications.map((row) => infoRow(row, "list"))}
-                    </div>
-                  ) : null}
-                </section>
-              ) : null}
-            </div>
-          </>
-        ) : (
-          <p className="mt-1 line-clamp-2 text-[12.5px] leading-[1.55] font-medium text-ink-soft">
-            <span className="font-bold text-ink">{unread} conversations non lues</span>, {attachments} avec des pièces
-            jointes, {encrypted} chiffrées.
-            {demo ? " Camille attend un retour sur la v3 avant vendredi." : ""}
-          </p>
-        )}
-
-      </div>
-
-      {summary ? (
-        <div
-          data-testid="summary-footer"
-          className="relative flex items-center gap-1.5 border-t border-accent-ring/25 px-4 py-2 text-[10.5px] font-bold text-ink-muted"
-        >
-          <span>{loading ? "Mise à jour…" : `Généré à ${generatedClock}`}</span>
-        </div>
-      ) : null}
-    </div>
+          <SummaryFold label="Pour info" rows={rows.infos} renderRow={infoRow} />
+          <SummaryFold label="Notifications & listes" rows={rows.notifications} renderRow={infoRow} />
+        </>
+      )}
+    </InboxSummaryCard>
   );
 }
 
@@ -2135,8 +1904,6 @@ export function DesktopInbox({
     setMenu,
   };
   const unreadThreads = threads.filter((thread) => thread.unread > 0).length;
-  const attachmentThreads = threads.filter((thread) => thread.attachments > 0).length;
-  const encryptedThreads = threads.filter((thread) => thread.encrypted > 0).length;
 
   const selectFilter = useCallback((next: Filter) => {
     userPickedFilter.current = true;
@@ -2490,7 +2257,7 @@ export function DesktopInbox({
     applyReplyState,
     applyReplyAssignee,
     dismissReplyUpdate,
-  } = useTaskReplyUpdates();
+  } = useTaskReplyUpdates({ enableLlm: active });
   const linkedTask = taskForMail(mail, openThread);
   const linkedTaskUpdate = linkedTask ? (taskReplyUpdates.get(linkedTask.id) ?? null) : null;
   const leadReply = threadLeadReply(openThread, mail, openReplyStatus);
@@ -3102,12 +2869,15 @@ export function DesktopInbox({
               <h1
                 className={cn(
                   "min-w-0 flex-1 truncate font-extrabold tracking-[-0.04em] text-ink",
-                  prefs.mailDensity === "compact" ? "text-[15px]" : "text-[22px] @[350px]:text-[24px]",
+                  prefs.mailDensity === "compact" ? "text-[15px]" : "text-[16px] @[300px]:text-[22px] @[350px]:text-[24px]",
                 )}
                 title={heading}
               >
                 {heading}
               </h1>
+              {active && reception && !readOnly && (
+                <InboxPromptButton threads={visible} selected={selectedMails} decisions={decisionIndex} onTask={onOpenNewTask} onEvent={onOpenNewEvent} />
+              )}
               {reception && smartActive && !readOnly && (
                 <button
                   type="button"
@@ -3436,14 +3206,13 @@ export function DesktopInbox({
               selectedIds.size > 0 ? "pb-20" : "pb-4",
             )}
           >
-            {reception ? (
+            {reception && prefs.summary.enabled ? (
               <div className="mb-2 px-2">
                 <MorningSummary
                   open={summaryOpen}
                   unread={unreadThreads}
-                  attachments={attachmentThreads}
-                  encrypted={encryptedThreads}
-                  demo={mode === "demo"}
+                  attachments={threads.filter((thread) => thread.attachments > 0).length}
+                  encrypted={threads.filter((thread) => thread.encrypted > 0).length}
                   summary={summary}
                   mails={summaryMails}
                   loading={summaryLoading}
@@ -3616,7 +3385,7 @@ export function DesktopInbox({
               count={selectedMails.length}
               mails={selectedMails}
               folder={folder}
-              allSelected={visible.length > 0 && selectedIds.size >= visible.length}
+              allSelected={selectedMails.length === visible.length}
               bottomClass="bottom-3"
               onAction={(kind) => {
                 bulkMailAction(kind, selectedMails);
@@ -3926,15 +3695,15 @@ export function DesktopInbox({
                     </ShimmerButton>
                   ) : (
                     <>
-                      <ShimmerButton
+                      <DButton
+                        variant="primary"
                         size="sm"
                         onClick={() => replyTo(mail)}
-                        shimmerDuration={4}
-                        className="h-8 rounded-lg px-3 text-[12px]"
+                        className="gap-2 px-3 text-[12px] font-semibold"
                       >
                         <CornerUpLeft className="size-3.5" />
                         Répondre
-                      </ShimmerButton>
+                      </DButton>
                       {canReplyAll(mail, accountById(mail.account)?.email) ? (
                         <DButton variant="ghost" size="sm" onClick={() => replyTo(mail, true)}>
                           <ReplyAll className="size-3.5" />
@@ -3961,6 +3730,7 @@ export function DesktopInbox({
                       <DButton
                         variant="ghost"
                         size="sm"
+                        aria-label="Prompt IA pour ce message"
                         onClick={() => {
                           closeAnalyse();
                           selectionAi.openPrompt();

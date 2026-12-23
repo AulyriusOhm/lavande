@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { PgpKey } from "@/lib/pgp";
 
 const { listKeys, generateKey, importKey, exportKey, deleteKey, notify, setAccountPgp, setAttachPublicKey } =
@@ -111,6 +111,11 @@ describe("PgpScreen", () => {
     render(<PgpScreen onClose={() => {}} />);
 
     expect(await screen.findByText("démon injoignable")).toBeTruthy();
+    expect(screen.queryByText("Aucune clé secrète")).toBeNull();
+    expect(screen.queryByText("Aucune clé dans le trousseau")).toBeNull();
+    listKeys.mockResolvedValue([KEY]);
+    fireEvent.click(screen.getByText("Réessayer"));
+    expect(await screen.findByText("Clé secrète utilisable")).toBeTruthy();
   });
 
   it("génère une clé depuis le formulaire", async () => {
@@ -128,6 +133,53 @@ describe("PgpScreen", () => {
     );
     expect(notify).toHaveBeenCalledWith("Clé générée · Roman");
     expect(await screen.findByText("Copier la clé publique")).toBeTruthy();
+  });
+
+  it("classe le trousseau et génère pour le compte choisi sans activer ses protections", async () => {
+    const onKeysChanged = vi.fn();
+    const onAccountChange = vi.fn();
+    const studio = { ...KEY, name: "Studio", email: ACCOUNTS[1].email, fingerprint: "AABB", expires_at: null };
+    generateKey.mockResolvedValue({ key: studio, public_key: "armored" });
+    render(
+      <PgpScreen
+        initialAccountId="pro"
+        onAccountChange={onAccountChange}
+        onKeysChanged={onKeysChanged}
+        onClose={() => {}}
+      />,
+    );
+    expect(await screen.findByText("Aucune clé secrète")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Autres clés secrètes" })).getByText("Roman")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Clés publiques des contacts" })).getByText("Camille")).toBeTruthy();
+    fireEvent.click(screen.getByText("Générer une clé"));
+    expect((screen.getByLabelText("Nom") as HTMLInputElement).value).toBe("Studio");
+    const email = screen.getByLabelText("E-mail") as HTMLInputElement;
+    expect(email.value).toBe(ACCOUNTS[1].email);
+    expect(email.readOnly).toBe(true);
+    fireEvent.click(screen.getByText("Générer"));
+    expect(await screen.findByText("Clé secrète utilisable")).toBeTruthy();
+    expect(generateKey).toHaveBeenCalledWith({ name: "Studio", email: ACCOUNTS[1].email });
+    expect(onKeysChanged).toHaveBeenCalledOnce();
+    expect(setAccountPgp).not.toHaveBeenCalled();
+    expect(screen.getByRole("switch", { name: /PGP pour Studio/ }).getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(screen.getByText("Supprimer la clé"));
+    fireEvent.click(screen.getByRole("button", { name: /Perso/ }));
+    expect(onAccountChange).toHaveBeenCalledWith("perso");
+    expect(screen.queryByText("Supprimer")).toBeNull();
+    expect(within(screen.getByRole("region", { name: "Clés de cette adresse" })).getByText("Roman")).toBeTruthy();
+    expect(deleteKey).not.toHaveBeenCalled();
+  });
+
+  it("ferme le formulaire de l’ancien compte quand l’adresse change", async () => {
+    render(<PgpScreen onClose={() => {}} />);
+    await screen.findByText("Roman");
+    fireEvent.click(screen.getByText("Générer une clé"));
+    fireEvent.change(screen.getByLabelText("Nom"), { target: { value: "Ancienne identité" } });
+    fireEvent.click(screen.getByRole("button", { name: /Studio/ }));
+    expect(screen.queryByLabelText("Nom")).toBeNull();
+    fireEvent.click(screen.getByText("Générer une clé"));
+    expect((screen.getByLabelText("Nom") as HTMLInputElement).value).toBe("Studio");
+    expect((screen.getByLabelText("E-mail") as HTMLInputElement).value).toBe(ACCOUNTS[1].email);
   });
 
   it("refuse d'importer un bloc de clé privée", async () => {

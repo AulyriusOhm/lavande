@@ -31,6 +31,8 @@ export type TaskReplyUpdate = {
   reason: string;
   /** `true` si le bouton mis en avant et la raison viennent du LLM. */
   aiRefined: boolean;
+  /** L'extrait reste affichable localement même lorsque l'analyse est interdite. */
+  llmAllowed?: boolean;
   /** Prénom/nom du collègue ayant répondu, si la tâche ne lui est pas encore assignée. */
   suggestAssignee: string | null;
 };
@@ -40,6 +42,7 @@ export type TaskReplyContext = {
   teamContext: Record<string, AccountTeamContext>;
   visibleStates?: readonly TaskState[];
   llmHints?: ReadonlyMap<string, TaskReplyLlmHint>;
+  allowLlm?: (origin: Mail, reply: Mail) => boolean;
 };
 
 const VALID_STATES = new Set<TaskState>(["todo", "doing", "waiting", "review", "done"]);
@@ -62,16 +65,23 @@ function isSelfMail(mail: Mail, selfEmail?: string | null): boolean {
   return Boolean(self && sender && self === sender);
 }
 
-function chronological(messages: readonly Mail[]): Mail[] {
-  return messages
-    .map((mail, index) => ({ mail, index }))
-    .sort((a, b) => {
-      const ta = a.mail.timestamp;
-      const tb = b.mail.timestamp;
-      if (typeof ta === "number" && typeof tb === "number" && ta !== tb) return ta - tb;
-      return a.index - b.index;
-    })
-    .map((entry) => entry.mail);
+function latestReply(origin: Mail, messages: readonly Mail[]): Mail | null {
+  const start = origin.timestamp;
+  if (start === undefined || !Number.isFinite(start)) return null;
+  let latest: Mail | null = null;
+  let latestTime = start;
+  for (const mail of messages) {
+    if (mail.id === origin.id || mail.folder === "drafts") continue;
+    if (origin.messageId && origin.messageId === mail.messageId) continue;
+    const time = mail.timestamp;
+    if (time === undefined || !Number.isFinite(time) || time <= start) continue;
+    // Les pages, la réception et le fil complet n'arrivent pas dans un ordre garanti.
+    if (!latest || time > latestTime || (time === latestTime && mail.id > latest.id)) {
+      latest = mail;
+      latestTime = time;
+    }
+  }
+  return latest;
 }
 
 /** Clé de cache pour la suggestion IA d'une tâche et d'une réponse précises. */
@@ -120,15 +130,33 @@ function badgeFor(kind: TaskReplyKind, actorLabel: string): string {
   return `Réponse de ${firstNameOf(actorLabel) || actorLabel}`;
 }
 
+/** La liste vivante prime, mais le fil peut compléter un en-tête partiel. */
+export function indexTaskMails(mails: readonly Mail[]): Map<string, Mail> {
+  const byId = new Map<string, Mail>();
+  for (const mail of mails) {
+    const current = byId.get(mail.id);
+    if (!current) {
+      byId.set(mail.id, mail);
+    } else if (current !== mail) {
+      byId.set(mail.id, {
+        ...current,
+        threadId: current.threadId || mail.threadId,
+        messageId: current.messageId || mail.messageId,
+        timestamp: Number.isFinite(current.timestamp) ? current.timestamp : mail.timestamp,
+        answered: current.answered ?? mail.answered,
+        pgp: mail.pgp === "encrypted" ? mail.pgp : current.pgp,
+        pgp_detail: mail.pgp_detail?.decrypted ? mail.pgp_detail : current.pgp_detail,
+      });
+    }
+  }
+  return byId;
+}
+
 /**
  * Construit un index `mailId → { mail, thread }` à partir des mails disponibles.
  */
 export function indexMailThreads(mails: readonly Mail[]): Map<string, { mail: Mail; thread: Thread }> {
-  const byId = new Map<string, Mail>();
-  for (const mail of mails) {
-    if (!byId.has(mail.id)) byId.set(mail.id, mail);
-  }
-  const threads = buildThreads(Array.from(byId.values()));
+  const threads = buildThreads(Array.from(indexTaskMails(mails).values()));
   const map = new Map<string, { mail: Mail; thread: Thread }>();
   for (const thread of threads) {
     for (const message of thread.messages) {
@@ -152,40 +180,36 @@ export function detectTaskReplyUpdate(
   if (!hit) return null;
 
   const { mail: origin, thread } = hit;
-  const ordered = chronological(thread.messages);
-  const originIdx = ordered.findIndex((entry) => entry.id === origin.id);
-  const after = originIdx >= 0 ? ordered.slice(originIdx + 1) : [];
+  const reply = latestReply(origin, thread.messages);
+  const ack = task.mailReplyAck;
+  if (ack && reply) {
+    const acknowledged = threadIndex.get(ack)?.mail;
+    if (reply.id === ack || (reply.messageId && reply.messageId === acknowledged?.messageId)) return null;
+  }
 
   const account = ctx.accounts.find((entry) => entry.id === origin.account);
   const selfEmail = account?.email ?? null;
   const team = ctx.teamContext[origin.account] ?? null;
 
-  let reply: Mail | null = after.length > 0 ? after[after.length - 1] : null;
-  let replyId: string | null = reply ? reply.id : null;
+  let replyId = reply?.id;
   let kind: TaskReplyKind | null = null;
   let actorLabel = "";
   let colleagueFullName: string | null = null;
 
   if (reply) {
     const colleague = matchColleague(reply, team, selfEmail);
-    if (isSelfMail(reply, selfEmail)) {
-      if (colleague) {
-        kind = "colleague";
-        colleagueFullName = colleague.name.trim();
-        actorLabel = firstNameOf(colleague.name) || colleagueFullName;
-      } else {
-        kind = "self";
-        actorLabel = "Toi";
-      }
-    } else if (colleague) {
+    if (colleague) {
       kind = "colleague";
       colleagueFullName = colleague.name.trim();
       actorLabel = firstNameOf(colleague.name) || colleagueFullName;
+    } else if (isSelfMail(reply, selfEmail)) {
+      kind = "self";
+      actorLabel = "Toi";
     } else {
       kind = "correspondent";
       actorLabel = reply.name.trim() || reply.email || "Correspondant";
     }
-  } else if (origin.answered) {
+  } else if (origin.answered && !ack) {
     // Repli : réponse envoyée hors client / avant synchro du dossier Envoyés
     replyId = `answered:${origin.id}`;
     kind = "self";
@@ -193,12 +217,16 @@ export function detectTaskReplyUpdate(
   }
 
   if (!replyId || !kind) return null;
-  if (task.mailReplyAck === replyId) return null;
 
   const baseStates = defaultSuggestedStates(task.state, kind, ctx.visibleStates);
   if (baseStates.length === 0) return null;
 
-  const hint = ctx.llmHints?.get(taskReplyHintKey(task.id, replyId, task.state));
+  const llmAllowed = Boolean(
+    reply && origin.pgp !== "encrypted" && !origin.pgp_detail?.decrypted &&
+    reply.pgp !== "encrypted" && !reply.pgp_detail?.decrypted &&
+    (!ctx.allowLlm || ctx.allowLlm(origin, reply)),
+  );
+  const hint = llmAllowed ? ctx.llmHints?.get(taskReplyHintKey(task.id, replyId, task.state)) : undefined;
   const allowedSet =
     ctx.visibleStates && ctx.visibleStates.length > 0 ? new Set(ctx.visibleStates) : VALID_STATES;
 
@@ -248,6 +276,7 @@ export function detectTaskReplyUpdate(
     recommendedState,
     reason,
     aiRefined,
+    llmAllowed,
     suggestAssignee,
   };
 }
@@ -277,13 +306,19 @@ export function findTaskForMail(
   tasks: readonly Task[],
   mail: Mail | null | undefined,
   thread?: Pick<Thread, "messages"> | null,
+  mailIndex?: ReadonlyMap<string, Mail>,
 ): Task | null {
   if (!mail) return null;
   const ids = new Set<string>([mail.id]);
   if (thread) {
     for (const entry of thread.messages) ids.add(entry.id);
   }
-  const matching = tasks.filter((task) => task.mailId && ids.has(task.mailId));
+  const matching = tasks.filter((task) => {
+    if (!task.mailId) return false;
+    if (ids.has(task.mailId)) return true;
+    const origin = mailIndex?.get(task.mailId);
+    return Boolean(mail.threadId && origin?.account === mail.account && origin.threadId === mail.threadId);
+  });
   if (matching.length === 0) return null;
   return matching.find((task) => task.state !== "done") ?? matching[0];
 }
@@ -325,6 +360,13 @@ function rememberLlmHint(key: string, hint: TaskReplyLlmHint | null): void {
   }
 }
 
+type PendingHint = {
+  request: Promise<TaskReplyLlmHint | null>;
+  controller: AbortController;
+  readers: number;
+};
+const pendingHints = new WeakMap<LlmConfig, Map<string, PendingHint>>();
+
 export function clearTaskReplyLlmCache(): void {
   llmHintCache.clear();
 }
@@ -339,11 +381,40 @@ export async function suggestTaskReplyWithLlm(
   update: TaskReplyUpdate,
   signal?: AbortSignal,
 ): Promise<TaskReplyLlmHint | null> {
-  if (!llmReady(llmConfig) || !update.replyPreview) return null;
+  if (update.llmAllowed === false || signal?.aborted || !llmReady(llmConfig) || !update.replyPreview) return null;
   const key = taskReplyHintKey(task.id, update.replyId, task.state);
   const cached = readLlmHint(key);
   if (cached.hit) return cached.hint;
 
+  // Deux écrans peuvent demander le même conseil. Seul le départ du dernier
+  // lecteur doit interrompre la requête, notamment au retrait du consentement.
+  const pending = pendingHints.get(llmConfig) ?? new Map<string, PendingHint>();
+  pendingHints.set(llmConfig, pending);
+  let entry = pending.get(key);
+  if (!entry || entry.controller.signal.aborted) {
+    const controller = new AbortController();
+    const request = fetchHint(llmConfig, task, update, controller.signal).finally(() => {
+      if (pending.get(key)?.controller === controller) pending.delete(key);
+    });
+    entry = { request, controller, readers: 0 };
+    pending.set(key, entry);
+  }
+  entry.readers++;
+  const release = () => {
+    if (--entry.readers === 0) entry.controller.abort();
+  };
+  signal?.addEventListener("abort", release, { once: true });
+  const hint = await entry.request;
+  signal?.removeEventListener("abort", release);
+  return signal?.aborted ? null : hint;
+}
+
+async function fetchHint(
+  llmConfig: LlmConfig,
+  task: Task,
+  update: TaskReplyUpdate,
+  signal: AbortSignal,
+): Promise<TaskReplyLlmHint | null> {
   const system =
     "Tu assistes un utilisateur dans son Kanban de tâches liées à des mails. " +
     "Une nouvelle réponse est arrivée dans le fil. Propose le statut le plus adapté parmi : " +
@@ -363,8 +434,9 @@ export async function suggestTaskReplyWithLlm(
 
   try {
     const raw = await llmChat(llmConfig, system, user, signal);
+    if (signal.aborted) return null;
     const hint = parseTaskReplyLlmHint(raw);
-    rememberLlmHint(key, hint);
+    rememberLlmHint(taskReplyHintKey(task.id, update.replyId, task.state), hint);
     return hint;
   } catch {
     return null;

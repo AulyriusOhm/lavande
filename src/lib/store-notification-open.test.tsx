@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import type { ApiAccount, ApiFolder, ApiMessage, ApiThread } from "@/lib/api";
+import { mailApi, type ApiAccount, type ApiFolder, type ApiMessage, type ApiThread } from "@/lib/api";
 import { PlanningProvider } from "@/lib/planning-store";
 import { PrefsProvider } from "@/lib/prefs";
 import { MailStoreProvider, useMailStore } from "@/lib/store";
@@ -318,6 +318,103 @@ describe("ouverture ciblée depuis une notification Android", () => {
     });
     expect(result.current.openMail?.subject).toBe("Cible SSE");
     expect(state.syncCalls).toBe(before);
+  });
+
+  it("relit l'UID après la synchro du bon compte même hors des 200 premiers fils", async () => {
+    const { result } = mount();
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    act(() => result.current.setAccount(BETA));
+    await waitFor(() => expect(result.current.threadsLoading).toBe(false));
+    const wanted = apiMessage(ALPHA, 9, "<m9@x>", "Cible après synchro");
+    const message = vi.spyOn(mailApi, "message")
+      .mockRejectedValueOnce({ status: 404 })
+      .mockResolvedValueOnce(wanted);
+    const sync = vi.spyOn(mailApi, "sync");
+    await act(async () => {
+      expect(await result.current.openNotificationTarget({
+        kind: "mail", account: ALPHA, uid: 9, messageId: "<m9@x>",
+      })).toBe(true);
+    });
+    expect(message.mock.calls).toEqual([[ALPHA, "INBOX", 9], [ALPHA, "INBOX", 9]]);
+    expect(sync.mock.calls).toEqual([[ALPHA, "INBOX"]]);
+    expect(sync.mock.invocationCallOrder[0]).toBeGreaterThan(message.mock.invocationCallOrder[0]);
+    expect(sync.mock.invocationCallOrder[0]).toBeLessThan(message.mock.invocationCallOrder[1]);
+    expect(result.current.account).toBe(ALPHA);
+    expect(result.current.folder).toBe("inbox");
+    expect(result.current.openMail?.subject).toBe(wanted.subject);
+  });
+
+  it("retente le fil tardif sans choisir le primaire voisin ni répéter la synchro", async () => {
+    const { result } = mount();
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    const other = apiMessage(ALPHA, 1, "<m1@x>", "Autre");
+    const wanted = apiMessage(ALPHA, 9, "<m9@x>", "Tardif");
+    vi.spyOn(mailApi, "thread")
+      .mockResolvedValueOnce(apiThread([other]))
+      .mockResolvedValueOnce(apiThread([other]))
+      .mockResolvedValue(apiThread([wanted, other]));
+    const sync = vi.spyOn(mailApi, "sync");
+    await act(async () => {
+      expect(await result.current.openNotificationTarget({
+        kind: "mail", account: ALPHA, threadId: "t9", messageId: "<m9@x>",
+      })).toBe(true);
+    });
+    expect(sync.mock.calls).toEqual([[ALPHA, "INBOX"]]);
+    expect(result.current.openMail?.subject).toBe("Tardif");
+    expect(result.current.messageOpenSeq).toBe(1);
+  });
+
+  it("ne substitue pas le primaire d'un fil à un UID manquant", async () => {
+    const { result } = mount();
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    state.thread = apiThread([apiMessage(ALPHA, 1, null, "Autre")]);
+    state.listThreads = [state.thread];
+    await act(async () => {
+      expect(await result.current.openNotificationTarget({
+        kind: "mail", account: ALPHA, threadId: "t9", uid: 9,
+      })).toBe(false);
+    });
+    expect(result.current.openMail).toBeNull();
+    expect(result.current.account).toBe(ALPHA);
+    expect(result.current.mails[0]?.subject).toBe("Autre");
+  });
+
+  it("arrête les lectures et le repli si l'UID est refusé après synchro", async () => {
+    const { result } = mount();
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    const before = result.current.account;
+    const message = vi.spyOn(mailApi, "message")
+      .mockRejectedValueOnce({ status: 404 })
+      .mockRejectedValueOnce({ status: 403 });
+    const threads = vi.spyOn(mailApi, "threads");
+    await act(async () => {
+      expect(await result.current.openNotificationTarget({ kind: "mail", account: BETA, uid: 9 })).toBe(false);
+    });
+    expect(message).toHaveBeenCalledTimes(2);
+    expect(threads).not.toHaveBeenCalledWith(BETA, "INBOX", 200, 0);
+    expect(result.current.account).toBe(before);
+    expect(result.current.openMail).toBeNull();
+  });
+
+  it("annule la cible pendant la synchro sans changer de compte", async () => {
+    const { result } = mount();
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    const before = result.current.account;
+    const controller = new AbortController();
+    vi.spyOn(mailApi, "sync").mockImplementationOnce(async () => {
+      controller.abort();
+      return { reports: [] };
+    });
+    const threads = vi.spyOn(mailApi, "threads");
+    await act(async () => {
+      expect(await result.current.openNotificationTarget({
+        kind: "mail", account: BETA, messageId: "<m9@x>",
+      }, controller.signal)).toBe(false);
+    });
+    expect(controller.signal.aborted).toBe(true);
+    expect(threads).not.toHaveBeenCalledWith(BETA, "INBOX", 200, 0);
+    expect(result.current.account).toBe(before);
+    expect(result.current.openMail).toBeNull();
   });
 
   it("retrouve un message non caché par le localisateur INBOX uid validé", async () => {

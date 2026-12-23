@@ -886,6 +886,7 @@ describe("Assistant d'ajout de compte · périmètre, IA et dossiers (#96)", () 
     fireEvent.click(screen.getByTestId("preset-gmail"));
     expect(screen.queryByRole("button", { name: "Microsoft" })).toBeNull();
     expect(screen.getByLabelText("Mot de passe d'application")).toBeTruthy();
+    expect(screen.getByText(/couleurs des libellés, choisis la connexion OAuth2/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Tester et continuer" })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Créer un mot de passe d'app/ })).toBeTruthy();
 

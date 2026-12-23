@@ -67,7 +67,7 @@ function seedSummary(
   );
 }
 
-function mount(spies: {
+function renderInbox(spies: {
   onOpen?: (mail: Mail) => void;
   onReply?: (mail: Mail) => void;
   onMailAction?: (kind: "delete" | "archive" | "read", mail: Mail) => void;
@@ -106,6 +106,10 @@ function mount(spies: {
       </ThemeProvider>
     </PrefsProvider>,
   );
+}
+
+function mount(spies?: Parameters<typeof renderInbox>[0]) {
+  renderInbox(spies);
   const toggle = screen.getByRole("button", { name: /^Résumé/ });
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
   expect(screen.queryByTestId("summary-attachments-mobile")).toBeNull();
@@ -145,6 +149,15 @@ afterEach(() => {
 });
 
 describe("Boîte de réception mobile · résumé périodique", () => {
+  it("ne monte pas le résumé désactivé même si un résultat est en cache", () => {
+    seedSummary("Résumé en cache", { actions: [], infos: [{ mailId: "1", reason: "" }], notifications: [] });
+    window.localStorage.setItem("lavande.prefs", JSON.stringify({ summary: { enabled: false } }));
+    renderInbox();
+    expect(screen.queryByTestId("morning-summary-mobile")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Résumé/ })).toBeNull();
+    expect(screen.queryByLabelText("Régénérer le résumé")).toBeNull();
+  });
+
   it("affiche l'accroche et les informations sans chips pièces jointes", async () => {
     mount();
 
@@ -195,6 +208,22 @@ describe("Boîte de réception mobile · résumé périodique", () => {
 
     fireEvent.click(fold);
     expect(within(body).queryByText("[lavande] Rust backend: 3 pull requests")).toBeNull();
+  });
+
+  it("garde un résumé en cache lisible si aucune référence ne correspond aux mails chargés", async () => {
+    seedSummary("Un retour est attendu.", {
+      actions: [{ mailId: "absent", reason: "Confirmer le devis" }],
+      infos: [{ mailId: "autre", reason: "Planning mis à jour" }],
+      notifications: [],
+    });
+    const toggle = mount();
+    const body = await screen.findByTestId("summary-attachments-mobile");
+    expect(screen.getByText("Un retour est attendu.")).toBeTruthy();
+    expect(toggle.textContent).toContain("1 à traiter");
+    expect(within(body).getByText("Confirmer le devis")).toBeTruthy();
+    expect(within(body).getByText("Planning mis à jour")).toBeTruthy();
+    expect(within(body).queryByText("Tout a été lu sur la période.")).toBeNull();
+    expect(screen.getByLabelText("Régénérer le résumé")).toBeTruthy();
   });
 
   it("exclut les mails déjà lus du Résumé et affiche le message zen quand tout est lu", async () => {
