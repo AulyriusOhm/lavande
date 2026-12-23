@@ -20,6 +20,14 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [1.0.5] — 2026-12-23 — Protections PGP désactivées par défaut
+
+Les comptes sans configuration PGP n'activent plus le chiffrement ni la signature par défaut lors de la rédaction d'un message.
+
+### Correctifs
+- **Protections PGP désactivées par défaut à l'envoi** — Ouvrir un nouveau message, répondre ou transférer depuis un compte sans clé PGP activée n'enclenche plus automatiquement « Chiffrer à l'envoi » ni « Signer à l'envoi », évitant les échecs d'envoi sur les comptes sans clé secrète.
+- **Activation PGP explicite par compte** — Dans Réglages → Sécurité & PGP, un compte sans réglage explicite apparaît désormais désactivé par défaut tant que tu n'actives pas PGP pour cette boîte.
+
 ## [1.0.4] — 2026-12-22 — Notifications respectant le périmètre des comptes
 
 Un compte dont les mails sont désactivés dans son périmètre (par exemple un compte Google ajouté uniquement pour l'agenda) ne déclenche plus aucune notification sur téléphone.
