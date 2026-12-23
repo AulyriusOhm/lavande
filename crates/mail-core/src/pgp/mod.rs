@@ -129,8 +129,14 @@ impl PgpKey {
             expires_at: expires_at.map(iso),
             has_secret: self.has_secret(),
             revoked: !self.public.details.revocation_signatures.is_empty(),
-            expired: expires_at.is_some_and(|expires_at| expires_at < Utc::now()),
+            expired: expires_at.is_some_and(|expires_at| expires_at <= Utc::now()),
         }
+    }
+
+    /// Expired or revoked certificates remain available to read archived mail.
+    pub fn usable_for_sending_at(&self, at: DateTime<Utc>) -> bool {
+        self.public.details.revocation_signatures.is_empty()
+            && self.expires_at().is_none_or(|expires_at| expires_at > at)
     }
 
     /// Expiration announced by the latest self-signature of the user ID.

@@ -10,6 +10,7 @@ use async_imap::extensions::idle::IdleResponse;
 use futures::stream::{self, StreamExt};
 use lavande_mail::config::{AccountConfig, FolderMapping};
 use lavande_mail::error::MailError;
+use lavande_mail::gmail;
 use lavande_mail::imap::{self, ImapSession, SyncReport};
 use lavande_mail::model::{Folder, FolderRole};
 use lavande_mail::store::Store;
@@ -684,6 +685,31 @@ fn spawn_sync_loop(
     })
 }
 
+/// La synchronisation courante ne traite qu'un dossier IMAP. Les détails
+/// Gmail sont indépendants : ne pas retarder l'ouverture du courrier.
+pub(crate) fn refresh_gmail_colors(state: &Arc<AppState>, config: &AccountConfig) {
+    if !gmail::is_gmail_account(config) {
+        return;
+    }
+    let state = Arc::clone(state);
+    let config = config.clone();
+    tokio::spawn(async move {
+        match gmail::sync_label_colors_if_changed(state.store(), &config).await {
+            Ok(true) => state.events().publish(Event {
+                kind: "folder-colors-updated",
+                account_id: config.id,
+                folder_path: String::new(),
+                report: None,
+                new_mails: Vec::new(),
+            }),
+            Ok(false) => {}
+            Err(error) => {
+                tracing::debug!(account = %config.id, %error, "couleurs Gmail indisponibles")
+            }
+        }
+    });
+}
+
 /// Démarre la synchro de fond des dossiers hors réception pour le démon local
 /// (`lavande-maild` / app Tauri) : mêmes garde-fous anti-ban que côté serveur
 /// (une seule session IMAP par compte, pré-contrôle `STATUS` léger).
@@ -905,6 +931,7 @@ async fn soft_sync_cycle(state: &Arc<AppState>, force_full: bool) -> CycleReport
             }
         }
 
+        refresh_gmail_colors(state, &config);
         for (folder_path, report, had_synced_before) in changed_reports {
             if !report.preview_uids.is_empty() {
                 triage_selection_uids(state, &config.id, &folder_path, &report.preview_uids).await;

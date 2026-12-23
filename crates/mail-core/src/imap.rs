@@ -595,8 +595,10 @@ fn record_sync(
         last_sync_at: Some(Utc::now()),
         modseq,
         delimiter: stored.and_then(|folder| folder.delimiter.clone()),
-        color: stored.and_then(|folder| folder.color.clone()),
-        text_color: stored.and_then(|folder| folder.text_color.clone()),
+        // L'upsert préserve les couleurs courantes, éventuellement modifiées
+        // par la synchro Gmail pendant le SELECT.
+        color: None,
+        text_color: None,
     })
 }
 
@@ -2080,6 +2082,32 @@ mod tests {
         assert_eq!(scored.len(), SCORING_BATCH);
         assert_eq!(scored.first().copied(), Some((SCORING_BATCH + 5) as u32));
         assert_eq!(scored.last().copied(), Some(6));
+    }
+
+    #[test]
+    fn record_sync_does_not_restore_stale_gmail_colors() {
+        let store = Store::open_in_memory().unwrap();
+        store.migrate().unwrap();
+        store
+            .upsert_account("perso", "Perso", "me@gmail.com")
+            .unwrap();
+        let target = Target {
+            account_id: "perso",
+            folder_path: "Projet",
+            uidvalidity: 7,
+        };
+        record_sync(&store, &target, None, None, 1, None).unwrap();
+        let mut stale = store.get_folder("perso", "Projet").unwrap().unwrap();
+        stale.color = Some("#123456".into());
+        stale.text_color = Some("#ffffff".into());
+        store.upsert_folder(&stale).unwrap();
+        store
+            .set_folder_colors("perso", &Default::default())
+            .unwrap();
+        record_sync(&store, &target, Some(&stale), None, 2, None).unwrap();
+        let current = store.get_folder("perso", "Projet").unwrap().unwrap();
+        assert_eq!((current.color, current.text_color), (None, None));
+        assert_eq!(current.uidnext, 2);
     }
 
     #[test]
