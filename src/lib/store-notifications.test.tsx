@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderHook, waitFor } from "@testing-library/react";
-import type { ApiAccount, ApiFolder, ApiThread } from "@/lib/api";
+import { mailApi, type ApiAccount, type ApiFolder, type ApiThread } from "@/lib/api";
 import { PlanningProvider } from "@/lib/planning-store";
 import { PrefsProvider } from "@/lib/prefs";
 import { MailStoreProvider, useMailStore } from "@/lib/store";
@@ -143,6 +143,31 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+describe("couleurs des dossiers en direct", () => {
+  it("actualise et retire une couleur sur le seul compte annoncé, sans nouvelle alerte", async () => {
+    const { result } = mount();
+    const source = await arrivalListener();
+    await waitFor(() => expect(result.current.folderRecords).toHaveLength(2));
+    const folders = vi.spyOn(mailApi, "folders").mockResolvedValueOnce([
+      { ...apiFolder(ALPHA), color: "#114488", text_color: "#ffffff" },
+      { ...apiFolder(BETA), color: "#ff0000" },
+    ]);
+    const current = (id: string) => result.current.folderRecords.find((row) => row.accountId === id);
+    const unchanged = current(BETA);
+    const structure = result.current.folderStructure;
+    const reception = result.current.receptionMails;
+    source.emit("folder-colors-updated", { account_id: ALPHA });
+    await waitFor(() => expect(current(ALPHA)).toMatchObject({ color: "#114488", textColor: "#ffffff" }));
+    expect(current(BETA)).toBe(unchanged);
+    expect(result.current.folderStructure).toBe(structure);
+    expect(result.current.receptionMails).toBe(reception);
+    expect(folders).toHaveBeenCalledWith(ALPHA);
+    source.emit("folder-colors-updated", { account_id: ALPHA });
+    await waitFor(() => expect(current(ALPHA)).toMatchObject({ color: null, textColor: null }));
+    expect(notifyNewMail).not.toHaveBeenCalled();
+  });
 });
 
 describe("notifications de nouveaux mails · filtrage", () => {

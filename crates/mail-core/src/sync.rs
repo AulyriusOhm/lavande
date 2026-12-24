@@ -53,16 +53,14 @@ pub async fn sync_account_selected(
             record.uidnext = stored.uidnext;
             record.modseq = stored.modseq;
             record.last_sync_at = stored.last_sync_at;
-            record.color = stored.color;
-            record.text_color = stored.text_color;
         }
         store.upsert_folder(&record)?;
     }
 
     if gmail::is_gmail_account(cfg) {
-        match gmail::sync_label_colors(store, cfg).await {
-            Ok(updated) => {
-                tracing::debug!(account = %cfg.id, updated, "couleurs de libellés Gmail synchronisées");
+        match gmail::sync_label_colors_if_changed(store, cfg).await {
+            Ok(changed) => {
+                tracing::debug!(account = %cfg.id, changed, "couleurs de libellés Gmail synchronisées");
             }
             Err(error) => {
                 tracing::debug!(account = %cfg.id, %error, "couleurs de libellés Gmail indisponibles");

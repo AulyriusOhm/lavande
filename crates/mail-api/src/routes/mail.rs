@@ -131,6 +131,7 @@ async fn sync(
                 Ok(report) => report,
                 Err(error) => return Err(revoked(&state, &id, error).await),
             };
+            crate::events::refresh_gmail_colors(&state, &config);
             vec![FolderReport::new(folder_path, report)]
         }
         None => {
@@ -1194,7 +1195,7 @@ async fn submit(
         return Ok((raw, message_id));
     }
 
-    let keyring = state.pgp().keyring().await?;
+    let keyring = state.pgp().outgoing_keyring(outgoing.pgp_sign).await?;
     let signer = keyring.secret_for(&config.email);
     if outgoing.pgp_sign && signer.is_none() {
         return Err(ApiError::bad_request(

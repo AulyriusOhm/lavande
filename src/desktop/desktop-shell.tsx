@@ -18,6 +18,7 @@ import type { CalendarEvent } from "@/lib/calendar";
 import type { MailSuggestion } from "@/lib/tasks";
 import { DesktopPlanning, NewTaskDialog, type NewTaskDraft } from "@/desktop/planning";
 import { DesktopSettings } from "@/desktop/settings";
+import type { PgpPanelOptions } from "@/screens/pgp-screen";
 import { McpApprovalHost } from "@/screens/mcp-screen";
 import { isComposeWindow } from "@/lib/compose-bus";
 import { isMailWindow, openMailWindowBus } from "@/lib/mail-window-bus";
@@ -93,7 +94,7 @@ function DesktopMain() {
   const [pendingInit, setPendingInit] = useState<string | undefined>(undefined);
   const [pendingDraft, setPendingDraft] = useState<NewEventInit | undefined>(undefined);
   const [pendingSuggestion, setPendingSuggestion] = useState<MailSuggestion | null>(null);
-  const [pgpOpen, setPgpOpen] = useState(false);
+  const [pgpPanel, setPgpPanel] = useState<PgpPanelOptions | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const mailNav = useRef<MailNavigation | null>(null);
   const openTabRef = useRef<((mail: Mail) => void) | null>(null);
@@ -188,7 +189,7 @@ function DesktopMain() {
     searchOpen ||
     newTaskOpen ||
     newEventOpen ||
-    pgpOpen ||
+    pgpPanel !== null ||
     helpOpen ||
     connectOpen ||
     composeOpen ||
@@ -243,7 +244,7 @@ function DesktopMain() {
   const mod = useShortcuts(shortcuts);
 
   useEscapeLayer(connectOpen, closeConnect);
-  useEscapeLayer(pgpOpen, () => setPgpOpen(false));
+  useEscapeLayer(pgpPanel !== null, () => setPgpPanel(null));
   useEscapeLayer(helpOpen, () => setHelpOpen(false));
 
   const [welcomeDismissed, setWelcomeDismissed] = useState(() => hasCompletedWelcome());
@@ -323,7 +324,7 @@ function DesktopMain() {
             />
           )}
           {view === "planning" && <DesktopPlanning onOpenSync={() => changeView("settings")} />}
-          {view === "settings" && <DesktopSettings onOpenPgp={() => setPgpOpen(true)} />}
+          {view === "settings" && <DesktopSettings onOpenPgp={setPgpPanel} />}
         </div>
       </main>
 
@@ -358,7 +359,7 @@ function DesktopMain() {
       <McpApprovalHost />
 
       <AnimatePresence>
-        {pgpOpen && (
+        {pgpPanel && (
           <motion.div
             key="pgp"
             initial={{ opacity: 0 }}
@@ -375,7 +376,7 @@ function DesktopMain() {
               className="h-[min(760px,100%)] w-[min(900px,100%)] overflow-hidden rounded-[28px] border border-line bg-canvas shadow-xl shadow-black/10 dark:shadow-black/40"
             >
               <Suspense fallback={null}>
-                <PgpScreen onClose={() => setPgpOpen(false)} />
+                <PgpScreen {...pgpPanel} onClose={() => setPgpPanel(null)} />
               </Suspense>
             </motion.div>
           </motion.div>

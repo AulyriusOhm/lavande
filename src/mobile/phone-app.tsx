@@ -69,7 +69,10 @@ import { ALL_ACCOUNTS } from "@/lib/accounts";
 import {
   NOTIFICATION_OPEN_EVENT,
   consumePendingNotificationOpen,
+  findNotificationMail,
+  type MailNotificationTarget,
 } from "@/lib/notification-open";
+import { buildThreads } from "@/lib/threads";
 import { useShortcuts } from "@/lib/shortcuts";
 import { appShortcuts, type MailNavigation } from "@/lib/app-shortcuts";
 import { ShortcutsOverlay } from "@/components/shortcuts-overlay";
@@ -97,7 +100,7 @@ export function PhoneApp({ native }: { native?: boolean }) {
     events,
     selectedDate,
     openMail,
-    openThread,
+    openThread: loadedThread,
     notices,
     composeOpen,
     composeDraft,
@@ -184,16 +187,23 @@ export function PhoneApp({ native }: { native?: boolean }) {
   const [cleanupOpen, setCleanupOpen] = useState(false);
   const [cleanupScanning, setCleanupScanning] = useState(false);
 
+  // Un message lu par UID peut précéder à la fois sa liste et son fil complet.
+  const [notificationTarget, setNotificationTarget] = useState<MailNotificationTarget | null>(null);
+  const openThread = useMemo(() => {
+    if (loadedThread || !openMail || !notificationTarget) return loadedThread;
+    if (findNotificationMail([openMail], notificationTarget)) return buildThreads([openMail])[0];
+  }, [loadedThread, openMail, notificationTarget]);
+
   const notificationRef = useRef({ openNotificationTarget, refreshInbox, account, setFolder });
   notificationRef.current = { openNotificationTarget, refreshInbox, account, setFolder };
 
   useEffect(() => {
     if (mode !== "api" || phase !== "ready") return;
-    let cancelled = false;
+    let controller = new AbortController();
     let running = false;
     let again = false;
     const drain = async (): Promise<void> => {
-      if (cancelled) return;
+      if (controller.signal.aborted) return;
       if (running) {
         again = true;
         return;
@@ -203,8 +213,12 @@ export function PhoneApp({ native }: { native?: boolean }) {
         do {
           again = false;
           const target = await consumePendingNotificationOpen();
-          if (cancelled) break;
+          if (controller.signal.aborted) break;
           if (!target) continue;
+          // Seul un nouveau toucher, pas un simple focus, annule la recherche précédente.
+          controller.abort();
+          controller = new AbortController();
+          const { signal } = controller;
           setAccountsOpen(false);
           setFoldersOpen(false);
           setEventDetail(null);
@@ -216,13 +230,18 @@ export function PhoneApp({ native }: { native?: boolean }) {
           setSearchOpen(false);
           setHelpOpen(false);
           setTab("inbox");
-          if (target.kind === "mail" && await notificationRef.current.openNotificationTarget(target)) continue;
-          if (cancelled) break;
           closeMessage();
           const current = notificationRef.current;
-          current.setFolder(current.account === ALL_ACCOUNTS ? "unified" : "inbox");
-          current.refreshInbox();
-        } while (again && !cancelled);
+          setNotificationTarget(null);
+          if (target.kind === "mail") {
+            void current.openNotificationTarget(target, signal).then((opened) => {
+              if (opened && !signal.aborted) setNotificationTarget(target);
+            });
+          } else {
+            current.setFolder(current.account === ALL_ACCOUNTS ? "unified" : "inbox");
+            current.refreshInbox();
+          }
+        } while (again && !controller.signal.aborted);
       } finally {
         running = false;
       }
@@ -236,7 +255,7 @@ export function PhoneApp({ native }: { native?: boolean }) {
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("focus", onVisible);
     return () => {
-      cancelled = true;
+      controller.abort();
       window.removeEventListener(NOTIFICATION_OPEN_EVENT, onSignal);
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);

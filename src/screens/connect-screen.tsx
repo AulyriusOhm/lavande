@@ -1058,8 +1058,8 @@ export function ConnectScreen({
                 {gmailAppPasswordMode ? (
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-accent-ring/40 bg-accent-soft/50 px-3.5 py-2.5">
                     <p className="min-w-0 flex-1 text-[12px] leading-relaxed font-medium text-ink-soft">
-                      Connecte Gmail simplement avec un <strong>mot de passe d'application</strong> (validation
-                      en 2 étapes activée sur ton compte Google) — aucune configuration Google Cloud requise.
+                      Avec la validation en deux étapes de Google, utilise un <strong>mot de passe d'application</strong> pour le courrier.
+                      Pour synchroniser aussi l’agenda et les couleurs des libellés, choisis la connexion OAuth2 avancée.
                     </p>
                     <button
                       type="button"

@@ -53,6 +53,42 @@ export function keyState(key: PgpKey, now = new Date()): PgpKeyState {
   return isExpired(key, now) ? "expired" : "valid";
 }
 
+export function keyHint(key: PgpKey, state: PgpKeyState): string {
+  if (!key.has_secret) return PGP_STATE[state].hint;
+  return state === "valid"
+    ? "Cette clé secrète est valide. La signature se règle séparément pour chaque compte."
+    : "Cette clé ne peut plus servir à signer de nouveaux messages.";
+}
+
+export function accountKeyring(keys: readonly PgpKey[], email?: string, now = new Date()) {
+  const address = email?.trim().toLowerCase();
+  const matching: PgpKey[] = [];
+  const otherSecrets: PgpKey[] = [];
+  const contacts: PgpKey[] = [];
+  for (const key of keys) {
+    if (address && key.email?.trim().toLowerCase() === address) matching.push(key);
+    else if (key.has_secret) otherSecrets.push(key);
+    else contacts.push(key);
+  }
+
+  const secrets = matching.filter((key) => key.has_secret);
+  const usable = secrets.find((key) => keyState(key, now) === "valid");
+  return {
+    usable,
+    preview: usable ?? secrets[0],
+    status: usable
+      ? "Clé secrète utilisable"
+      : secrets.length > 0
+        ? "Aucune clé secrète utilisable"
+        : "Aucune clé secrète",
+    groups: [
+      { label: "Clés de cette adresse", keys: matching },
+      { label: address ? "Autres clés secrètes" : "Clés secrètes", keys: otherSecrets },
+      { label: "Clés publiques des contacts", keys: contacts },
+    ].filter((group) => group.keys.length > 0),
+  };
+}
+
 export function formatKeyDate(value: string | null): string {
   const parsed = timestamp(value);
   if (parsed === null) return "—";

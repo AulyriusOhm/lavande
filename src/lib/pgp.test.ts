@@ -5,7 +5,7 @@ const { request } = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock("@/lib/api", () => ({ request }));
 
 const { deleteKey, exportKey, generateKey, importKey, listKeys } = await import("@/lib/pgp-api");
-const { formatFingerprint, isExpired, keyState, messagePgpStatus } = await import("@/lib/pgp");
+const { accountKeyring, formatFingerprint, isExpired, keyState, messagePgpStatus } = await import("@/lib/pgp");
 import type { PgpKey } from "@/lib/pgp";
 
 const KEY: PgpKey = {
@@ -73,6 +73,37 @@ describe("pgp-api", () => {
     expect(request).toHaveBeenCalledWith(`/pgp/keys/${encodeURIComponent(KEY.fingerprint)}`, {
       method: "DELETE",
     });
+  });
+});
+
+describe("accountKeyring", () => {
+  const now = new Date("2027-01-01T00:00:00Z");
+  const other = { ...KEY, fingerprint: "A", email: "roman+pro@lavande.mail" };
+  const revoked = { ...KEY, fingerprint: "B", revoked: true };
+  const expired = { ...KEY, fingerprint: "C", expires_at: now.toISOString() };
+  const publicOnly = { ...KEY, fingerprint: "D", has_secret: false };
+  const contact = { ...publicOnly, fingerprint: "E", email: "camille@example.org" };
+
+  it("privilégie une secrète valide de l’adresse exacte et conserve chaque clé une seule fois", () => {
+    const keys = [other, publicOnly, contact, expired, revoked, KEY];
+    const ring = accountKeyring(keys, "  ROMAN@Lavande.mail  ", now);
+    expect(ring.usable).toBe(KEY);
+    expect(ring.preview).toBe(KEY);
+    expect(ring.groups.map((group) => group.keys)).toEqual([[publicOnly, expired, revoked, KEY], [other], [contact]]);
+  });
+
+  it("ne confond pas une publique ou une secrète inutilisable avec une clé prête à signer", () => {
+    const ring = accountKeyring([other, publicOnly, expired, revoked], KEY.email!, now);
+    expect(ring.usable).toBeUndefined();
+    expect(ring.status).toBe("Aucune clé secrète utilisable");
+    expect(accountKeyring([publicOnly, other], KEY.email!, now).preview).toBeUndefined();
+  });
+
+  it("n’attribue jamais de clé sans adresse ni sur la seule foi du libellé utilisateur", () => {
+    const anonymous = { ...KEY, email: null };
+    expect(accountKeyring([anonymous], KEY.email!, now).preview).toBeUndefined();
+    expect(accountKeyring([KEY, anonymous], " ", now).preview).toBeUndefined();
+    expect(accountKeyring([KEY, anonymous], undefined, now).groups[0].keys).toEqual([KEY, anonymous]);
   });
 });
 

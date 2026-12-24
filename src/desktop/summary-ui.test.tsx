@@ -13,7 +13,7 @@ import { decisionDb } from "@/lib/decision-db";
 import type { DecisionLookup } from "@/lib/triage";
 import { MAILS } from "@/lib/mail";
 import type { Mail } from "@/lib/mail";
-import { DEFAULT_SUMMARY, currentPeriod, type SummaryResult } from "@/lib/summary";
+import type { SummaryResult } from "@/lib/summary";
 import { isoToday } from "@/lib/tasks";
 
 vi.stubEnv("VITE_MAIL_BACKEND", "demo");
@@ -103,7 +103,6 @@ function renderSummary(
       unread={12}
       attachments={2}
       encrypted={1}
-      demo={false}
       summary={summary}
       mails={handlers.mails ?? BRIEFING_MAILS}
       loading={Boolean(handlers.loading)}
@@ -247,6 +246,19 @@ describe("Résumé du matin · briefing structuré", () => {
     expect(within(card).getAllByRole("button", { name: "Planification" })).toHaveLength(1);
   });
 
+  it("conserve l’accroche, les actions et les échéances sans confondre mails absents et lus", () => {
+    const result = briefing();
+    renderSummary(result, { mails: [] });
+    const card = within(screen.getByTestId("morning-summary"));
+    expect(card.getByText(result.headline)).toBeTruthy();
+    expect(card.getByText(/Renvoyer l'avenant signé · aujourd'hui/)).toBeTruthy();
+    expect(card.getByText("Régler la facture OVH")).toBeTruthy();
+    expect(card.getByText("Les messages de ce résumé ne sont pas disponibles.")).toBeTruthy();
+    expect(card.queryByText("Tout a été lu sur la période.")).toBeNull();
+    expect(card.getByRole("button", { name: "Régénérer le résumé" })).toBeTruthy();
+    expect(card.queryByRole("button", { name: "Répondre" })).toBeNull();
+  });
+
   it("ignore les lignes dont le mail a disparu de la boîte", () => {
     renderSummary(
       briefing({
@@ -268,13 +280,23 @@ describe("Résumé du matin · briefing structuré", () => {
     expect(within(card).queryByRole("button", { name: /Notifications & listes/ })).toBeNull();
   });
 
-  it("retombe sur les compteurs quand les résumés sont désactivés", async () => {
+  it("ne monte ni résumé ni compteurs de remplacement quand le résumé est désactivé", () => {
     window.localStorage.setItem("lavande.prefs", JSON.stringify({ summary: { enabled: false } }));
     stubBackend();
+    mount(<DesktopInbox onOpenSearch={() => {}} />);
+    expect(screen.queryByTestId("morning-summary")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Déplier le résumé/i })).toBeNull();
+    expect(screen.queryByText(/conversations non lues/)).toBeNull();
+  });
+
+  it("garde la commande de dépliage au même endroit et retire le contenu au repli", async () => {
+    stubBackend();
     const card = await openInboxSummary();
-    expect(within(card).getByText(currentPeriod(DEFAULT_SUMMARY).label)).toBeTruthy();
-    expect(within(card).queryByTestId("summary-source")).toBeNull();
-    expect(within(card).getByText(/conversations non lues/)).toBeTruthy();
+    const toggle = within(card).getByRole("button", { name: /^Replier le résumé/i });
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(within(card).queryByTestId("summary-attachments")).toBeNull();
+    expect(within(card).queryByLabelText("Régénérer le résumé")).toBeNull();
   });
 
   it("affiche les libellés Hybride / Décision et l'animation discrète sans masquer les groupes progressifs", () => {
@@ -294,7 +316,6 @@ describe("Résumé du matin · briefing structuré", () => {
         unread={12}
         attachments={2}
         encrypted={1}
-        demo={false}
         summary={briefing({ source: "hybrid" })}
         mails={BRIEFING_MAILS}
         loading={false}
@@ -620,7 +641,6 @@ describe("Résumé du matin · briefing structuré", () => {
         unread={0}
         attachments={0}
         encrypted={0}
-        demo={false}
         summary={briefing({
           source: "decision",
           groups: {

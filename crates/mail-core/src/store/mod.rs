@@ -51,6 +51,7 @@ pub struct Store {
     conn: Arc<Mutex<Connection>>,
     read_conn: Arc<Mutex<Connection>>,
     tombstones: Arc<Mutex<Tombstones>>,
+    pub(crate) gmail_refreshes: Arc<crate::gmail::Refreshes>,
 }
 
 /// Per-folder message totals, as stored locally.
@@ -135,9 +136,8 @@ impl Store {
                 );
                 let _ = reader.busy_timeout(Duration::from_secs(5));
                 return Ok(Self {
-                    conn: store.conn,
                     read_conn: Arc::new(Mutex::new(reader)),
-                    tombstones: store.tombstones,
+                    ..store
                 });
             }
         }
@@ -164,6 +164,7 @@ impl Store {
             conn,
             read_conn,
             tombstones: Arc::new(Mutex::new(HashMap::new())),
+            gmail_refreshes: Arc::default(),
         })
     }
 
@@ -300,6 +301,31 @@ impl Store {
         }
         tx.commit()?;
         Ok(updated)
+    }
+
+    pub(crate) fn apply_folder_color_changes(&self, changes: &[Folder]) -> Result<bool, MailError> {
+        if changes.is_empty() {
+            return Ok(false);
+        }
+        let conn = self.conn()?;
+        let tx = conn.unchecked_transaction()?;
+        let mut changed = false;
+        {
+            let mut stmt = tx.prepare(
+                "UPDATE folders SET color = ?3, text_color = ?4 \
+                 WHERE account_id = ?1 AND path = ?2 AND (color IS NOT ?3 OR text_color IS NOT ?4)",
+            )?;
+            for folder in changes {
+                changed |= stmt.execute(params![
+                    folder.account_id,
+                    folder.path,
+                    folder.color,
+                    folder.text_color,
+                ])? > 0;
+            }
+        }
+        tx.commit()?;
+        Ok(changed)
     }
 
     pub fn get_folder(&self, account_id: &str, path: &str) -> Result<Option<Folder>, MailError> {

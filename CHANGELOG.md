@@ -20,6 +20,33 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [1.1.0] — 2026-12-24 — Prompt IA et suivi des réponses dans la planification
+
+Depuis la boîte de réception, demande un résumé ou prépare un brouillon. Quand une réponse arrive dans un fil lié à une tâche, Lavande te propose de mettre son statut à jour. Tu gardes la main sur chaque action.
+
+### Nouveautés
+- **Prompt IA dans la boîte de réception** — Sur PC et mobile, choisis un compte et une période ou sélectionne des messages. Tu peux demander une synthèse ou préparer un mail, une tâche ou un rendez-vous. Rien n’est envoyé ni enregistré sans ta validation.
+- **Réponses liées aux tâches** — Un bandeau dans Planification signale les nouvelles réponses, même si le mail d’origine n’est plus dans la liste affichée. Consulte l’extrait, change le statut de la tâche ou ignore la proposition.
+
+### Améliorations
+- **Résumé plus lisible** — Les messages à traiter et leurs échéances apparaissent en premier. Déplie les autres groupes à la demande ou réduis le résumé à ses compteurs.
+- **Résumé facultatif** — Désactive les résumés dans Réglages → IA pour retrouver la liste des mails juste sous les filtres. Le bouton Prompt IA reste disponible.
+- **Clés PGP par compte** — Choisis une adresse pour repérer les clés qui lui correspondent, vérifier leur validité ou créer une clé sans activer automatiquement la signature ni le chiffrement.
+- **Connexion à Gmail** — L’écran d’ajout précise quand utiliser un mot de passe d’application pour le courrier et quand choisir la connexion Google avancée pour l’agenda et les couleurs des libellés.
+- **Confirmations de suppression** — Les suppressions successives ne prolongent plus indéfiniment le même bandeau. Une nouvelle action à annuler conserve tout son délai.
+
+### Correctifs
+- **Notifications Android** — Un appui recherche le message dans le bon compte, même si la boîte n’est pas encore à jour. Si le message reste introuvable, Lavande ouvre la réception de ce compte.
+- **Couleurs des libellés Gmail** — Les couleurs se mettent à jour progressivement sur les comptes connectés avec Google. Une interruption de la connexion ne les efface plus.
+- **Sélection multiple sur PC** — La barre flottante s’adapte à la largeur de la liste pour garder ses boutons accessibles dans une colonne étroite.
+- **En-tête sur PC** — Le fond derrière le logo Lavande reste identique quand tu passes du courrier à l’agenda, à la planification ou aux réglages.
+- **Bouton Répondre** — Le reflet qui faisait clignoter le bouton pendant la lecture a été retiré.
+
+### Sécurité
+- **Extraits partagés avec l’IA** — Tu peux vérifier les extraits avant de lancer un prompt. Lavande retient au maximum 20 messages déjà chargés et exclut les pièces jointes, les mails chiffrés et les messages signalés pour hameçonnage ou tentative de manipulation de l’IA.
+- **Renouvellement des clés PGP** — Les clés expirées ou révoquées sont écartées à l’envoi, mais restent disponibles pour lire les anciens messages.
+- **Signature indépendante du chiffrement** — Choisir de chiffrer un message ne le signe plus automatiquement lorsqu’une clé privée est disponible.
+
 ## [1.0.5] — 2026-12-23 — Protections PGP désactivées par défaut
 
 Les comptes sans configuration PGP n'activent plus le chiffrement ni la signature par défaut lors de la rédaction d'un message.

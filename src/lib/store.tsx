@@ -431,8 +431,10 @@ export type MailStoreValue = {
   folder: FolderId;
   folderPath: string | null;
   folderOptions: FolderOption[];
-  /** Dossiers connus du démon, avec leur rôle : de quoi classer les messages d'un fil. */
+  /** Dossiers et couleurs à afficher. */
   folderRecords: FolderRecord[];
+  /** Référence stable lors d’un simple changement de couleur, pour classer les messages. */
+  folderStructure: FolderRecord[];
   mode: MailMode;
   /** Démo vitrine : lecture seule, aucune mutation ni appel réseau. */
   readOnly: boolean;
@@ -540,7 +542,7 @@ export type MailStoreValue = {
   /** Recharge la liste affichée et les comptes (ouverture depuis une notification de groupe). */
   refreshInbox: () => void;
   /** Ouvre le mail visé par une notification Android, même absent de la liste chargée. */
-  openNotificationTarget: (target: NotificationOpenTarget) => Promise<boolean>;
+  openNotificationTarget: (target: NotificationOpenTarget, signal?: AbortSignal) => Promise<boolean>;
   useDemo: () => void;
   syncFolder: () => void;
   /** Relève un dossier du rail, quel que soit le dossier consulté. */
@@ -657,7 +659,12 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   const [backendFailure, setBackendError] = useState<unknown>(null);
   const backendError = backendFailure == null ? null : errorText(backendFailure);
   const [accounts, setAccounts] = useState<Account[]>(() => (mode === "demo" ? ACCOUNTS : []));
-  const [folderRecords, setFolderRecords] = useState<FolderRecord[]>([]);
+  const [folderStructure, setFolderStructure] = useState<FolderRecord[]>([]);
+  const [folderRecords, setColoredFolders] = useState<FolderRecord[]>([]);
+  const setFolderRecords = useCallback((records: FolderRecord[]) => {
+    setFolderStructure(records);
+    setColoredFolders(records);
+  }, []);
   const [mails, setMails] = useState<Mail[]>(() =>
     mode === "demo" ? (DEMO_DECISIONS_ON ? [...DEMO_EXTRA_MAILS, ...MAILS] : MAILS) : [],
   );
@@ -676,7 +683,8 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   const lastCacheKeyRef = useRef<string | null>(null);
   const bodyCacheRef = useRef<Map<string, Mail>>(new Map());
   const [hasMore, setHasMore] = useState(false);
-  const [syncing, setSyncing] = useState(false);
+  const [pendingSyncs, setPendingSyncs] = useState(0);
+  const syncing = pendingSyncs > 0;
   const [folderCounts, setFolderCounts] = useState<Record<string, { total: number; unread: number }>>({});
   const [revision, setRevision] = useState(0);
   const listRefreshGate = useRef(createRefreshGate());
@@ -897,7 +905,8 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     setComposeForwardLoadingIds((current) => current.filter((id) => id !== sourceId));
   }, []);
 
-  const notify = useCallback((message: string, action?: { label: string; run: () => void }) => {
+  const notify = useCallback((message: string, option?: { label: string; run: () => void } | "brief") => {
+    const action = option === "brief" ? undefined : option;
     setNotices((current) => {
       const existingIndex = current.findIndex(
         (item) => item.message === message && item.actionLabel === action?.label,
@@ -916,6 +925,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       const entry: NoticeData = {
         id: noticeId.current,
         message,
+        brief: option === "brief",
         actionLabel: action?.label,
         onAction: action?.run,
       };
@@ -1006,8 +1016,8 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     [accountMap],
   );
   const folderRecordIndex = useMemo(
-    () => buildFolderRecordIndex(folderRecords),
-    [folderRecords],
+    () => buildFolderRecordIndex(folderStructure),
+    [folderStructure],
   );
 
   const mailAccounts = useMemo(
@@ -1448,6 +1458,31 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         error: () => {
           disconnected = true;
         },
+        "folder-colors-updated": async (data) => {
+          try {
+            const { account_id: id } = JSON.parse(data) as LiveEvent;
+            if (!mailAccountsLive.current.some((entry) => entry.id === id)) return;
+            const folders = await mailApi.folders(id);
+            const colors = new Map(folders.filter((folder) => folder.account_id === id).map((folder) => [folder.path, folder]));
+            // La liste et le fil doivent relire les libellés nouvellement colorés,
+            // absents des anciennes réponses. L’IA et la planification n’en ont pas besoin.
+            setColoredFolders((current) => {
+              let changed = false;
+              const next = current.map((record) => {
+                const fresh = record.accountId === id && colors.get(record.path);
+                if (!fresh) return record;
+                const color = fresh.color ?? null;
+                const textColor = fresh.text_color ?? null;
+                if (record.color === color && record.textColor === textColor) return record;
+                changed = true;
+                return { ...record, color, textColor };
+              });
+              return changed ? next : current;
+            });
+          } catch {
+            // Les couleurs en cache restent disponibles si le réseau coupe.
+          }
+        },
         mail: (data) => {
           try {
             const payload = JSON.parse(data) as LiveEvent;
@@ -1599,7 +1634,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     for (const entry of mailAccounts) {
       const wanted = entry.aiFolders;
       const merged = activeMergedFolder(prefs.mergedFolders, entry.id);
-      const records = folderRecords.filter((record) => record.accountId === entry.id);
+      const records = folderStructure.filter((record) => record.accountId === entry.id);
       const selected =
         wanted !== null && wanted !== undefined
           ? records.filter((record) => wanted.includes(record.path))
@@ -1614,7 +1649,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       }
     }
     return next;
-  }, [mode, mailAccounts, folderRecords, prefs.mergedFolders]);
+  }, [mode, mailAccounts, folderStructure, prefs.mergedFolders]);
 
   // La portée IA se lit à part de la liste affichée : elle couvre les dossiers
   // choisis par le compte, quel que soit le dossier consulté.
@@ -1634,14 +1669,14 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       );
       setAiSourceMails(
         loaded.flatMap((threads) =>
-          threads.flatMap((thread) => threadToMails(thread, folderRecords, folderRecordIndex)),
+          threads.flatMap((thread) => threadToMails(thread, folderStructure, folderRecordIndex)),
         ),
       );
     });
     return () => {
       cancelled = true;
     };
-  }, [mode, phase, aiTargets, folderRecords, folderRecordIndex, revision]);
+  }, [mode, phase, aiTargets, folderStructure, folderRecordIndex, revision]);
 
   useEffect(() => {
     if (mode !== "api" || phase !== "ready" || isComposeWindow()) {
@@ -1975,22 +2010,14 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     const key = due.map((t) => `${t.accountId}:${t.path}`).sort().join("|");
     if (autoSyncedRef.current.has(key)) return;
     autoSyncedRef.current.add(key);
-    let cancelled = false;
-    setSyncing(true);
+    setPendingSyncs((count) => count + 1);
     poolMap(due, 2, (t) => mailApi.sync(t.accountId, t.path))
-      .then(() => {
-        if (!cancelled) setRevision((value) => value + 1);
-      })
+      .then(() => setRevision((value) => value + 1))
       .catch(() => {
         // Synchro de confort en arrière-plan : muette en cas d'échec pour ne pas
         // dupliquer la notice du chargement des fils. L'état vide propose « Synchroniser ».
       })
-      .finally(() => {
-        if (!cancelled) setSyncing(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+      .finally(() => setPendingSyncs((count) => count - 1));
   }, [mailsInPerimeter, mailSyncOn, mode, phase, targets, folder, folderRecords]);
 
   const demoCounts = useMemo(() => {
@@ -2631,23 +2658,23 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
 
   const closeMessage = useCallback(() => setOpenMail(null), []);
 
-  /** Ouvre le mail d'une notification Android, en vérifiant que le compte est actif. */
+  /** Cherche le mail exact puis, à défaut, actualise la réception du compte autorisé. */
   const openNotificationTarget = useCallback(
-    async (target: NotificationOpenTarget): Promise<boolean> => {
+    async (target: NotificationOpenTarget, signal?: AbortSignal): Promise<boolean> => {
       if (target.kind !== "mail") return false;
       const accountId = target.account;
+      let denied = false;
       const allowed = () =>
+        !denied &&
+        !signal?.aborted &&
         modeLive.current === "api" &&
         mailAccountsLive.current.some((entry) => entry.id === accountId);
       if (!allowed()) return false;
-      const local = findNotificationMail(liveMails.current, target);
-      if (local) {
-        if (local.account !== accountId) return false;
-        openMessage(local);
-        return true;
-      }
       const locator = notificationLocator(target);
-      const records = () => folderRecordsLive.current;
+      if (!target.messageId && !target.threadId && !locator) return false;
+      // Un UID précis ne doit jamais être remplacé par le dernier mail du fil.
+      const identity = locator && !target.messageId ? { ...target, threadId: undefined } : target;
+      const local = () => findNotificationMail(liveMails.current, identity);
       const inboxPath = () =>
         folderRecordsLive.current.find(
           (record) => record.accountId === accountId && record.role === "inbox",
@@ -2663,77 +2690,77 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
           kind === "oauth_revoked"
         );
       };
-      const convert = (message: ApiMessage): Mail | undefined => {
-        if (message.account_id !== accountId) return undefined;
-        const converted = messageToMail(message, records());
-        return converted.account === accountId ? converted : undefined;
-      };
-      const direct = async (threadId: string): Promise<{ mail?: Mail; stop?: boolean }> => {
+      const attempt = async <T,>(load: () => Promise<T>): Promise<T | undefined> => {
+        if (!allowed()) return;
         try {
-          const thread = await mailApi.thread(accountId, threadId);
-          if (!allowed()) return { stop: true };
-          if (!thread || thread.account_id !== accountId) return {};
-          const picked = pickThreadMessage(thread, target);
-          if (!picked || picked.account_id !== accountId) return {};
-          return { mail: convert(picked) };
+          const value = await load();
+          if (allowed()) return value;
         } catch (error) {
-          return rejected(error) ? { stop: true } : {};
+          denied = rejected(error);
         }
       };
-      let mail: Mail | undefined;
-      if (locator) {
-        try {
-          const message = await mailApi.message(accountId, locator.folderPath, locator.uid);
+      const convert = (message: ApiMessage | null) =>
+        message?.account_id === accountId ? messageToMail(message, folderRecordsLive.current) : null;
+      const lookup = async (includeInbox: boolean) => {
+        const cached = local();
+        if (cached) return cached;
+        if (locator) {
+          const exact = await attempt(async () => {
+            const message = await mailApi.message(accountId, locator.folderPath, locator.uid);
+            if (message.uid !== locator.uid || message.folder_path?.toUpperCase() !== "INBOX") return null;
+            if (target.messageId && message.message_id?.trim() !== target.messageId) return null;
+            return convert(message);
+          });
+          if (exact) return exact;
+        }
+        const threadId = target.threadId;
+        if (threadId) {
+          const fromThread = await attempt(async () => {
+            const thread = await mailApi.thread(accountId, threadId);
+            return convert(pickThreadMessage(thread, identity));
+          });
+          if (fromThread) return fromThread;
+        }
+        if (!includeInbox) return null;
+        const fromInbox = await attempt(async () => {
+          const threads = await mailApi.threads(accountId, inboxPath(), 200, 0);
+          return convert(pickNotificationMessage(threads, identity));
+        });
+        return fromInbox ?? local();
+      };
+
+      let mail = await lookup(false);
+      let syncedPath: string | undefined;
+      if (!mail && allowed()) {
+        const path = inboxPath();
+        if (await attempt(() => mailApi.sync(accountId, path))) syncedPath = path;
+        if (!allowed()) return false;
+        mail = await lookup(true);
+        // La liste et le fil peuvent devenir visibles après la réponse de synchro.
+        if (!mail && allowed()) {
+          await new Promise((resolve) => window.setTimeout(resolve, 400));
           if (!allowed()) return false;
-          if (message.uid === locator.uid && message.folder_path?.toUpperCase() === "INBOX" &&
-              (!target.messageId || message.message_id?.trim() === target.messageId)) {
-            mail = convert(message);
-          }
-        } catch (error) {
-          if (rejected(error) || !allowed()) return false;
+          // Sans UID ni fil, la liste est le seul moyen de retrouver le Message-ID.
+          mail = await lookup(!locator && !target.threadId);
         }
       }
-      if (!mail && target.threadId) {
-        const result = await direct(target.threadId);
-        if (result.stop) return false;
-        mail = result.mail;
+      if (!allowed() || (mail && mail.account !== accountId)) return false;
+      if (!mail || (accountRef.current !== ALL_ACCOUNTS && accountRef.current !== accountId)) {
+        // Ne pas relancer la même synchro à la sélection du compte.
+        if (syncedPath) autoSyncedRef.current.add(`${accountId}:${syncedPath}`);
+        setAccount(accountId);
+        setFolder("inbox");
       }
       if (!mail) {
-        if (!allowed()) return false;
-        try {
-          await mailApi.sync(accountId, inboxPath());
-        } catch (error) {
-          if (rejected(error) || !allowed()) return false;
-          // Synchro de secours muette : la lecture des fils décide.
-        }
-        if (!allowed()) return false;
-        if (target.threadId) {
-          const result = await direct(target.threadId);
-          if (result.stop) return false;
-          mail = result.mail;
-        }
-        if (!mail && (target.messageId || locator)) {
-          try {
-            const threads = await mailApi.threads(accountId, inboxPath(), 200, 0);
-            if (!allowed()) return false;
-            const picked = pickNotificationMessage(
-              threads.filter((thread) => thread.account_id === accountId),
-              target,
-            );
-            if (picked) mail = convert(picked);
-          } catch (error) {
-            if (rejected(error)) return false;
-            mail = undefined;
-          }
-        }
+        closeMessage();
+        refreshInbox();
+        return false;
       }
-      if (!mail || mail.account !== accountId) return false;
-      if (!allowed()) return false;
       openMessage(mail);
       requestListRefresh(true);
       return true;
     },
-    [openMessage, requestListRefresh],
+    [closeMessage, openMessage, refreshInbox, requestListRefresh, setAccount, setFolder],
   );
 
   // Un mail ouvert qui quitte le dossier ne laisse pas le lecteur vide : le
@@ -3084,7 +3111,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         jobs,
         () => {
           setRevision((value) => value + 1);
-          notify(bulkSummary(kind, plan.length, plan.filter(({ target }) => !target).length));
+          notify(bulkSummary(kind, plan.length, plan.filter(({ target }) => !target).length), "brief");
         },
         () => endRemoval(planIds),
       );
@@ -3145,6 +3172,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
           removed > 0
             ? `Corbeille vidée · ${removed} message${removed > 1 ? "s" : ""}`
             : "La corbeille est déjà vide.",
+          "brief",
         );
       });
       return;
@@ -3892,7 +3920,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
 
   const runSync = useCallback(
     (due: { accountId: string; path: string }[]) => {
-      setSyncing(true);
+      setPendingSyncs((count) => count + 1);
       poolMap(due, 2, (target) => mailApi.sync(target.accountId, target.path))
         .then((results) => {
           const reports = results.flatMap((result) => result.reports);
@@ -3900,7 +3928,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
           setRevision((value) => value + 1);
         })
         .catch((error: unknown) => notify(`Synchro impossible · ${errorText(error)}`))
-        .finally(() => setSyncing(false));
+        .finally(() => setPendingSyncs((count) => count - 1));
     },
     [notify],
   );
@@ -5102,6 +5130,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       folderPath,
       folderOptions,
       folderRecords,
+      folderStructure,
       mode,
       readOnly: demoReadOnly,
       phase,
@@ -5232,6 +5261,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       folderPath,
       folderOptions,
       folderRecords,
+      folderStructure,
       mode,
       phase,
       backendError,

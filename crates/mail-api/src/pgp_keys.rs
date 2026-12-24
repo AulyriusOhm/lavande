@@ -7,6 +7,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use chrono::{DateTime, Utc};
 use lavande_mail::pgp::{self, PgpKey, PgpKeyInfo, PgpKeyring};
 use serde::{Deserialize, Serialize};
 
@@ -56,21 +57,39 @@ impl PgpStore {
         Ok(keyring)
     }
 
-    /// Public and secret keys: signing, decryption and verification.
+    /// All keys remain available for decryption and verification of older messages.
     pub async fn keyring(&self) -> Result<PgpKeyring, ApiError> {
+        self.load_keyring(None, true).await
+    }
+
+    /// Encryption alone must not read the private keys or implicitly sign.
+    pub async fn outgoing_keyring(&self, sign: bool) -> Result<PgpKeyring, ApiError> {
+        self.load_keyring(Some(Utc::now()), sign).await
+    }
+
+    async fn load_keyring(
+        &self,
+        sending_at: Option<DateTime<Utc>>,
+        include_secrets: bool,
+    ) -> Result<PgpKeyring, ApiError> {
         let mut keyring = PgpKeyring::new();
         for key in self.load()?.keys {
-            if key.has_secret {
-                if let Some(AccountSecrets::Pgp { secret_key }) = self
-                    .secrets
-                    .get(&secret_id(&fingerprint_of(&key.public)?))
-                    .await?
+            let public = PgpKey::parse(&key.public).map_err(key_error)?;
+            if sending_at.is_some_and(|at| !public.usable_for_sending_at(at)) {
+                continue;
+            }
+            if include_secrets && key.has_secret {
+                if let Some(AccountSecrets::Pgp { secret_key }) =
+                    self.secrets.get(&secret_id(&public.fingerprint())).await?
                 {
-                    keyring.insert_armored(&secret_key).map_err(key_error)?;
-                    continue;
+                    let secret = PgpKey::parse(&secret_key).map_err(key_error)?;
+                    if sending_at.is_none_or(|at| secret.usable_for_sending_at(at)) {
+                        keyring.insert(secret);
+                        continue;
+                    }
                 }
             }
-            keyring.insert_armored(&key.public).map_err(key_error)?;
+            keyring.insert(public);
         }
         Ok(keyring)
     }
@@ -84,7 +103,7 @@ impl PgpStore {
             info.has_secret = stored.has_secret;
             infos.push(info);
         }
-        infos.sort_by(|left, right| left.user_id.cmp(&right.user_id));
+        // Match the send path: first usable secret for an address, in keyring order.
         Ok(infos)
     }
 
@@ -299,6 +318,49 @@ fn unknown(fingerprint: &str) -> ApiError {
 mod tests {
     use super::*;
     use crate::secrets::SecretBackend;
+
+    #[tokio::test]
+    async fn rotation_skips_expired_keys_for_sending_but_not_for_reading() {
+        let dir = tempfile::tempdir().unwrap();
+        let secrets = Secrets::open(SecretBackend::File, dir.path())
+            .await
+            .unwrap();
+        let store = PgpStore::open(dir.path(), secrets);
+        let address = "alice@example.org";
+        let first =
+            pgp::generate_key_with_lifetime("Z", address, std::time::Duration::from_secs(3600))
+                .unwrap();
+        let armored = first
+            .secret()
+            .unwrap()
+            .to_armored_string(Default::default())
+            .unwrap();
+        store.import(&armored).await.unwrap();
+        let (second, _) = store.generate("A", address).await.unwrap();
+        assert_eq!(store.keys().unwrap()[0].fingerprint, first.fingerprint());
+        let later = Utc::now() + chrono::Duration::days(1);
+        let outgoing = store.load_keyring(Some(later), true).await.unwrap();
+        assert!(outgoing.secret_for(address).is_some());
+        assert_eq!(outgoing.keys().len(), 1);
+        assert_eq!(outgoing.keys()[0].fingerprint(), second.fingerprint);
+        assert_eq!(store.keyring().await.unwrap().secrets().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn encryption_only_does_not_supply_a_signer() {
+        let dir = tempfile::tempdir().unwrap();
+        let secrets = Secrets::open(SecretBackend::File, dir.path())
+            .await
+            .unwrap();
+        let store = PgpStore::open(dir.path(), secrets);
+        let address = "alice@example.org";
+        store.generate("Alice", address).await.unwrap();
+        let encryption = store.outgoing_keyring(false).await.unwrap();
+        assert!(encryption.public_for(address).is_some());
+        assert!(encryption.secret_for(address).is_none());
+        let signing = store.outgoing_keyring(true).await.unwrap();
+        assert!(signing.secret_for(address).is_some());
+    }
 
     /// Les imports concurrents ne se marchent pas dessus : chaque clé publique
     /// arrive dans le trousseau (lecture → écriture sérialisées).

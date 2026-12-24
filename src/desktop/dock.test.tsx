@@ -101,54 +101,15 @@ describe("Navigation PC · Brise", () => {
     expect(header.contains(screen.getByRole("button", { name: "Rechercher" }))).toBe(true);
   });
 
-  it("n'applique le fond sidebar derrière le logo que sur la vue Courrier", () => {
-    const inbox = render(
-      <PrefsProvider>
-        <ThemeProvider>
-          <PlanningProvider storage={createMemoryStorage()}>
-            <MailStoreProvider>
-              <DesktopDock
-                active="inbox"
-                onChange={vi.fn()}
-                onCompose={vi.fn()}
-                onNewTask={vi.fn()}
-                onNewEvent={vi.fn()}
-                onSearch={vi.fn()}
-              />
-            </MailStoreProvider>
-          </PlanningProvider>
-        </ThemeProvider>
-      </PrefsProvider>,
-    );
-    const inboxBrandBox = inbox.container.querySelector("header > div");
-    expect(inboxBrandBox?.className).toContain("bg-sidebar");
-    inbox.unmount();
-
-    for (const view of ["calendar", "planning", "settings"] as const) {
-      const rendered = render(
-        <PrefsProvider>
-          <ThemeProvider>
-            <PlanningProvider storage={createMemoryStorage()}>
-              <MailStoreProvider>
-                <DesktopDock
-                  active={view}
-                  onChange={vi.fn()}
-                  onCompose={vi.fn()}
-                  onNewTask={vi.fn()}
-                  onNewEvent={vi.fn()}
-                  onSearch={vi.fn()}
-                />
-              </MailStoreProvider>
-            </PlanningProvider>
-          </ThemeProvider>
-        </PrefsProvider>,
-      );
-      const brandBox = rendered.container.querySelector("header > div");
-      expect(brandBox?.className).not.toContain("bg-sidebar");
-      expect(brandBox?.className).not.toContain("border-b-0");
-      rendered.unmount();
-    }
-  });
+  it.each(["inbox", "calendar", "planning", "settings"] as const)(
+    "garde le même fond de marque sur la vue %s et raccorde uniquement le rail Courrier",
+    (active) => {
+      mount({ active });
+      const brandBox = screen.getByRole("banner").firstElementChild;
+      expect(brandBox?.classList.contains("bg-sidebar")).toBe(true);
+      expect(brandBox?.className.includes("border-b-0")).toBe(active === "inbox");
+    },
+  );
 
   it("réduit nettement la hauteur de la barre en mode compact", () => {
     window.localStorage.setItem("lavande.prefs", JSON.stringify({ mailDensity: "compact" }));

@@ -89,7 +89,7 @@ export function ThreadSummary({ messages }: { messages: Mail[] }) {
   return (
     <div className="mt-2 text-xs">
       {text ? (
-        <section className="rounded-xl bg-accent-soft p-3 text-ink" aria-label="Résumé du fil">
+        <section className="brise-wave-subtle rounded-xl bg-accent-soft p-3 text-ink" aria-label="Résumé du fil">
           <div className="flex items-center justify-between font-bold text-accent-ink">
             Résumé IA · {scope.length} messages
             <button

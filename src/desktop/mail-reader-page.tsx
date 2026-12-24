@@ -21,7 +21,6 @@ import {
 } from "@/components/selection-ai";
 import { Notice } from "@/components/ui/notice";
 import { PgpNotice } from "@/components/ui/pgp-badge";
-import { ShimmerButton } from "@/components/ui/shimmer-button";
 import { useMailSelectionAi } from "@/components/use-selection-ai";
 import { NewEventDialog, type NewEventInit } from "@/desktop/calendar";
 import { NewTaskDialog, type NewTaskDraft } from "@/desktop/planning";
@@ -247,15 +246,15 @@ export function DesktopMailPage() {
             </p>
           ) : (
             <>
-              <ShimmerButton
+              <DButton
+                variant="primary"
                 size="sm"
                 onClick={() => delegateReply(mail)}
-                shimmerDuration={4}
-                className="h-8 rounded-lg px-3 text-[12px]"
+                className="gap-2 px-3 text-[12px] font-semibold"
               >
                 <CornerUpLeft className="size-3.5" />
                 Répondre
-              </ShimmerButton>
+              </DButton>
               {canReplyAll(mail, snapshot?.accountEmail) ? (
                 <DButton variant="ghost" size="sm" onClick={() => delegateReply(mail, undefined, true)}>
                   <ReplyAll className="size-3.5" />

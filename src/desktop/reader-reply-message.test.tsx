@@ -220,6 +220,15 @@ describe("Lecteur PC · répondre à un message du fil", () => {
     expect(screen.queryByText(/message suivant/)).toBeNull();
   });
 
+  it("garde le bouton Répondre sans balayage animé et cible le message ouvert", async () => {
+    await openThread();
+
+    const reply = screen.getByRole("button", { name: "Répondre" });
+    expect(reply.querySelector("[style*='shimmer-sweep']")).toBeNull();
+    fireEvent.click(reply);
+    expect(draftField()).toContain("support@test.fr||<m3@test.fr>|");
+  });
+
   it("répond au message visé, pas au dernier du fil", async () => {
     await openThread();
 
