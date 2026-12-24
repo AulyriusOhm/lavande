@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { ApiError, request } from "@/lib/api";
-import { ExtensionsSettings } from "./settings";
+import { ExtensionsSettings } from "./test-settings";
 import { storePath, type Installed, type Manifest, type Offer, type Snapshot, type Source } from "./store";
 
 const connection = vi.hoisted(() => ({ change: () => {} }));
@@ -88,9 +88,10 @@ it("installe sans activer, demande le consentement, révoque immédiatement, jou
   fireEvent.click(toggle);
   click("Autoriser et activer");
   sent({ action: "enable", id: template.id, sha256, permissions: [], enabled: true });
-  await screen.findByLabelText("Texte");
-  fireEvent.click(screen.getByRole("switch"));
+  await screen.findByText(`Rubrique : ${template.name}`);
   expect(screen.queryByLabelText("Texte")).toBeNull();
+  fireEvent.click(screen.getByRole("switch"));
+  expect(screen.queryByText(`Rubrique : ${template.name}`)).toBeNull();
   sent({ action: "enable", id: template.id, sha256, permissions: [], enabled: false });
   click("Journal d’activité");
   await screen.findByText("Désactivation");
@@ -121,11 +122,15 @@ it("ne charge Rspamd qu’après consentement, teste à la demande et enregistre
   expect(api).toHaveBeenCalledTimes(2);
   click("Autoriser et activer");
   sent({ action: "enable", id: "rspamd", sha256, enabled: true, permissions: rspamd.permissions });
+  const shortcut = await screen.findByText("Ouvrir les réglages");
+  expect(screen.queryByRole("spinbutton")).toBeNull();
+  expect(api).toHaveBeenCalledTimes(3);
+  fireEvent.click(shortcut);
   const threshold = await screen.findByRole("spinbutton", { name: "Seuil de spam" });
   sent({ sha256, request: { action: "settings" } }, path);
   expect((threshold as HTMLInputElement).value).toBe("6");
   expect(screen.queryByRole("textbox")).toBeNull();
-  expect(screen.getAllByRole("switch").map((el) => el.getAttribute("aria-checked"))).toEqual(["true", "false", "true", "false"]);
+  expect(screen.getAllByRole("switch").map((el) => el.getAttribute("aria-checked"))).toEqual(["false", "true", "false"]);
   const save = screen.getByRole("button", { name: "Enregistrer" });
   for (const value of ["", "-1", "51"]) {
     fireEvent.change(threshold, { target: { value } });
@@ -145,14 +150,15 @@ it("ne charge Rspamd qu’après consentement, teste à la demande et enregistre
   await screen.findByText("Contrôleur : injoignable");
   expect(screen.getByText(/Rspamd opérationnel · 3 ms/)).toBeTruthy();
   const signal = api.mock.calls.at(-1)?.[1]?.signal;
-  click("Découvrir");
+  click("Gérer l’extension");
   expect(signal?.aborted).toBe(true);
+  expect(screen.getByText("Installées").getAttribute("aria-pressed")).toBe("true");
 });
 
 it.each([template, wasm])("fait exécuter $id par l’hôte, borne l’UTF-8 et n’interprète aucun HTML", async (manifest) => {
   const html = '<img src="https://invalide.test/image" onerror="alert(1)">';
   await open({ ...initial, installed: [{ ...installed, manifest, enabled: true }] });
-  click("Installées");
+  click(`Rubrique : ${manifest.name}`);
   const input = await screen.findByLabelText("Texte");
   const run = manifest.panel.kind === "template" ? "Préparer" : "Calculer";
   fireEvent.change(input, { target: { value: "é".repeat(2049) } });
@@ -180,6 +186,7 @@ it("associe l’alias générique aux trois droits ordonnés et au seul domaine 
   api.mockResolvedValueOnce({ ...initial, installed: [{ ...item, enabled: true }] }).mockResolvedValueOnce(null);
   click("Autoriser et activer");
   sent({ action: "enable", id: "masque", sha256, enabled: true, permissions: aliases.permissions });
+  fireEvent.click(await screen.findByText(`Rubrique : ${aliases.name}`));
   const address = await screen.findByLabelText<HTMLInputElement>(/Adresse du service/);
   const path = `${storePath}/masque/actions`;
   sent({ sha256, request: { action: "status" } }, path);
@@ -194,8 +201,47 @@ it("associe l’alias générique aux trois droits ordonnés et au seul domaine 
   sent({ sha256, request: { action: "connect", url: destination, token: "secret" } }, path);
   await screen.findByText(/Aucun alias/);
   const signal = api.mock.calls.at(-1)?.[1]?.signal;
-  click("Découvrir");
+  click("Gérer l’extension");
   expect(signal?.aborted).toBe(true);
+});
+
+it("isole les rubriques par identifiant et referme le panneau à la déconnexion", async () => {
+  const local = { ...installed, enabled: true, sourceId: null };
+  const other = { ...installed, enabled: true, manifest: aliases };
+  const missing = { ...installed, enabled: true, sourceId: remote.id, manifest: wasm };
+  const mismatch = { ...installed, enabled: true, publicKey: otherKey, manifest: rspamd };
+  await open({ ...initial, installed: [local, other, missing, mismatch] });
+  expect(screen.getAllByText(/^Rubrique :/).map((el) => el.textContent)).toEqual([
+    `Rubrique : ${template.name}`, `Rubrique : ${aliases.name}`,
+  ]);
+  click(`Rubrique : ${template.name}`);
+  const input = await screen.findByLabelText("Texte");
+  fireEvent.change(input, { target: { value: "brouillon" } });
+  expect(api).toHaveBeenCalledTimes(1);
+  api.mockResolvedValueOnce(null).mockResolvedValueOnce(initial);
+  click(`Rubrique : ${aliases.name}`);
+  await screen.findByLabelText("Jeton API dédié");
+  expect(screen.queryByDisplayValue("brouillon")).toBeNull();
+  const signal = api.mock.calls.at(-1)?.[1]?.signal;
+  act(() => connection.change());
+  expect(signal?.aborted).toBe(true);
+  expect(screen.queryByLabelText("Jeton API dédié")).toBeNull();
+  await screen.findByText("Découvrir");
+  expect(screen.queryByText(/^Rubrique :/)).toBeNull();
+});
+
+it("retire uniquement les rubriques de la source révoquée pendant la requête", async () => {
+  const personal = { ...installed, enabled: true, sourceId: remote.id, publicKey: otherKey, manifest: aliases };
+  await open({ ...active, sources: [source, remote], installed: [...active.installed, personal] });
+  let finish!: (value: Snapshot) => void;
+  api.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+  click("Sources");
+  click("Retirer");
+  click("Confirmer le retrait");
+  expect(screen.queryByText(`Rubrique : ${aliases.name}`)).toBeNull();
+  expect(screen.getByText(`Rubrique : ${template.name}`)).toBeTruthy();
+  await act(async () => finish(active));
+  expect(screen.queryByText(`Rubrique : ${aliases.name}`)).toBeNull();
 });
 
 it("épingle la clé inspectée, actualise puis retire une source sans retirer le catalogue intégré", async () => {
@@ -276,10 +322,10 @@ it("propose 1.10 après 1.9, impose la réactivation et lie le nouveau consentem
   click("Confirmer la mise à jour");
   sent({ action: "install", sourceId: source.id, id: template.id, sha256: next.sha256 });
   fireEvent.click(await screen.findByRole("switch"));
-  expect(screen.queryByLabelText("Texte")).toBeNull();
+  expect(screen.queryByText(`Rubrique : ${template.name}`)).toBeNull();
   click("Autoriser et activer");
   sent({ action: "enable", id: template.id, sha256: next.sha256, permissions: [], enabled: true });
-  await screen.findByLabelText("Texte");
+  await screen.findByText(`Rubrique : ${template.name}`);
 });
 
 it.each([
@@ -346,10 +392,10 @@ it("annule les inspections en cours et ignore leur réponse après un changement
 it("resynchronise les permissions après un échec de révocation", async () => {
   await open(active);
   click("Installées");
-  await screen.findByLabelText("Texte");
+  await screen.findByText(`Rubrique : ${template.name}`);
   api.mockRejectedValueOnce(new Error("Coffre inaccessible")).mockResolvedValueOnce({ ...initial, installed: [installed] });
   fireEvent.click(screen.getByRole("switch"));
-  expect(screen.queryByLabelText("Texte")).toBeNull();
+  expect(screen.queryByText(`Rubrique : ${template.name}`)).toBeNull();
   await screen.findByText(/Coffre inaccessible/);
   await waitFor(() => expect(api).toHaveBeenCalledTimes(3));
   click("Installées");

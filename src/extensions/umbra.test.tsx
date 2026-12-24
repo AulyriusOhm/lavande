@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { ExtensionsSettings } from "./settings";
+import { ExtensionsSettings } from "./test-settings";
 
 const destination = "https://alias.example.org";
 const catalog = [{ id: "umbra", name: "Umbra", enabled: true, apiVersion: 1, capabilities: ["credentials", "network", "remote_write"] }];

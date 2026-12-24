@@ -27,12 +27,58 @@ function createPackages() {
 async function exercise(page, mode, files) {
   const button = (name) => page.getByRole("button", { name, exact: true });
   const card = (name) => page.getByRole("article").filter({ has: page.getByRole("heading", { name, exact: true }) });
-  async function enable(name) {
+  const mobile = mode === "app";
+  const active = page.getByRole("group", { name: "Extensions actives", exact: true });
+  const entry = (name) => mobile
+    ? page.getByRole("button", { name: new RegExp(`^${name}`) })
+    : active.getByRole("button", { name, exact: true });
+  const open = (name) => card(name).getByRole("button", { name: "Ouvrir les réglages", exact: true });
+  const manage = button("Gérer l’extension");
+  const threshold = page.getByRole("spinbutton", { name: "Seuil de spam" });
+  const token = page.getByLabel("Jeton API dédié");
+  const input = page.locator('textarea[name="input"]');
+  function panelField(name) {
+    if (name === spam) return threshold;
+    if (name === "Umbra") return token;
+    return input;
+  }
+  async function checkWidth() {
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  async function checkPanel(name) {
+    await page.getByRole("heading", { level: mobile ? 1 : 2, name, exact: true }).waitFor();
+    await manage.waitFor();
+    await panelField(name).waitFor();
+    assert.equal(await page.getByRole("article").count(), 0);
+    await checkWidth();
+  }
+  async function backToShop(name) {
+    await manage.click();
+    await page.getByRole("button", { name: "Installées", exact: true, pressed: true }).waitFor();
+    await open(name).waitFor();
+    assert.equal(await panelField(name).count(), 0);
+    await checkWidth();
+  }
+  async function enable(name, before = spamRequests.length) {
     const toggle = page.getByRole("switch", { name, exact: true });
     await toggle.waitFor();
     assert.equal(await toggle.getAttribute("aria-checked"), "false");
+    assert.equal(await open(name).count(), 0);
     await toggle.click();
     await button("Autoriser et activer").click();
+    await open(name).waitFor();
+    await checkWidth();
+    assert.equal(await panelField(name).count(), 0);
+    assert.equal(spamRequests.length, before);
+    await open(name).click();
+    await checkPanel(name);
+  }
+  async function checkMenu(name) {
+    if (mobile) await button("Retour aux réglages").click();
+    else await backToShop(name);
+    await entry(name).click();
+    await checkPanel(name);
+    await backToShop(name);
   }
   async function remove(name) {
     await card(name).getByText("Supprimer", { exact: true }).click();
@@ -49,52 +95,77 @@ async function exercise(page, mode, files) {
   await button("Réglages").first().click();
   const extensions = page.getByRole("button", { name: /^Extensions/ }).first();
   await extensions.waitFor();
-  assert.equal(await button(spam).count(), 0);
+  assert.equal(await entry(spam).count(), 0);
   await extensions.click();
   await card("Umbra").waitFor();
-  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await checkWidth();
   if (process.env.LAVANDE_CAPTURE) await page.screenshot({ path: `${process.env.LAVANDE_CAPTURE}-${mode}.png` });
   await card(spam).getByText("Installer", { exact: true }).click();
-  await enable(spam);
-  const threshold = page.getByRole("spinbutton", { name: "Seuil de spam" });
-  await threshold.waitFor();
+  await enable(spam, 0);
   assert.equal(await threshold.inputValue(), "6");
   assert.ok(spamRequests.length && spamRequests.every((action) => action === "settings"));
   const move = page.getByRole("switch", { name: "Déplacer vers Spam" });
   assert.equal(await move.getAttribute("aria-checked"), "false");
-  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await checkWidth();
   if (process.env.LAVANDE_CAPTURE) await page.screenshot({ path: `${process.env.LAVANDE_CAPTURE}-rspamd-${mode}.png` });
   await threshold.fill("8");
   await move.click();
-  await card(spam).getByRole("button", { name: "Enregistrer", exact: true }).click();
+  await button("Enregistrer").click();
   await page.getByText("Réglages enregistrés.").waitFor();
-  await page.getByRole("switch", { name: spam, exact: true }).click();
+  await checkMenu(spam);
   await threshold.waitFor({ state: "detached" });
-  // Le panneau disparaît dès le clic, avant que le serveur confirme la révocation.
+  await page.getByRole("switch", { name: spam, exact: true }).click();
   await page.getByRole("switch", { name: spam, exact: true, checked: false }).waitFor();
+  await open(spam).waitFor({ state: "detached" });
+  if (mobile) {
+    await button("Retour aux réglages").click();
+    await extensions.waitFor();
+  }
+  await entry(spam).waitFor({ state: "detached" });
+  if (mobile) {
+    await extensions.click();
+    await button("Installées").click();
+  }
   await enable(spam);
   assert.equal(await threshold.inputValue(), "8");
   assert.equal(await move.getAttribute("aria-checked"), "true");
   assert.ok(!spamRequests.includes("probe"));
-  await remove(spam);
+  await backToShop(spam);
+  await button("Découvrir").click();
   await card("Umbra").getByText("Installer", { exact: true }).click();
+  const reads = spamRequests.length;
   await enable("Umbra");
-  await page.getByLabel("Jeton API dédié").waitFor();
+  await checkMenu("Umbra");
+  assert.equal(spamRequests.length, reads);
+  if (mobile) await button("Retour aux réglages").click();
+  await entry(spam).waitFor();
+  await entry("Umbra").waitFor();
+  await checkWidth();
+  if (process.env.LAVANDE_CAPTURE) await page.screenshot({ path: `${process.env.LAVANDE_CAPTURE}-menu-${mode}.png` });
+  await entry(spam).click();
+  await checkPanel(spam);
+  if (process.env.LAVANDE_CAPTURE) await page.screenshot({ path: `${process.env.LAVANDE_CAPTURE}-active-${mode}.png` });
+  assert.equal(await token.count(), 0);
+  await backToShop(spam);
+  await remove(spam);
+  await button("Installées").click();
   await remove("Umbra");
   await card("Majuscules ASCII").getByText("Installer", { exact: true }).click();
   await enable("Majuscules ASCII");
-  await card("Majuscules ASCII").locator("textarea").fill("café");
+  await input.fill("café");
   await button("Convertir").click();
   await page.getByText("CAFé", { exact: true }).waitFor();
+  await checkMenu("Majuscules ASCII");
   await remove("Majuscules ASCII");
   for (const [i, file] of files.entries()) {
     await page.getByLabel("Importer un fichier").setInputFiles(file);
     await page.getByLabel(/J’ai vérifié la clé/).check();
     await button("Installer le fichier").click();
     await enable("salutation");
-    await card("salutation").locator("textarea").fill("Léa");
+    await input.fill("Léa");
     await button("Rédiger").click();
     await page.getByText(`Bonjour Léa ! (1.${i}.0)`, { exact: true }).waitFor();
+    await checkMenu("salutation");
     if (!i) await button("Découvrir").click();
   }
   await remove("salutation");
@@ -112,7 +183,10 @@ try {
   await server.listen();
   browser = await launchBrowser();
   for (const [mode, width, height] of [["desktop", 1366, 880], ["app", 360, 800]]) {
-    page = await browser.newPage({ viewport: { width, height }, isMobile: mode === "app", hasTouch: mode === "app" });
+    page = await browser.newPage({
+      viewport: { width, height }, isMobile: mode === "app", hasTouch: mode === "app",
+      reducedMotion: process.env.LAVANDE_CAPTURE ? "reduce" : "no-preference",
+    });
     page.setDefaultTimeout(12_000);
     await exercise(page, mode, files);
     await page.close();

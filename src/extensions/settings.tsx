@@ -1,14 +1,16 @@
-import { useEffect, useState } from "react";
-import { CodeXml } from "lucide-react";
+import { useEffect, useMemo, useState, type ReactElement } from "react";
+import { Blocks, CodeXml, type LucideIcon } from "lucide-react";
 import { Switch } from "@/components/ui/primitives";
 import { ApiError, errorText, request } from "@/lib/api";
 import { subscribeConnection } from "@/lib/connection";
 import { demoReadOnly, READ_ONLY_NOTICE } from "@/lib/demo-mode";
 import { panels } from "./registry";
 import { access, compatible, PanelBoundary, setEnabled, type Contribution, type Entry } from "./sdk";
-import { Shop } from "./shop";
-import { snapshot, type Snapshot } from "./store";
-import { subtle } from "./styles";
+import { panelIcons } from "./cards";
+import { NativePanel } from "./native";
+import { Shop, type ShopSection } from "./shop";
+import { snapshot, type Installed, type Mutation, type Snapshot } from "./store";
+import { card, subtle } from "./styles";
 
 function ExtensionCard({ initial, panel, signal, onFailure }: {
   initial: Entry;
@@ -118,13 +120,67 @@ function DebugModules(props: LegacyProps) {
   );
 }
 
-export function ExtensionsSettings() {
+export type ExtensionSectionId = `extension:${string}`;
+
+function sectionId(id: string): ExtensionSectionId {
+  return `extension:${id}`;
+}
+
+type ExtensionNavigation = {
+  sections: { id: ExtensionSectionId; label: string; icon: LucideIcon; hint: string; keywords: string }[];
+  shop: (open: (id: ExtensionSectionId) => void) => ReactElement;
+  panel: (id: string | null, onManage: () => void) => ReactElement | null;
+};
+
+type Pending = { id?: string; sourceId?: string };
+
+function activeSections(store?: Snapshot, pending?: Pending) {
+  if (!store) return [];
+  const keys = new Map(store.sources.map((source) => [source.id, source.publicKey]));
+  return store.installed.filter(({ enabled, sourceId, publicKey, manifest }) =>
+    enabled && manifest.id !== pending?.id && sourceId !== pending?.sourceId
+    && (sourceId === null || keys.get(sourceId) === publicKey),
+  ).map((item) => {
+    const { manifest } = item;
+    return {
+      item,
+      id: sectionId(manifest.id),
+      label: manifest.name,
+      hint: `Extension · ${manifest.author}`,
+      keywords: `extension ${manifest.id} ${manifest.category} ${manifest.description}`,
+      icon: panelIcons[manifest.panel.kind],
+    };
+  });
+}
+
+const container = "@container min-w-0 space-y-3 text-[13px] leading-relaxed text-ink-soft [overflow-wrap:anywhere]";
+
+function ExtensionPanel({ item, signal, manage }: { item: Installed; signal: AbortSignal; manage: () => void }) {
+  const { manifest } = item;
+  return (
+    <div className={container}>
+      <div className="flex flex-wrap items-center justify-between gap-x-3">
+        <p className="text-xs text-ink-muted">Extension · <bdi>{manifest.author}</bdi> · v{manifest.version}</p>
+        <button type="button" className={subtle} onClick={manage}><Blocks aria-hidden size={16} />Gérer l’extension</button>
+      </div>
+      <div className={card}>
+        <PanelBoundary><NativePanel item={item} signal={signal} /></PanelBoundary>
+      </div>
+    </div>
+  );
+}
+
+export function useExtensionSettings(): ExtensionNavigation {
   const [catalog, setCatalog] = useState<{ store?: Snapshot; signal: AbortSignal }>();
+  const [section, setSection] = useState<ShopSection>("discover");
+  const [pending, setPending] = useState<Pending>();
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
   function refresh(message = "") {
     setError(message);
     setCatalog(undefined);
+    setPending(undefined);
+    setSection("discover");
     setRevision((value) => value + 1);
   }
   useEffect(() => {
@@ -146,18 +202,56 @@ export function ExtensionsSettings() {
     return () => { controller.abort(); unsubscribe(); };
   }, [revision]);
 
-  if (demoReadOnly) return <p>{READ_ONLY_NOTICE}</p>;
-  return (
-    <div className="@container min-w-0 space-y-3 text-[13px] leading-relaxed text-ink-soft [overflow-wrap:anywhere]">
-      {error && <p role="alert">{error}</p>}
-      {!catalog && (error
-        ? <button type="button" className={subtle} onClick={() => refresh()}>Réessayer</button>
-        : <p role="status">Chargement…</p>)}
-      {catalog && (catalog.store ? (
-        <Shop initial={catalog.store} signal={catalog.signal} onFailure={refresh}>
-          {import.meta.env.DEV && <DebugModules signal={catalog.signal} refresh={refresh} />}
-        </Shop>
-      ) : <LegacyCatalog signal={catalog.signal} refresh={refresh} />)}
-    </div>
-  );
+  const store = catalog?.store;
+  const sections = useMemo(() => activeSections(store, pending), [store, pending]);
+
+  // La boutique peut être quittée pendant une mutation : les droits appartiennent à l’écran de réglages.
+  async function update(body?: Mutation, fileId?: string) {
+    if (!catalog || pending) return;
+    const { signal } = catalog;
+    setPending({
+      id: body && "id" in body ? body.id : fileId,
+      sourceId: body?.action === "remove_source" ? body.sourceId : undefined,
+    });
+    try {
+      const next = await snapshot(signal, body);
+      if (signal.aborted) return;
+      setCatalog({ store: next, signal });
+      return next;
+    } catch (reason) {
+      if (signal.aborted) return;
+      if (!body) throw reason;
+      // Une écriture interrompue peut avoir modifié les droits sur le serveur.
+      refresh(errorText(reason));
+    } finally {
+      if (!signal.aborted) setPending(undefined);
+    }
+  }
+
+  function shop(open: (id: ExtensionSectionId) => void) {
+    if (demoReadOnly) return <p>{READ_ONLY_NOTICE}</p>;
+    return (
+      <div className={container}>
+        {error && <p role="alert">{error}</p>}
+        {!catalog && (error
+          ? <button type="button" className={subtle} onClick={() => refresh()}>Réessayer</button>
+          : <p role="status">Chargement…</p>)}
+        {catalog && (store ? (
+          <Shop data={store} signal={catalog.signal} section={section} setSection={setSection}
+            pending={!!pending} update={update} open={(id) => open(sectionId(id))}>
+            {import.meta.env.DEV && <DebugModules signal={catalog.signal} refresh={refresh} />}
+          </Shop>
+        ) : <LegacyCatalog signal={catalog.signal} refresh={refresh} />)}
+      </div>
+    );
+  }
+
+  function panel(id: string | null, onManage: () => void) {
+    const item = sections.find((entry) => entry.id === id)?.item;
+    if (!catalog || !item) return null;
+    return <ExtensionPanel key={`${id}:${item.sha256}`} item={item} signal={catalog.signal}
+      manage={() => { setSection("installed"); onManage(); }} />;
+  }
+
+  return { sections, shop, panel };
 }

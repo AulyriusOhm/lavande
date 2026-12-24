@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
 import { panels } from "./registry";
 import { defineExtension, type Entry } from "./sdk";
-import { ExtensionsSettings } from "./settings";
+import { ExtensionsSettings } from "./test-settings";
 
 const mocks = vi.hoisted(() => ({ connection: () => {}, demo: false, legacy: vi.fn(), store: vi.fn() }));
 vi.mock("@/lib/connection", () => ({ subscribeConnection: (callback: () => void) => {

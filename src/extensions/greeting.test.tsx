@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { ExtensionsSettings } from "./settings";
+import { ExtensionsSettings } from "./test-settings";
 
 it("exécute Bonjour via l’hôte sans fournisseur ni accès réseau externe", async () => {
   const fetch = vi.fn()

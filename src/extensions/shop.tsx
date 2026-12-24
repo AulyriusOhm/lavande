@@ -6,7 +6,7 @@ import {
 import { errorText } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { InstalledCard, KeyCheck, OfferCard, SourceCard } from "./cards";
-import { canUpdate, inspect, snapshot, type Inspection, type Log, type Mutation, type Snapshot } from "./store";
+import { canUpdate, inspect, type Inspection, type Log, type Mutation, type Snapshot } from "./store";
 import { card, field, primary, subtle } from "./styles";
 
 const sections = [
@@ -15,7 +15,7 @@ const sections = [
   { id: "updates", label: "Mises à jour", Icon: ArrowUpCircle },
   { id: "sources", label: "Sources", Icon: Library },
 ] as const;
-type Section = typeof sections[number]["id"];
+export type ShopSection = typeof sections[number]["id"];
 
 const events = new Map(Object.entries({
   install: "Installation", install_file: "Import de fichier", update: "Mise à jour", uninstall: "Suppression",
@@ -61,15 +61,20 @@ function normalize(text: string) {
   return text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
 }
 
-export function Shop({ initial, signal, onFailure, children }: {
-  initial: Snapshot; signal: AbortSignal; onFailure: (message: string) => void; children: ReactNode;
+export function Shop({ data, signal, section, setSection, update, pending, open, children }: {
+  data: Snapshot;
+  signal: AbortSignal;
+  section: ShopSection;
+  setSection: (section: ShopSection) => void;
+  update: (body?: Mutation, fileId?: string) => Promise<Snapshot | undefined>;
+  pending: boolean;
+  open: (id: string) => void;
+  children: ReactNode;
 }) {
-  const [data, setData] = useState(initial);
-  const [section, setSection] = useState<Section>("discover");
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [revoking, setRevoking] = useState<string>();
+  const [inspecting, setInspecting] = useState(false);
+  const busy = pending || inspecting;
   const [review, setReview] = useState<Inspection>();
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -86,7 +91,7 @@ export function Shop({ initial, signal, onFailure, children }: {
     (!category || category === m.category) && [m.name, m.author, m.description, m.category, source.name, m.id]
       .some((value) => normalize(value).includes(term)));
 
-  function navigate(next: Section) {
+  function navigate(next: ShopSection) {
     setSection(next);
     setReview(undefined);
     setError("");
@@ -95,7 +100,7 @@ export function Shop({ initial, signal, onFailure, children }: {
 
   async function verify(input: string | File) {
     if (busy || signal.aborted) return;
-    setBusy(true);
+    setInspecting(true);
     setNotice("");
     setError("");
     try {
@@ -110,20 +115,18 @@ export function Shop({ initial, signal, onFailure, children }: {
     } catch (reason) {
       if (!signal.aborted) setError(errorText(reason));
     } finally {
-      setBusy(false);
+      setInspecting(false);
     }
   }
 
   async function mutate(body?: Mutation) {
     if (busy || signal.aborted) return;
-    setBusy(true);
     setError("");
     setNotice("");
-    if (body?.action === "uninstall" || (body?.action === "enable" && !body.enabled)) setRevoking(body.id);
     try {
-      const next = await snapshot(signal, body);
-      if (signal.aborted) return;
-      setData(next);
+      const fileId = body?.action === "install_file" && review?.kind === "file" ? review.item.manifest.id : undefined;
+      const next = await update(body, fileId);
+      if (!next) return;
       setReview(undefined);
       if (!next.available.some(({ manifest }) => manifest.category === category)) setCategory("");
       switch (body?.action) {
@@ -138,13 +141,7 @@ export function Shop({ initial, signal, onFailure, children }: {
         case "refresh": setNotice("Source actualisée."); break;
       }
     } catch (reason) {
-      if (signal.aborted) return;
-      // Une écriture interrompue peut avoir modifié les droits sur le serveur.
-      if (body) onFailure(errorText(reason));
-      else setError(errorText(reason));
-    } finally {
-      setBusy(false);
-      setRevoking(undefined);
+      if (!signal.aborted) setError(errorText(reason));
     }
   }
 
@@ -209,7 +206,7 @@ export function Shop({ initial, signal, onFailure, children }: {
             <button type="button" className={subtle} onClick={() => navigate("discover")}><BookOpen size={16} aria-hidden />Parcourir la boutique</button>
           </Empty>}
           {installed.map((item) => <InstalledCard key={`${item.manifest.id}:${item.sha256}:${item.enabled}`} item={item}
-            source={sources.find(({ id }) => id === item.sourceId)} signal={signal} revoking={revoking === item.manifest.id} mutate={mutate} />)}
+            source={sources.find(({ id }) => id === item.sourceId)} open={() => open(item.manifest.id)} mutate={mutate} />)}
           <Journal audit={audit} reload={() => void mutate()} />
           {children}
         </>

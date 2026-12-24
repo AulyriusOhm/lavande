@@ -12,6 +12,14 @@ Dans **Réglages → Extensions**, une extension peut être installée sans reco
 
 Une signature prouve l’origine par rapport à une clé connue, pas la fiabilité d’un auteur. Les noms et descriptions sont déclaratifs. Ne jamais coller de secret dans un champ texte d’extension. Un changement de clé demande une vérification indépendante et une réinstallation, pas une mise à jour silencieuse.
 
+## Accéder aux réglages d’une extension
+
+Une fois activée, chaque extension SDK 2 a sa propre rubrique dans **Réglages**. Sur ordinateur et dans le webmail, cherchez son nom dans **Extensions actives** ou utilisez la recherche des réglages. Sur mobile, la rubrique apparaît après **Sécurité & PGP**. Les panneaux ne s’ouvrent pas automatiquement quand on consulte la boutique.
+
+- Depuis la fiche **Installées**, **Ouvrir les réglages** mène à cette rubrique. **Gérer l’extension** ramène à la liste des installations.
+- La désactivation, une mise à jour, la suppression ou le retrait de la source font disparaître la rubrique. Pour la retrouver après une mise à jour, vérifiez les permissions et réactivez l’extension.
+- Le manifeste signé déclare déjà tout le nécessaire : `id` fournit un identifiant isolé (`extension:<id>`), `name` le titre et `panel.kind` le panneau et son icône. `category` reste le filtre de la boutique. Pas de nouvelle permission, de chemin ni de code de navigation fourni par le paquet. Les paquets existants fonctionnent sans nouvelle signature.
+
 ## Créer sa première extension
 
 Dans le dépôt séparé `lavande-ext`, avec Node.js 22 ou plus récent :
@@ -44,11 +52,11 @@ Le panneau texte reçoit au plus 4 096 octets. Wasmi interprète un binaire de 1
 
 ## Anti-spam & phishing — extension officielle facultative
 
-Le dossier Spam, les déplacements manuels, les listes de confiance et les protections du lecteur restent dans Lavande. L’ancien écran Rspamd n’apparaît plus dans les réglages généraux. **Aucune migration** : les anciens champs `rspamd_*`, l’API de configuration IA et les sauvegardes ne peuvent pas activer l’extension. Le champ public `rspamd_enabled` est seulement le reflet de l’autorisation effective. La sonde de l’ancienne route IA a été supprimée.
+Le dossier Spam, les déplacements manuels, les listes de confiance et les protections du lecteur restent dans Lavande. La rubrique **Anti-spam & phishing** n’existe que lorsque l’extension est active. **Aucune migration** : les anciens champs `rspamd_*`, l’API de configuration IA et les sauvegardes ne peuvent pas activer l’extension. Le champ public `rspamd_enabled` est seulement le reflet de l’autorisation effective. La sonde de l’ancienne route IA a été supprimée.
 
 1. Installer le service Rspamd séparément, sur la machine du démon ou du serveur qui relève les messages. Pour Docker, voir [Auto-hébergement](SELFHOST.md#anti-spam-serveur-rspamd--valkey).
 2. Dans **Découvrir**, installer **Anti-spam & phishing**. Dans **Installées**, activer l’extension après lecture des permissions. Aucun paquet tiers ne peut déclarer ce panneau ou utiliser ces permissions. Le paquet officiel est déclaratif : l’adaptateur Rust reste compilé avec l’hôte ; le panneau React est chargé à la demande. Aucune API générique de lecture du courrier n’est ouverte aux extensions.
-3. Cliquer sur **Tester Rspamd** pour vérifier les deux services. Il n’y a pas de sonde automatique. Le démon d’analyse et son contrôleur sont limités à `127.0.0.1:11333` et `127.0.0.1:11334`, sans proxy ni redirection. Vérifier la configuration de ce service local avant d’autoriser l’analyse : ses propres modules peuvent interroger des services externes.
+3. Dans **Réglages → Anti-spam & phishing**, cliquer sur **Tester Rspamd** pour vérifier les deux services. Il n’y a pas de sonde automatique. Le démon d’analyse et son contrôleur sont limités à `127.0.0.1:11333` et `127.0.0.1:11334`, sans proxy ni redirection. Vérifier la configuration de ce service local avant d’autoriser l’analyse : ses propres modules peuvent interroger des services externes.
 4. Régler le seuil (6 par défaut, de 0 à 50). Les nouveaux messages éligibles de 2 Mio au maximum sont transmis en brut à Rspamd. Le score peut neutraliser les notifications ; les alertes de phishing sont actives par défaut. Le déplacement automatique vers Spam et l’apprentissage sur les déplacements manuels sont deux options désactivées par défaut. Cliquer sur **Enregistrer**.
 
 Les actions du panneau sont `settings`, `save` avec `settings: {threshold, moveToSpam, phishingAlerts, learnOnMove}`, et `probe`. Aucune ne prend d’URL ni de message. Le consentement, le signataire et les réglages sont contrôlés par l’hôte, y compris pour le traitement en arrière-plan. La désactivation attend la fin de l’opération protégée en cours, interdit les suivantes et conserve les préférences du panneau. La désinstallation supprime les préférences, pas le service Rspamd externe. Les messages déjà déplacés ne sont pas remis dans la boîte de réception ; les verdicts historiques ne sont pas effacés.

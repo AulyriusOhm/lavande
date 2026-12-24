@@ -1,11 +1,10 @@
 import { useState, type ReactNode } from "react";
 import {
   ArrowUpCircle, BadgeCheck, Check, Cpu, Download, FileText, KeyRound, MailCheck,
-  RefreshCw, ShieldCheck, Trash2, Unplug,
+  RefreshCw, Settings2, ShieldCheck, Trash2, Unplug,
 } from "lucide-react";
 import { Switch } from "@/components/ui/primitives";
-import { NativePanel } from "./native";
-import { access as sdkAccess, PanelBoundary } from "./sdk";
+import { access as sdkAccess } from "./sdk";
 import type { Inspection, Installed, Manifest, Mutate, Offer, Source } from "./store";
 import { card, danger, primary, secondary, subtle } from "./styles";
 
@@ -27,8 +26,10 @@ function Permissions({ manifest }: { manifest: Manifest }) {
   );
 }
 
+export const panelIcons = { aliases: MailCheck, template: FileText, wasm: Cpu, rspamd: ShieldCheck };
+
 function Identity({ manifest, source, children }: { manifest: Manifest; source?: Source; children?: ReactNode }) {
-  const Icon = { aliases: MailCheck, template: FileText, wasm: Cpu, rspamd: ShieldCheck }[manifest.panel.kind];
+  const Icon = panelIcons[manifest.panel.kind];
   return (
     <div className="flex items-start gap-3">
       <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent"><Icon aria-hidden size={21} /></span>
@@ -90,8 +91,8 @@ export function OfferCard({ offer, source, current, update, mutate, manage }: {
   );
 }
 
-export function InstalledCard({ item, source, mutate, signal, revoking }: {
-  item: Installed; source?: Source; mutate: Mutate; signal: AbortSignal; revoking: boolean;
+export function InstalledCard({ item, source, mutate, open }: {
+  item: Installed; source?: Source; mutate: Mutate; open: () => void;
 }) {
   const [confirm, setConfirm] = useState<"enable" | "uninstall">();
   const { manifest, sha256, enabled, sourceId } = item;
@@ -116,9 +117,11 @@ export function InstalledCard({ item, source, mutate, signal, revoking }: {
           <Permissions manifest={manifest} />
         </Confirm>
       )}
-      {enabled && !revoking && !missing && (
-        <div className="space-y-3 border-t border-line pt-3">
-          <PanelBoundary><NativePanel item={item} signal={signal} /></PanelBoundary>
+      {enabled && !missing && !confirm && (
+        <div className="space-y-2">
+          <button type="button" className={secondary} onClick={open}>
+            <Settings2 aria-hidden size={16} />Ouvrir les réglages
+          </button>
           {permissions.includes("credentials") && <p className="text-xs text-ink-muted">Désactiver efface le jeton de Lavande. Pour le révoquer, utilisez le site du fournisseur.</p>}
         </div>
       )}

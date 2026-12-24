@@ -86,7 +86,7 @@ docker compose --profile caddy --profile rspamd --profile ntfy up -d
 
 Le profil `--profile rspamd` démarre **Rspamd** et **Valkey**, mais n’active aucune analyse. Le conteneur Rspamd partage le réseau de `lavande` pour que l’adaptateur officiel puisse contacter la boucle locale (`127.0.0.1:11333`, contrôleur `:11334`). Ne publiez pas ces ports. Hors Docker, installez Rspamd sur la même machine que le serveur.
 
-Dans le webmail, ouvrez **Réglages → Extensions → Découvrir**, installez **Anti-spam & phishing**, puis activez-le dans **Installées** et cliquez sur **Tester Rspamd**. Seuil initial : 6. Le classement automatique et l’apprentissage restent facultatifs. Les anciens réglages Rspamd n’activent pas l’extension. La désinstallation de l’extension ne désinstalle pas les services Docker.
+Dans le webmail, ouvrez **Réglages → Extensions → Découvrir**, installez **Anti-spam & phishing**, puis activez-le dans **Installées**. Dans la nouvelle rubrique **Réglages → Anti-spam & phishing**, cliquez sur **Tester Rspamd**. Seuil initial : 6. Le classement automatique et l’apprentissage restent facultatifs. Les anciens réglages Rspamd n’activent pas l’extension. La désinstallation de l’extension ne désinstalle pas les services Docker.
 
 ### Notifications push instantanées Android (ntfy / UnifiedPush)
 
