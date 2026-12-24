@@ -36,6 +36,8 @@ url = "2"
 tower-http = { version = "0.6", features = ["cors", "compression-gzip", "compression-br"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 ring = "0.17"
+# Le répartiteur portable ne dépend pas de l’optimisation des appels terminaux par LLVM.
+wasmi = { version = "2.0.6", default-features = false, features = ["std", "validate", "stable", "deterministic", "portable-dispatch"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "logging", "std", "tls12"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "tls12", "ring"] }
 webpki-roots = "0.26"
@@ -46,6 +48,7 @@ webpki-roots = "0.26"
 keyring = { version = "3.6", default-features = false, features = ["async-secret-service", "crypto-rust"] }
 
 [dev-dependencies]
+wat = "1"
 tower = { version = "0.5", features = ["util"] }
 tempfile = "3"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }

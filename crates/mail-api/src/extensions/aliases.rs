@@ -5,23 +5,13 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::{Capability, Connection, Context, Manifest, Module};
+use super::{Connection, Context};
 use crate::error::ApiError;
 
-pub(super) fn module() -> Module {
-    Module::new(
-        Manifest {
-            id: "umbra",
-            name: "Umbra / Addy.io · Expérimental",
-            api_version: 1,
-            capabilities: &[
-                Capability::Credentials,
-                Capability::Network,
-                Capability::RemoteWrite,
-            ],
-        },
-        handle,
-    )
+pub(super) struct Protocol<'a> {
+    pub info: &'a str,
+    pub aliases: &'a str,
+    pub active: &'a str,
 }
 
 #[derive(Deserialize)]
@@ -55,7 +45,13 @@ fn bound(saved: Option<Connection<'_>>, binding: String) -> Result<Connection<'_
     })
 }
 
-async fn handle(context: Context, action: Action) -> Result<Value, ApiError> {
+pub(super) async fn handle(
+    protocol: Protocol<'_>,
+    context: Context,
+    request: Value,
+) -> Result<Value, ApiError> {
+    let action: Action = serde_json::from_value(request)
+        .map_err(|_| ApiError::bad_request("extension", "Action d’alias invalide."))?;
     let saved = context.connection().await?;
     match action {
         Action::Status => Ok(json!(
@@ -69,7 +65,7 @@ async fn handle(context: Context, action: Action) -> Result<Value, ApiError> {
                 ));
             }
             let connection = context.prepare(&url, token)?;
-            let result = list(&connection, 1).await?;
+            let result = list(&protocol, &connection, 1).await?;
             connection.save().await?;
             Ok(result)
         }
@@ -78,13 +74,13 @@ async fn handle(context: Context, action: Action) -> Result<Value, ApiError> {
             context.clear_credential().await?;
             Ok(Value::Null)
         }
-        Action::List { binding, page } => list(&bound(saved, binding)?, page).await,
+        Action::List { binding, page } => list(&protocol, &bound(saved, binding)?, page).await,
         Action::SetActive {
             binding,
             id,
             active,
         } => {
-            set_active(&bound(saved, binding)?, &id, active).await?;
+            set_active(protocol.active, &bound(saved, binding)?, &id, active).await?;
             Ok(json!({"id": id, "active": active}))
         }
     }
@@ -142,19 +138,24 @@ fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, ApiError> {
         .map_err(|_| ApiError::gateway("extension", "Réponse du service d’alias invalide."))
 }
 
-async fn list(connection: &Connection<'_>, page: u32) -> Result<Value, ApiError> {
+async fn list(
+    protocol: &Protocol<'_>,
+    connection: &Connection<'_>,
+    page: u32,
+) -> Result<Value, ApiError> {
     if page == 0 {
         return Err(ApiError::bad_request("extension", "Page invalide."));
     }
-    let (status, body) = connection
-        .request(Method::GET, "/api/v1/umbra/info", None)
-        .await?;
+    let (status, body) = connection.request(Method::GET, protocol.info, None).await?;
     let (provider, capabilities) = match status {
         StatusCode::OK => ("Umbra", decode::<Info>(&body)?.capabilities),
         StatusCode::NOT_FOUND => ("Addy.io", Capabilities::default()),
         status => return Err(upstream_error(status)),
     };
-    let path = format!("/api/v1/aliases?page%5Bnumber%5D={page}&page%5Bsize%5D=25");
+    let path = format!(
+        "{}?page%5Bnumber%5D={page}&page%5Bsize%5D=25",
+        protocol.aliases
+    );
     let (status, body) = connection.request(Method::GET, &path, None).await?;
     if status != StatusCode::OK {
         return Err(upstream_error(status));
@@ -171,7 +172,12 @@ async fn list(connection: &Connection<'_>, page: u32) -> Result<Value, ApiError>
     }))
 }
 
-async fn set_active(connection: &Connection<'_>, id: &str, active: bool) -> Result<(), ApiError> {
+async fn set_active(
+    path: &str,
+    connection: &Connection<'_>,
+    id: &str,
+    active: bool,
+) -> Result<(), ApiError> {
     if id.is_empty()
         || id.len() > 128
         || !id
@@ -185,19 +191,11 @@ async fn set_active(connection: &Connection<'_>, id: &str, active: bool) -> Resu
     }
     let (status, _) = if active {
         connection
-            .request(
-                Method::POST,
-                "/api/v1/active-aliases",
-                Some(json!({"id": id})),
-            )
+            .request(Method::POST, path, Some(json!({"id": id})))
             .await?
     } else {
         connection
-            .request(
-                Method::DELETE,
-                &format!("/api/v1/active-aliases/{id}"),
-                None,
-            )
+            .request(Method::DELETE, &format!("{path}/{id}"), None)
             .await?
     };
     if !status.is_success() {

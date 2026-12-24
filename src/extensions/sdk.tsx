@@ -1,5 +1,13 @@
-import { useMemo, type ComponentType } from "react";
+import { Component, useMemo, type ComponentType, type ReactNode } from "react";
 import { request } from "@/lib/api";
+
+export class PanelBoundary extends Component<{ children: ReactNode }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() {
+    return this.state.failed ? <p role="alert">Impossible d’afficher cette extension.</p> : this.props.children;
+  }
+}
 
 export const access = {
   settings: "Enregistrer ses propres réglages",

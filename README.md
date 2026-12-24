@@ -9,7 +9,7 @@ composants inspirés de [Magic UI](https://magicui.design/docs/components).
 >
 > - **Auto-hébergement recommandé (`crates/lavande-server`)** : serveur tout-en-un (relève IMAP 24h/24, Webmail, agenda, planification, IA, appairage PC/Android, SQLite) — voir **[`docs/SELFHOST.md`](./docs/SELFHOST.md)**.
 > - **Ancien serveur de synchro E2EE (`server/` / `lavande-sync`)** : serveur PostgreSQL historique limité à la synchronisation E2EE de la planification ([`docs/SYNC.md`](./docs/SYNC.md)), non requis si vous utilisez `lavande-server`.
-> - **Extensions de confiance** : [SDK v1, sécurité et exemple](./docs/EXTENSIONS.md). Pilote Umbra / Addy.io expérimental, désactivé par défaut dans Réglages → Extensions.
+> - **Extensions** : [boutique et SDK v2](./docs/EXTENSIONS.md). Installer des paquets signés depuis un fichier ou un catalogue HTTPS dans Réglages → Extensions. Pilote Umbra / Addy.io expérimental, désactivé par défaut.
 > - **Mode démo** : les fixtures de `src/lib/mail.ts` ne servent qu'au mode démo (`VITE_MAIL_BACKEND=demo`, absent des builds distribués).
 >
 > 🎨 **Intentions de design, palette, motion et arbitrages : [`DESIGN.md`](./DESIGN.md).**

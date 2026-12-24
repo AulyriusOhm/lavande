@@ -10,6 +10,7 @@ const page = { destination, binding, provider: "Umbra", page: 1, more: false, al
 
 it("connecte Umbra, suspend un alias sur demande et efface le jeton", async () => {
   const fetch = vi.fn()
+    .mockResolvedValueOnce(new Response(null, { status: 405 }))
     .mockResolvedValueOnce(Response.json(catalog))
     .mockResolvedValueOnce(Response.json(null))
     .mockResolvedValueOnce(Response.json(page))
@@ -28,7 +29,7 @@ it("connecte Umbra, suspend un alias sur demande et efface le jeton", async () =
   await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("false"));
   fireEvent.click(screen.getByText("Déconnecter et effacer le jeton"));
   await screen.findByLabelText(/Adresse du service/);
-  expect(fetch.mock.calls.slice(1).map(([url, init]) => {
+  expect(fetch.mock.calls.slice(2).map(([url, init]) => {
     expect(url).toBe("/api/extensions/umbra/actions");
     return JSON.parse(init.body).request;
   })).toEqual([
@@ -41,6 +42,7 @@ it("connecte Umbra, suspend un alias sur demande et efface le jeton", async () =
 
 it("attend une demande explicite et ne bascule pas un alias en cas d’erreur", async () => {
   const fetch = vi.fn()
+    .mockResolvedValueOnce(new Response(null, { status: 404 }))
     .mockResolvedValueOnce(Response.json(catalog))
     .mockResolvedValueOnce(Response.json({ destination, binding }))
     .mockResolvedValueOnce(Response.json({ ...page, provider: "Addy.io" }))
@@ -48,7 +50,7 @@ it("attend une demande explicite et ne bascule pas un alias en cas d’erreur", 
   vi.stubGlobal("fetch", fetch);
   render(<ExtensionsSettings />);
   const list = await screen.findByText("Afficher les alias");
-  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch).toHaveBeenCalledTimes(3);
   fireEvent.click(list);
   await screen.findByText(/Addy.io/);
   const toggle = screen.getByRole("switch", { name: alias.email });

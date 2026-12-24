@@ -1,26 +1,28 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { ApiError, request } from "@/lib/api";
+import { ApiError } from "@/lib/api";
 import { panels } from "./registry";
 import { defineExtension, type Entry } from "./sdk";
 import { ExtensionsSettings } from "./settings";
 
-const mocks = vi.hoisted(() => ({ connection: () => {}, demo: false }));
+const mocks = vi.hoisted(() => ({ connection: () => {}, demo: false, legacy: vi.fn(), store: vi.fn() }));
 vi.mock("@/lib/connection", () => ({ subscribeConnection: (callback: () => void) => {
   mocks.connection = callback;
   return () => {};
 } }));
 vi.mock("@/lib/demo-mode", () => ({ get demoReadOnly() { return mocks.demo; }, READ_ONLY_NOTICE: "Lecture seule" }));
-vi.mock("@/lib/api", () => ({ request: vi.fn(), ApiError: class extends Error {
+vi.mock("@/lib/api", () => ({ request: (path: string, options: unknown) => path === "/extensions/store"
+  ? mocks.store(path, options) : mocks.legacy(path, options), ApiError: class extends Error {
   constructor(message: string, _kind: string, public status: number) { super(message); }
 }, errorText: String }));
 vi.mock("./registry", () => ({ panels: [] }));
 
 const entry: Entry = { id: "sample", name: "Exemple", apiVersion: 1, capabilities: ["settings"], enabled: false };
-const api = vi.mocked(request);
+const api = mocks.legacy;
 beforeEach(() => {
   mocks.demo = false;
   api.mockReset();
+  mocks.store.mockReset().mockRejectedValue(new ApiError("absent", "config", 404));
   panels.length = 0;
   panels.push(defineExtension<{ run: { input: { value: number }; output: number } }>("sample", "Test", ({ invoke }) => (
     <button onClick={() => void invoke("run", { value: 3 })}>Tester</button>
@@ -98,6 +100,7 @@ it("ne contacte pas le serveur en démo lecture seule", () => {
   render(<ExtensionsSettings />);
   expect(screen.getByText("Lecture seule")).toBeTruthy();
   expect(api).not.toHaveBeenCalled();
+  expect(mocks.store).not.toHaveBeenCalled();
 });
 
 it("isole un panneau en erreur sans perdre son interrupteur", async () => {

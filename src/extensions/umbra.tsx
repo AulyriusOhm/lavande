@@ -2,17 +2,18 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Switch } from "@/components/ui/primitives";
 import { errorText } from "@/lib/api";
 import { defineExtension, type Invoke } from "./sdk";
+import { field, secondary as button } from "./styles";
 
 type Alias = { id: string; email: string; active: boolean };
 type Connection = { destination: string; binding: string };
 type Page = Connection & {
-  provider: "Umbra" | "Addy.io";
+  provider: string;
   capabilities: { llm_filter: boolean; quarantine: boolean; filter_logs: boolean };
   aliases: Alias[];
   page: number;
   more: boolean;
 };
-type Actions = {
+export type AliasActions = {
   status: { input: Record<string, never>; output: Connection | null };
   connect: { input: { url: string; token: string }; output: Page };
   disconnect: { input: { binding: string }; output: null };
@@ -20,10 +21,7 @@ type Actions = {
   set_active: { input: { binding: string; id: string; active: boolean }; output: Pick<Alias, "id" | "active"> };
 };
 
-const button = "focus-ring min-h-11 rounded-xl border border-line px-3 font-semibold text-ink disabled:opacity-50";
-const field = "focus-ring mt-1 block w-full min-w-0 rounded-xl border border-line bg-transparent px-3 py-2 text-ink";
-
-function UmbraPanel({ invoke }: { invoke: Invoke<Actions> }) {
+export function AliasesPanel({ invoke }: { invoke: Invoke<AliasActions> }) {
   const [connection, setConnection] = useState<Connection | null>();
   const [page, setPage] = useState<Page>();
   const [busy, setBusy] = useState(false);
@@ -78,7 +76,7 @@ function UmbraPanel({ invoke }: { invoke: Invoke<Actions> }) {
       {connection === null && (
         <form className="space-y-3" onSubmit={connect}>
           <label className="block">Adresse du service HTTPS public (port 443)
-            <input name="url" type="url" required pattern="https://.+" placeholder="https://app.addy.io" className={field} />
+            <input name="url" type="url" required pattern="https://.+" placeholder="https://alias.exemple.fr" className={field} />
           </label>
           <label className="block">Jeton API dédié
             <input name="token" type="password" required autoComplete="off" className={field} />
@@ -128,4 +126,4 @@ function UmbraPanel({ invoke }: { invoke: Invoke<Actions> }) {
   );
 }
 
-export const umbra = defineExtension<Actions>("umbra", "Consulter les alias et activer ou suspendre le transfert de leurs messages.", UmbraPanel);
+export const umbra = defineExtension<AliasActions>("umbra", "Consulter les alias et activer ou suspendre le transfert de leurs messages.", AliasesPanel);

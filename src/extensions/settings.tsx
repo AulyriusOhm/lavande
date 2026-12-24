@@ -1,18 +1,14 @@
-import { Component, useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
+import { CodeXml } from "lucide-react";
 import { Switch } from "@/components/ui/primitives";
 import { ApiError, errorText, request } from "@/lib/api";
 import { subscribeConnection } from "@/lib/connection";
 import { demoReadOnly, READ_ONLY_NOTICE } from "@/lib/demo-mode";
 import { panels } from "./registry";
-import { access, compatible, setEnabled, type Contribution, type Entry } from "./sdk";
-
-class PanelBoundary extends Component<{ children: ReactNode }> {
-  state = { failed: false };
-  static getDerivedStateFromError() { return { failed: true }; }
-  render() {
-    return this.state.failed ? <p role="alert">Impossible d’afficher cette extension.</p> : this.props.children;
-  }
-}
+import { access, compatible, PanelBoundary, setEnabled, type Contribution, type Entry } from "./sdk";
+import { Shop } from "./shop";
+import { snapshot, type Snapshot } from "./store";
+import { subtle } from "./styles";
 
 function ExtensionCard({ initial, panel, signal, onFailure }: {
   initial: Entry;
@@ -76,8 +72,54 @@ function ExtensionCard({ initial, panel, signal, onFailure }: {
   );
 }
 
+type LegacyProps = { signal: AbortSignal; refresh: (message?: string) => void; debug?: boolean };
+
+function LegacyCatalog({ signal, refresh, debug }: LegacyProps) {
+  const [entries, setEntries] = useState<Entry[]>();
+  const [error, setError] = useState("");
+  useEffect(() => {
+    request<Entry[]>("/extensions", { signal }).then((entries) => {
+      if (!Array.isArray(entries) || !entries.every((entry) => entry && typeof entry.id === "string"
+        && /^[a-z][a-z0-9-]{0,47}$/.test(entry.id) && typeof entry.name === "string"
+        && typeof entry.enabled === "boolean" && Number.isInteger(entry.apiVersion)
+        && Array.isArray(entry.capabilities) && entry.capabilities.every((key) => typeof key === "string"))) {
+        throw new Error("Catalogue d’extensions invalide.");
+      }
+      if (!signal.aborted) setEntries(debug ? entries.filter((entry) => entry.id !== "umbra") : entries);
+    }).catch((reason) => {
+      if (signal.aborted) return;
+      setError(reason instanceof ApiError && reason.status === 404
+        ? "Cette version du serveur ne prend pas en charge les extensions."
+        : errorText(reason));
+    });
+  }, [signal, debug]);
+  return (
+    <div className="space-y-3">
+      {!debug && <p>Les extensions sont incluses dans Lavande. Sur un serveur, leur activation s’applique à tous les appareils connectés.</p>}
+      {error ? <p role="alert">{error}</p> : !entries && <p role="status">Chargement…</p>}
+      {entries?.length === 0 && <p>Aucune extension disponible.</p>}
+      {entries?.map((entry) => (
+        <ExtensionCard key={entry.id} initial={entry} panel={compatible(entry, panels)} signal={signal} onFailure={refresh} />
+      ))}
+      {!debug && <button type="button" className={subtle} onClick={() => refresh()}>Actualiser les extensions</button>}
+    </div>
+  );
+}
+
+function DebugModules(props: LegacyProps) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div>
+      <button type="button" aria-expanded={open} className={subtle} onClick={() => setOpen(!open)}>
+        <CodeXml aria-hidden size={16} />Modules de développement
+      </button>
+      {open && <LegacyCatalog {...props} debug />}
+    </div>
+  );
+}
+
 export function ExtensionsSettings() {
-  const [catalog, setCatalog] = useState<{ entries: Entry[]; signal: AbortSignal }>();
+  const [catalog, setCatalog] = useState<{ store?: Snapshot; signal: AbortSignal }>();
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
   function refresh(message = "") {
@@ -93,37 +135,29 @@ export function ExtensionsSettings() {
       controller.abort();
       refresh();
     });
-    request<Entry[]>("/extensions", { signal }).then((entries) => {
-      if (!Array.isArray(entries) || !entries.every((entry) => entry && typeof entry.id === "string"
-        && /^[a-z][a-z0-9-]{0,47}$/.test(entry.id) && typeof entry.name === "string"
-        && typeof entry.enabled === "boolean" && Number.isInteger(entry.apiVersion)
-        && Array.isArray(entry.capabilities) && entry.capabilities.every((key) => typeof key === "string"))) {
-        throw new Error("Catalogue d’extensions invalide.");
-      }
-      if (!signal.aborted) setCatalog({ entries, signal });
+    snapshot(signal).then((store) => {
+      if (!signal.aborted) setCatalog({ store, signal });
     }).catch((reason) => {
       if (signal.aborted) return;
-      setError(reason instanceof ApiError && reason.status === 404
-        ? "Cette version du serveur ne prend pas en charge les extensions."
-        : errorText(reason));
+      // En V1, la route PUT /extensions/{id} répond 405 au GET /extensions/store.
+      if (reason instanceof ApiError && [404, 405].includes(reason.status)) setCatalog({ signal });
+      else setError(errorText(reason));
     });
     return () => { controller.abort(); unsubscribe(); };
   }, [revision]);
 
   if (demoReadOnly) return <p>{READ_ONLY_NOTICE}</p>;
   return (
-    <div className="space-y-3 text-[13px] leading-relaxed text-ink-soft">
-      <p>Les extensions sont incluses dans Lavande. Sur un serveur, leur activation s’applique à tous les appareils connectés.</p>
-      {error ? <p role="alert">{error}</p> : !catalog && <p role="status">Chargement…</p>}
-      {catalog && (
-        <div className="space-y-3">
-          {catalog.entries.length === 0 && <p>Aucune extension disponible.</p>}
-          {catalog.entries.map((entry) => (
-            <ExtensionCard key={entry.id} initial={entry} panel={compatible(entry, panels)} signal={catalog.signal} onFailure={refresh} />
-          ))}
-        </div>
-      )}
-      <button type="button" className="focus-ring min-h-11 font-bold text-accent" onClick={() => refresh()}>Actualiser les extensions</button>
+    <div className="@container min-w-0 space-y-3 text-[13px] leading-relaxed text-ink-soft [overflow-wrap:anywhere]">
+      {error && <p role="alert">{error}</p>}
+      {!catalog && (error
+        ? <button type="button" className={subtle} onClick={() => refresh()}>Réessayer</button>
+        : <p role="status">Chargement…</p>)}
+      {catalog && (catalog.store ? (
+        <Shop initial={catalog.store} signal={catalog.signal} onFailure={refresh}>
+          {import.meta.env.DEV && <DebugModules signal={catalog.signal} refresh={refresh} />}
+        </Shop>
+      ) : <LegacyCatalog signal={catalog.signal} refresh={refresh} />)}
     </div>
   );
 }

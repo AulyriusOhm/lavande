@@ -48,16 +48,29 @@ async fn app() -> (tempfile::TempDir, Router) {
     )
     .await
     .unwrap();
-    let router = router().with_state(Arc::new(state));
+    let router = crate::extensions::router().with_state(Arc::new(state));
+    call(
+        &router,
+        "POST",
+        "/store",
+        json!({"action":"install","id":"umbra","sourceId":"official","sha256":digest()}),
+        S::OK,
+    )
+    .await;
     (dir, router)
+}
+
+fn digest() -> String {
+    let bundle: Value = serde_json::from_str(include_str!("../../store/official.json")).unwrap();
+    crate::extensions::package::sha256(bundle["packages"]["umbra"].as_str().unwrap().as_bytes())
 }
 
 async fn enable(app: &Router, enabled: bool) {
     call(
         app,
-        "PUT",
-        "/umbra",
-        json!({"apiVersion":1,"capabilities":["credentials","network","remote_write"],"enabled":enabled}),
+        "POST",
+        "/store",
+        json!({"action":"enable","id":"umbra","sha256":digest(),"permissions":["credentials","network","remote_write"],"enabled":enabled}),
         S::OK,
     )
     .await;
@@ -67,8 +80,8 @@ async fn action(app: &Router, request: Value, status: S) -> Value {
     call(
         app,
         "POST",
-        "/umbra/actions",
-        json!({"apiVersion":1,"request":request}),
+        "/store/umbra/actions",
+        json!({"sha256":digest(),"request":request}),
         status,
     )
     .await

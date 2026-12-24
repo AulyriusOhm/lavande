@@ -23,7 +23,8 @@ use crate::secrets::{AccountSecrets, Secrets};
 use crate::state::AppState;
 
 pub struct Context {
-    manifest: Manifest,
+    id: String,
+    capabilities: Vec<Capability>,
     directory: PathBuf,
     secrets: Secrets,
 }
@@ -31,14 +32,24 @@ pub struct Context {
 impl Context {
     pub(super) fn new(manifest: Manifest, state: &AppState) -> Self {
         Self {
-            manifest,
+            id: manifest.id.to_owned(),
+            capabilities: manifest.capabilities.to_vec(),
             directory: manifest.directory(state),
             secrets: state.secrets().clone(),
         }
     }
 
+    pub(super) fn for_package(state: &AppState, id: &str, permissions: &[Capability]) -> Self {
+        Self {
+            id: format!("package:{id}"),
+            capabilities: permissions.to_vec(),
+            directory: state.data_dir().to_path_buf(),
+            secrets: state.secrets().clone(),
+        }
+    }
+
     fn require(&self, capability: Capability) -> Result<(), ApiError> {
-        if self.manifest.capabilities.contains(&capability) {
+        if self.capabilities.contains(&capability) {
             Ok(())
         } else {
             Err(ApiError::new(
@@ -68,7 +79,7 @@ impl Context {
                 .as_os_str()
                 .as_encoded_bytes(),
         );
-        Ok(format!("extension:{}:{scope:x}", self.manifest.id))
+        Ok(format!("extension:{}:{scope:x}", self.id))
     }
 
     pub async fn connection(&self) -> Result<Option<Connection<'_>>, ApiError> {
@@ -187,22 +198,30 @@ impl Connection<'_> {
                 .header("Content-Type", "application/json")
                 .body(value.to_string());
         }
-        let mut response = request.send().await.map_err(unavailable)?;
+        let response = request.send().await.map_err(unavailable)?;
         let status = response.status();
-        let mut bytes = Vec::new();
-        if status.is_success() {
-            while let Some(chunk) = response.chunk().await.map_err(unavailable)? {
-                if bytes.len() + chunk.len() > 2 * 1024 * 1024 {
-                    return Err(ApiError::gateway("extension", "Réponse trop volumineuse."));
-                }
-                bytes.extend_from_slice(&chunk);
-            }
+        if !status.is_success() {
+            return Ok((status, Vec::new()));
         }
-        Ok((status, bytes))
+        Ok((status, read_limited(response, 2 * 1024 * 1024).await?))
     }
 }
 
-fn origin(input: &str) -> Result<Url, ApiError> {
+pub(super) async fn read_limited(
+    mut response: reqwest::Response,
+    limit: usize,
+) -> Result<Vec<u8>, ApiError> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(unavailable)? {
+        if bytes.len() + chunk.len() > limit {
+            return Err(ApiError::gateway("extension", "Réponse trop volumineuse."));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+pub(super) fn origin(input: &str) -> Result<Url, ApiError> {
     let invalid = || {
         ApiError::bad_request(
             "extension",
@@ -269,7 +288,7 @@ fn public_only(addresses: &[SocketAddr]) -> bool {
     !addresses.is_empty() && addresses.iter().all(|addr| public(addr.ip()))
 }
 
-async fn pinned_client(url: &Url) -> Result<Client, ApiError> {
+pub(super) async fn pinned_client(url: &Url) -> Result<Client, ApiError> {
     let host = url.host_str().expect("origine validée");
     let port = url.port_or_known_default().expect("port HTTPS");
     let dns_error = || ApiError::gateway("extension", "Résolution du service impossible.");

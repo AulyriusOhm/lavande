@@ -1,10 +1,14 @@
-//! SDK v1 : modules de confiance liés à la compilation.
+//! Modules natifs de confiance (v1) et paquets signés installables (v2).
+
+mod aliases;
 
 #[cfg(debug_assertions)]
 mod greeting;
 mod host;
+mod package;
+mod sandbox;
 mod services;
-mod umbra;
+mod store;
 
 use std::future::Future;
 
@@ -15,18 +19,19 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 
 use crate::error::ApiError;
-pub(crate) use host::router;
+pub(crate) fn router() -> axum::Router<std::sync::Arc<crate::state::AppState>> {
+    host::router().merge(store::router())
+}
 pub use services::{Connection, Context};
 
 fn modules() -> Vec<Module> {
     vec![
         #[cfg(debug_assertions)]
         greeting::module(),
-        umbra::module(),
     ]
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Capability {
     Settings,
