@@ -105,7 +105,7 @@ export function NewTaskSheet({
           value={title}
           onChange={(event) => setTitle(event.target.value)}
           placeholder="Intitulé de la tâche"
-          autoFocus
+          data-initial-focus
           className="mt-1.5 w-full rounded-2xl border border-line bg-surface px-3.5 py-3 text-[14px] font-bold tracking-tight text-ink outline-none placeholder:font-semibold placeholder:text-ink-soft focus:border-accent-ring"
         />
 

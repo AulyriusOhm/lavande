@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { ComposeDraft, DraftAttachment, ForwardAttachment } from "@/lib/draft";
-import { MAX_ATTACHMENT_BYTES, attachmentsSize, formatBytes, readAttachment } from "@/lib/draft";
+import { MAX_ATTACHMENT_BYTES, attachmentsSize, emptyDraft, formatBytes, readAttachment } from "@/lib/draft";
 import { attachmentDisplaySize, loadForwardAttachment } from "@/lib/forward-attachments";
 import {
   AlertTriangle,
   Check,
   ChevronDown,
+  Ellipsis,
   Image,
   PenLine,
   Loader2,
@@ -39,7 +40,9 @@ import { aiServerMode } from "@/lib/ai-server";
 import { ensureServerLlmReady, llmReady } from "@/lib/llm";
 import { ReplySuggestSheet, RewriteSheet } from "@/screens/assist-sheet";
 import { IconButton } from "@/components/ui/primitives";
-import { isNativeShell } from "@/lib/native";
+import { useFocusTrap } from "@/components/ui/modal-dialog";
+import { SignatureEditor } from "@/components/signature-editor";
+import { isNativeShell, shellLayout } from "@/lib/native";
 import { useEscapeLayer } from "@/desktop/escape";
 import { useBackLayer } from "@/lib/back";
 import { ShimmerButton } from "@/components/ui/shimmer-button";
@@ -56,7 +59,7 @@ import { activeSignature, resolvePgp, usePrefs } from "@/lib/prefs";
 import { ConversationPanel } from "@/components/conversation-panel";
 import { QuotedBlock } from "@/components/quoted-block";
 import { splitAddresses } from "@/lib/mail";
-import type { Mail } from "@/lib/mail";
+import type { Mail, MailSource } from "@/lib/mail";
 import {
   RecipientSuggestions,
   useRecipientAutocomplete,
@@ -72,6 +75,88 @@ const invalidRecipients = (draft: ComposeDraft) =>
     (token) => !EMAIL.test(token),
   );
 
+function hasDesktopDraft(
+  draft: ComposeDraft,
+  title: string,
+  { prefs, draftSource }: { prefs?: Parameters<typeof resolvePgp>[0]; draftSource?: MailSource | null } = {},
+) {
+  if (draftSource || (title && title !== "Nouveau message") || draft.threadId || draft.replyTargetId ||
+      draft.inReplyTo || draft.references?.length || draft.quoted?.trim() || draft.forwardAttachments?.length ||
+      draft.includeSignature === false || /<hr\b/i.test(draft.body) || !emptyDraft(draft)) return true;
+  if (!prefs) return false;
+  const pgp = resolvePgp(prefs, draft.account);
+  return draft.pgpEncrypt !== pgp.encrypt || draft.pgpSign !== pgp.sign;
+}
+
+export function useDraftPill(desktop: boolean) {
+  const {
+    composeDraft, composeTitle, draftSource, composeSending, composeSendError,
+    composeForwardScanning, composeForwardLoadingIds, minimizeCompose, closeCompose, saveToDrafts,
+  } = useMailStore();
+  const prefs = usePrefs();
+  const keepDraft = () => composeDraft && (
+    composeSending || composeSendError || composeForwardScanning || composeForwardLoadingIds?.length ||
+    hasDesktopDraft(composeDraft, composeTitle, { prefs, draftSource })
+  );
+  const minimize = () => desktop && !keepDraft() ? closeCompose() : minimizeCompose();
+  const closePillSafely = async () => {
+    if (!composeDraft || !keepDraft() || await saveToDrafts(composeDraft)) closeCompose();
+  };
+  return { keepDraft, minimize, closePillSafely };
+}
+
+function MoreActions({ label, children, formatting = false }: { label: string; children: ReactNode; formatting?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      trigger.current?.focus();
+    };
+    const dismiss = (event: Event) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    };
+    window.addEventListener("keydown", escape, true);
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("focusin", dismiss);
+    return () => {
+      window.removeEventListener("keydown", escape, true);
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("focusin", dismiss);
+    };
+  }, [open]);
+
+  return (
+    <div ref={root} className="relative shrink-0">
+      <button
+        ref={trigger} type="button" title={label} aria-label={label} aria-expanded={open}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => setOpen(!open)}
+        className="focus-ring grid h-8 w-11 place-items-center rounded-lg border border-line bg-surface text-ink-soft hover:bg-surface-2"
+      >
+        <Ellipsis className="size-5" />
+      </button>
+      {open && (
+        <div
+          role="group" aria-label={label}
+          onClick={(event) => { if ((event.target as Element).closest("button")) setOpen(false); }}
+          className={cn(
+            "absolute top-full z-30 mt-1 cursor-default rounded-xl border border-line bg-surface p-1.5 shadow-lg",
+            formatting ? "right-0 grid grid-cols-5 gap-1" : "-right-20 w-60 [&_button]:flex [&_button]:w-full [&_button]:gap-2 [&_button]:rounded-lg [&_button]:px-2 [&_button]:text-xs [&_button]:font-semibold [&_button]:after:content-[attr(aria-label)]",
+          )}
+        >
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ComposeScreen({
   onClose,
   draft,
@@ -86,7 +171,7 @@ export function ComposeScreen({
   onHeaderPointerDown,
   onHeaderDoubleClick,
   onRetarget,
-  variant = "mobile",
+  variant = shellLayout() === "desktop" ? "desktop" : "mobile",
 }: {
   onClose: () => void;
   draft: ComposeDraft;
@@ -120,6 +205,23 @@ export function ComposeScreen({
   const prefs = usePrefs();
   const { signatures, llm, aiReplyEnabled, threadView } = prefs;
   const accountSignature = activeSignature(signatures, draft.account);
+  const desktop = variant === "desktop";
+  const sender = mailAccounts.find((entry) => entry.id === draft.account);
+  const signatureDialog = useRef<HTMLDivElement>(null);
+  const [signatureOpen, setSignatureOpen] = useState(false);
+  useFocusTrap(signatureDialog, signatureOpen);
+  useEscapeLayer(signatureOpen, () => setSignatureOpen(false));
+  const root = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(() => window.innerWidth);
+  useLayoutEffect(() => {
+    const panel = root.current;
+    if (!desktop || !panel || typeof ResizeObserver === "undefined") return;
+    setWidth(panel.clientWidth);
+    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, [desktop]);
+  const compact = desktop && width < 480;
   const [showCc, setShowCc] = useState(Boolean(draft.cc.trim()));
   const [showCci, setShowCci] = useState(Boolean(draft.cci.trim()));
   const [recipientsOpen, setRecipientsOpen] = useState(false);
@@ -391,14 +493,8 @@ export function ComposeScreen({
     splitAddresses(value).some((token) => EMAIL.test(token)),
   );
   const validRecipients = hasRecipient && invalid.length === 0;
-  const dirty = Boolean(
-    draft.to.trim() ||
-      draft.cc.trim() ||
-      draft.cci.trim() ||
-      draft.subject.trim() ||
-      !isHtmlEmpty(draft.body) ||
-      draft.attachments?.length,
-  );
+  const dirty = desktop ? hasDesktopDraft(draft, title) : !emptyDraft(draft);
+  const recipientHint = invalid.length ? "Adresse invalide" : !hasRecipient ? "Destinataire manquant" : null;
 
   const send = () => {
     if (sending || sent) return;
@@ -514,8 +610,24 @@ export function ComposeScreen({
     setSuggestOpen(false);
   };
 
+  const imageButton = (
+    <IconButton
+      aria-label="Ajouter une image" disabled={sent}
+      className="disabled:pointer-events-none disabled:opacity-40"
+      onClick={() => imageInput.current?.click()}
+    >
+      <Image className="size-4.5" />
+    </IconButton>
+  );
+  const minimizeButton = onMinimize && (
+    <IconButton aria-label="Réduire le brouillon" onClick={minimize}>
+      <Minus className="size-4.5" />
+    </IconButton>
+  );
+
   return (
     <div
+      ref={root}
       className="relative flex h-full flex-col bg-canvas"
       onKeyDown={(event) => {
         if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
@@ -552,7 +664,7 @@ export function ComposeScreen({
       <div
         className={cn(
           "flex shrink-0 items-center gap-2 border-b border-line bg-sidebar px-3 pb-2",
-          variant === "desktop" ? "pt-3 pr-4 pl-6" : "pt-2",
+          compact ? "gap-1 py-1.5 pl-3 pr-2" : desktop ? "pt-3 pr-4 pl-6" : "pt-2",
           onHeaderPointerDown && "cursor-grab touch-none select-none active:cursor-grabbing",
         )}
         onPointerDown={onHeaderPointerDown}
@@ -561,14 +673,16 @@ export function ComposeScreen({
         <IconButton aria-label="Fermer" onClick={requestClose} className={variant === "desktop" ? "order-last" : undefined}>
           <X className="size-5" />
         </IconButton>
-        <h2 className="min-w-0 truncate text-[16px] font-bold tracking-tight text-ink">{title}</h2>
-        <div className="ml-auto flex items-center gap-1">
-          {headerActions}
-          {onMinimize && (
-            <IconButton aria-label="Réduire le brouillon" onClick={minimize}>
-              <Minus className="size-4.5" />
-            </IconButton>
+        <h2 className={cn("min-w-0 truncate font-bold tracking-tight text-ink", compact ? "text-[15px]" : "text-[16px]")}>{title}</h2>
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          {compact && (
+            <MoreActions label="Plus d’actions de rédaction">
+              {imageButton}
+              {headerActions}
+            </MoreActions>
           )}
+          {!desktop && headerActions}
+          {(!desktop || compact) && minimizeButton}
           <IconButton
             aria-label="Joindre un fichier"
             disabled={sent}
@@ -577,14 +691,13 @@ export function ComposeScreen({
           >
             <Paperclip className="size-4.5" />
           </IconButton>
-          <IconButton
-            aria-label="Ajouter une image"
-            disabled={sent}
-            className="disabled:pointer-events-none disabled:opacity-40"
-            onClick={() => imageInput.current?.click()}
-          >
-            <Image className="size-4.5" />
-          </IconButton>
+          {!compact && imageButton}
+          {desktop && !compact && (
+            <div className="ml-1 flex items-center gap-1 border-l border-line pl-2">
+              {minimizeButton}
+              {headerActions}
+            </div>
+          )}
           <input
             ref={fileInput}
             type="file"
@@ -618,7 +731,7 @@ export function ComposeScreen({
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto no-scrollbar px-5">
+      <div className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto no-scrollbar", compact ? "px-3.5" : "px-5")}>
         <div className="flex items-center gap-2 border-b border-line py-3">
           <label htmlFor="compose-from" className="text-[12px] font-bold tracking-[0.1em] text-ink-muted uppercase">
             De
@@ -640,7 +753,7 @@ export function ComposeScreen({
           </select>
         </div>
 
-        <div className="flex items-center gap-2 border-b border-line py-3">
+        <div className={cn("flex items-center gap-2 border-b border-line", compact ? "py-1.5" : "py-3")}>
           <label htmlFor="compose-to" className="text-[12px] font-bold tracking-[0.1em] text-ink-muted uppercase">
             À
           </label>
@@ -785,7 +898,7 @@ export function ComposeScreen({
           </div>
         )}
 
-        <div className="border-b border-line py-3">
+        <div className={cn("border-b border-line", compact ? "py-2" : "py-3")}>
           <label htmlFor="compose-subject" className="sr-only">
             Objet
           </label>
@@ -939,7 +1052,7 @@ export function ComposeScreen({
           </p>
         )}
 
-        <div className="mt-3 flex flex-wrap gap-2">
+        <div className={cn("flex flex-wrap gap-2", compact ? "mt-2" : "mt-3")}>
           <button
             type="button"
             onClick={() => update({ pgpEncrypt: !draft.pgpEncrypt })}
@@ -970,14 +1083,15 @@ export function ComposeScreen({
           </button>
         </div>
 
-        <label htmlFor="compose-body" className="sr-only">
+        <label htmlFor={desktop ? "desktop-compose-body" : "compose-body"} className="sr-only">
           Message
         </label>
         <div
           ref={bodyDropRef}
           data-testid="compose-body-dropzone"
           className={cn(
-            "relative mt-3 flex flex-1 flex-col rounded-2xl transition-all",
+            "relative flex flex-1 flex-col rounded-2xl transition-all",
+            compact ? "mt-2" : "mt-3",
             dragZone === "body" && "bg-accent-soft/25 p-2 ring-2 ring-dashed ring-accent",
           )}
         >
@@ -990,12 +1104,16 @@ export function ComposeScreen({
           {editorReady ? (
             <RichEditor
               ref={richEditorRef}
+              id={desktop ? "desktop-compose-body" : "compose-body"}
+              renderOverflow={desktop && width < 720 ? (tools) => (
+                <MoreActions label="Plus de mise en forme" formatting>{tools}</MoreActions>
+              ) : undefined}
               value={ensureHtml(draft.body)}
               onChange={(html) => update({ body: html })}
               onDropAttachments={(files) => void addFiles(files)}
               onDropHandled={resetDrag}
               placeholder="Écris ton message…"
-              minHeight="11rem"
+              minHeight={compact ? "7rem" : "11rem"}
               className="flex-1"
             />
           ) : (
@@ -1032,7 +1150,7 @@ export function ComposeScreen({
           <QuotedBlock quoted={draft.quoted} />
         )}
 
-        <div className="flex flex-wrap items-center gap-2 pb-4">
+        <div className={cn("flex flex-wrap items-center gap-2", compact ? "pb-1" : "pb-4")}>
           {accountSignature ? (
             <button
               type="button"
@@ -1053,6 +1171,11 @@ export function ComposeScreen({
               <PenLine className="size-3.5" strokeWidth={2.6} />
               {draft.includeSignature !== false ? "Signature activée" : "Signature désactivée"}
             </button>
+          ) : desktop && sender ? (
+            <button type="button" aria-haspopup="dialog" onClick={() => setSignatureOpen(true)}
+              className="focus-ring inline-flex items-center gap-1 rounded-lg py-1.5 text-xs font-semibold text-ink-muted hover:text-accent-ink">
+              <Plus className="size-3.5" /> Ajouter une signature
+            </button>
           ) : (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-[11.5px] font-semibold text-ink-muted">
               <PenLine className="size-3.5" strokeWidth={2.6} />
@@ -1062,7 +1185,7 @@ export function ComposeScreen({
         </div>
       </div>
 
-      <div className="safe-bottom shrink-0 border-t border-line bg-surface px-5 py-3 sm:pb-4">
+      <div className={cn("safe-bottom shrink-0 border-t border-line bg-surface", compact ? "px-3.5 py-1.5" : "px-5 py-3 sm:pb-4")}>
         {sendError && (
           <p role="alert" className="mb-2 rounded-2xl bg-red-500/10 px-3 py-2 text-[11.5px] font-semibold text-red-600 dark:text-red-300">
             {sendError}
@@ -1140,7 +1263,8 @@ export function ComposeScreen({
 
         <div className="flex items-center gap-2">
           <ShimmerButton
-            className={variant === "desktop" ? "mr-auto rounded-xl px-6" : "flex-1 rounded-xl"}
+            className={compact ? "mr-auto shrink-0 rounded-xl px-3" : desktop ? "mr-auto rounded-xl px-6" : "flex-1 rounded-xl"}
+            aria-describedby={desktop && recipientHint ? "compose-send-hint" : undefined}
             disabled={!validRecipients || sent || sending || checkingGuard || forwardBusy}
             aria-label={validRecipients ? "Envoyer le message" : "Envoyer, destinataire valide requis"}
             onMouseDown={(event) => event.preventDefault()}
@@ -1163,6 +1287,11 @@ export function ComposeScreen({
                     ? "Pièces jointes…"
                     : "Envoyer"}
           </ShimmerButton>
+          {desktop && (
+            <span id="compose-send-hint" role="status" className="text-right text-[11.5px] font-semibold text-ink-soft">
+              {recipientHint}
+            </span>
+          )}
           {isReply && (
             <button
               type="button"
@@ -1188,6 +1317,24 @@ export function ComposeScreen({
           </button>
         </div>
       </div>
+
+      {signatureOpen && sender && (
+        <div className="absolute inset-0 z-50 grid place-items-center bg-scrim p-3"
+          onClick={(event) => { if (event.target === event.currentTarget) setSignatureOpen(false); }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") setSignatureOpen(false);
+            if (event.key === "Enter" || event.key === "Escape") event.stopPropagation();
+          }}>
+          <div ref={signatureDialog} role="dialog" aria-modal="true" aria-label="Signature du compte"
+            className="max-h-full w-full max-w-xl overflow-y-auto rounded-2xl bg-surface p-3 shadow-xl">
+            <div className="mb-2 flex items-center justify-between">
+              <h2 className="text-sm font-bold text-ink">Signature du compte</h2>
+              <button type="button" className="focus-ring rounded-lg px-3 py-2 text-sm font-bold text-accent-ink" onClick={() => setSignatureOpen(false)}>Terminer</button>
+            </div>
+            <SignatureEditor account={sender} />
+          </div>
+        </div>
+      )}
 
       {confirmClose && (
         <div className="absolute inset-0 z-50 grid place-items-center p-4">

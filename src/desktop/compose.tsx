@@ -3,12 +3,12 @@ import { AnimatePresence, motion } from "motion/react";
 import { Maximize2, Minimize2, PenLine, PictureInPicture2, X } from "lucide-react";
 import type { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useMailStore } from "@/lib/store";
-import { ComposeScreen } from "@/screens/compose-screen";
+import { ComposeScreen, useDraftPill } from "@/screens/compose-screen";
 import { DIconButton } from "@/desktop/ui";
 import { useEscapeLayer } from "@/desktop/escape";
 import { composeWindowUrl } from "@/lib/compose-bus";
 import { isTauriShell } from "@/lib/open-external";
-import { isHtmlEmpty } from "@/lib/rich-text";
+import { usePrefs } from "@/lib/prefs";
 import { cn } from "@/lib/utils";
 
 type Geometry = { x: number; y: number; w: number; h: number };
@@ -78,48 +78,30 @@ export function DesktopCompose() {
     setComposeDraft,
     sendDraft,
     resumeCompose,
-    minimizeCompose,
     closeCompose,
-    saveToDrafts,
     detachCompose,
     dockCompose,
     detachClosed,
     notify,
   } = useMailStore();
 
+  const prefs = usePrefs();
   const [geometry, setGeometry] = useState<Geometry>(loadGeometry);
   const [maximized, setMaximized] = useState(false);
   const { vw, vh } = viewport();
   const width = Math.min(1120, Math.round(vw * 0.94));
   const height = Math.round(vh * 0.92);
-  const panel = maximized ? { x: (vw - width) / 2, y: (vh - height) / 2, w: width, h: height } : geometry;
+  const narrow = vw < 480;
+  const dockHeight = prefs.mailDensity === "compact" ? 40 : 48;
+  const panel = narrow
+    ? { x: 0, y: maximized ? 0 : dockHeight, w: vw, h: maximized ? vh : vh - dockHeight }
+    : maximized ? { x: (vw - width) / 2, y: (vh - height) / 2, w: width, h: height } : geometry;
   const windowRef = useRef<ComposeWindowHandle | null>(null);
   const detachedRef = useRef(composeDetached);
   detachedRef.current = composeDetached;
 
-  useEscapeLayer(composeOpen && Boolean(composeDraft), minimizeCompose);
-
-  const closePillSafely = () => {
-    if (!composeDraft) {
-      closeCompose();
-      return;
-    }
-    const hasContent = Boolean(
-      composeDraft.to.trim() ||
-        composeDraft.cc.trim() ||
-        composeDraft.cci.trim() ||
-        composeDraft.subject.trim() ||
-        !isHtmlEmpty(composeDraft.body) ||
-        composeDraft.attachments?.length,
-    );
-    if (!hasContent) {
-      closeCompose();
-      return;
-    }
-    void saveToDrafts(composeDraft).then((saved) => {
-      if (saved) closeCompose();
-    });
-  };
+  const { keepDraft, minimize, closePillSafely } = useDraftPill(true);
+  useEscapeLayer(composeOpen && Boolean(composeDraft), minimize);
 
   useEffect(() => {
     try {
@@ -277,7 +259,7 @@ export function DesktopCompose() {
   };
 
   const pillClass =
-    "absolute right-6 bottom-4 z-40 flex max-w-[calc(100vw-3rem)] items-center gap-1 rounded-full border border-line py-1 pr-1 pl-3.5 glass shadow-[0_18px_44px_-26px_var(--accent)]";
+    "mx-3 my-1 flex max-w-[calc(100%-1.5rem)] shrink-0 items-center gap-1 self-end rounded-full border border-line py-1 pr-1 pl-3.5 glass";
 
   return (
     <AnimatePresence initial={false}>
@@ -325,10 +307,10 @@ export function DesktopCompose() {
           style={{ left: panel.x, top: panel.y, width: panel.w, height: panel.h }}
           className={cn(
             "absolute z-40 flex flex-col overflow-hidden border border-line bg-canvas shadow-[0_30px_80px_-40px_var(--accent)]",
-            !maximized && panel.y + panel.h === vh ? "rounded-t-[18px] border-b-0" : "rounded-[20px]",
+            narrow ? "border-0" : !maximized && panel.y + panel.h === vh ? "rounded-t-[18px] border-b-0" : "rounded-[20px]",
           )}
         >
-          {!maximized &&
+          {!maximized && !narrow &&
             HANDLES.map((handle) => (
               <div
                 key={handle.dir}
@@ -346,9 +328,9 @@ export function DesktopCompose() {
               onSend={sendDraft}
               sending={composeSending}
               sendError={composeSendError}
-              onMinimize={minimizeCompose}
+              onMinimize={minimize}
               onClose={closeCompose}
-              onHeaderPointerDown={startDrag}
+              onHeaderPointerDown={narrow ? undefined : startDrag}
               onHeaderDoubleClick={handleHeaderDoubleClick}
               headerActions={
                 <>
@@ -371,7 +353,7 @@ export function DesktopCompose() {
             />
           </div>
         </motion.div>
-      ) : composeDraft ? (
+      ) : composeDraft && keepDraft() ? (
         <motion.div
           key="compose-pill"
           data-testid="desktop-compose-pill"

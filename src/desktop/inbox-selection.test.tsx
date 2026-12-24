@@ -231,16 +231,37 @@ describe("boîte de réception · sélection multiple", () => {
     await waitFor(() => expect(screen.getByRole("status").textContent).toContain("archivés"));
   });
 
-  it("ancre la sélection au bas de la liste sans réserver de place au menu supérieur", async () => {
+  it("remplace les filtres sans recouvrir la liste puis restaure le filtre à Échap", async () => {
     await openDesktop();
+    const unread = () => screen.queryByRole("button", { name: /^Fils non lus/ });
+    fireEvent.click(unread()!);
+    const first = rows()[0]!;
+    fireEvent.click(first, { ctrlKey: true });
+    const bar = toolbar()!;
+    expect(bar.closest(".absolute")).toBeNull();
+    expect(bar.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(bar.textContent).toContain("1 fil sélectionné");
+    expect(barButton("Tout sélectionner").textContent).toBe("Tout");
+    expect(barButton("Corbeille").className).not.toContain("bg-rose-600");
+    expect(unread()).toBeNull();
+    expect(screen.getByText("1 conversation sélectionnée")).toBeTruthy();
+    expect(screen.getByText("Échap pour annuler la sélection")).toBeTruthy();
+    expect(screen.queryByText("Sélectionne un message")).toBeNull();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(unread()?.getAttribute("aria-pressed")).toBe("true");
+    expect(rows()[0]).toBe(first);
+  });
 
-    fireEvent.click(rows()[0] as HTMLElement, { ctrlKey: true });
-    await waitFor(() => expect(toolbar()).not.toBeNull());
-
-    const bar = toolbar() as HTMLElement;
-    const floatingHost = bar.closest(".absolute") as HTMLElement | null;
-    expect(floatingHost).not.toBeNull();
-    expect(floatingHost?.className).toContain("bottom-3");
-    expect(floatingHost?.className).toContain("z-30");
+  it("conserve le mail en lecture pendant une sélection de lot", async () => {
+    await openDesktop();
+    fireEvent.click(rows()[0]!);
+    const card = await screen.findByTestId("mail-reader-card");
+    fireEvent.click(rows()[1]!, { ctrlKey: true });
+    expect(toolbar()).toBeTruthy();
+    expect(screen.queryByText("1 conversation sélectionnée")).toBeNull();
+    expect(screen.getByTestId("mail-reader-card")).toBe(card);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(toolbar()).toBeNull();
+    expect(screen.getByTestId("mail-reader-card")).toBe(card);
   });
 });

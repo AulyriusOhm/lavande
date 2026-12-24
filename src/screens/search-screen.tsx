@@ -54,9 +54,11 @@ export function SearchScreen({
   const trimmed = query.trim();
 
   const { searchMails, loadMoreSearch, searchHasMore } = useMailStore();
-  const [found, setFound] = useState<Mail[]>([]);
-  const [searching, setSearching] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
+  const request = useMemo(() => ({ trimmed, scope, searchMails }), [trimmed, scope, searchMails]);
+  const [page, setPage] = useState<{ request: typeof request; mails: Mail[]; loadingMore: boolean }>();
+  const current = page?.request === request ? page : undefined;
+  const searching = Boolean(trimmed && scope !== "Contacts" && !current);
+  const loadingMore = current?.loadingMore;
 
   const rememberQuery = (value: string) => {
     const clean = value.trim();
@@ -65,47 +67,29 @@ export function SearchScreen({
   };
 
   const handleLoadMore = () => {
-    if (!trimmed || loadingMore) return;
-    setLoadingMore(true);
-    void loadMoreSearch()
-      .then((more) => {
-        setFound((current) => {
-          const seen = new Set(current.map((entry) => entry.id));
-          const extra = more.filter((entry) => !seen.has(entry.id));
-          return extra.length > 0 ? [...current, ...extra] : current;
-        });
-      })
-      .catch(() => {})
-      .finally(() => setLoadingMore(false));
+    if (!current || loadingMore) return;
+    setPage({ ...current, loadingMore: true });
+    const finish = (mails: Mail[]) => {
+      setPage((prev) => prev?.request === request ? { request, mails, loadingMore: false } : prev);
+    };
+    void loadMoreSearch().then(finish, () => finish(current.mails));
   };
 
   useEffect(() => {
-    if (!trimmed) {
-      setFound([]);
-      setSearching(false);
-      return;
-    }
-    setSearching(true);
+    if (!request.trimmed || request.scope === "Contacts") return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
-      void searchMails(trimmed, SCOPE_FILTERS[scope]).then((messages) => {
-        if (cancelled) return;
-        setFound(messages);
-        setSearching(false);
+      void request.searchMails(request.trimmed, SCOPE_FILTERS[request.scope]).then((mails) => {
+        if (!cancelled) setPage({ request, mails, loadingMore: false });
       });
     }, 250);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [trimmed, scope, searchMails]);
+  }, [request]);
 
-  const results = useMemo(() => (scope === "Contacts" ? [] : found), [found, scope]);
-
-  const threads = useMemo(
-    () => (scope === "Contacts" ? [] : buildThreads(results)),
-    [results, scope],
-  );
+  const threads = useMemo(() => buildThreads(current?.mails ?? []), [current?.mails]);
 
   const contacts = useContacts(scope === "Contacts" || trimmed === "" ? trimmed : null, 20);
 
@@ -114,7 +98,7 @@ export function SearchScreen({
     setScope("Tout");
   };
 
-  const empty = trimmed !== "" && !searching && (scope === "Contacts" ? contacts.length === 0 : results.length === 0);
+  const empty = trimmed !== "" && !searching && (scope === "Contacts" ? contacts.length === 0 : threads.length === 0);
 
   return (
     <div className="relative h-full overflow-y-auto no-scrollbar pb-32">
@@ -130,7 +114,7 @@ export function SearchScreen({
           <div className="flex h-12 flex-1 items-center gap-2.5 rounded-2xl border border-line bg-surface px-3.5 shadow-[0_8px_24px_-22px_var(--accent)] focus-within:border-accent-ring focus-within:shadow-[0_10px_28px_-18px_var(--accent)]">
             <Search className="size-4.5 shrink-0 text-ink-muted" />
             <input
-              autoFocus
+              data-initial-focus
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               aria-label="Rechercher un message ou un contact"

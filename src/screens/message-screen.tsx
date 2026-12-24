@@ -631,22 +631,6 @@ export function MessageScreen({
           </div>
         </div>
 
-        {linkedTask && linkedTaskUpdate && !readOnly ? (
-          <BlurFade delay={0.02} className="mt-3 shrink-0">
-            <TaskReplyCard
-              task={linkedTask}
-              update={linkedTaskUpdate}
-              variant="mobile"
-              showTaskTitle
-              onApplyState={(state) =>
-                applyReplyState(linkedTask, state, linkedTaskUpdate.replyId)
-              }
-              onApplyAssignee={(name) => applyReplyAssignee(linkedTask, name)}
-              onDismiss={() => dismissReplyUpdate(linkedTask, linkedTaskUpdate.replyId)}
-            />
-          </BlurFade>
-        ) : null}
-
         {leadReply && replyStatus ? (
           <BlurFade delay={0.03} className="shrink-0">
             <section
@@ -1016,6 +1000,19 @@ export function MessageScreen({
           )}
           {attachmentList(mail)}
         </article>
+
+        {linkedTask && linkedTaskUpdate && !readOnly ? (
+          <TaskReplyCard
+            className="mt-3 shrink-0"
+            task={linkedTask}
+            update={linkedTaskUpdate}
+            variant="mobile"
+            showTaskTitle
+            onApplyState={(state) => applyReplyState(linkedTask, state, linkedTaskUpdate.replyId)}
+            onApplyAssignee={(name) => applyReplyAssignee(linkedTask, name)}
+            onDismiss={() => dismissReplyUpdate(linkedTask, linkedTaskUpdate.replyId)}
+          />
+        ) : null}
       </div>
 
       {!readOnly && !confirmAnalyseInjection && (

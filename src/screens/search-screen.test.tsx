@@ -152,6 +152,16 @@ afterEach(() => {
 });
 
 describe("recherche mobile · scopes côté démon", () => {
+  it("retire immédiatement les anciens messages quand la requête change", async () => {
+    mockBackend();
+    mount();
+    fireEvent.change(input(), { target: { value: "facture" } });
+    await screen.findByText("Facture 1");
+    fireEvent.change(input(), { target: { value: "absent" } });
+    expect(screen.queryByText("Facture 1")).toBeNull();
+    expect(status()).toContain("Recherche de « absent »");
+  });
+
   it("« Non lus » envoie unread=true sans toucher au texte", async () => {
     mockBackend();
     mount();

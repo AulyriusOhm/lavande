@@ -9,6 +9,7 @@ import {
   Clock,
   Copy,
   CornerUpLeft,
+  Ellipsis,
   EyeOff,
   Columns3,
   ListChecks,
@@ -38,6 +39,7 @@ import { useTaskReplyUpdates } from "@/lib/use-task-reply-updates";
 import type { TaskReplyUpdate } from "@/lib/task-reply-updates";
 import { insertAt } from "@/lib/draft";
 import { useMailStore } from "@/lib/store";
+import { usePlanning } from "@/lib/planning-store";
 import { ALL_ENVIRONMENTS, environmentToneStyle } from "@/lib/environments";
 import {
   columnLabelFor,
@@ -56,7 +58,6 @@ import { Badge, DButton, DChip, DIconButton, PaneTitle, SectionLabel, TextArea, 
 import { SyncBadge } from "@/components/sync-badge";
 import { DesktopEnvironmentBar } from "@/components/environment-bar";
 import { AssigneePicker } from "@/components/assignee-picker";
-import { BorderBeam } from "@/components/ui/border-beam";
 import { BlurFade } from "@/components/ui/blur-fade";
 import { Avatar } from "@/components/ui/primitives";
 import { createTask } from "@/screens/new-task-sheet";
@@ -75,17 +76,16 @@ const FIELD = "mt-1.5";
 const FILTER_CHIP =
   "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[11px] font-bold transition-colors";
 
-type Selection = { kind: "task"; id: string } | { kind: "suggestion"; suggestion: MailSuggestion } | null;
+type Selection =
+  | { kind: "task"; id: string }
+  | { kind: "suggestion"; suggestion: MailSuggestion }
+  | { kind: "local" }
+  | null;
 type QuickFilter = "all" | "late" | "mail";
 type SortMode = KanbanSortMode;
 
-const COLUMN_GRID: Record<number, string> = {
-  1: "grid-cols-[repeat(1,minmax(220px,1fr))]",
-  2: "grid-cols-[repeat(2,minmax(220px,1fr))]",
-  3: "grid-cols-[repeat(3,minmax(220px,1fr))]",
-  4: "grid-cols-[repeat(4,minmax(220px,1fr))]",
-  5: "grid-cols-[repeat(5,minmax(220px,1fr))]",
-};
+const BOARD_MIN_HEIGHT = 260;
+const SUGGESTIONS_HEIGHT = 110;
 
 const DESKTOP_INPUT_CLASS =
   "focus-ring h-10 w-full rounded-xl border border-line bg-surface px-3 text-[13px] font-medium text-ink placeholder:font-medium placeholder:text-ink-muted";
@@ -142,9 +142,16 @@ export function DesktopPlanning({
   const [assigneeFilter, setAssigneeFilter] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [quickFilter, setQuickFilter] = useState<QuickFilter>("all");
-  const [listView, setListView] = useState(false);
+  const { sync } = usePlanning();
+  const controlsRef = useRef<HTMLDivElement>(null);
+  const suggestionsRef = useRef<HTMLDivElement>(null);
+  const [narrow, setNarrow] = useState(() => window.innerWidth < 1024);
+  const [short, setShort] = useState(false);
+  const [manualList, setManualList] = useState<boolean | null>(null);
+  const listView = manualList ?? narrow;
   const [sortMode, setSortMode] = useState<SortMode>(kanban.defaultSort);
-  const [suggestionsOpen, setSuggestionsOpen] = useState(kanban.showSuggestions);
+  const [manualSuggestions, setManualSuggestions] = useState<boolean | null>(null);
+  const suggestionsOpen = manualSuggestions ?? (kanban.showSuggestions && !short);
   const [quickAddState, setQuickAddState] = useState<TaskState | null>(null);
   const [quickAddTitle, setQuickAddTitle] = useState("");
   const quickAddInputRef = useRef<HTMLInputElement | null>(null);
@@ -154,8 +161,23 @@ export function DesktopPlanning({
   }, [kanban.defaultSort]);
 
   useEffect(() => {
-    setSuggestionsOpen(kanban.showSuggestions);
+    setManualSuggestions(null);
   }, [kanban.showSuggestions]);
+
+  useEffect(() => {
+    const controls = controlsRef.current;
+    const pane = controls?.parentElement;
+    if (!controls || !pane || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      setNarrow(pane.clientWidth < 1024);
+      // Mesurer hors suggestions pour que leur repli ne déclenche pas leur réouverture.
+      const fixedHeight = controls.scrollHeight - (suggestionsRef.current?.offsetHeight ?? 0);
+      setShort(pane.clientHeight - fixedHeight < BOARD_MIN_HEIGHT + SUGGESTIONS_HEIGHT);
+    });
+    observer.observe(pane);
+    observer.observe(controls);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     if (quickAddState) {
@@ -312,15 +334,15 @@ export function DesktopPlanning({
 
   const hasActiveSearchOrQuick = Boolean(searchQuery.trim()) || quickFilter !== "all";
 
-  return (
-    <div className="relative flex h-full flex-col overflow-hidden">
-      <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-5 py-4">
+  const controls = (
+    <div ref={controlsRef} className="min-h-0 overflow-y-auto">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-4 py-3">
         <PaneTitle hint={`${openTasks} ouverte${openTasks > 1 ? "s" : ""}`}>Planification</PaneTitle>
-        <DButton variant="ghost" onClick={() => setListView(!listView)}>
+        <DButton variant="ghost" className="h-8.5" onClick={() => setManualList(!listView)}>
           {listView ? <Columns3 className="size-4" /> : <ListChecks className="size-4" />}
           {listView ? "Tableau" : "Liste"}
         </DButton>
-        <DesktopEnvironmentBar variant="inline" />
+        <DesktopEnvironmentBar variant="inline" className="max-w-full" />
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-ink-muted" />
@@ -354,17 +376,27 @@ export function DesktopPlanning({
             <option value="progress">Tri : progression</option>
             <option value="title">Tri : titre</option>
           </select>
-          <SyncBadge onOpen={onOpenSync} />
+          {sync.phase === "unconfigured" ? (
+            <button
+              type="button"
+              className="focus-ring rounded-full border border-line bg-surface px-2.5 py-1 text-[11px] font-bold text-ink-soft hover:border-accent-ring"
+              aria-haspopup="dialog"
+              onClick={() => setSelection({ kind: "local" })}
+            >
+              En local
+            </button>
+          ) : (
+            <SyncBadge onOpen={onOpenSync} />
+          )}
           {taskSuggestions.length > 0 ? (
             <button
               type="button"
-              onClick={() => setSuggestionsOpen((open) => !open)}
+              onClick={() => setManualSuggestions(!suggestionsOpen)}
               aria-expanded={suggestionsOpen}
               className="focus-ring inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-accent-soft px-3 text-[11px] font-extrabold text-accent-ink transition-colors hover:bg-accent-soft/80"
             >
               <Sparkles className="size-3" strokeWidth={2.8} />
-              <span className="tabular-nums">{taskSuggestions.length}</span>
-              <span className="font-bold">{taskSuggestions.length > 1 ? "suggestions" : "suggestion"}</span>
+              <span className="tabular-nums">{taskSuggestions.length} suggestion{taskSuggestions.length > 1 ? "s" : ""}</span>
               {suggestionsOpen ? <ChevronUp className="size-3" /> : <ChevronDown className="size-3" />}
             </button>
           ) : null}
@@ -380,7 +412,7 @@ export function DesktopPlanning({
       {updatesList.length > 0 ? (
         <div
           data-testid="planning-reply-banner"
-          className="brise-wave-subtle mx-5 mt-3 flex shrink-0 flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-accent-ring/55 bg-accent-soft/35 px-4 py-2.5"
+          className="mx-4 mt-2.5 flex items-center justify-between gap-2.5 rounded-xl border border-accent-ring/55 bg-accent-soft/35 px-3 py-1.5"
         >
           <div className="flex min-w-0 items-center gap-2.5">
             <span className="grid size-7 shrink-0 place-items-center rounded-xl bg-accent/15 text-accent-ink">
@@ -403,7 +435,7 @@ export function DesktopPlanning({
       ) : null}
 
       {taskSuggestions.length > 0 && suggestionsOpen ? (
-        <div className="mt-3.5 flex shrink-0 gap-2.5 overflow-x-auto px-5 pb-1">
+        <div ref={suggestionsRef} className="flex gap-2.5 overflow-x-auto px-4 pt-2.5">
           {taskSuggestions.map((suggestion, index) => (
             <motion.article
               key={suggestion.id}
@@ -411,9 +443,8 @@ export function DesktopPlanning({
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.3, delay: index * 0.05, ease: [0.22, 1, 0.36, 1] }}
-              className="brise-wave relative w-[276px] shrink-0 rounded-[20px] border border-dashed border-accent-ring/70 bg-accent-soft/40 p-3 transition-colors duration-200 hover:border-accent-ring hover:bg-accent-soft/70"
+              className="min-w-0 max-w-[420px] flex-[1_0_288px] rounded-[13px] border border-line bg-surface px-3 py-2.5 transition-colors hover:border-accent-ring"
             >
-              {index === 0 ? <BorderBeam /> : null}
               <button
                 type="button"
                 onClick={() => setSelection({ kind: "suggestion", suggestion })}
@@ -422,7 +453,7 @@ export function DesktopPlanning({
                 <span className="flex items-center gap-1.5">
                   <span
                     data-testid="suggestion-account"
-                    className="inline-flex h-[20px] shrink-0 items-center rounded-full bg-surface px-1.5 text-[10.5px] font-extrabold whitespace-nowrap text-accent-ink"
+                    className="max-w-1/2 truncate px-1.5 text-[10.5px] font-extrabold text-accent-ink"
                   >
                     {sourceAccountLabel(accounts, suggestion.account)}
                   </span>
@@ -438,19 +469,11 @@ export function DesktopPlanning({
                   ) : null}
                   <span className="truncate text-[11px] font-bold text-ink">{suggestion.from}</span>
                 </span>
-                <span className="mt-1 line-clamp-2 block text-[11.5px] leading-snug font-medium text-ink-muted">
-                  {suggestion.subject}
-                </span>
-                <span className="mt-1.5 block text-[13px] leading-tight font-extrabold tracking-[-0.02em] text-ink">
+                <span className="mt-1 block truncate text-[13px] leading-tight font-extrabold tracking-[-0.02em] text-ink">
                   {suggestion.proposal}
                 </span>
-                {suggestion.due ? (
-                  <span data-testid="suggestion-due" className="mt-2 flex items-center gap-1.5">
-                    <Badge tone={DUE_TONE[suggestion.dueTone]}>{suggestion.due}</Badge>
-                  </span>
-                ) : null}
               </button>
-              <div className="mt-2.5 flex items-center gap-1.5">
+              <div className="mt-2 flex items-center gap-1.5">
                 <DButton
                   size="sm"
                   variant="soft"
@@ -476,6 +499,13 @@ export function DesktopPlanning({
                 >
                   <EyeOff className="size-3.5" />
                 </DIconButton>
+                {suggestion.due ? (
+                  <span data-testid="suggestion-due" className="ml-auto min-w-0">
+                    <Badge tone={DUE_TONE[suggestion.dueTone]} className="block truncate">
+                      {suggestion.due}
+                    </Badge>
+                  </span>
+                ) : null}
               </div>
             </motion.article>
           ))}
@@ -483,7 +513,7 @@ export function DesktopPlanning({
       ) : null}
 
       {(lateCount > 0 || mailLinkedCount > 0 || hasActiveSearchOrQuick) ? (
-        <div className="mt-3 flex shrink-0 flex-wrap items-center gap-1.5 px-5">
+        <div className="mt-2.5 flex flex-wrap items-center gap-1.5 px-4">
           {lateCount > 0 || quickFilter === "late" ? (
             <button
               type="button"
@@ -535,7 +565,7 @@ export function DesktopPlanning({
       ) : null}
 
       {assignees.length > 0 ? (
-        <div className="mt-2.5 flex shrink-0 flex-wrap items-center gap-1.5 px-5">
+        <div className="mt-2.5 flex items-center gap-1.5 overflow-x-auto px-4">
           <button
             type="button"
             onClick={() => setAssigneeFilter(null)}
@@ -569,11 +599,20 @@ export function DesktopPlanning({
           ))}
         </div>
       ) : null}
+    </div>
+  );
 
+  return (
+    <div className="relative flex h-full flex-col overflow-hidden">
+      {controls}
       <div
+        style={{
+          minHeight: `min(${BOARD_MIN_HEIGHT}px, 65%)`,
+          gridTemplateColumns: listView ? undefined : `repeat(${visibleStates.length}, minmax(188px, 1fr))`,
+        }}
         className={cn(
-          "min-h-0 flex-1 gap-3 px-5 py-[18px]",
-          listView ? "space-y-3 overflow-y-auto" : ["grid overflow-x-auto", COLUMN_GRID[visibleStates.length] ?? COLUMN_GRID[5]],
+          "flex-1 gap-2.5 p-3.5",
+          listView ? "space-y-3 overflow-y-auto" : "grid grid-rows-1 overflow-x-auto",
         )}
       >
         {visibleStates.map((state, colIndex) => {
@@ -603,7 +642,7 @@ export function DesktopPlanning({
               onDragLeave={() => setOver((current) => (current === state.id ? null : current))}
               onDrop={(event) => drop(event, state.id)}
               className={cn(
-                "flex min-h-0 flex-col rounded-[18px] border p-2.5 transition-colors duration-150",
+                "flex min-h-0 min-w-0 flex-col rounded-[13px] border p-1 transition-colors duration-150",
                 active
                   ? "border-accent-ring bg-accent-soft/60 shadow-[0_18px_40px_-34px_var(--accent)]"
                   : wipExceeded
@@ -611,9 +650,11 @@ export function DesktopPlanning({
                     : "border-transparent bg-reader-canvas [.amoled_&]:border-line",
               )}
             >
-              <div className="flex items-center gap-1.5 px-1.5 pt-0.5 pb-2">
+              <div className="flex shrink-0 items-center gap-1.5 px-1 pt-0.5 pb-2">
                 <span className={cn("size-2 shrink-0 rounded-full", state.dot)} />
-                <h2 className="truncate text-[13px] font-bold text-ink">{colLabel}</h2>
+                <h2 className="line-clamp-2 text-[13px] leading-tight font-bold wrap-anywhere text-ink" title={colLabel}>
+                  {colLabel}
+                </h2>
                 {columnLate > 0 ? (
                   <span
                     title={`${columnLate} en retard`}
@@ -701,7 +742,7 @@ export function DesktopPlanning({
                   </div>
                 </form>
               ) : null}
-              <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-0.5">
+              <div className={cn("flex flex-col gap-2", !listView && "min-h-0 flex-1 overflow-y-auto")}>
                 {columnTasks.map((task, index) => (
                   <TaskCard
                     key={task.id}
@@ -759,6 +800,15 @@ export function DesktopPlanning({
           );
         })}
       </div>
+
+      {selection?.kind === "local" ? (
+        <Panel label="En local" onClose={() => setSelection(null)}>
+          <p className="text-[13px] leading-relaxed text-ink">
+            Tes tâches sont enregistrées sur cet appareil. Elles ne sont pas synchronisées avec tes autres appareils.
+          </p>
+          <DButton className="mt-4" onClick={onOpenSync}>Ouvrir les réglages</DButton>
+        </Panel>
+      ) : null}
 
       {selectedTask ? (
         <TaskDetail
@@ -846,20 +896,33 @@ function TaskCard({
 }) {
   const done = task.state === "done";
   const compact = density === "compact";
+  const [expanded, setExpanded] = useState(false);
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const hasActions = Boolean(onRetreat || onAdvance || onMarkDone);
   const subtasks = task.subtasks ?? [];
   const doneCount = subtasks.filter((subtask) => subtask.done).length;
 
   return (
-    <BlurFade delay={Math.min(index, 8) * 0.04} yOffset={8}>
+    <BlurFade className="shrink-0" delay={Math.min(index, 8) * 0.04} yOffset={8}>
       <div
         draggable
         data-task-id={task.id}
         data-density={density}
         onDragStart={onDragStart}
         onDragEnd={onDragEnd}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setExpanded(false);
+        }}
+        onKeyDown={(event) => {
+          if (expanded && event.key === "Escape") {
+            event.stopPropagation();
+            setExpanded(false);
+            moreRef.current?.focus();
+          }
+        }}
         className={cn(
           "group relative w-full cursor-grab rounded-[13px] border border-line bg-surface text-left transition-[border-color,box-shadow,background-color,transform] duration-200 active:cursor-grabbing",
-          compact ? "px-2.5 py-2" : "px-3 py-2.5",
+          compact ? "px-2 py-1.5" : "p-2.5",
           dragging
             ? "rotate-[-0.75deg] border-accent-ring opacity-70 shadow-[0_22px_44px_-26px_var(--accent)]"
             : "hover:-translate-y-px hover:border-accent-ring hover:shadow-[0_16px_34px_-28px_var(--accent)]",
@@ -868,16 +931,17 @@ function TaskCard({
       >
         <button
           type="button"
+          id={`planning-task-${task.id}`}
           data-testid="task-card"
           data-task-id={task.id}
           data-density={density}
           onClick={onOpen}
           className="focus-ring block w-full rounded-xl text-left"
         >
-          <span className="flex items-start gap-2">
+          <span className={cn("flex items-start gap-1.5", hasActions && "pr-6")}>
             <span
               className={cn(
-                "min-w-0 flex-1 text-[12.5px] leading-snug font-extrabold tracking-[-0.02em]",
+                "line-clamp-2 min-w-0 flex-1 text-[12.5px] leading-snug font-extrabold tracking-[-0.02em] wrap-anywhere",
                 done ? "text-ink-muted line-through" : "text-ink",
               )}
             >
@@ -925,9 +989,9 @@ function TaskCard({
               </span>
             ) : null}
             {environmentName ? (
-              <span className="inline-flex items-center gap-1 rounded-full bg-surface-2 px-1.5 py-0.5 text-[10px] font-bold text-ink-soft">
-                {environmentDot ? <span className={cn("size-1.5 rounded-full", environmentDot)} /> : null}
-                {environmentName}
+              <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-surface-2 px-1.5 py-0.5 text-[10px] font-bold text-ink-soft">
+                {environmentDot ? <span className={cn("size-1.5 shrink-0 rounded-full", environmentDot)} /> : null}
+                <span className="truncate">{environmentName}</span>
               </span>
             ) : null}
             {replyUpdate ? (
@@ -951,8 +1015,26 @@ function TaskCard({
             ) : null}
           </span>
         </button>
-        {(onRetreat || onAdvance || onMarkDone) ? (
-          <div className="mt-2 flex items-center justify-end gap-1 border-t border-line/60 pt-1.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100">
+        {hasActions ? (
+          <button
+            ref={moreRef}
+            type="button"
+            aria-label={`Plus d’actions pour « ${task.title} »`}
+            title="Plus d’actions"
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}
+            className="focus-ring absolute top-1 right-1 grid size-6 place-items-center rounded-lg text-ink-muted hover:bg-surface-2 hover:text-ink"
+          >
+            <Ellipsis className="size-4" />
+          </button>
+        ) : null}
+        {hasActions ? (
+          <div className={cn(
+            "flex items-center justify-end gap-1",
+            expanded
+              ? "mt-2 flex-wrap"
+              : "pointer-events-none absolute right-1 bottom-1 rounded-full bg-surface opacity-0 shadow-sm transition-opacity group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100",
+          )}>
             {onRetreat && prevLabel ? (
               <button
                 type="button"
@@ -962,10 +1044,10 @@ function TaskCard({
                   event.stopPropagation();
                   onRetreat();
                 }}
-                className="focus-ring mr-auto inline-flex h-6 cursor-pointer items-center gap-1 rounded-full bg-surface-2 px-2 text-[10px] font-bold text-ink-soft transition-colors hover:bg-accent-soft hover:text-accent-ink"
+                className="focus-ring mr-auto inline-flex h-6 max-w-full cursor-pointer items-center gap-1 rounded-full bg-surface-2 px-1.5 text-[10px] font-bold text-ink-soft transition-colors hover:bg-accent-soft hover:text-accent-ink"
               >
-                <ArrowLeft className="size-2.5" strokeWidth={2.8} />
-                <span>{prevLabel}</span>
+                <ArrowLeft className="size-3 shrink-0" strokeWidth={2.8} />
+                {expanded && <span className="truncate">{prevLabel}</span>}
               </button>
             ) : null}
             {onAdvance && nextLabel ? (
@@ -977,10 +1059,10 @@ function TaskCard({
                   event.stopPropagation();
                   onAdvance();
                 }}
-                className="focus-ring inline-flex h-6 cursor-pointer items-center gap-1 rounded-full bg-surface-2 px-2 text-[10px] font-bold text-ink-soft transition-colors hover:bg-accent-soft hover:text-accent-ink"
+                className="focus-ring inline-flex h-6 max-w-full cursor-pointer items-center gap-1 rounded-full bg-surface-2 px-1.5 text-[10px] font-bold text-ink-soft transition-colors hover:bg-accent-soft hover:text-accent-ink"
               >
-                <span>{nextLabel}</span>
-                <ArrowRight className="size-2.5" strokeWidth={2.8} />
+                {expanded && <span className="truncate">{nextLabel}</span>}
+                <ArrowRight className="size-3 shrink-0" strokeWidth={2.8} />
               </button>
             ) : null}
             {onMarkDone && task.state !== "review" ? (
@@ -992,9 +1074,10 @@ function TaskCard({
                   event.stopPropagation();
                   onMarkDone();
                 }}
-                className="focus-ring grid size-6 cursor-pointer place-items-center rounded-full bg-emerald-500/12 text-emerald-700 transition-colors hover:bg-emerald-500/20 dark:text-emerald-300"
+                className="focus-ring inline-flex h-6 cursor-pointer items-center gap-1 rounded-full bg-emerald-500/12 px-1.5 text-[10px] font-bold text-emerald-700 transition-colors hover:bg-emerald-500/20 dark:text-emerald-300"
               >
                 <Check className="size-3" strokeWidth={3} />
+                {expanded && "Marquer fait"}
               </button>
             ) : null}
           </div>
@@ -1415,7 +1498,7 @@ function SuggestionDetail({
               </span>
               <p className="min-w-0 truncate text-[12px] font-bold text-ink">{suggestion.from}</p>
             </div>
-            <p className="mt-0.5 line-clamp-2 text-[11.5px] font-medium text-ink-muted">{suggestion.subject}</p>
+            <p className="mt-0.5 text-[11.5px] font-medium wrap-anywhere text-ink-muted">{suggestion.subject}</p>
           </div>
           {suggestion.due ? <Badge tone={DUE_TONE[suggestion.dueTone]}>{suggestion.due}</Badge> : null}
         </div>
@@ -1458,9 +1541,16 @@ export function NewTaskDialog({
   onClose: () => void;
 }) {
   const { setTasks, notify } = useMailStore();
+  const createdId = useRef<string | null>(null);
+  useEffect(() => {
+    if (open || !createdId.current) return;
+    document.getElementById(`planning-task-${createdId.current}`)?.focus();
+    createdId.current = null;
+  }, [open]);
   if (!open) return null;
 
   const submit = (task: Task) => {
+    createdId.current = task.id;
     setTasks((current) => createTask(current, task));
     notify("Tâche créée");
     onClose();
@@ -1523,7 +1613,7 @@ function NewTaskForm({
   };
 
   return (
-    <div className="absolute inset-0 z-40 grid place-items-center">
+    <div className="absolute inset-0 z-40 grid grid-cols-1 grid-rows-1 place-items-center p-3">
       <button
         type="button"
         aria-label="Fermer la fenêtre"
@@ -1538,9 +1628,9 @@ function NewTaskForm({
         initial={{ opacity: 0, y: 10, scale: 0.97 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-        className="relative max-h-[calc(100%-32px)] w-[520px] max-w-[calc(100%-32px)] overflow-y-auto rounded-[26px] border border-line bg-surface p-5 shadow-[0_44px_96px_-48px_var(--accent)]"
+        className="relative max-h-full w-full max-w-[520px] min-w-0 overflow-y-auto rounded-[18px] border border-line bg-surface px-4 py-3.5 shadow-[0_44px_96px_-48px_var(--accent)] sm:rounded-[26px] sm:p-5 [&_input]:min-w-0 [&_textarea]:min-w-0"
       >
-        <div className="flex items-baseline justify-between gap-3">
+        <div className="flex items-center justify-between gap-3">
           <h2 className="text-[19px] leading-tight font-extrabold tracking-[-0.035em] text-ink">
             Nouvelle tâche
           </h2>
@@ -1571,13 +1661,16 @@ function NewTaskForm({
         </label>
         <TextInput
           id="new-task-title"
-          autoFocus
+          data-initial-focus
           className={FIELD}
           value={title}
           placeholder="Relancer Marc pour les accès serveur"
           onChange={(event) => setTitle(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter") submit();
+            if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+            // Ne pas activer aussi la carte qui reçoit le focus après la création.
+            event.preventDefault();
+            submit();
           }}
         />
 
@@ -1626,15 +1719,20 @@ function NewTaskForm({
         />
 
         <p className={cn(LABEL, "mt-4")}>État</p>
-        <div className="mt-1.5 flex flex-wrap gap-1.5">
+        <div className="mt-1.5 flex flex-wrap gap-1 max-sm:max-w-[320px] sm:gap-1.5">
           {visibleKanbanStates(kanban).map((entry) => {
             const active = entry.id === state;
             return (
-              <DChip key={entry.id} active={active} onClick={() => setState(entry.id)}>
+              <DChip
+                key={entry.id}
+                active={active}
+                className="max-w-full max-sm:h-7 max-sm:px-2"
+                onClick={() => setState(entry.id)}
+              >
                 <span
                   className={cn("size-1.5 rounded-full", active ? "bg-accent-contrast/80" : entry.dot)}
                 />
-                {columnLabelFor(kanban, entry.id)}
+                <span className="truncate">{columnLabelFor(kanban, entry.id)}</span>
               </DChip>
             );
           })}
@@ -1651,14 +1749,14 @@ function NewTaskForm({
                 const active = environment === env.id;
                 const style = environmentToneStyle(env.tone);
                 return (
-                  <DChip key={env.id} active={active} onClick={() => setEnvironment(env.id)}>
+                  <DChip key={env.id} active={active} className="max-w-full" onClick={() => setEnvironment(env.id)}>
                     <span
                       className={cn(
                         "size-1.5 rounded-full",
                         active ? "bg-accent-contrast/80" : style.dot,
                       )}
                     />
-                    {env.name}
+                    <span className="truncate">{env.name}</span>
                   </DChip>
                 );
               })}
@@ -1671,13 +1769,13 @@ function NewTaskForm({
         </label>
         <TextArea
           id="new-task-description"
-          className={cn(FIELD, "h-20")}
+          className={cn(FIELD, "block h-[58px] sm:h-20")}
           value={description}
           placeholder="Contexte, liens, pièces jointes…"
           onChange={(event) => setDescription(event.target.value)}
         />
 
-        <div className="mt-5 flex items-center justify-end gap-2">
+        <div className="mt-4 flex items-center justify-end gap-2">
           <DButton variant="plain" onClick={onClose}>
             Annuler
           </DButton>

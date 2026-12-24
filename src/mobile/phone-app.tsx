@@ -38,12 +38,14 @@ import { EventDetailSheet } from "@/screens/event-detail-sheet";
 import { SettingsScreen as SettingsView } from "@/screens/settings-screen";
 import { copyConversation } from "@/lib/copy-conversation";
 import { MessageScreen } from "@/screens/message-screen";
-import { ComposeScreen } from "@/screens/compose-screen";
+import { ComposeScreen, useDraftPill } from "@/screens/compose-screen";
+import { hasEscapeLayer } from "@/desktop/escape";
 import { cleanupScope } from "@/lib/cleanup";
 import { CleanupScreen } from "@/screens/cleanup-screen";
 import { ThreadSummary } from "@/components/thread-summary";
 import { PgpScreen } from "@/screens/pgp-screen";
 import { Notice } from "@/components/ui/notice";
+import { useFocusTrap } from "@/components/ui/modal-dialog";
 import { conflictingIds, type CalendarEvent } from "@/lib/calendar";
 import type { Mail } from "@/lib/mail";
 import { caldavSourceIdOf, useCalendars, isExternalCalendar } from "@/lib/calendars";
@@ -88,6 +90,21 @@ const OVERLAY_STATE = { lavandeOverlay: true };
 const SLIDE_TRANSITION = { duration: 0.26, ease: [0.22, 1, 0.36, 1] } as const;
 
 export function PhoneApp({ native }: { native?: boolean }) {
+  const { notify } = useMailStore();
+  useGoogleCalendarAutoAttach(notify);
+  useZimbraCalendarAutoAttach(notify);
+  useZimbraContactsAutoSync();
+  useAiSync();
+  return <PhoneLayout native={native} />;
+}
+
+export function PhoneLayout({ native, desktopView, onDesktopViewChange, onDialogChange }: {
+  native?: boolean;
+  desktopView?: TabId;
+  onDesktopViewChange?: (view: TabId) => void;
+  onDialogChange?: (open: boolean) => void;
+}) {
+  const desktop = desktopView !== undefined;
   const prefs = usePrefs();
   const { calendarEnabled, planningEnabled } = prefs;
   const {
@@ -99,7 +116,7 @@ export function PhoneApp({ native }: { native?: boolean }) {
     suggestions,
     events,
     selectedDate,
-    openMail,
+    openMail: currentMail,
     openThread: loadedThread,
     notices,
     composeOpen,
@@ -130,9 +147,7 @@ export function PhoneApp({ native }: { native?: boolean }) {
     fetchBody,
     resumeDraft,
     openComposer,
-    minimizeCompose,
     closeCompose,
-    saveToDrafts,
     replyTo,
     forwardMail,
     sendDraft,
@@ -166,9 +181,12 @@ export function PhoneApp({ native }: { native?: boolean }) {
     [calendarEnabled, planningEnabled],
   );
 
-  const [tab, setTab] = useState<TabId>(
+  const [mobileTab, setMobileTab] = useState<TabId>(
     () => order.find((id) => id === window.location.hash.slice(1)) ?? "inbox",
   );
+  const tab = desktopView ?? mobileTab;
+  const setTab = onDesktopViewChange ?? setMobileTab;
+  const openMail = desktop && tab !== "inbox" ? null : currentMail;
   const [searchOpen, setSearchOpen] = useState(false);
   const [pgpOpen, setPgpOpen] = useState(false);
   const [accountsOpen, setAccountsOpen] = useState(false);
@@ -190,15 +208,17 @@ export function PhoneApp({ native }: { native?: boolean }) {
   // Un message lu par UID peut précéder à la fois sa liste et son fil complet.
   const [notificationTarget, setNotificationTarget] = useState<MailNotificationTarget | null>(null);
   const openThread = useMemo(() => {
-    if (loadedThread || !openMail || !notificationTarget) return loadedThread;
+    if (loadedThread || !openMail) return loadedThread;
+    if (desktop) return buildThreads([openMail])[0];
+    if (!notificationTarget) return;
     if (findNotificationMail([openMail], notificationTarget)) return buildThreads([openMail])[0];
-  }, [loadedThread, openMail, notificationTarget]);
+  }, [desktop, loadedThread, openMail, notificationTarget]);
 
   const notificationRef = useRef({ openNotificationTarget, refreshInbox, account, setFolder });
   notificationRef.current = { openNotificationTarget, refreshInbox, account, setFolder };
 
   useEffect(() => {
-    if (mode !== "api" || phase !== "ready") return;
+    if (desktop || mode !== "api" || phase !== "ready") return;
     let controller = new AbortController();
     let running = false;
     let again = false;
@@ -260,7 +280,7 @@ export function PhoneApp({ native }: { native?: boolean }) {
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
     };
-  }, [mode, phase, closeMessage]);
+  }, [desktop, mode, phase, closeMessage, setTab]);
 
   const decisionIndex = useMemo(() => indexDecisions(decisions), [decisions]);
   const openMailDecision = useMemo(() => {
@@ -329,7 +349,7 @@ export function PhoneApp({ native }: { native?: boolean }) {
 
   useEffect(() => {
     if (!order.includes(tab)) setTab("inbox");
-  }, [order, tab]);
+  }, [order, tab, setTab]);
 
   const closeTaskDraft = useCallback(() => {
     setTaskDraftOpen(false);
@@ -350,11 +370,12 @@ export function PhoneApp({ native }: { native?: boolean }) {
     setInboxActive(tab === "inbox" && !pgpOpen && !mcpOpen && !cleanupOpen);
   }, [cleanupOpen, mcpOpen, pgpOpen, setInboxActive, tab]);
 
+  const { keepDraft, minimize, closePillSafely } = useDraftPill(desktop);
   const layers: [boolean, () => void][] = [
     [helpOpen, () => setHelpOpen(false)],
     [Boolean(removeTarget), cancelRemoveAccount],
     [connectOpen, closeConnect],
-    [composeOpen, minimizeCompose],
+    [composeOpen, minimize],
     [Boolean(eventEdit), () => closeEventDraft()],
     [eventDraftOpen, () => closeEventDraft()],
     [Boolean(eventDetail), () => setEventDetail(null)],
@@ -370,7 +391,16 @@ export function PhoneApp({ native }: { native?: boolean }) {
     [mcpOpen, () => setMcpOpen(false)],
     [searchOpen, () => setSearchOpen(false)],
   ];
+  const searchDialog = useRef<HTMLDivElement>(null);
+  const taskDialog = useRef<HTMLDivElement>(null);
+  const eventDialog = useRef<HTMLDivElement>(null);
+  useFocusTrap(searchDialog, searchOpen && !openMail && !composeOpen);
+  useFocusTrap(taskDialog, taskDraftOpen);
+  useFocusTrap(eventDialog, eventDraftOpen || Boolean(eventEdit));
+
   const depth = layers.filter(([open]) => open).length;
+  const hasLocalOverlay = depth > (openMail ? 1 : 0);
+  useEffect(() => onDialogChange?.(hasLocalOverlay), [onDialogChange, hasLocalOverlay]);
   const layerStack = useRef(layers);
   layerStack.current = layers;
   const depthRef = useRef(depth);
@@ -384,7 +414,7 @@ export function PhoneApp({ native }: { native?: boolean }) {
     const closeTop = () => layerStack.current.find(([open]) => open)?.[1]();
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || depthRef.current === 0) return;
+      if (event.defaultPrevented || event.key !== "Escape" || depthRef.current === 0 || hasEscapeLayer()) return;
       event.preventDefault();
       closeTop();
     };
@@ -405,14 +435,15 @@ export function PhoneApp({ native }: { native?: boolean }) {
     };
 
     window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("popstate", onPopState);
+    if (!desktop) window.addEventListener("popstate", onPopState);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("popstate", onPopState);
     };
-  }, []);
+  }, [desktop]);
 
   useEffect(() => {
+    if (desktop) return;
     if (depth === 0) {
       if (!sentinel.current) return;
       sentinel.current = false;
@@ -423,15 +454,16 @@ export function PhoneApp({ native }: { native?: boolean }) {
     if (sentinel.current || awaitingBack.current) return;
     sentinel.current = true;
     window.history.pushState(OVERLAY_STATE, "");
-  }, [depth]);
+  }, [depth, desktop]);
 
   const changeTab = useCallback((next: TabId) => {
     haptic("light");
     setTab(next);
     setMovingTask(null);
-  }, []);
+  }, [setTab]);
 
   useEffect(() => {
+    if (desktop) return;
     const closeTop = () => layerStack.current.find(([open]) => open)?.[1]();
 
     return onAndroidBack(() => {
@@ -446,11 +478,14 @@ export function PhoneApp({ native }: { native?: boolean }) {
       }
       void import("@tauri-apps/plugin-process").then(({ exit }) => exit(0));
     });
-  }, [changeTab]);
+  }, [changeTab, desktop]);
 
   const openAccounts = useCallback(() => setAccountsOpen(true), []);
   const openFolders = useCallback(() => setFoldersOpen(true), []);
-  const openSearch = useCallback(() => setSearchOpen(true), []);
+  const openSearch = useCallback(() => {
+    closeMessage();
+    setSearchOpen(true);
+  }, [closeMessage]);
   const openPgp = useCallback(() => setPgpOpen(true), []);
   const openMcp = useCallback(() => setMcpOpen(true), []);
   const openCleanup = useCallback(() => setCleanupOpen(true), []);
@@ -575,10 +610,6 @@ export function PhoneApp({ native }: { native?: boolean }) {
   const widgetEvents = useMemo(() => [...events, ...externalEvents], [events, externalEvents]);
   useMutedAccountsSync(accounts, prefs.perimeters);
   useWidgetAgendaSync(widgetEvents, calendars);
-  useGoogleCalendarAutoAttach(notify);
-  useZimbraCalendarAutoAttach(notify);
-  useZimbraContactsAutoSync();
-  useAiSync();
 
   const shortcutActions = useMemo(
     () => ({
@@ -659,9 +690,9 @@ export function PhoneApp({ native }: { native?: boolean }) {
     >
       <BackendBanner />
       <ReadOnlyBanner />
-      <div className="relative flex-1 overflow-hidden" data-testid="tab-pane">
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden" data-testid="tab-pane">
         <div
-          className="flex h-full w-full will-change-transform transition-transform duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
+          className="flex min-h-0 w-full flex-1 will-change-transform transition-transform duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
           style={{ transform: `translate3d(${-index * 100}%, 0, 0)` }}
         >
           {order.map((id) => (
@@ -698,6 +729,7 @@ export function PhoneApp({ native }: { native?: boolean }) {
                   onAcceptSuggestion={openEventDraft}
                   onDismissSuggestion={dismissSuggestion}
                   onOpenEvent={openEvent}
+                  initialDate={selectedDate}
                   onSelectedDateChange={setSelectedDate}
                 />
               )}
@@ -728,10 +760,11 @@ export function PhoneApp({ native }: { native?: boolean }) {
           ))}
         </div>
 
-        {composeDraft && !composeOpen && (
+        {composeDraft && !composeOpen && (!desktop || keepDraft()) && (
           <div
             className={cn(
-              "pointer-events-none absolute inset-x-0 bottom-[22px] z-[24] flex justify-center px-3",
+              "pointer-events-none z-[24] flex justify-center px-3",
+              desktop ? "shrink-0 py-1" : "absolute inset-x-0 bottom-[22px]",
               tab !== "settings" && !readOnly && "pr-[85px]",
             )}
           >
@@ -746,23 +779,7 @@ export function PhoneApp({ native }: { native?: boolean }) {
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  const hasContent = Boolean(
-                    composeDraft.to.trim() ||
-                      composeDraft.cc.trim() ||
-                      composeDraft.cci.trim() ||
-                      composeDraft.subject.trim() ||
-                      composeDraft.body.trim() ||
-                      composeDraft.attachments?.length,
-                  );
-                  if (!hasContent) {
-                    closeCompose();
-                    return;
-                  }
-                  void saveToDrafts(composeDraft).then((saved) => {
-                    if (saved) closeCompose();
-                  });
-                }}
+                onClick={closePillSafely}
                 aria-label="Fermer le brouillon"
                 className="focus-ring relative grid size-8 shrink-0 place-items-center rounded-full text-ink-muted transition-colors before:absolute before:-inset-1.5 before:rounded-full before:content-[''] hover:bg-surface-2 hover:text-ink"
               >
@@ -1068,6 +1085,7 @@ export function PhoneApp({ native }: { native?: boolean }) {
           {searchOpen && (
             <motion.div
               key="search"
+              ref={searchDialog} role="dialog" aria-modal="true" aria-label="Recherche"
               className="absolute inset-0 z-30 bg-topbar-bg will-change-transform"
               initial={{ opacity: 0, y: 24 }}
               animate={{ opacity: 1, y: 0 }}
@@ -1175,6 +1193,8 @@ export function PhoneApp({ native }: { native?: boolean }) {
           {eventDraftOpen || eventEdit ? (
             <motion.div
               key="newevent-sheet"
+              ref={eventDialog} role="dialog" aria-modal="true"
+              aria-label={eventEdit ? "Modifier le rendez-vous" : "Nouveau rendez-vous"}
               className="absolute inset-x-0 bottom-0 top-16 z-[45] overflow-hidden rounded-t-[32px] border-t border-line bg-canvas shadow-[0_-8px_24px_-8px_rgba(40,20,80,0.24)] will-change-transform"
               initial={{ y: "100%" }}
               animate={{ y: 0 }}
@@ -1248,6 +1268,7 @@ export function PhoneApp({ native }: { native?: boolean }) {
           {taskDraftOpen ? (
             <motion.div
               key="newtask-sheet"
+              ref={taskDialog} role="dialog" aria-modal="true" aria-label="Nouvelle tâche"
               className="absolute inset-x-0 bottom-0 top-16 z-[45] overflow-hidden rounded-t-[32px] border-t border-line bg-canvas shadow-[0_-8px_24px_-8px_rgba(40,20,80,0.24)] will-change-transform"
               initial={{ y: "100%" }}
               animate={{ y: 0 }}
@@ -1292,7 +1313,7 @@ export function PhoneApp({ native }: { native?: boolean }) {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={SLIDE_TRANSITION}
-              onClick={minimizeCompose}
+              onClick={minimize}
             />
           ) : null}
           {composeOpen && composeDraft ? (
@@ -1311,7 +1332,7 @@ export function PhoneApp({ native }: { native?: boolean }) {
                 onSend={sendDraft}
                 sending={composeSending}
                 sendError={composeSendError}
-                onMinimize={minimizeCompose}
+                onMinimize={minimize}
                 onClose={closeCompose}
               />
             </motion.div>

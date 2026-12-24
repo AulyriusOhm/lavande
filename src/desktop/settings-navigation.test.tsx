@@ -114,7 +114,8 @@ function renderSettings() {
 }
 
 const nav = () => screen.getByRole("navigation", { name: "Sections des réglages" });
-const compactNav = () => screen.getByRole("navigation", { name: "Sections des réglages · compact" });
+const sidebarGroups = () => within(nav()).getAllByRole("group").filter((node) => node.tagName !== "OPTGROUP");
+const compactNav = () => screen.getByRole<HTMLSelectElement>("combobox", { name: "Rubrique des réglages" });
 const search = () => screen.getByRole("textbox", { name: "Rechercher un réglage" });
 const mountedAnchors = () => Array.from(document.querySelectorAll("[id^='reglages-']")).map((node) => node.id);
 
@@ -122,7 +123,7 @@ describe("Réglages · sommaire groupé", () => {
   it("range les sections en neuf groupes nommés, dans l'ordre acté", () => {
     renderSettings();
 
-    const groups = within(nav()).getAllByRole("group");
+    const groups = sidebarGroups();
     expect(groups.map((group) => group.getAttribute("aria-label"))).toEqual(GROUPS);
     groups.forEach((group, index) => {
       expect(within(group).getByText(GROUPS[index], { selector: "p" })).toBeTruthy();
@@ -133,7 +134,7 @@ describe("Réglages · sommaire groupé", () => {
     renderSettings();
 
     await waitFor(() => {
-      const groups = within(nav()).getAllByRole("group");
+      const groups = sidebarGroups();
       const mapping = Object.fromEntries(
         groups.map((group) => [
           group.getAttribute("aria-label"),
@@ -176,16 +177,16 @@ describe("Réglages · une page à la fois", () => {
     expect(scrolled).toEqual([]);
   });
 
-  it("offre les mêmes pages en chips compactes", async () => {
+  it("garde la recherche et la rubrique active dans le sélecteur compact", async () => {
     renderSettings();
-
-    await waitFor(() =>
-      expect(within(compactNav()).getAllByRole("button").map((chip) => chip.textContent)).toEqual(
-        SECTIONS.map((section) => section.label),
-      ),
-    );
-
-    fireEvent.click(within(compactNav()).getByRole("button", { name: "Mise à jour" }));
+    await waitFor(() => expect(Array.from(compactNav().options, (option) => option.label)).toEqual(SECTIONS.map((s) => s.label)));
+    fireEvent.click(within(nav()).getByRole("button", { name: "Notifications" }));
+    expect(compactNav().value).toBe("notifications");
+    fireEvent.change(search(), { target: { value: "caldav" } });
+    expect(compactNav().options).toHaveLength(2);
+    fireEvent.keyDown(search(), { key: "Enter" });
+    expect(compactNav().value).toBe("calendriers");
+    fireEvent.change(compactNav(), { target: { value: "mise-a-jour" } });
     expect(mountedAnchors()).toEqual(["reglages-mise-a-jour"]);
   });
 });

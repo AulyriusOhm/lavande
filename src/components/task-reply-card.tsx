@@ -1,4 +1,5 @@
-import { Check, ChevronRight, CornerUpLeft, ListChecks, Sparkles, UserPlus, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, CornerUpLeft, ListChecks, Sparkles, UserPlus, X } from "lucide-react";
+import { ReaderActionMenu, type ReaderMenuAction } from "@/desktop/reader-action-menu";
 import { columnLabelFor } from "@/lib/kanban";
 import { usePrefs } from "@/lib/prefs";
 import type { TaskReplyUpdate } from "@/lib/task-reply-updates";
@@ -73,7 +74,7 @@ export function TaskReplyCard({
 }: {
   task: Task;
   update: TaskReplyUpdate;
-  variant?: "desktop" | "mobile";
+  variant?: "desktop" | "mobile" | "reader" | "reader-menu";
   showTaskTitle?: boolean;
   onApplyState: (state: TaskState) => void;
   onApplyAssignee?: (assignee: string) => void;
@@ -82,6 +83,100 @@ export function TaskReplyCard({
   className?: string;
 }) {
   const { kanban } = usePrefs();
+  if (variant === "reader" || variant === "reader-menu") {
+    const status = columnLabelFor(kanban, task.state);
+    const actions: ReaderMenuAction[] = update.suggestedStates.map((state, index) => {
+      const label = columnLabelFor(kanban, state);
+      return {
+        label,
+        accessibleLabel: `Changer le statut : ${label}`,
+        testId: index === 0 ? "task-reply-apply-primary" : `task-reply-apply-${state}`,
+        run: () => onApplyState(state),
+      };
+    });
+    const assignee = update.suggestAssignee;
+    if (assignee && onApplyAssignee) {
+      actions.push({
+        label: `Assigner à ${assignee}`,
+        testId: "task-reply-assign-colleague",
+        run: () => onApplyAssignee(assignee),
+      });
+    }
+    const inline = variant === "reader";
+    const dismiss = (
+      <button
+        type="button"
+        onClick={onDismiss}
+        aria-label="Ignorer cette proposition"
+        title="Ignorer pour cette réponse"
+        className="focus-ring grid size-8 shrink-0 place-items-center rounded-lg text-ink-muted hover:bg-surface-2 hover:text-ink"
+      >
+        <X className="size-4" />
+      </button>
+    );
+    return (
+      <section
+        data-testid="task-reply-card"
+        data-task-id={task.id}
+        aria-label="Actualisation suggérée de la planification"
+        className={cn(
+          inline
+            ? "mt-3 space-y-2 rounded-xl border border-accent-ring/60 bg-accent-soft px-3 py-2.5"
+            : "flex items-center gap-3 border-b border-line px-1 py-3.5",
+          className,
+        )}
+      >
+        {inline ? (
+          <>
+            <p className="text-[12px] font-bold text-accent-ink [overflow-wrap:anywhere]">Tâche liée · {task.title}</p>
+            {update.aiRefined && <p className="text-xs text-ink-soft">Suggestion IA · {update.reason}</p>}
+            <div role="group" aria-label="Changer le statut" className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-auto text-[11.5px] text-ink-soft">Changer le statut</span>
+              {actions.map((action) => (
+                <button
+                  key={action.testId}
+                  type="button"
+                  data-testid={action.testId}
+                  aria-label={action.accessibleLabel}
+                  onClick={action.run}
+                  className="focus-ring min-h-7 rounded-lg border border-line bg-surface px-2.5 text-xs font-bold text-accent-ink [overflow-wrap:anywhere] hover:border-accent-ring"
+                >
+                  {action.label}
+                </button>
+              ))}
+              {dismiss}
+            </div>
+          </>
+        ) : (
+          <>
+            <ListChecks className="size-4 shrink-0 text-accent-ink" />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[13px] font-bold text-ink" title={task.title}>{task.title}</p>
+              <p className="truncate text-[11.5px] text-ink-muted">
+                {update.badgeLabel}{update.replyTime && ` · ${update.replyTime}`}{update.aiRefined && " · Suggestion IA"}
+              </p>
+            </div>
+            <ReaderActionMenu
+              label={`Changer le statut : ${status}`}
+              title="Changer le statut"
+              actions={actions}
+              description={
+                <div className="px-2.5 py-1.5 text-xs text-ink-muted">
+                  <p className="font-bold text-ink">Changer le statut</p>
+                  {update.reason}
+                </div>
+              }
+              className="h-9 max-w-48 gap-2 rounded-lg bg-accent-soft px-3 text-xs font-bold text-accent-ink"
+            >
+              <span className="truncate">{status}</span>
+              <ChevronDown className="size-3 shrink-0" />
+            </ReaderActionMenu>
+            {dismiss}
+          </>
+        )}
+      </section>
+    );
+  }
   const mobile = variant === "mobile";
   const btnHeight = mobile ? "min-h-11 px-3.5 py-2 text-[12.5px]" : "min-h-9 px-3 py-1.5 text-[12px]";
 
@@ -158,6 +253,7 @@ export function TaskReplyCard({
       ) : null}
 
       <div className={mobile ? "flex flex-col" : "flex flex-wrap items-center gap-2 pt-0.5"}>
+        {!mobile && <span className="text-xs font-semibold text-ink-muted">Changer le statut</span>}
         {update.suggestedStates.map((targetState, index) => {
           const isPrimary = index === 0;
           const label = columnLabelFor(kanban, targetState);
@@ -182,6 +278,7 @@ export function TaskReplyCard({
               type="button"
               data-testid={isPrimary ? "task-reply-apply-primary" : `task-reply-apply-${targetState}`}
               onClick={() => onApplyState(targetState)}
+              aria-label={`Changer le statut : ${label}`}
               className={cn(
                 "focus-ring inline-flex items-center gap-1.5 rounded-xl font-bold transition-all",
                 btnHeight,
@@ -197,7 +294,7 @@ export function TaskReplyCard({
                   <Check className="size-3.5 shrink-0" strokeWidth={2.8} />
                 )
               ) : null}
-              <span>Passer en {label}</span>
+              <span>{label}</span>
             </button>
           );
         })}

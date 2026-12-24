@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, type Variants } from "motion/react";
 import {
   AlertTriangle,
@@ -44,6 +44,7 @@ import {
 } from "@/lib/ics";
 import { mailApi, type CaldavCollection } from "@/lib/api";
 import { Switch } from "@/components/ui/primitives";
+import { useFocusTrap } from "@/components/ui/modal-dialog";
 
 import {
   DAY_END_MIN,
@@ -77,7 +78,6 @@ import {
   DButton,
   DIconButton,
   EmptyState,
-  PaneTitle,
   SectionLabel,
   TextArea,
   TextInput,
@@ -89,7 +89,13 @@ import { cn } from "@/lib/utils";
 const DAY_FMT = new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "numeric", month: "long" });
 const WEEKDAY_FMT = new Intl.DateTimeFormat("fr-FR", { weekday: "short" });
 
-const NARROW_QUERY = "(max-width: 1024px)";
+const PERIOD_SCOPE: Record<ViewMode, string> = {
+  month: "ce mois-ci",
+  week: "cette semaine",
+  day: "ce jour-là",
+  list: "à venir",
+};
+const SHORT_WEEK = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", year: "numeric" });
 
 const TIMELINE_HEIGHT = (DAY_END_MIN - DAY_START_MIN) * PX_PER_MIN;
 const SLOT_MIN = 30;
@@ -135,19 +141,19 @@ function periodContainsToday(mode: ViewMode, anchor: string, selectedDate: strin
   }
 }
 
-function useNarrowViewport() {
+function useNarrowViewport(queryString: string) {
   const [narrow, setNarrow] = useState(() =>
-    typeof window.matchMedia === "function" ? window.matchMedia(NARROW_QUERY).matches : false,
+    typeof window.matchMedia === "function" ? window.matchMedia(queryString).matches : false,
   );
 
   useEffect(() => {
     if (typeof window.matchMedia !== "function") return;
-    const query = window.matchMedia(NARROW_QUERY);
+    const query = window.matchMedia(queryString);
     const sync = () => setNarrow(query.matches);
     sync();
     query.addEventListener?.("change", sync);
     return () => query.removeEventListener?.("change", sync);
-  }, []);
+  }, [queryString]);
 
   return narrow;
 }
@@ -225,7 +231,7 @@ function EventPill({
         onOpen();
       }}
       className={cn(
-        "focus-ring flex h-5 w-full items-center gap-1 overflow-hidden rounded-[10px] px-1.5 text-left text-[10.5px] font-bold whitespace-nowrap",
+        "focus-ring flex h-[20px] w-full shrink-0 items-center gap-1 overflow-hidden rounded-md px-1 text-left text-[10.5px] font-bold whitespace-nowrap",
         TONE_PILL[tone],
       )}
     >
@@ -242,7 +248,9 @@ function EventPill({
 
 function MonthView({
   anchor,
+  compact,
   selectedDate,
+  onShowDay,
   byDay,
   conflicts,
   calendars,
@@ -258,13 +266,28 @@ function MonthView({
   onPick: (date: string) => void;
   onOpen: (event: CalendarEvent) => void;
   onCreateAt: (date: string) => void;
+  compact: boolean;
+  onShowDay: (date: string) => void;
 }) {
+  const stackRef = useRef<HTMLDivElement>(null);
+  const [stackHeight, setStackHeight] = useState(66);
+  useLayoutEffect(() => {
+    const stack = stackRef.current;
+    if (!stack || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => setStackHeight(Math.floor(entry.contentRect.height)));
+    observer.observe(stack);
+    return () => observer.disconnect();
+  }, [compact]);
+
+  // Toutes les cases ont la même hauteur : pastilles de 20 px, intervalle de 3 px, renvoi de 16 px.
+  const capacity = compact ? 3 : Math.floor((stackHeight + 3) / 23);
+  const withOverflow = compact ? 3 : Math.max(0, Math.floor((stackHeight - 16) / 23));
   const year = Number(anchor.slice(0, 4));
   const month = Number(anchor.slice(5, 7)) - 1;
   const cells = monthCells(year, month);
 
   return (
-    <div className="flex h-full min-h-0 flex-col pb-[92px]">
+    <div className={cn("flex h-full flex-col", !compact && "min-h-[395px]")}>
       <div className="grid shrink-0 grid-cols-7 border-b border-line">
         {WEEKDAYS.map((weekday, index) => (
           <span
@@ -276,10 +299,10 @@ function MonthView({
         ))}
       </div>
 
-      <div data-testid="month-grid" className="grid min-h-0 flex-1 auto-rows-fr grid-cols-7">
+      <div data-testid="month-grid" className="grid min-h-0 flex-1 grid-cols-7 grid-rows-6">
         {cells.map((iso, index) => {
           const list = byDay.get(iso) ?? [];
-          const shown = list.slice(0, 3);
+          const shown = list.length <= capacity ? list : list.slice(0, withOverflow);
           const hidden = list.length - shown.length;
           const inMonth = iso.slice(0, 7) === anchor.slice(0, 7);
           const today = iso === TODAY_ISO;
@@ -291,10 +314,11 @@ function MonthView({
               data-date={iso}
               onClick={() => onPick(iso)}
               className={cn(
-                "group relative flex min-h-[84px] min-w-0 flex-col gap-1 overflow-hidden border-b border-line p-1.5 text-left transition-colors",
+                "group relative flex min-h-0 min-w-0 flex-col overflow-hidden border-b border-line text-left transition-colors",
+                compact ? "items-center justify-center gap-0.5" : "gap-1 px-1 py-1.5",
                 index % 7 === 6 ? "border-r-0" : "border-r",
                 inMonth ? (isWeekend(iso) ? "bg-surface-2/60" : "bg-surface") : "bg-surface-2/40 opacity-45",
-                selected && "bg-accent-soft ring-1 ring-accent-ring",
+                selected && "bg-accent-soft",
               )}
             >
               <div className="flex shrink-0 items-center gap-1">
@@ -313,7 +337,7 @@ function MonthView({
                     today
                       ? "bg-accent text-accent-contrast shadow-[0_6px_16px_-10px_var(--accent)]"
                       : selected
-                        ? "bg-accent-soft text-accent-ink ring-1 ring-accent-ring"
+                        ? "bg-surface text-accent-ink"
                         : inMonth
                           ? "text-ink hover:bg-surface-2"
                           : "text-ink-muted hover:bg-surface-2",
@@ -328,26 +352,48 @@ function MonthView({
                     clickEvent.stopPropagation();
                     onCreateAt(iso);
                   }}
-                  className="focus-ring ml-auto grid size-[18px] shrink-0 place-items-center rounded-full bg-accent-soft text-accent-ink opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                  className={cn(
+                    "focus-ring grid size-[18px] shrink-0 place-items-center rounded-full bg-accent-soft text-accent-ink opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100",
+                    compact ? "absolute top-0 right-0" : "ml-auto",
+                  )}
                 >
                   <Plus className="size-3" strokeWidth={3} />
                 </button>
               </div>
 
-              <div className="flex min-h-0 flex-col gap-0.5 overflow-hidden">
-                {shown.map((event) => (
-                  <EventPill
-                    key={event.id}
-                    event={event}
-                    tone={toneOfEvent(event, calendars)}
-                    conflict={conflicts.has(event.id)}
-                    onOpen={() => onOpen(event)}
-                  />
-                ))}
-                {hidden > 0 ? (
-                  <span className="px-1 text-[10.5px] font-bold text-ink-muted">+{hidden} autres</span>
-                ) : null}
-              </div>
+              {compact ? (
+                <div aria-hidden="true" className="flex h-2 items-center gap-0.5 text-[10px] font-bold text-ink-muted">
+                  {shown.map((event) => (
+                    <span key={event.id} className={cn("size-1.5 rounded-full", TONE_DOT[toneOfEvent(event, calendars)])} />
+                  ))}
+                  {hidden > 0 ? `+${hidden}` : null}
+                </div>
+              ) : (
+                <div ref={index === 0 ? stackRef : undefined} className="flex min-h-0 flex-1 flex-col gap-[3px]">
+                  {shown.map((event) => (
+                    <EventPill
+                      key={event.id}
+                      event={event}
+                      tone={toneOfEvent(event, calendars)}
+                      conflict={conflicts.has(event.id)}
+                      onOpen={() => onOpen(event)}
+                    />
+                  ))}
+                  {hidden > 0 ? (
+                    <button
+                      type="button"
+                      aria-label={`+ ${hidden} autre${hidden > 1 ? "s" : ""} · Voir la journée du ${longDate(iso)}`}
+                      onClick={(clickEvent) => {
+                        clickEvent.stopPropagation();
+                        onShowDay(iso);
+                      }}
+                      className="focus-ring h-[16px] shrink-0 rounded px-1 text-left text-[10.5px] leading-[16px] font-bold text-accent-ink hover:underline"
+                    >
+                      + {hidden} autre{hidden > 1 ? "s" : ""}
+                    </button>
+                  ) : null}
+                </div>
+              )}
             </div>
           );
         })}
@@ -380,6 +426,10 @@ function Timeline({
   }, []);
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
   const nowTop = Math.max(0, Math.min(TIMELINE_HEIGHT, (nowMinutes - DAY_START_MIN) * PX_PER_MIN));
+  const showNow = days.includes(TODAY_ISO);
+  const visibleHours = HOURS.filter(
+    (minutes) => !showNow || Math.abs((minutes - DAY_START_MIN) * PX_PER_MIN - nowTop) >= 20,
+  );
 
   const slotOf = (element: HTMLElement, clientY: number) => {
     const rect = element.getBoundingClientRect();
@@ -390,8 +440,17 @@ function Timeline({
 
   return (
     <div data-testid={single ? undefined : "week-grid"} className="flex items-start pt-3 pb-5">
-      <div className="relative w-[58px] shrink-0" style={{ height: TIMELINE_HEIGHT }}>
-        {HOURS.map((minutes) => (
+      <div className="sticky left-0 z-[4] w-[58px] shrink-0 bg-canvas" style={{ height: TIMELINE_HEIGHT }}>
+        {showNow ? (
+          <span
+            data-testid="timeline-now"
+            className="absolute right-2 -translate-y-1/2 rounded-[7px] bg-accent px-1.5 py-0.5 text-[10.5px] font-extrabold text-accent-contrast tabular-nums"
+            style={{ top: nowTop }}
+          >
+            {timeOf(nowMinutes)}
+          </span>
+        ) : null}
+        {visibleHours.map((minutes) => (
           <span
             key={minutes}
             className="absolute right-2 -translate-y-1/2 bg-canvas px-0.5 text-[10.5px] font-bold text-ink-muted tabular-nums"
@@ -428,7 +487,10 @@ function Timeline({
               style={{ height: TIMELINE_HEIGHT, backgroundImage: HOUR_LINES }}
             >
               {allDayEvents.length > 0 ? (
-                <div className="sticky top-0 z-[6] flex flex-col gap-0.5 border-b border-line bg-canvas/95 p-1 backdrop-blur-xs">
+                <div className={cn(
+                  "sticky z-[6] flex flex-col gap-0.5 border-b border-line bg-canvas/95 p-1 backdrop-blur-xs",
+                  single ? "top-0" : "top-20",
+                )}>
                   {allDayEvents.map((event) => (
                     <button
                       key={event.id}
@@ -449,15 +511,11 @@ function Timeline({
                 </div>
               ) : null}
               {today ? (
-                <div
-                  data-testid="timeline-now"
-                  className="pointer-events-none absolute inset-x-0 z-[5] h-0.5 bg-accent"
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-0 z-[5] size-2 -translate-1/2 rounded-full bg-accent ring-2 ring-canvas"
                   style={{ top: nowTop }}
-                >
-                  <span className="absolute -top-2.5 right-1 rounded-[7px] bg-accent px-1.5 py-px text-[9.5px] font-extrabold text-accent-contrast tabular-nums">
-                    {timeOf(nowMinutes)}
-                  </span>
-                </div>
+                />
               ) : null}
 
               {list.map((event) => {
@@ -481,8 +539,9 @@ function Timeline({
                       width: `calc(${width}% - 2px)`,
                     }}
                     className={cn(
-                      "absolute overflow-hidden rounded-[13px] border-0 text-left leading-tight transition-[filter] hover:brightness-[0.97]",
-                      single ? "rounded-2xl px-3 py-1.5 text-[12.5px]" : "px-2 py-1 text-[11px]",
+                      "focus-ring absolute overflow-hidden rounded-[13px] border-0 text-left leading-tight transition-[filter] hover:brightness-[0.97]",
+                      single ? "rounded-2xl px-3 py-1.5 text-[12.5px]" : "py-1 pr-1 pl-2 text-[10.5px]",
+                      conflicts.has(event.id) && "pr-4",
                       TONE_PILL[toneOfEvent(event, calendars)],
                       slot.cols > 1 && "ring-2 ring-surface",
                     )}
@@ -533,9 +592,9 @@ function WeekView({
   const days = weekDaysISO(anchor);
 
   return (
-    <div data-testid="week-view" className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 border-b border-line">
-        <div className="w-[58px] shrink-0" />
+    <div data-testid="week-view" className="h-full min-h-0 overflow-auto">
+      <div className="sticky top-0 z-10 flex min-w-[730px] border-b border-line bg-canvas">
+        <div className="sticky left-0 z-10 w-[58px] shrink-0 bg-canvas" />
         <div className="grid min-w-0 flex-1 grid-cols-7">
           {days.map((day) => {
             const count = (byDay.get(day) ?? []).length;
@@ -564,7 +623,7 @@ function WeekView({
                     today
                       ? "bg-accent text-accent-contrast shadow-[0_8px_18px_-10px_var(--accent)]"
                       : selected
-                        ? "text-accent-ink ring-1 ring-accent-ring"
+                        ? "bg-accent-soft text-accent-ink"
                         : "text-ink",
                   )}
                 >
@@ -577,7 +636,7 @@ function WeekView({
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="min-w-[730px]">
         <Timeline
           days={days}
           byDay={byDay}
@@ -808,7 +867,7 @@ function MiniMonth({
                 today
                   ? "bg-accent text-accent-contrast"
                   : selected
-                    ? "text-accent-ink ring-1 ring-accent-ring"
+                    ? "bg-accent-soft text-accent-ink"
                     : "text-ink hover:bg-surface-2",
               )}
             >
@@ -863,6 +922,18 @@ function RailCheck({
   );
 }
 
+function CalendarFilters({ compact, children }: { compact: boolean; children: React.ReactNode }) {
+  if (!compact) return children;
+  return (
+    <details>
+      <summary className="focus-ring cursor-pointer rounded text-[12px] font-bold text-accent-ink">
+        Calendriers et filtres
+      </summary>
+      <div className="mt-3 flex flex-col gap-3.5">{children}</div>
+    </details>
+  );
+}
+
 function FilterGroup({
   label,
   count,
@@ -870,7 +941,7 @@ function FilterGroup({
   children,
 }: {
   label: string;
-  count: number;
+  count: number | string;
   testId?: string;
   children: React.ReactNode;
 }) {
@@ -885,8 +956,10 @@ function FilterGroup({
           onClick={() => setOpen((current) => !current)}
           className="focus-ring flex w-full items-center gap-1.5 rounded-lg py-0.5 text-left transition-colors hover:text-ink"
         >
-          {label}
-          <span className="text-[10.5px] font-bold text-ink-muted tabular-nums">{count}</span>
+          <span className={cn(typeof count === "string" && "flex flex-col tracking-normal normal-case")}>
+            {label}{" "}
+            <span className="text-[10.5px] font-bold tracking-normal text-ink-muted normal-case tabular-nums">{count}</span>
+          </span>
           <ChevronDown
             className={cn(
               "ml-auto size-3.5 shrink-0 text-ink-muted transition-transform duration-200",
@@ -906,6 +979,8 @@ function FilterGroup({
 }
 
 function DayPanel({
+  compact,
+  headingRef,
   selectedDate,
   dayEvents,
   detail,
@@ -924,6 +999,8 @@ function DayPanel({
   onOpenMail,
   freeBusyAccount,
 }: {
+  compact: boolean;
+  headingRef: React.RefObject<HTMLHeadingElement | null>;
   selectedDate: string;
   dayEvents: CalendarEvent[];
   detail: CalendarEvent | null;
@@ -949,19 +1026,28 @@ function DayPanel({
 
   return (
     <div className="flex shrink-0 flex-col gap-2">
-      <div className="flex items-center gap-2">
-        <SectionLabel>Journée</SectionLabel>
-        <span className="ml-auto text-[11px] font-bold text-ink-muted tabular-nums">
-          {dayEvents.length} événement{dayEvents.length > 1 ? "s" : ""}
-        </span>
-      </div>
+      {!compact && (
+        <div className="flex items-center gap-2">
+          <SectionLabel>Journée</SectionLabel>
+          <span className="ml-auto text-[11px] font-bold text-ink-muted tabular-nums">
+            {dayEvents.length} événement{dayEvents.length > 1 ? "s" : ""}
+          </span>
+        </div>
+      )}
 
-      <p
+      <h2
+        ref={headingRef}
+        tabIndex={-1}
+        aria-live="polite"
         data-testid="day-heading"
-        className="shrink-0 truncate text-[19px] leading-tight font-extrabold tracking-[-0.035em] text-ink"
+        className={cn(
+          "shrink-0 leading-tight font-extrabold text-ink",
+          compact ? "text-[14px]" : "truncate text-[19px] tracking-[-0.035em]",
+        )}
       >
         {longDate(selectedDate)}
-      </p>
+        {compact ? ` · ${dayEvents.length} rendez-vous` : null}
+      </h2>
 
       {detail ? (
         <div data-testid="event-detail" className="flex flex-col gap-2.5">
@@ -1101,9 +1187,26 @@ function DayPanel({
           className="py-6"
         />
       ) : (
-        <div className="flex flex-col gap-2">
+        <div className={cn("flex flex-col", compact ? "gap-1.5" : "gap-2")}>
           {dayEvents.map((event) => {
             const eventTone = toneOfEvent(event, calendars);
+            if (compact) {
+              return (
+                <button
+                  key={event.id}
+                  type="button"
+                  data-testid="day-event"
+                  onClick={() => onSelect(event)}
+                  title={timeRange(event)}
+                  className="focus-ring flex min-h-9 w-full items-center gap-2.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-left text-[12px] font-bold text-ink hover:bg-surface-2"
+                >
+                  <span className={cn("size-1.5 shrink-0 rounded-full", TONE_DOT[eventTone])} />
+                  <span className="shrink-0 text-ink-soft tabular-nums">{event.start || "Journée entière"}</span>
+                  <span className="wrap-anywhere">{event.title}</span>
+                  {conflicts.has(event.id) ? <Badge tone="amber">Conflit</Badge> : null}
+                </button>
+              );
+            }
             const eventBadge = externalBadge(event);
             return (
               <button
@@ -1210,7 +1313,11 @@ export function DesktopCalendar({
   const [detailId, setDetailId] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const narrow = useNarrowViewport();
+  const shortWeek = useNarrowViewport("(max-width: 1159px)");
+  const narrow = useNarrowViewport("(max-width: 1024px)");
+  const compact = useNarrowViewport("(max-width: 759px)");
+  const dayHeadingRef = useRef<HTMLHeadingElement>(null);
+  const filterRef = useRef<HTMLInputElement>(null);
 
   const externalEvents = useMemo(() => externalCalendarEvents(ics, calendars), [ics, calendars]);
   const icsEvents = useMemo(
@@ -1284,9 +1391,7 @@ export function DesktopCalendar({
   };
 
   const periodEvents = visible.filter((event) => inPeriod(event.date));
-  const calendarPeriodEvents = periodEvents.filter(
-    (event) => !event.calendar || calendarList.some((def) => def.name === event.calendar),
-  );
+  const periodCount = `${periodEvents.length} événement${periodEvents.length > 1 ? "s" : ""} ${PERIOD_SCOPE[mode]}`;
   const orphanPeriodTotal = allEvents.filter((event) => !event.calendar && inPeriod(event.date)).length;
   const orphanPeriodCount = periodEvents.filter((event) => !event.calendar).length;
   const filterPeriodEvents = periodEvents.filter(
@@ -1300,6 +1405,11 @@ export function DesktopCalendar({
     Boolean(query.trim()) || fromMail || conflictsOnly || attendeesOnly || hiddenCalendars.size > 0;
 
   const isOnToday = periodContainsToday(mode, anchor, selectedDate);
+  const fullPeriod = periodLabel(mode, anchor);
+  const weekStart = weekStartISO(anchor);
+  const period = mode === "week" && shortWeek
+    ? SHORT_WEEK.formatRange(new Date(`${weekStart}T12:00:00`), new Date(`${addDaysISO(weekStart, 6)}T12:00:00`))
+    : fullPeriod;
 
   const periodKey =
     mode === "month"
@@ -1421,23 +1531,80 @@ export function DesktopCalendar({
       )
     : [];
 
+  const dayPanel = (
+    <DayPanel
+      compact={compact}
+      headingRef={dayHeadingRef}
+      selectedDate={selectedDate}
+      dayEvents={dayEvents}
+      detail={detail}
+      conflicts={conflicts}
+      calendars={calendars}
+      overlaps={overlaps}
+      hasFilters={hasFilters}
+      confirmingDelete={detail !== null && pendingDelete === detail.id}
+      deleting={deleting}
+      onSelect={openEvent}
+      onBack={() => setDetailId(null)}
+      onEdit={onEditEvent}
+      onDelete={removeEvent}
+      onConfirmDelete={() => void confirmRemove()}
+      onCancelDelete={() => setPendingDelete(null)}
+      onOpenMail={mail ? () => openMessage(mail) : undefined}
+      freeBusyAccount={zimbraAccountOf(accounts)?.id ?? null}
+    />
+  );
+  const stackedMonth = narrow && mode === "month";
+  const monthHeight = compact ? "h-[290px]" : "h-[clamp(395px,68vh,670px)]";
+  const periodControls = (
+    <div className={cn("flex min-w-0 items-center gap-2", compact && "w-full justify-between")}>
+      <div className="flex min-w-0 items-center">
+        <DIconButton label="Période précédente" onClick={() => shift(-1)}>
+          <ChevronLeft className="size-4" strokeWidth={2.4} />
+        </DIconButton>
+        <span
+          data-testid="period-label"
+          title={fullPeriod}
+          className="min-w-0 text-center text-[15px] leading-tight font-extrabold tracking-[-0.035em] text-ink tabular-nums"
+        >
+          {period}
+        </span>
+        <DIconButton label="Période suivante" onClick={() => shift(1)}>
+          <ChevronRight className="size-4" strokeWidth={2.4} />
+        </DIconButton>
+      </div>
+      <DButton
+        variant="ghost"
+        size="sm"
+        onClick={goToday}
+        disabled={isOnToday}
+        title={isOnToday ? "Vous êtes déjà sur aujourd'hui" : "Revenir à aujourd'hui"}
+      >
+        Aujourd'hui
+      </DButton>
+    </div>
+  );
+
   return (
     <div
       data-testid="calendar-layout"
       className={cn("flex h-full min-h-0 w-full", narrow ? "flex-col overflow-y-auto" : "flex-row")}
     >
-      <section className={cn("flex min-h-0 min-w-0 flex-1 flex-col", narrow && "min-h-[640px] shrink-0")}>
+      <section
+        aria-label="Agenda"
+        className={cn(
+          "flex min-h-0 min-w-0 flex-col",
+          narrow ? "shrink-0" : "flex-1",
+          narrow && !stackedMonth && "h-full min-h-[420px]",
+        )}
+      >
         <header
           data-testid="calendar-header"
-          className={cn(
-            "flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line",
-            narrow ? "px-4 py-3" : "px-5 py-4",
-          )}
+          className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-3.5 py-2.5 max-[360px]:px-2"
         >
-          <PaneTitle hint={`${visible.length} sur ${allEvents.length} événement${allEvents.length > 1 ? "s" : ""}`}>
-            Agenda
-          </PaneTitle>
-          <DesktopEnvironmentBar variant="inline" />
+          <h1 className="sr-only">Agenda</h1>
+          <DesktopEnvironmentBar variant="inline" className="max-w-full basis-full" />
+          {!compact && periodControls}
 
           <div role="tablist" aria-label="Vue de l'agenda" className="flex shrink-0 items-center gap-0.5 rounded-[15px] border border-line bg-surface-2 p-[3px]">
             {VIEW_TABS.map((tab) => (
@@ -1449,7 +1616,7 @@ export function DesktopCalendar({
                 data-testid={`view-${tab.id}`}
                 onClick={() => changeMode(tab.id)}
                 className={cn(
-                  "focus-ring h-8 shrink-0 rounded-xl px-3 text-[12px] font-bold transition-colors",
+                  "focus-ring h-8 shrink-0 rounded-xl px-2.5 text-[12px] font-bold transition-colors max-[360px]:px-1.5",
                   mode === tab.id
                     ? "bg-accent text-accent-contrast shadow-[0_6px_16px_-9px_var(--accent)]"
                     : "text-ink-muted hover:text-ink",
@@ -1460,45 +1627,44 @@ export function DesktopCalendar({
             ))}
           </div>
 
-          <div className="flex min-w-0 items-center gap-0.5">
-            <DIconButton label="Période précédente" onClick={() => shift(-1)}>
-              <ChevronLeft className="size-4" strokeWidth={2.4} />
-            </DIconButton>
-            <span
-              data-testid="period-label"
+          <div className={cn("relative ml-auto min-w-0 flex-1", compact ? "max-w-[120px]" : "max-w-[185px]")}>
+            <input
+              ref={filterRef}
+              type="search"
+              aria-label="Filtrer les événements"
+              placeholder={compact ? "Filtrer…" : "Filtrer les événements"}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
               className={cn(
-                "min-w-0 truncate text-center font-extrabold tracking-[-0.035em] text-ink tabular-nums",
-                narrow ? "text-[15px] leading-tight" : "min-w-[150px] text-[17px] leading-tight",
+                "focus-ring h-9 w-full min-w-0 rounded-xl border border-line bg-reader-canvas px-2.5 text-[12px] font-medium text-ink placeholder:text-ink-muted [&::-webkit-search-cancel-button]:hidden",
+                query && "pr-8",
               )}
-            >
-              {periodLabel(mode, anchor)}
-            </span>
-            <DIconButton label="Période suivante" onClick={() => shift(1)}>
-              <ChevronRight className="size-4" strokeWidth={2.4} />
-            </DIconButton>
+            />
+            {query && (
+              <DIconButton
+                label="Effacer le filtre"
+                className="absolute top-0.5 right-0.5 size-8"
+                onClick={() => {
+                  setQuery("");
+                  filterRef.current?.focus();
+                }}
+              >
+                <X className="size-3.5" />
+              </DIconButton>
+            )}
           </div>
-
-          <DButton
-            variant="ghost"
-            size="md"
-            onClick={goToday}
-            disabled={isOnToday}
-            title={isOnToday ? "Vous êtes déjà sur aujourd'hui" : "Revenir à aujourd'hui"}
-          >
-            Aujourd'hui
-          </DButton>
-
-          <TextInput
-            type="search"
-            aria-label="Rechercher"
-            placeholder="Rechercher…"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            className="ml-auto h-9 min-w-[110px] max-w-[260px] flex-1 rounded-xl bg-reader-canvas"
-          />
+          {compact && periodControls}
+          {hasFilters && (
+            <p role="status" className="basis-full text-right text-[11px] font-bold text-ink-muted tabular-nums">
+              {visible.length} sur {allEvents.length} événement{allEvents.length > 1 ? "s" : ""} · Toutes périodes
+            </p>
+          )}
         </header>
 
-        <div data-testid="grid-viewport" className="relative min-h-0 flex-1 overflow-auto">
+        <div
+          data-testid="grid-viewport"
+          className={cn("relative min-h-0 overflow-auto", stackedMonth ? monthHeight : "flex-1")}
+        >
           <AnimatePresence mode="wait" initial={false} custom={direction}>
             <motion.div
               key={`${mode}:${periodKey}`}
@@ -1512,6 +1678,14 @@ export function DesktopCalendar({
               {mode === "month" ? (
                 <MonthView
                   anchor={anchor}
+                  compact={compact}
+                  onShowDay={(date) => {
+                    pick(date);
+                    requestAnimationFrame(() => {
+                      dayHeadingRef.current?.focus({ preventScroll: true });
+                      dayHeadingRef.current?.scrollIntoView?.({ block: "start" });
+                    });
+                  }}
                   selectedDate={selectedDate}
                   byDay={byDay}
                   conflicts={conflicts}
@@ -1561,6 +1735,7 @@ export function DesktopCalendar({
         )}
       >
         <div className={cn("flex min-h-0 flex-col gap-3.5 px-4 py-4", !narrow && "flex-1 overflow-y-auto")}>
+          {narrow && dayPanel}
           {mode === "month" ? null : (
             <MiniMonth
               anchor={anchor}
@@ -1576,77 +1751,79 @@ export function DesktopCalendar({
             />
           )}
 
-          <FilterGroup label="Mes calendriers" count={calendarPeriodEvents.length} testId="calendar-filters">
-            {calendarList.map((def) => (
-              <RailCheck
-                key={def.id}
-                label={def.name}
-                tone={def.tone}
-                checked={!hiddenCalendars.has(def.name)}
-                count={calendarPeriodEvents.filter((event) => event.calendar === def.name).length}
-                onChange={() => toggleCalendar(def.name)}
-              />
-            ))}
-            {orphanPeriodTotal > 0 ? (
-              <RailCheck
-                label="Sans calendrier"
-                checked={!hiddenCalendars.has("")}
-                count={orphanPeriodCount}
-                onChange={() => toggleCalendar("")}
+          <CalendarFilters compact={compact}>
+            <FilterGroup label="Mes calendriers" count={periodCount} testId="calendar-filters">
+              {calendarList.map((def) => (
+                <RailCheck
+                  key={def.id}
+                  label={def.name}
+                  tone={def.tone}
+                  checked={!hiddenCalendars.has(def.name)}
+                  count={periodEvents.filter((event) => event.calendar === def.name).length}
+                  onChange={() => toggleCalendar(def.name)}
+                />
+              ))}
+              {orphanPeriodTotal > 0 ? (
+                <RailCheck
+                  label="Sans calendrier"
+                  checked={!hiddenCalendars.has("")}
+                  count={orphanPeriodCount}
+                  onChange={() => toggleCalendar("")}
+                />
+              ) : null}
+            </FilterGroup>
+
+            {icsSubscriptions.length > 0 ? (
+              <ExternalRefreshRow
+                label="Abonnements ICS"
+                refreshLabel="Actualiser les abonnements ICS"
+                count={icsEvents.length}
+                syncing={externalSyncing}
+                onRefresh={() => void refreshExternal(icsSubscriptions)}
               />
             ) : null}
-          </FilterGroup>
 
-          {icsSubscriptions.length > 0 ? (
-            <ExternalRefreshRow
-              label="Abonnements ICS"
-              refreshLabel="Actualiser les abonnements ICS"
-              count={icsEvents.length}
-              syncing={externalSyncing}
-              onRefresh={() => void refreshExternal(icsSubscriptions)}
-            />
-          ) : null}
+            {caldavSubscriptions.length > 0 ? (
+              <ExternalRefreshRow
+                label="Sources CalDAV"
+                refreshLabel="Actualiser les sources CalDAV"
+                count={caldavEvents.length}
+                syncing={externalSyncing}
+                onRefresh={() => void refreshExternal(caldavSubscriptions)}
+              />
+            ) : null}
 
-          {caldavSubscriptions.length > 0 ? (
-            <ExternalRefreshRow
-              label="Sources CalDAV"
-              refreshLabel="Actualiser les sources CalDAV"
-              count={caldavEvents.length}
-              syncing={externalSyncing}
-              onRefresh={() => void refreshExternal(caldavSubscriptions)}
-            />
-          ) : null}
+            {googleSubscriptions.length > 0 ? (
+              <ExternalRefreshRow
+                label="Agendas Google"
+                refreshLabel="Actualiser les agendas Google"
+                count={googleEvents.length}
+                syncing={externalSyncing}
+                onRefresh={() => void refreshExternal(googleSubscriptions)}
+              />
+            ) : null}
 
-          {googleSubscriptions.length > 0 ? (
-            <ExternalRefreshRow
-              label="Agendas Google"
-              refreshLabel="Actualiser les agendas Google"
-              count={googleEvents.length}
-              syncing={externalSyncing}
-              onRefresh={() => void refreshExternal(googleSubscriptions)}
-            />
-          ) : null}
-
-          <FilterGroup label="Filtres" count={filterCount}>
-            <RailCheck
-              label="Depuis un mail"
-              checked={fromMail}
-              count={mailPeriodEvents.length}
-              onChange={() => setFromMail((current) => !current)}
-            />
-            <RailCheck
-              label="Conflits"
-              checked={conflictsOnly}
-              count={conflictPeriodEvents.length}
-              onChange={() => setConflictsOnly((current) => !current)}
-            />
-            <RailCheck
-              label="Avec invités"
-              checked={attendeesOnly}
-              count={attendeePeriodEvents.length}
-              onChange={() => setAttendeesOnly((current) => !current)}
-            />
-          </FilterGroup>
+            <FilterGroup label="Filtres" count={filterCount}>
+              <RailCheck
+                label="Depuis un mail"
+                checked={fromMail}
+                count={mailPeriodEvents.length}
+                onChange={() => setFromMail((current) => !current)}
+              />
+              <RailCheck
+                label="Conflits"
+                checked={conflictsOnly}
+                count={conflictPeriodEvents.length}
+                onChange={() => setConflictsOnly((current) => !current)}
+              />
+              <RailCheck
+                label="Avec invités"
+                checked={attendeesOnly}
+                count={attendeePeriodEvents.length}
+                onChange={() => setAttendeesOnly((current) => !current)}
+              />
+            </FilterGroup>
+          </CalendarFilters>
 
           {eventSuggestions.length > 0 ? (
             <FilterGroup label="Suggestions de RDV" count={eventSuggestions.length} testId="event-suggestions">
@@ -1664,27 +1841,8 @@ export function DesktopCalendar({
             </FilterGroup>
           ) : null}
 
-          <div className="h-px shrink-0 bg-line" />
-
-          <DayPanel
-            selectedDate={selectedDate}
-            dayEvents={dayEvents}
-            detail={detail}
-            conflicts={conflicts}
-            calendars={calendars}
-            overlaps={overlaps}
-            hasFilters={hasFilters}
-            confirmingDelete={detail !== null && pendingDelete === detail.id}
-            deleting={deleting}
-            onSelect={openEvent}
-            onBack={() => setDetailId(null)}
-            onEdit={onEditEvent}
-            onDelete={removeEvent}
-            onConfirmDelete={() => void confirmRemove()}
-            onCancelDelete={() => setPendingDelete(null)}
-            onOpenMail={mail ? () => openMessage(mail) : undefined}
-            freeBusyAccount={zimbraAccountOf(accounts)?.id ?? null}
-          />
+          {!narrow && <div className="h-px shrink-0 bg-line" />}
+          {!narrow && dayPanel}
         </div>
       </aside>
     </div>
@@ -1693,7 +1851,7 @@ export function DesktopCalendar({
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <label className="block">
+    <label className="block min-w-0">
       <span className="mb-1.5 block text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
         {label}
       </span>
@@ -1766,6 +1924,8 @@ function NewEventForm({
   const [caldavCollections, setCaldavCollections] = useState<CaldavCollection[] | null>(null);
   const [caldavHref, setCaldavHref] = useState("");
 
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef, true);
   useEscapeLayer(true, onClose);
 
   const caldavDef = event?.caldav
@@ -1908,7 +2068,8 @@ function NewEventForm({
     <div className="absolute inset-0 z-40 flex items-center justify-center p-4">
       <motion.button
         type="button"
-        aria-label="Fermer"
+        tabIndex={-1}
+        aria-hidden="true"
         onClick={onClose}
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
@@ -1917,6 +2078,7 @@ function NewEventForm({
       />
 
       <motion.div
+        ref={dialogRef}
         data-testid="event-dialog"
         role="dialog"
         aria-modal="true"
@@ -1938,7 +2100,7 @@ function NewEventForm({
           </DIconButton>
         </div>
 
-        <div className="flex min-h-0 flex-col gap-3 overflow-y-auto px-5 py-4">
+        <div className="flex min-h-0 flex-col gap-2.5 overflow-y-auto px-4 py-3 sm:gap-3 sm:px-5 sm:py-4">
           {!editing && draft?.mailId ? (
             <div className="flex items-start gap-2.5 rounded-[16px] border border-accent-ring/50 bg-accent-soft/45 px-3 py-2">
               <Mail className="mt-0.5 size-3.5 shrink-0 text-accent-ink" strokeWidth={2.4} />
@@ -1957,7 +2119,7 @@ function NewEventForm({
           ) : null}
           <Field label="Titre">
             <TextInput
-              autoFocus
+              data-initial-focus
               data-testid="event-title-input"
               value={title}
               onChange={(inputEvent) => setTitle(inputEvent.target.value)}
@@ -1983,10 +2145,14 @@ function NewEventForm({
             />
           </div>
 
-          <div className={cn("grid gap-2.5", allDay ? "grid-cols-1" : "grid-cols-[1.35fr_1fr_1fr]")}>
+          <div className={cn(
+            "grid gap-2.5",
+            !allDay && "grid-cols-2 max-sm:[&>label:first-child]:col-span-2 sm:grid-cols-[1.35fr_1fr_1fr]",
+          )}>
             <Field label="Date">
               <TextInput
                 type="date"
+                className="min-w-0"
                 data-testid="event-date-input"
                 value={date}
                 onChange={(inputEvent) => setDate(inputEvent.target.value)}
@@ -1997,6 +2163,7 @@ function NewEventForm({
                 <Field label="Début">
                   <TextInput
                     type="time"
+                    className="min-w-0 max-[360px]:px-1"
                     data-testid="event-start-input"
                     value={start}
                     onChange={(inputEvent) => {
@@ -2017,6 +2184,7 @@ function NewEventForm({
                 <Field label="Fin">
                   <TextInput
                     type="time"
+                    className="min-w-0 max-[360px]:px-1"
                     data-testid="event-end-input"
                     value={end}
                     onChange={(inputEvent) => setEnd(inputEvent.target.value)}
@@ -2068,7 +2236,7 @@ function NewEventForm({
                   onChange={(inputEvent) => setTone(inputEvent.target.value)}
                   className="focus-ring h-10 w-full appearance-none rounded-xl border border-line bg-surface pr-7 pl-7 text-[12.5px] font-bold text-ink"
                 >
-                  <option value="">Couleur du calendrier</option>
+                  <option value="">Par défaut</option>
                   {TONE_LABELS.map((label, index) => (
                     <option key={label} value={index}>
                       {label}
@@ -2172,11 +2340,11 @@ function NewEventForm({
           ) : null}
         </div>
 
-        <div className="flex shrink-0 items-center gap-2 border-t border-line bg-surface-2/60 px-5 py-3">
-          <p className="text-[11px] font-bold text-ink-muted tabular-nums">
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-line bg-surface-2/60 px-3.5 py-2.5 sm:px-5 sm:py-3">
+          <p className="text-[11px] font-bold whitespace-nowrap text-ink-muted tabular-nums">
             {allDay ? "Journée entière" : `${start} → ${end}`}
           </p>
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
             {editing ? (
               <DButton variant="danger" size="sm" disabled={saving} onClick={remove}>
                 <Trash2 className="size-3.5" strokeWidth={2.2} />
@@ -2186,8 +2354,15 @@ function NewEventForm({
             <DButton variant="ghost" size="sm" onClick={onClose}>
               Annuler
             </DButton>
-            <DButton variant="primary" size="md" disabled={invalid || saving} onClick={submit}>
-              {saving ? "Enregistrement…" : editing ? "Enregistrer" : "Créer le rendez-vous"}
+            <DButton
+              variant="primary"
+              size="md"
+              className="min-w-[85px]"
+              aria-label={!saving && !editing ? "Créer le rendez-vous" : undefined}
+              disabled={invalid || saving}
+              onClick={submit}
+            >
+              {saving ? "Enregistrement…" : editing ? "Enregistrer" : "Créer"}
             </DButton>
           </div>
         </div>

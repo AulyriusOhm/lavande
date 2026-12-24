@@ -169,38 +169,29 @@ describe("Refonte UI Desktop Lavande", () => {
     expect(screen.getByRole("button", { name: /^Certificats/ })).toBeTruthy();
   });
 
-  it("en mode écran vertical : affiche toutes les conversations par défaut, puis split redimensionnable à l'ouverture d'un mail", async () => {
-    installMedia({ width: 1080, portrait: true });
+  it("garde deux panneaux à 1080 px en portrait et ne duplique pas la marque ni les comptes", async () => {
+    const media = installMedia({ width: 1080, portrait: true });
     window.history.replaceState(null, "", "?desktop");
     render(<App />);
 
     const inbox = await screen.findByTestId("desktop-inbox");
-    expect(inbox.dataset.tier).toBe("portrait");
-    expect(screen.getByTestId("portrait-topbar")).toBeTruthy();
-    expect(screen.getByTestId("portrait-accounts-strip")).toBeTruthy();
-
-    // Aucun mail ouvert → lecteur masqué, pas de séparateur horizontal
+    expect(inbox.dataset.tier).toBe("medium");
+    expect(screen.queryByTestId("portrait-topbar")).toBeNull();
+    expect(screen.queryByTestId("portrait-accounts-strip")).toBeNull();
+    expect(screen.getAllByText("Lavande")).toHaveLength(1);
+    expect(screen.getByRole("combobox", { name: "Compte" })).toBeTruthy();
     const reader = screen.getByRole("region", { name: "Panneau de lecture" });
-    expect(reader.className).toContain("hidden");
-    expect(screen.queryByRole("separator", { name: "Hauteur de la liste des mails" })).toBeNull();
-
-    // Clic sur une conversation → ouvre le split vertical redimensionnable
+    expect(reader.className).not.toContain("hidden");
     await waitFor(() => expect(document.querySelectorAll("[data-mail-row]").length).toBeGreaterThan(1));
     fireEvent.click(document.querySelectorAll<HTMLElement>("[data-mail-row]")[0]!);
-
-    await waitFor(() => expect(reader.className).not.toContain("hidden"));
-    const splitter = screen.getByRole("separator", { name: "Hauteur de la liste des mails" });
-    expect(splitter.getAttribute("aria-orientation")).toBe("horizontal");
-
-    // Redimensionnement au clavier (flèche bas)
-    const before = Number(splitter.getAttribute("aria-valuenow"));
-    fireEvent.keyDown(splitter, { key: "ArrowDown" });
-    expect(Number(splitter.getAttribute("aria-valuenow"))).toBeGreaterThan(before);
-
-    // Fermer le mail → retour à toutes les conversations plein écran
-    fireEvent.click(screen.getByRole("button", { name: "Fermer le message" }));
-    await waitFor(() => expect(reader.className).toContain("hidden"));
-    expect(screen.queryByRole("separator", { name: "Hauteur de la liste des mails" })).toBeNull();
+    const card = await within(reader).findByTestId("mail-reader-card");
+    expect(screen.queryByRole("separator")).toBeNull();
+    media.update({ portrait: false });
+    expect(inbox.dataset.tier).toBe("medium");
+    media.update({ width: 1100, portrait: true });
+    expect(inbox.dataset.tier).toBe("wide");
+    expect(screen.getAllByRole("separator")).toHaveLength(2);
+    expect(within(reader).getByTestId("mail-reader-card")).toBe(card);
   });
 
   it("active le mode nuit AMOLED (Orchidée) depuis les Réglages et pose la classe .amoled en mode sombre", async () => {

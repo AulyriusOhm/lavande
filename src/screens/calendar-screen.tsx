@@ -110,6 +110,7 @@ export function CalendarScreen({
   onAcceptSuggestion,
   onDismissSuggestion,
   onOpenEvent,
+  initialDate = TODAY_ISO,
   onSelectedDateChange,
   suggestions = [],
 }: {
@@ -119,12 +120,15 @@ export function CalendarScreen({
   onAcceptSuggestion?: (draft: EventDraft) => void;
   onDismissSuggestion?: (suggestion: MailSuggestion) => void;
   onOpenEvent?: (event: CalendarEvent) => void;
+  initialDate?: string;
   onSelectedDateChange?: (date: string) => void;
   suggestions?: MailSuggestion[];
 }) {
   const [calendars] = useCalendars();
-  const [view, setView] = useState({ year: CURRENT_YEAR, month: CURRENT_MONTH });
-  const [selected, setSelected] = useState(TODAY_ISO);
+  const [view, setView] = useState(() => ({
+    year: Number(initialDate.slice(0, 4)), month: Number(initialDate.slice(5, 7)) - 1,
+  }));
+  const [selected, setSelected] = useState(initialDate);
 
   const pick = (date: string) => {
     setSelected(date);

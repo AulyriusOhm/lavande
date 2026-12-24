@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import App from "@/App";
 
 vi.stubEnv("VITE_MAIL_BACKEND", "demo");
@@ -177,15 +177,69 @@ describe("Boîte PC · colonnes redimensionnables", () => {
     expect(storedPanes()).toEqual({ rail: 248, list: 1000 });
   });
 
+  it("réserve 506 px au lecteur à 1100 px et bascule ses actions secondaires dans Plus", async () => {
+    await openDesktop(1100);
+    expect(columns()).toBe("218px 6px 364px 6px minmax(0px, 1fr)");
+    fireEvent.click(rows()[0]!);
+    const reader = within(screen.getByRole("region", { name: "Panneau de lecture" }));
+    const more = await reader.findByRole("button", { name: "Plus d'actions" });
+    for (const name of ["Répondre", "Transférer", "Planifier", "Archiver", "Supprimer"]) {
+      expect(reader.getByRole("button", { name })).toBeTruthy();
+    }
+    const task = reader.getByTestId("task-reply-card");
+    const card = reader.getByTestId("mail-reader-card");
+    expect(card.compareDocumentPosition(task) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(reader.getByTestId("mail-task-status-pill"));
+    expect(document.activeElement).toBe(within(task).getByRole("button", { name: "Changer le statut : En cours" }));
+    expect(reader.queryByText("Analyse")).toBeNull();
+    fireEvent.click(more);
+    for (const name of ["Analyse", "Prompt IA pour ce message", "+ Agenda", "Détacher dans une fenêtre", "Copier la conversation", /Marquer comme/]) {
+      expect(reader.getByRole("menuitem", { name })).toBeTruthy();
+    }
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(reader.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(more);
+    expect(reader.getByTestId("mail-reader-card")).toBeTruthy();
+  });
+
+  it("présente le statut sous le mail à 1440 px et applique le choix du menu", async () => {
+    await openDesktop(1440);
+    fireEvent.click(rows()[0]!);
+    const reader = within(screen.getByRole("region", { name: "Panneau de lecture" }));
+    const task = await reader.findByTestId("task-reply-card");
+    expect(reader.queryByTestId("mail-task-status-pill")).toBeNull();
+    expect(reader.getByRole("button", { name: "Prompt IA pour ce message" })).toBeTruthy();
+    fireEvent.click(within(task).getByRole("button", { name: "Changer le statut : À faire" }));
+    const menu = within(reader.getByRole("menu", { name: "Changer le statut" }));
+    const first = menu.getByRole("menuitem", { name: "Changer le statut : En cours" });
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(first, { key: "ArrowDown" });
+    const next = menu.getByRole("menuitem", { name: "Changer le statut : À valider" });
+    expect(document.activeElement).toBe(next);
+    expect(next.textContent).toBe("À valider");
+    fireEvent.click(next);
+    await waitFor(() => expect(reader.getByTestId("mail-task-status-pill").textContent).toContain("À valider"));
+    expect(reader.queryByTestId("task-reply-card")).toBeNull();
+  });
+
+  it("préserve les largeurs personnalisées à 1100 px", async () => {
+    window.localStorage.setItem("lavande.prefs", JSON.stringify({ inboxPanes: { rail: 260, list: 405 } }));
+    await openDesktop(1100);
+    expect(columns()).toBe("260px 6px 405px 6px minmax(0px, 1fr)");
+    fireEvent.doubleClick(railSplitter());
+    fireEvent.doubleClick(listSplitter());
+    expect(columns()).toBe("218px 6px 364px 6px minmax(0px, 1fr)");
+  });
+
   it("garde au moins 240 px au lecteur : la liste cède avant lui", async () => {
     await openDesktop(1100);
     const handle = listSplitter();
 
-    expect(handle.getAttribute("aria-valuemax")).toBe("596");
+    expect(handle.getAttribute("aria-valuemax")).toBe("630");
 
     drag(handle, 700, 2000);
-    expect(width(handle)).toBe(596);
-    expect(columns()).toBe("248px 8px 596px 8px minmax(0px, 1fr)");
+    expect(width(handle)).toBe(630);
+    expect(columns()).toBe("218px 6px 630px 6px minmax(0px, 1fr)");
   });
 
   it("revient au défaut de la colonne au double-clic", async () => {

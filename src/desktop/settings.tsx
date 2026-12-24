@@ -1518,15 +1518,16 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: (options: PgpPanelO
     sections: group.sections.filter((section) => sectionMatches(section, needle)),
   })).filter((group) => group.sections.length > 0);
   const firstMatch = visibleGroups[0]?.sections[0];
+  const matchCount = visibleGroups.reduce((total, group) => total + group.sections.length, 0);
 
   return (
     <div className="relative h-full">
-      <div className="flex h-full items-stretch bg-reader-canvas">
+      <div className="flex h-full flex-col items-stretch bg-reader-canvas min-[900px]:flex-row">
         <nav
           aria-label="Sections des réglages"
-          className="hidden w-[clamp(265px,23vw,340px)] shrink-0 flex-col border-r border-line bg-sidebar px-4 py-6 min-[900px]:flex"
+          className="flex shrink-0 items-center gap-3 border-b border-line bg-sidebar px-8 py-3 min-[900px]:w-[clamp(265px,23vw,340px)] min-[900px]:flex-col min-[900px]:items-stretch min-[900px]:gap-4 min-[900px]:border-r min-[900px]:border-b-0 min-[900px]:px-4 min-[900px]:py-6"
         >
-          <div className="relative mb-4">
+          <div className="relative min-w-0 max-[900px]:flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-ink-muted" />
             <TextInput
               aria-label="Rechercher un réglage"
@@ -1540,7 +1541,25 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: (options: PgpPanelO
               className="h-10 rounded-xl bg-reader-canvas pl-8 text-[13px] font-medium"
             />
           </div>
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto no-scrollbar pb-4">
+          <select
+            aria-label="Rubrique des réglages"
+            className="focus-ring h-10 min-w-0 flex-1 rounded-xl border border-line bg-surface px-3 text-[13px] font-semibold text-ink min-[900px]:hidden"
+            value={needle ? "" : active}
+            disabled={!matchCount}
+            onChange={(event) => goTo(event.target.value as SectionId)}
+          >
+            {needle && (
+              <option disabled value="">
+                {matchCount ? `${matchCount} rubrique${matchCount > 1 ? "s" : ""} · Entrée pour ouvrir la première` : "Aucun résultat"}
+              </option>
+            )}
+            {visibleGroups.map((group) => (
+              <optgroup key={group.id} label={group.label}>
+                {group.sections.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+              </optgroup>
+            ))}
+          </select>
+          <div className="hidden min-h-0 flex-1 space-y-3 overflow-y-auto no-scrollbar pb-4 min-[900px]:block">
             {visibleGroups.map((group) => (
               <div key={group.id} role="group" aria-label={group.label}>
                 <p className="px-2.5 pb-1 text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">
@@ -1597,33 +1616,6 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: (options: PgpPanelO
               v{installedVersion}
             </span>
           </header>
-
-          <div
-            role="navigation"
-            aria-label="Sections des réglages · compact"
-            className="-mx-4 mt-4 flex gap-1.5 overflow-x-auto no-scrollbar px-4 pb-1 min-[900px]:hidden"
-          >
-            {baseGroups.flatMap((group) => group.sections).map((section) => {
-              const Icon = SECTION_ICONS[section.id];
-              return (
-                <button
-                  key={section.id}
-                  type="button"
-                  onClick={() => goTo(section.id)}
-                  aria-current={active === section.id}
-                  className={cn(
-                    "focus-ring flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[11.5px] font-bold transition-colors duration-200",
-                    active === section.id
-                      ? "border-accent-ring bg-accent-soft text-accent-ink"
-                      : "border-line bg-surface text-ink-soft hover:text-ink",
-                  )}
-                >
-                  <Icon className="size-3.5" />
-                  {section.label}
-                </button>
-              );
-            })}
-          </div>
 
           <ActiveSectionContext.Provider value={active}>
             <BlurFade key={active} duration={0.18} yOffset={4} className="mt-6 space-y-7 pb-8">
@@ -2471,9 +2463,8 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: (options: PgpPanelO
                         );
                       })}
                     </div>
-                    <p className="mt-3 text-[10.5px] font-semibold text-ink-muted">
-                      Avant le début du rendez-vous · un seul rappel par événement, et uniquement tant que
-                      l'application tourne.
+                    <p className="mt-3 text-xs leading-relaxed font-medium text-ink-soft">
+                      Lavande doit rester ouverte pour te prévenir. Tu recevras un seul rappel par rendez-vous.
                     </p>
                   </Surface>
                 </div>

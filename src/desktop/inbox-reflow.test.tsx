@@ -10,6 +10,8 @@ const ORIGINAL_MATCH_MEDIA = window.matchMedia;
 
 function installViewport(width: number) {
   let current = width;
+  vi.stubGlobal("innerWidth", width);
+  Element.prototype.scrollTo ??= () => {};
   const listeners = new Map<string, Set<ChangeListener>>();
 
   const matches = (media: string) => {
@@ -47,6 +49,7 @@ function installViewport(width: number) {
   return {
     resize(next: number) {
       current = next;
+      vi.stubGlobal("innerWidth", next);
       act(() => {
         for (const [media, registered] of listeners) {
           for (const listener of registered) listener({ matches: matches(media), media });
@@ -77,6 +80,7 @@ afterEach(() => {
     writable: true,
     value: ORIGINAL_MATCH_MEDIA,
   });
+  vi.unstubAllGlobals();
   window.localStorage.clear();
 });
 
@@ -90,7 +94,7 @@ describe("Boîte PC · reflow aux points de rupture", () => {
     expect(foldersRail()).toBeTruthy();
   });
 
-  it("passe à deux colonnes et range les dossiers dans un sélecteur entre 860 et 1100 px", async () => {
+  it("passe à deux colonnes et range les dossiers dans un sélecteur entre 800 et 1099 px", async () => {
     await openDesktop(900);
 
     expect(inbox().dataset.tier).toBe("medium");
@@ -100,37 +104,62 @@ describe("Boîte PC · reflow aux points de rupture", () => {
     expect(screen.getByLabelText("Compte")).toBeTruthy();
   });
 
-  it("n'a plus de colonne à largeur nulle : le lecteur reste lisible en étroit", async () => {
-    await openDesktop(760);
-
-    expect(inbox().dataset.tier).toBe("narrow");
-    expect(inbox().className).toContain("grid-cols-[minmax(0,1fr)]");
-    expect(inbox().className).not.toContain("248px");
-    expect(scope()).toBeTruthy();
+  it("préserve la place du lecteur à la taille d'ouverture", async () => {
+    await openDesktop(1100);
+    expect(inbox().style.gridTemplateColumns).toBe("218px 6px 364px 6px minmax(0px, 1fr)");
   });
 
-  it("ouvre le lecteur en plein écran sous 860 px, avec un retour vers la liste", async () => {
-    await openDesktop(520);
-    expect(reader()?.className).toContain("hidden");
+  it("conserve le mail ouvert à 799 px et au retour à 800 px, sans modifier l’historique", async () => {
+    const viewport = await openDesktop(800);
+    const first = rows()[0];
+    const historyLength = window.history.length;
+    fireEvent.click(first);
+    await waitFor(() => expect(first.getAttribute("aria-current")).toBe("true"));
+    viewport.resize(799);
+    await screen.findByTestId("tab-pane");
+    expect(screen.queryByTestId("desktop-inbox")).toBeNull();
+    expect(screen.getByLabelText("Retour")).toBeTruthy();
+    expect(window.history.length).toBe(historyLength);
+    viewport.resize(800);
+    await waitFor(() => expect(inbox().dataset.tier).toBe("medium"));
+    expect(reader()).toBeTruthy();
+    expect(rows()[0].getAttribute("aria-current")).toBe("true");
+  });
 
-    fireEvent.keyDown(window, { key: "ArrowDown" });
-    fireEvent.keyDown(window, { key: "Enter" });
+  it("utilise la navigation mobile dès le démarrage et conserve l’onglet en agrandissant", async () => {
+    const viewport = await openDesktop(380);
+    expect(screen.getByTestId("tab-pane")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Agenda" }));
+    viewport.resize(1280);
+    await waitFor(() => expect(screen.queryByTestId("tab-pane")).toBeNull());
+    expect(window.location.hash).toBe("#calendar");
+    expect(screen.getByRole("button", { name: "Agenda" }).getAttribute("aria-current")).toBe("page");
+  });
 
-    await waitFor(() => expect(reader()?.className).toContain("absolute inset-0"));
-    expect(reader()?.className).not.toContain("hidden");
-
-    fireEvent.click(screen.getByRole("button", { name: "Revenir à la liste" }));
-    await waitFor(() => expect(reader()?.className).toContain("hidden"));
+  it("attend la fermeture d’un formulaire avant de changer de disposition", async () => {
+    const viewport = await openDesktop(380);
+    fireEvent.click(screen.getByRole("button", { name: "Agenda" }));
+    const trigger = screen.getByRole("button", { name: "Nouveau rendez-vous" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const title = screen.getByPlaceholderText("Titre du rendez-vous");
+    expect(document.activeElement).toBe(title);
+    fireEvent.change(title, { target: { value: "Point maquettes" } });
+    viewport.resize(1100);
+    expect(screen.getByDisplayValue("Point maquettes")).toBe(title);
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("tab-pane")).toBeNull());
+    expect(window.location.hash).toBe("#calendar");
   });
 
   it("suit le redimensionnement sans perdre la navigation au clavier", async () => {
     const viewport = await openDesktop(1440);
     const first = rows()[0]?.dataset.mailRow;
 
-    for (const width of [1024, 900, 859, 640, 1100, 1280]) {
+    for (const width of [1024, 900, 859, 800, 1100, 1280]) {
       viewport.resize(width);
       expect(inbox().dataset.tier, `largeur ${width}px`).toBe(
-        width >= 1100 ? "wide" : width >= 860 ? "medium" : "narrow",
+        width >= 1100 ? "wide" : "medium",
       );
       expect(rows().length, `largeur ${width}px`).toBeGreaterThan(2);
     }

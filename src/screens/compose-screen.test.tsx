@@ -137,6 +137,27 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("rédaction sans variant explicite dans la disposition étroite", () => {
+  it.each(["desktop", "mobile"])("%s à 380 px : applique les menus et la validation uniquement sur PC", async (view) => {
+    const previous = window.location.href;
+    vi.stubGlobal("innerWidth", 380);
+    window.history.replaceState(null, "", `?${view}`);
+    try {
+      render(<Harness />);
+      await screen.findByRole("toolbar", { name: "Mise en forme du message" });
+      expect(screen.getByText("Nouveau message")).toBeTruthy();
+      const desktop = view === "desktop";
+      expect(Boolean(screen.queryByLabelText("Plus d’actions de rédaction"))).toBe(desktop);
+      expect(Boolean(screen.queryByLabelText("Plus de mise en forme"))).toBe(desktop);
+      expect(Boolean(screen.queryByText("Destinataire manquant"))).toBe(desktop);
+      expect(Boolean(screen.queryByLabelText("Ajouter une image"))).toBe(!desktop);
+      expect(Boolean(screen.queryByLabelText("Barré"))).toBe(!desktop);
+    } finally {
+      window.history.replaceState(null, "", previous);
+    }
+  });
+});
+
 describe("pièces jointes de la composition", () => {
   it("ajoute le fichier choisi au brouillon et affiche une puce", async () => {
     const drafts: ComposeDraft[] = [];

@@ -197,6 +197,7 @@ describe("Agenda · événements d'une source CalDAV", () => {
     expect(within(dayPanel()).getByText("Réunion CalDAV")).toBeTruthy();
     expect(within(dayPanel()).getByText("Réunion ICS")).toBeTruthy();
     expect(within(dayPanel()).getByText("Point maquettes v3")).toBeTruthy();
+    fireEvent.change(within(header()).getByRole("searchbox"), { target: { value: "Réunion" } });
     expect(within(header()).getByText(new RegExp(`sur ${EVENTS.length + 2} événements?`))).toBeTruthy();
     expect(within(dayPanel()).getByText("CalDAV")).toBeTruthy();
     expect(within(dayPanel()).getByText("ICS")).toBeTruthy();
@@ -372,6 +373,7 @@ describe("Agenda · compatibilité des sources existantes", () => {
     mount();
 
     expect(within(dayPanel()).queryByText("Réunion CalDAV")).toBeNull();
+    fireEvent.change(within(header()).getByRole("searchbox"), { target: { value: "Réunion" } });
     expect(within(header()).getByText(new RegExp(`sur ${EVENTS.length + 1} événements?`))).toBeTruthy();
   });
 });

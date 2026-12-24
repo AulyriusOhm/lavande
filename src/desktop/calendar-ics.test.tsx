@@ -131,6 +131,7 @@ describe("Agenda · événements d'un calendrier ICS", () => {
 
     expect(within(dayPanel()).getByText("Réunion ICS")).toBeTruthy();
     expect(within(dayPanel()).getByText("Point maquettes v3")).toBeTruthy();
+    fireEvent.change(within(header()).getByRole("searchbox"), { target: { value: "Réunion" } });
     expect(
       within(header()).getByText(new RegExp(`sur ${EVENTS.length + 1} événements?`)),
     ).toBeTruthy();
@@ -185,6 +186,7 @@ describe("Agenda · événements d'un calendrier ICS", () => {
     mount();
 
     expect(within(dayPanel()).queryByText("Réunion ICS")).toBeNull();
+    fireEvent.change(within(header()).getByRole("searchbox"), { target: { value: "Réunion" } });
     expect(
       within(header()).getByText(new RegExp(`sur ${EVENTS.length} événements?`)),
     ).toBeTruthy();

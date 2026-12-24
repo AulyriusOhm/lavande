@@ -28,6 +28,9 @@ import { useEscapeLayer } from "@/desktop/escape";
 import { useShortcuts } from "@/lib/shortcuts";
 import { appShortcuts, type MailNavigation } from "@/lib/app-shortcuts";
 
+const CompactLayout = lazy(() =>
+  import("@/mobile/phone-app").then((m) => ({ default: m.PhoneLayout })),
+);
 const DesktopComposePage = lazy(() =>
   import("@/desktop/compose-page").then((m) => ({ default: m.DesktopComposePage })),
 );
@@ -59,6 +62,37 @@ export function DesktopApp() {
   return <DesktopMain />;
 }
 
+const COMPACT_WINDOW = "(max-width: 799px)";
+
+// Changer de disposition démonte les formulaires locaux. Attendre leur fermeture.
+function useCompactWindow(locked: boolean) {
+  const [compact, setCompact] = useState(() => window.matchMedia?.(COMPACT_WINDOW).matches ?? false);
+  useEffect(() => {
+    if (locked || !window.matchMedia) return;
+    const query = window.matchMedia(COMPACT_WINDOW);
+    let observer: MutationObserver | undefined;
+    const sync = () => {
+      if (query.matches !== compact && document.querySelector('[role="dialog"]')) {
+        if (!observer) {
+          observer = new MutationObserver(sync);
+          observer.observe(document.body, { childList: true, subtree: true });
+        }
+        return;
+      }
+      observer?.disconnect();
+      observer = undefined;
+      setCompact(query.matches);
+    };
+    sync();
+    query.addEventListener?.("change", sync);
+    return () => {
+      observer?.disconnect();
+      query.removeEventListener?.("change", sync);
+    };
+  }, [locked, compact]);
+  return compact;
+}
+
 function DesktopMain() {
   const {
     notices,
@@ -77,6 +111,7 @@ function DesktopMain() {
     connectOpen,
     closeConnect,
     composeOpen,
+    composeDetached,
     removeTarget,
     dismissSuggestion,
     setInboxActive,
@@ -133,10 +168,6 @@ function DesktopMain() {
   useGoogleCalendarAutoAttach(notify);
   useZimbraCalendarAutoAttach(notify);
   useAiSync();
-
-  useEffect(() => {
-    setInboxActive(view === "inbox");
-  }, [setInboxActive, view]);
 
   const openMailId = openMail?.id ?? null;
   useEffect(() => {
@@ -195,6 +226,12 @@ function DesktopMain() {
     composeOpen ||
     Boolean(removeTarget);
 
+  const [compactDialog, setCompactDialog] = useState(false);
+  const compact = useCompactWindow(overlayOpen || compactDialog || composeDetached || phase === "empty");
+  useEffect(() => {
+    if (!compact) setInboxActive(view === "inbox");
+  }, [compact, setInboxActive, view]);
+
   const shortcutActions = useMemo(
     () => ({
       navigate: changeView,
@@ -241,14 +278,22 @@ function DesktopMain() {
       }),
     [shortcutActions],
   );
-  const mod = useShortcuts(shortcuts);
+  const mod = useShortcuts(shortcuts, !compact);
 
-  useEscapeLayer(connectOpen, closeConnect);
+  useEscapeLayer(!compact && connectOpen, closeConnect);
   useEscapeLayer(pgpPanel !== null, () => setPgpPanel(null));
   useEscapeLayer(helpOpen, () => setHelpOpen(false));
 
   const [welcomeDismissed, setWelcomeDismissed] = useState(() => hasCompletedWelcome());
   const [connectInitialScreen, setConnectInitialScreen] = useState<"account" | "server">("account");
+
+  if (compact) {
+    return (
+      <div data-desktop data-compact-window className="relative h-full w-full overflow-hidden bg-canvas text-ink">
+        <CompactLayout native desktopView={view} onDesktopViewChange={changeView} onDialogChange={setCompactDialog} />
+      </div>
+    );
+  }
 
   if (mode === "api" && phase === "loading") {
     return (

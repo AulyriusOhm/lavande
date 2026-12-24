@@ -6,6 +6,7 @@ import {
   Archive,
   CalendarPlus,
   Check,
+  CheckCheck,
   ChevronDown,
   ChevronLeft,
   Copy,
@@ -89,7 +90,6 @@ import type { NewTaskDraft } from "@/desktop/planning";
 import { suggestFolderForMail } from "@/lib/guards";
 import { formatTotpCode } from "@/components/totp-popup";
 import { DesktopEnvironmentBar } from "@/components/environment-bar";
-import { BrandMark } from "@/components/brand-mark";
 import { copyConversation } from "@/lib/copy-conversation";
 import { useInboxPaging } from "@/lib/use-inbox-paging";
 import { InboxPromptButton } from "@/components/inbox-prompt";
@@ -107,7 +107,7 @@ import type { MailNavigation } from "@/lib/app-shortcuts";
 import { useEscapeLayer } from "@/desktop/escape";
 import { PaneSplitter } from "@/desktop/pane-splitter";
 import { SelectionBar } from "@/desktop/selection-bar";
-import { useTheme } from "@/lib/theme";
+import { ReaderActionMenu, type ReaderMenuAction } from "@/desktop/reader-action-menu";
 import { clockOf, cn, initials } from "@/lib/utils";
 import { Avatar } from "@/components/ui/primitives";
 import { ShinyText } from "@/components/ui/animated-text";
@@ -232,23 +232,17 @@ function summaryClock(mail: Mail): string {
 
 const FILTERS: { id: "all" | "unread" | "starred" | "encrypted" | "attachments"; label: string }[] = [
   { id: "all", label: "Tous" },
-  { id: "unread", label: "Non lus" },
+  { id: "unread", label: "Fils non lus" },
   { id: "starred", label: "Étoilés" },
   { id: "encrypted", label: "Chiffrés" },
   { id: "attachments", label: "Fichiers" },
 ];
 
-const NARROW_MAX = 859;
+const NARROW_MAX = 799;
 const MEDIUM_MAX = 1099;
 const NARROW_QUERY = `(max-width: ${NARROW_MAX}px)`;
 const MEDIUM_QUERY = `(max-width: ${MEDIUM_MAX}px)`;
-const PORTRAIT_QUERY = "(orientation: portrait)";
-const PORTRAIT_SPLIT_STORAGE = "lavande.portrait.listHeight";
-const PORTRAIT_LIST_DEFAULT = 300;
-const PORTRAIT_LIST_MIN = 140;
-const PORTRAIT_READER_MIN = 220;
 
-const SPLITTER_WIDTH = 8;
 const RAIL_MIN = 160;
 const RAIL_MAX = 480;
 const LIST_MIN = 260;
@@ -262,35 +256,6 @@ function currentTier(): InboxTier {
   if (window.matchMedia(NARROW_QUERY).matches) return "narrow";
   if (window.matchMedia(MEDIUM_QUERY).matches) return "medium";
   return "wide";
-}
-
-function currentPortrait(): boolean {
-  if (typeof window.matchMedia !== "function") return false;
-  return window.matchMedia(PORTRAIT_QUERY).matches;
-}
-
-function readPortraitListHeight(): number {
-  try {
-    const raw = Number(window.localStorage.getItem(PORTRAIT_SPLIT_STORAGE));
-    return Number.isFinite(raw) && raw >= PORTRAIT_LIST_MIN ? raw : PORTRAIT_LIST_DEFAULT;
-  } catch {
-    return PORTRAIT_LIST_DEFAULT;
-  }
-}
-
-function usePortraitDesktop(): boolean {
-  const [portrait, setPortrait] = useState<boolean>(currentPortrait);
-
-  useEffect(() => {
-    if (typeof window.matchMedia !== "function") return;
-    const query = window.matchMedia(PORTRAIT_QUERY);
-    const sync = () => setPortrait(query.matches);
-    sync();
-    query.addEventListener?.("change", sync);
-    return () => query.removeEventListener?.("change", sync);
-  }, []);
-
-  return portrait;
 }
 
 function useInboxTier(): InboxTier {
@@ -342,6 +307,7 @@ function RailItem({
   color,
   label,
   count,
+  total = false,
   onClick,
   depth = 0,
   expanded,
@@ -352,11 +318,14 @@ function RailItem({
   color?: string | null;
   label: string;
   count: number;
+  total?: boolean;
   onClick?: () => void;
   depth?: number;
   expanded?: boolean;
   onToggle?: () => void;
 }) {
+  const unit = count === 1 ? "message" : "messages";
+  const countLabel = `${count} ${unit}${total ? "" : count === 1 ? " non lu" : " non lus"}`;
   const iconContent = color ? (
     <span
       data-folder-color={color}
@@ -380,6 +349,8 @@ function RailItem({
       <span className="truncate">{label}</span>
       {count > 0 ? (
         <span
+          title={countLabel}
+          aria-label={countLabel}
           className={cn(
             "ml-auto rounded-full px-1.5 py-0.5 text-[10.5px] font-bold tabular-nums",
             active ? "bg-accent text-accent-contrast" : "text-ink-muted",
@@ -1223,7 +1194,7 @@ const ThreadRow = memo(function ThreadRow({
           <PreviewLine
             preview={preview}
             previewStyle={previewStyle}
-            excerpt={(replyStatus ? replyPreviewLine(replyStatus) : null) ?? thread.preview}
+            excerpt={(replyStatus ? replyPreviewLine(replyStatus) : null) ?? (tight ? mail.preview : thread.preview)}
             decision={decision}
             decisionThresholds={decisionThresholds}
             customCategories={customCategories}
@@ -1364,7 +1335,6 @@ export function DesktopInbox({
     trustDomain,
     notify,
   } = useMailStore();
-  const { brand } = useTheme();
   const prefs = usePrefs();
   const { decision: decisionPrefs } = prefs;
   const smartActive = decisionReady(decisionPrefs) || Object.keys(decisions).length > 0;
@@ -1409,18 +1379,15 @@ export function DesktopInbox({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const selectionAnchor = useRef<string | null>(null);
   const tier = useInboxTier();
-  const portrait = usePortraitDesktop();
   const gridRef = useRef<HTMLDivElement>(null);
   const [gridWidth, setGridWidth] = useState(() => window.innerWidth);
-  const [gridHeight, setGridHeight] = useState(() => window.innerHeight);
   const [draggingPane, setDraggingPane] = useState(false);
   const [panes, setPanes] = useState(prefs.inboxPanes);
-  const [portraitListHeight, setPortraitListHeight] = useState<number>(readPortraitListHeight);
-  const [portraitDrawerOpen, setPortraitDrawerOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [openCategoryFolder, setOpenCategoryFolder] = useState<string | null>(null);
-  const [readerMoreOpen, setReaderMoreOpen] = useState(false);
   const [readerTagsOpen, setReaderTagsOpen] = useState(false);
-  const readerMoreRef = useRef<HTMLDivElement>(null);
+  const taskRef = useRef<HTMLDivElement>(null);
+  const readerScroll = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   useInboxPaging(listRef, mode === "api" && hasMore && !threadsLoading, loadMore);
   const readerRef = useRef<HTMLElement>(null);
@@ -1436,65 +1403,45 @@ export function DesktopInbox({
     const measure = () => {
       const box = gridRef.current?.getBoundingClientRect();
       const width = box?.width ?? 0;
-      const height = box?.height ?? 0;
-      setGridWidth(width > 0 ? width : window.innerWidth);
-      setGridHeight(height > 0 ? height : window.innerHeight);
+      // Sans mesure cohérente du panneau masqué, conserver les largeurs de référence.
+      const viewport = window.innerWidth;
+      setGridWidth(width || (tier === "wide" && viewport <= MEDIUM_MAX ? Infinity : viewport));
     };
     measure();
     window.addEventListener("resize", measure);
     return () => window.removeEventListener("resize", measure);
-  }, [tier, portrait]);
+  }, [tier, active]);
 
   useEffect(() => {
-    setReaderMoreOpen(false);
+    if (tier === "wide") setDrawerOpen(false);
+  }, [tier]);
+
+  useEffect(() => {
     setReaderTagsOpen(false);
+    if (readerScroll.current) readerScroll.current.scrollTop = 0;
   }, [openMail?.id]);
 
-  useEffect(() => {
-    if (!readerMoreOpen) return;
-    const onPointerDown = (event: MouseEvent | TouchEvent) => {
-      if (readerMoreRef.current && !readerMoreRef.current.contains(event.target as Node)) {
-        setReaderMoreOpen(false);
-      }
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setReaderMoreOpen(false);
-    };
-    document.addEventListener("mousedown", onPointerDown);
-    document.addEventListener("touchstart", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("touchstart", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [readerMoreOpen]);
+  const wide = tier === "wide";
+  const narrow = tier === "narrow";
+  const splitterWidth = gridWidth < 1280 ? 6 : 8;
+  const railWidth = panes.rail === DEFAULT_INBOX_PANES.rail
+    ? Math.min(DEFAULT_INBOX_PANES.rail, Math.round(gridWidth * 0.2) - 2)
+    : Math.min(Math.max(panes.rail, RAIL_MIN), RAIL_MAX);
+  const available = wide ? gridWidth - railWidth - 2 * splitterWidth : gridWidth;
+  const listCeiling = Math.min(LIST_MAX, Math.max(LIST_MIN, available - READER_MIN));
+  const defaultList = wide ? Math.min(DEFAULT_INBOX_PANES.list, Math.round(gridWidth * 0.33) + 1) : 360;
+  const listWidth = Math.min(Math.max(panes.list === DEFAULT_INBOX_PANES.list ? defaultList : panes.list, LIST_MIN), listCeiling);
+  const readerWidth = narrow ? gridWidth : available - listWidth;
+  const smallReader = readerWidth < 680 || narrow;
 
-  const portraitListMax = Math.max(PORTRAIT_LIST_MIN + 80, gridHeight - PORTRAIT_READER_MIN - 120);
-  const clampedPortraitListHeight = Math.min(Math.max(portraitListHeight, PORTRAIT_LIST_MIN), portraitListMax);
-  const persistPortraitListHeight = useCallback((height: number) => {
-    try {
-      window.localStorage.setItem(PORTRAIT_SPLIT_STORAGE, String(Math.round(height)));
-    } catch {
-      /* stockage indisponible */
-    }
-  }, []);
-
-  const railWidth = Math.min(Math.max(panes.rail, RAIL_MIN), RAIL_MAX);
-  const listCeiling = Math.min(
-    LIST_MAX,
-    Math.max(LIST_MIN, gridWidth - railWidth - READER_MIN - 2 * SPLITTER_WIDTH),
-  );
-  const listWidth = Math.min(Math.max(panes.list, LIST_MIN), listCeiling);
-
-  const focusRow = useCallback((id: string | null) => {
+  const focusRow = useCallback((id: string | null, scroll = true) => {
     if (!id || !listRef.current) return;
     const row = Array.from(listRef.current.querySelectorAll<HTMLElement>("[data-mail-row]")).find(
       (element) => element.dataset.mailRow === id,
     );
     if (!row) return;
     row.focus({ preventScroll: true });
-    row.scrollIntoView?.({ block: "nearest" });
+    if (scroll) row.scrollIntoView?.({ block: "nearest" });
   }, []);
 
   const listFocused = useCallback(() => {
@@ -1904,6 +1851,8 @@ export function DesktopInbox({
     setMenu,
   };
   const unreadThreads = threads.filter((thread) => thread.unread > 0).length;
+  const unreadLabel = `${unreadThreads} ${unreadThreads === 1 ? "fil non lu" : "fils non lus"}`;
+  const showSmartFilters = smartActive && selectedMails.length === 0;
 
   const selectFilter = useCallback((next: Filter) => {
     userPickedFilter.current = true;
@@ -2101,7 +2050,7 @@ export function DesktopInbox({
   }, [filter, folder, folderPath, account]);
 
   useEscapeLayer(active && cleanupOpen, () => setCleanupOpen(false));
-  useEscapeLayer(active && portraitDrawerOpen, () => setPortraitDrawerOpen(false));
+  useEscapeLayer(active && drawerOpen, () => setDrawerOpen(false));
   useEscapeLayer(active && Boolean(mail), () => {
     setCursor(currentIndex);
     pendingFocus.current = "list";
@@ -2231,9 +2180,9 @@ export function DesktopInbox({
     }
     if (pendingFocus.current === "list" && !mail) {
       pendingFocus.current = null;
-      focusRow(selectedThreadId);
+      focusRow(selectedThreadId, !narrow);
     }
-  }, [mail, selectedThreadId, focusRow]);
+  }, [mail, selectedThreadId, focusRow, narrow]);
 
   const threadMessages = openThread?.messages ?? [];
   const openIndex = mail ? threadMessages.findIndex((message) => message.id === mail.id) : -1;
@@ -2440,15 +2389,6 @@ export function DesktopInbox({
 
   const readerActions: QuickAction[] = mail && !readOnly
     ? [
-        ...(mail.folder !== "drafts"
-          ? [
-              {
-                label: "Détacher dans une fenêtre",
-                icon: PictureInPicture2,
-                run: () => detachMail(mail),
-              } satisfies QuickAction,
-            ]
-          : []),
         {
           label: mail.starred ? "Retirer l'étoile" : "Marquer d'une étoile",
           icon: Star,
@@ -2480,10 +2420,82 @@ export function DesktopInbox({
       ]
     : [];
 
-  const renderAction = (action: QuickAction) => (
-    <DIconButton key={action.label} label={action.label} onClick={action.run}>
-      <ActionIcon action={action} size="size-4" />
-    </DIconButton>
+  const toolbarSpace = readerWidth - (narrow ? 42 : 0);
+  const commands: ReaderMenuAction[] = [];
+  const more: ReaderMenuAction[] = [];
+  const icons: QuickAction[] = [];
+  const addIcon = (action: QuickAction, visible: boolean) => {
+    if (visible) icons.push(action);
+    else more.push({ ...action, icon: <ActionIcon action={action} size="size-3.5" /> });
+  };
+  if (mail && !readOnly) {
+    if (mail.folder !== "drafts") {
+      if (canReplyAll(mail, accountById(mail.account)?.email)) {
+        (toolbarSpace >= 820 ? commands : more).push({
+          label: "Répondre à tous", icon: <ReplyAll className="size-3.5" />, run: () => replyTo(mail, true),
+        });
+      }
+      (toolbarSpace >= 300 ? commands : more).push({
+        label: "Transférer", icon: <CornerUpRight className="size-3.5" />, run: () => forwardMail(mail),
+      });
+      (smallReader ? more : commands).push(
+        {
+          label: "Analyse", icon: <Sparkles className="size-3.5" />,
+          run: () => {
+            selectionAi.closePrompt();
+            selectionAi.closePlan();
+            handleAnalyseClick();
+          },
+        },
+        {
+          label: "Prompt IA", accessibleLabel: "Prompt IA pour ce message", icon: <WandSparkles className="size-3.5" />,
+          run: () => {
+            closeAnalyse();
+            selectionAi.openPrompt();
+          },
+        },
+      );
+      if (onOpenNewTask) {
+        (toolbarSpace >= 470 ? commands : more).push({
+          label: "Planifier", icon: smallReader ? undefined : <ListTodo className="size-3.5" />,
+          run: () => onOpenNewTask(taskDraftFromMail(mail, undefined, openMailDecision ?? undefined)),
+        });
+      }
+      if (onOpenNewEvent) {
+        (smallReader ? more : commands).push({
+          label: "+ Agenda", icon: <CalendarPlus className="size-3.5" />, run: () => onOpenNewEvent(eventDraftFromMail(mail)),
+        });
+      }
+      addIcon({ label: "Détacher dans une fenêtre", icon: PictureInPicture2, run: () => detachMail(mail) }, !smallReader);
+    }
+    for (const action of readerActions) addIcon(action, toolbarSpace >= 395);
+    more.push({ label: "Copier la conversation", icon: <Copy className="size-3.5" />, run: () => void copyConversation(mail, threadMessages, notify) });
+    if (isZimbraAccount(accountById(mail.account)) && mail.source) {
+      more.push({ label: "Étiqueter", icon: <Tag className="size-3.5" />, run: () => setReaderTagsOpen((current) => !current) });
+    }
+    more.push({
+      label: mail.unread ? "Marquer comme lu" : "Marquer comme non lu",
+      icon: mail.unread ? <MailOpen className="size-3.5" /> : <MailIcon className="size-3.5" />,
+      run: () => mailAction("read", mail),
+    });
+  }
+  const actionGroup = more.length > 0 && (
+    <div className="ml-auto flex shrink-0 items-center gap-0.5">
+      {icons.map((action) => (
+        <DIconButton key={action.label} label={action.label} onClick={action.run} className={smallReader ? "size-8" : undefined}>
+          <ActionIcon action={action} size="size-4" />
+        </DIconButton>
+      ))}
+      <ReaderActionMenu
+        key={mail?.id}
+        label="Plus d'actions"
+        title="Actions supplémentaires"
+        actions={more}
+        className={smallReader ? "w-9 border border-line" : "size-9"}
+      >
+        <MoreHorizontal className="size-4" />
+      </ReaderActionMenu>
+    </div>
   );
 
   const primarySmartChips = useMemo(
@@ -2536,109 +2548,35 @@ export function DesktopInbox({
       <div
         ref={gridRef}
         className={cn(
-          "relative h-full min-h-0",
-          portrait ? "flex flex-col" : "grid",
-          (tier === "wide" || portrait) && draggingPane && "select-none",
-          !portrait && tier === "medium" && "grid-cols-[minmax(0,360px)_minmax(0,1fr)]",
-          !portrait && tier === "narrow" && "grid-cols-[minmax(0,1fr)]",
+          "relative grid h-full min-h-0",
+          draggingPane && "select-none",
+          tier === "medium" && "grid-cols-[minmax(0,360px)_minmax(0,1fr)]",
+          narrow && "grid-cols-[minmax(0,1fr)]",
         )}
         style={
-          !portrait && tier === "wide"
-            ? {
-                gridTemplateColumns: `${railWidth}px ${SPLITTER_WIDTH}px ${listWidth}px ${SPLITTER_WIDTH}px minmax(0,1fr)`,
-              }
-            : undefined
+          wide
+            ? { gridTemplateColumns: `${railWidth}px ${splitterWidth}px ${listWidth}px ${splitterWidth}px minmax(0,1fr)` }
+            : !narrow && listWidth !== 360
+              ? { gridTemplateColumns: `${listWidth}px minmax(0,1fr)` }
+              : undefined
         }
         data-testid="desktop-inbox"
-        data-tier={portrait ? "portrait" : tier}
-        data-panes={!portrait && tier === "wide" ? `${railWidth},${listWidth}` : undefined}
+        data-tier={tier}
+        data-panes={wide ? `${railWidth},${listWidth}` : undefined}
       >
-        {(portrait || tier !== "wide") && portraitDrawerOpen ? (
+        {!wide && drawerOpen ? (
           <div
             aria-hidden
-            onClick={() => setPortraitDrawerOpen(false)}
+            onClick={() => setDrawerOpen(false)}
             className="absolute inset-0 z-30 bg-scrim backdrop-blur-[2px]"
           />
-        ) : null}
-
-        {portrait ? (
-          <div
-            data-testid="portrait-topbar"
-            className="flex shrink-0 flex-col gap-2 border-b border-line bg-surface px-3.5 py-2.5"
-          >
-            <div className="flex items-center gap-2">
-              <DIconButton
-                label="Ouvrir les dossiers"
-                onClick={() => setPortraitDrawerOpen(true)}
-                className="size-8"
-              >
-                <Menu className="size-4" />
-              </DIconButton>
-              <BrandMark size={22} />
-              <p className="text-[14.5px] font-extrabold tracking-[-0.035em] text-ink">{brand}</p>
-              <DesktopEnvironmentBar variant="inline" className="ml-auto" />
-            </div>
-            {mailAccounts.length > 0 ? (
-              <div
-                data-testid="portrait-accounts-strip"
-                aria-label="Comptes"
-                className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5"
-              >
-                {mailAccounts.length > 1 ? (
-                  <button
-                    type="button"
-                    aria-pressed={account === ALL_ACCOUNTS}
-                    onClick={() => setAccount(ALL_ACCOUNTS)}
-                    className={cn(
-                      "focus-ring inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[12px] font-bold whitespace-nowrap transition-colors",
-                      account === ALL_ACCOUNTS
-                        ? "border-accent-ring bg-accent-soft text-accent-ink"
-                        : "border-line bg-canvas text-ink-soft hover:border-accent-ring hover:text-ink",
-                    )}
-                  >
-                    <span className="size-2 rounded-full bg-accent" />
-                    <span>Tous les comptes</span>
-                    {accountUnread(ALL_ACCOUNTS) > 0 ? (
-                      <span className="text-[10.5px] opacity-80 tabular-nums">
-                        {accountUnread(ALL_ACCOUNTS)}
-                      </span>
-                    ) : null}
-                  </button>
-                ) : null}
-                {mailAccounts.map((entry) => {
-                  const activeAcc = account === entry.id;
-                  const accCount = accountUnread(entry.id);
-                  return (
-                    <button
-                      key={entry.id}
-                      type="button"
-                      aria-pressed={activeAcc}
-                      onClick={() => setAccount(entry.id)}
-                      className={cn(
-                        "focus-ring inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[12px] font-bold whitespace-nowrap transition-colors",
-                        activeAcc
-                          ? "border-accent-ring bg-accent-soft text-accent-ink"
-                          : "border-line bg-canvas text-ink-soft hover:border-accent-ring hover:text-ink",
-                      )}
-                    >
-                      <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: entry.color }} />
-                      <span>{entry.label}</span>
-                      {accCount > 0 ? (
-                        <span className="text-[10.5px] opacity-80 tabular-nums">{accCount}</span>
-                      ) : null}
-                    </button>
-                  );
-                })}
-              </div>
-            ) : null}
-          </div>
         ) : null}
 
         <aside
           className={cn(
             "flex min-h-0 flex-col border-r border-line bg-sidebar",
-            portrait || tier !== "wide"
-              ? portraitDrawerOpen
+            !wide
+              ? drawerOpen
                 ? "absolute inset-y-0 left-0 z-40 w-[268px] shadow-2xl"
                 : "hidden"
               : undefined,
@@ -2651,7 +2589,7 @@ export function DesktopInbox({
                   <button
                     type="button"
                     onClick={() => {
-                      setPortraitDrawerOpen(false);
+                      setDrawerOpen(false);
                       openComposer();
                     }}
                     className="focus-ring flex h-8 min-w-0 items-center justify-center gap-1.5 rounded-lg bg-accent px-2.5 text-[12px] font-semibold text-accent-contrast hover:brightness-105"
@@ -2660,10 +2598,10 @@ export function DesktopInbox({
                     <span className="truncate">Nouveau message</span>
                   </button>
                 )}
-                {portrait || tier !== "wide" ? (
+                {!wide ? (
                   <DIconButton
                     label="Fermer les dossiers"
-                    onClick={() => setPortraitDrawerOpen(false)}
+                    onClick={() => setDrawerOpen(false)}
                     className="ml-auto size-7"
                   >
                     <X className="size-4" />
@@ -2682,7 +2620,7 @@ export function DesktopInbox({
                     active={account === ALL_ACCOUNTS}
                     onClick={() => {
                       setAccount(ALL_ACCOUNTS);
-                      if (portraitDrawerOpen) setPortraitDrawerOpen(false);
+                      setDrawerOpen(false);
                     }}
                     label="Tous les comptes"
                     count={accountUnread(ALL_ACCOUNTS)}
@@ -2695,7 +2633,7 @@ export function DesktopInbox({
                     active={account === entry.id}
                     onClick={() => {
                       setAccount(entry.id);
-                      if (portraitDrawerOpen) setPortraitDrawerOpen(false);
+                      setDrawerOpen(false);
                     }}
                     label={entry.label}
                     count={accountUnread(entry.id)}
@@ -2783,12 +2721,13 @@ export function DesktopInbox({
                           entry
                             ? () => {
                                 setFolder(entry.id, entry.id === "other" ? entry.path : null);
-                                if (portraitDrawerOpen) setPortraitDrawerOpen(false);
+                                setDrawerOpen(false);
                               }
                             : undefined
                         }
                         label={entry?.label ?? row.node.name}
                         count={count}
+                        total={entry?.id === "drafts" || entry?.id === "trash"}
                         icon={<Icon className="size-4" />}
                         color={entry?.color}
                         depth={row.depth}
@@ -2808,7 +2747,7 @@ export function DesktopInbox({
                       active={folder === "other" && folderPath === entry.path}
                       onClick={() => {
                         setFolder("other", entry.path);
-                        if (portraitDrawerOpen) setPortraitDrawerOpen(false);
+                        setDrawerOpen(false);
                       }}
                       label={entry.label}
                       count={folderStats("other", entry.path).unread}
@@ -2836,7 +2775,7 @@ export function DesktopInbox({
           </div>
         </aside>
 
-        {!portrait && tier === "wide" ? (
+        {wide ? (
           <PaneSplitter
             label="Largeur du rail de dossiers"
             value={railWidth}
@@ -2850,18 +2789,15 @@ export function DesktopInbox({
         ) : null}
 
         <section
-          className={cn(
-            "relative flex min-h-0 flex-col",
-            portrait ? (mail ? "shrink-0" : "flex-1") : "border-r border-line",
-          )}
-          style={portrait && mail ? { height: clampedPortraitListHeight } : undefined}
+          inert={narrow && Boolean(mail)}
+          className="relative flex min-h-0 min-w-0 flex-col border-r border-line"
         >
           <div className="@container shrink-0 px-4 pt-5 pb-2">
             <div className="flex items-center gap-2">
-              {!portrait && tier !== "wide" ? (
+              {!wide ? (
                 <DIconButton
                   label="Ouvrir les dossiers et environnements"
-                  onClick={() => setPortraitDrawerOpen(true)}
+                  onClick={() => setDrawerOpen(true)}
                 >
                   <Menu className="size-4" />
                 </DIconButton>
@@ -2901,7 +2837,7 @@ export function DesktopInbox({
               </DIconButton>
             </div>
 
-            {!portrait && tier !== "wide" && (folderOptions.length > 0 || mailAccounts.length > 0) ? (
+            {!wide && (folderOptions.length > 0 || mailAccounts.length > 0) ? (
               <div className="mt-2.5 flex flex-wrap gap-1.5" data-testid="inbox-scope">
                 {folderOptions.length > 0 ? (
                   <select
@@ -2947,24 +2883,39 @@ export function DesktopInbox({
               </div>
             ) : null}
 
-            <div className="no-scrollbar mt-2 flex gap-4 overflow-x-auto border-b border-line">
-              {FILTERS.map((entry) => (
-                <button
-                  key={entry.id}
-                  type="button"
-                  aria-pressed={filter === entry.id}
-                  onClick={() => selectFilter(entry.id)}
-                  className="focus-ring inline-flex h-10 shrink-0 items-center gap-1 border-b-[3px] border-transparent text-xs font-semibold text-ink-muted hover:text-ink aria-pressed:border-accent aria-pressed:text-accent-ink"
-                >
-                  {entry.label}
-                  {entry.id === "unread" && unreadThreads > 0 && (
-                    <span className="rounded-lg bg-accent-soft px-1.5 text-[11px] text-accent-ink">{unreadThreads}</span>
-                  )}
-                </button>
-              ))}
-            </div>
+            {selectedMails.length > 0 ? (
+              <SelectionBar
+                count={selectedMails.length}
+                mails={selectedMails}
+                folder={folder}
+                allSelected={selectedMails.length === visible.length}
+                onAction={(kind) => {
+                  bulkMailAction(kind, selectedMails);
+                  clearSelection();
+                }}
+                onSelectAll={() => setSelectedIds(new Set(visible.map((thread) => thread.id)))}
+                onClear={clearSelection}
+              />
+            ) : (
+              <div className="no-scrollbar mt-2 flex gap-3 overflow-x-auto border-b border-line @[370px]:gap-4">
+                {FILTERS.map((entry) => (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    aria-pressed={filter === entry.id}
+                    onClick={() => selectFilter(entry.id)}
+                    className="focus-ring inline-flex h-10 shrink-0 items-center gap-1 border-b-[3px] border-transparent text-xs font-semibold text-ink-muted hover:text-ink aria-pressed:border-accent aria-pressed:text-accent-ink"
+                  >
+                    {entry.label}
+                    {entry.id === "unread" && unreadThreads > 0 && (
+                      <span className="rounded-lg bg-accent-soft px-1.5 text-[11px] text-accent-ink">{unreadThreads}</span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="mt-2.5 flex flex-wrap gap-1.5 empty:hidden">
-              {smartActive ? (
+              {showSmartFilters ? (
                 <>
                   {primarySmartChips.map((item) => {
                     const activeChip = filter === item.id;
@@ -3087,7 +3038,7 @@ export function DesktopInbox({
                 </>
               ) : null}
             </div>
-            {smartActive && activeCategoryFolder === "__builtin__" && secondarySmartChips.length > 0 ? (
+            {showSmartFilters && activeCategoryFolder === "__builtin__" && secondarySmartChips.length > 0 ? (
               <div
                 data-testid="cat-folder-drawer"
                 className="mt-1.5 flex flex-wrap items-center gap-1.5 rounded-[14px] border border-line bg-surface-2/75 px-2.5 py-2"
@@ -3119,7 +3070,7 @@ export function DesktopInbox({
                 })}
               </div>
             ) : null}
-            {smartActive &&
+            {showSmartFilters &&
             activeCategoryFolder &&
             activeCategoryFolder.startsWith("folder:") ? (
               (() => {
@@ -3162,7 +3113,7 @@ export function DesktopInbox({
                 );
               })()
             ) : null}
-            {smartActive && activeGroup ? (
+            {showSmartFilters && activeGroup ? (
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5 pb-1">
                 <span className="text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">
                   {activeGroup.label}
@@ -3201,13 +3152,15 @@ export function DesktopInbox({
 
           <div
             ref={listRef}
-            className={cn(
-              "mt-2 min-h-0 flex-1 overflow-y-auto px-2",
-              selectedIds.size > 0 ? "pb-20" : "pb-4",
-            )}
+            className="mt-2 min-h-0 flex-1 overflow-y-auto px-2 pb-4"
           >
             {reception && prefs.summary.enabled ? (
-              <div className="mb-2 px-2">
+              <div
+                className="mb-2 px-2"
+                role="group"
+                aria-label={`Résumé · ${unreadLabel}`}
+                title={unreadLabel}
+              >
                 <MorningSummary
                   open={summaryOpen}
                   unread={unreadThreads}
@@ -3380,24 +3333,9 @@ export function DesktopInbox({
             </div>
           </div>
 
-          {selectedMails.length > 0 ? (
-            <SelectionBar
-              count={selectedMails.length}
-              mails={selectedMails}
-              folder={folder}
-              allSelected={selectedMails.length === visible.length}
-              bottomClass="bottom-3"
-              onAction={(kind) => {
-                bulkMailAction(kind, selectedMails);
-                clearSelection();
-              }}
-              onSelectAll={() => setSelectedIds(new Set(visible.map((thread) => thread.id)))}
-              onClear={clearSelection}
-            />
-          ) : null}
         </section>
 
-        {!portrait && tier === "wide" ? (
+        {wide ? (
           <PaneSplitter
             label="Largeur de la liste des mails"
             value={listWidth}
@@ -3410,35 +3348,14 @@ export function DesktopInbox({
           />
         ) : null}
 
-        {portrait && mail ? (
-          <PaneSplitter
-            orientation="horizontal"
-            label="Hauteur de la liste des mails"
-            value={clampedPortraitListHeight}
-            min={PORTRAIT_LIST_MIN}
-            max={portraitListMax}
-            onChange={(height) => setPortraitListHeight(height)}
-            onCommit={(height) => {
-              setPortraitListHeight(height);
-              persistPortraitListHeight(height);
-            }}
-            onReset={() => {
-              setPortraitListHeight(PORTRAIT_LIST_DEFAULT);
-              persistPortraitListHeight(PORTRAIT_LIST_DEFAULT);
-            }}
-            onDraggingChange={setDraggingPane}
-          />
-        ) : null}
-
         <section
           ref={readerRef}
           tabIndex={-1}
           aria-label="Panneau de lecture"
           className={cn(
-            "flex min-h-0 flex-col bg-reader-canvas outline-none",
-            portrait && (mail ? "flex-1" : "hidden"),
-            !portrait && tier === "narrow" && "absolute inset-0 z-30 bg-canvas",
-            !portrait && tier === "narrow" && !mail && "hidden",
+            "flex min-h-0 min-w-0 flex-col bg-reader-canvas outline-none",
+            narrow && "absolute inset-0 z-30",
+            narrow && !mail && "hidden",
           )}
         >
           <AnimatePresence mode="popLayout" initial={false}>
@@ -3528,13 +3445,11 @@ export function DesktopInbox({
                     })}
                   </div>
                 ) : null}
-                <header
-                  className={cn(
-                    "order-1 flex items-start gap-3 bg-reader-canvas pt-5 pb-1",
-                    !portrait && tier === "wide" ? "px-6" : "px-5",
-                  )}
-                >
-                  {!portrait && tier === "narrow" ? (
+                <div className={cn(
+                  "flex items-center gap-1.5 border-b border-line bg-surface py-2.5",
+                  smallReader ? "px-3.5" : "px-6",
+                )}>
+                  {narrow ? (
                     <DIconButton
                       label="Revenir à la liste"
                       onClick={() => {
@@ -3546,6 +3461,44 @@ export function DesktopInbox({
                       <ChevronLeft className="size-4" />
                     </DIconButton>
                   ) : null}
+                  {readOnly ? (
+                    <p className="flex items-center gap-1.5 text-[11.5px] font-semibold text-ink-muted">
+                      <Lock className="size-3.5" strokeWidth={2.4} />
+                      Démo · lecture seule
+                    </p>
+                  ) : mail.folder === "drafts" ? (
+                    <ShimmerButton
+                      size="sm"
+                      onClick={() => resumeDraft(mail)}
+                      shimmerDuration={4}
+                      className="h-8 rounded-lg px-3 text-[12px]"
+                    >
+                      <PenLine className="size-3.5" />
+                      Reprendre le brouillon
+                    </ShimmerButton>
+                  ) : (
+                    <DButton variant="primary" size="sm" onClick={() => replyTo(mail)} className="gap-2 px-3 text-[12px] font-semibold">
+                      <CornerUpLeft className="size-3.5" />
+                      Répondre
+                    </DButton>
+                  )}
+                  {commands.map((command) => (
+                    <DButton
+                      key={command.label}
+                      variant={smallReader || command.label === "Transférer" ? "ghost" : "plain"}
+                      size="sm"
+                      aria-label={command.accessibleLabel}
+                      onClick={command.run}
+                    >
+                      {command.icon}
+                      {command.label}
+                    </DButton>
+                  ))}
+                  {smallReader && actionGroup}
+                </div>
+              </div>
+              <div ref={readerScroll} className="min-h-0 flex-1 overflow-y-auto bg-reader-canvas pb-8">
+                <header className={cn("flex items-start gap-3", smallReader ? "px-4 py-4" : "px-6 py-5")}>
                   <div className="min-w-0 flex-1">
                     <h1 className="break-words text-[clamp(20px,1.8vw,28px)] leading-[1.28] font-extrabold tracking-[-0.035em] text-ink">
                       {mail.subject}
@@ -3573,7 +3526,15 @@ export function DesktopInbox({
                           Répondu
                         </span>
                       ) : null}
-                      {linkedTask ? <TaskStatusPill task={linkedTask} /> : null}
+                      {linkedTask && (smallReader || !linkedTaskUpdate || readOnly) ? (
+                        <TaskStatusPill
+                          task={linkedTask}
+                          onClick={linkedTaskUpdate && !readOnly ? () => {
+                            taskRef.current?.scrollIntoView?.({ block: "nearest" });
+                            taskRef.current?.querySelector("button")?.focus({ preventScroll: true });
+                          } : undefined}
+                        />
+                      ) : null}
                       {activeFolderSuggestion ? (
                         <button
                           type="button"
@@ -3586,186 +3547,8 @@ export function DesktopInbox({
                       ) : null}
                     </div>
                   </div>
-                  <div
-                    ref={readerMoreRef}
-                    className={cn(
-                      "relative flex shrink-0 items-center gap-0.5",
-                      !portrait && tier === "narrow" && "flex-wrap justify-end",
-                    )}
-                  >
-                    {readerActions.map(renderAction)}
-                    {!readOnly ? (
-                      <>
-                        <DIconButton
-                          label="Plus d'actions"
-                          active={readerMoreOpen}
-                          aria-haspopup="menu"
-                          aria-expanded={readerMoreOpen}
-                          onClick={() => setReaderMoreOpen((current) => !current)}
-                        >
-                          <MoreHorizontal className="size-4" />
-                        </DIconButton>
-                        {readerMoreOpen ? (
-                          <div
-                            role="menu"
-                            aria-label="Actions supplémentaires"
-                            className="absolute top-10 right-0 z-40 flex w-52 flex-col gap-0.5 rounded-[14px] border border-line bg-surface p-1.5 shadow-[0_14px_36px_-12px_rgba(27,21,35,0.25)]"
-                          >
-                            <button
-                              type="button"
-                              role="menuitem"
-                              onClick={() => {
-                                setReaderMoreOpen(false);
-                                void copyConversation(mail, threadMessages, notify);
-                              }}
-                              className="focus-ring flex items-center gap-2 rounded-[9px] px-2.5 py-2 text-left text-[12px] font-semibold text-ink-soft transition-colors hover:bg-surface-2 hover:text-ink"
-                            >
-                              <Copy className="size-3.5 shrink-0" />
-                              Copier la conversation
-                            </button>
-                            {isZimbraAccount(accountById(mail.account)) && mail.source ? (
-                              <button
-                                type="button"
-                                role="menuitem"
-                                onClick={() => {
-                                  setReaderMoreOpen(false);
-                                  setReaderTagsOpen((current) => !current);
-                                }}
-                                className="focus-ring flex items-center gap-2 rounded-[9px] px-2.5 py-2 text-left text-[12px] font-semibold text-ink-soft transition-colors hover:bg-surface-2 hover:text-ink"
-                              >
-                                <Tag className="size-3.5 shrink-0" />
-                                <span>Étiqueter</span>
-                              </button>
-                            ) : null}
-                            <button
-                              type="button"
-                              role="menuitem"
-                              onClick={() => {
-                                setReaderMoreOpen(false);
-                                mailAction("read", mail);
-                              }}
-                              className="focus-ring flex items-center gap-2 rounded-[9px] px-2.5 py-2 text-left text-[12px] font-semibold text-ink-soft transition-colors hover:bg-surface-2 hover:text-ink"
-                            >
-                              {mail.unread ? (
-                                <MailOpen className="size-3.5 shrink-0" />
-                              ) : (
-                                <MailIcon className="size-3.5 shrink-0" />
-                              )}
-                              <span>{mail.unread ? "Marquer comme lu" : "Marquer comme non lu"}</span>
-                            </button>
-                          </div>
-                        ) : null}
-                      </>
-                    ) : null}
-                    {portrait ? (
-                      <DIconButton
-                        label="Fermer le message"
-                        onClick={() => {
-                          setCursor(currentIndex);
-                          pendingFocus.current = "list";
-                          closeMessage();
-                        }}
-                      >
-                        <X className="size-4" />
-                      </DIconButton>
-                    ) : null}
-                  </div>
+                  {!smallReader && actionGroup}
                 </header>
-
-                <div
-                  className={cn(
-                    "flex flex-wrap items-center gap-1.5 border-b border-line bg-surface py-2.5",
-                    !portrait && tier === "wide" ? "px-6" : "px-5",
-                  )}
-                >
-                  {readOnly ? (
-                    <p className="flex items-center gap-1.5 text-[11.5px] font-semibold text-ink-muted">
-                      <Lock className="size-3.5" strokeWidth={2.4} />
-                      Démo · lecture seule
-                    </p>
-                  ) : mail.folder === "drafts" ? (
-                    <ShimmerButton
-                      size="sm"
-                      onClick={() => resumeDraft(mail)}
-                      shimmerDuration={4}
-                      className="h-8 rounded-lg px-3 text-[12px]"
-                    >
-                      <PenLine className="size-3.5" />
-                      Reprendre le brouillon
-                    </ShimmerButton>
-                  ) : (
-                    <>
-                      <DButton
-                        variant="primary"
-                        size="sm"
-                        onClick={() => replyTo(mail)}
-                        className="gap-2 px-3 text-[12px] font-semibold"
-                      >
-                        <CornerUpLeft className="size-3.5" />
-                        Répondre
-                      </DButton>
-                      {canReplyAll(mail, accountById(mail.account)?.email) ? (
-                        <DButton variant="ghost" size="sm" onClick={() => replyTo(mail, true)}>
-                          <ReplyAll className="size-3.5" />
-                          Répondre à tous
-                        </DButton>
-                      ) : null}
-                      <DButton variant="ghost" size="sm" onClick={() => forwardMail(mail)}>
-                        <CornerUpRight className="size-3.5" />
-                        Transférer
-                      </DButton>
-                      <span aria-hidden className="mx-1 h-5 w-px bg-line" />
-                      <DButton
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => {
-                          selectionAi.closePrompt();
-                          selectionAi.closePlan();
-                          handleAnalyseClick();
-                        }}
-                      >
-                        <Sparkles className="size-3.5" />
-                        Analyse
-                      </DButton>
-                      <DButton
-                        variant="ghost"
-                        size="sm"
-                        aria-label="Prompt IA pour ce message"
-                        onClick={() => {
-                          closeAnalyse();
-                          selectionAi.openPrompt();
-                        }}
-                      >
-                        <WandSparkles className="size-3.5" />
-                        Prompt IA
-                      </DButton>
-                      {onOpenNewTask ? (
-                        <DButton
-                          variant="ghost"
-                          size="sm"
-                          onClick={() =>
-                            onOpenNewTask(
-                              taskDraftFromMail(mail, undefined, openMailDecision ?? undefined),
-                            )
-                          }
-                        >
-                          <ListTodo className="size-3.5" />
-                          Planifier
-                        </DButton>
-                      ) : null}
-                      {onOpenNewEvent ? (
-                        <DButton
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => onOpenNewEvent(eventDraftFromMail(mail))}
-                        >
-                          <CalendarPlus className="size-3.5" />
-                          + Agenda
-                        </DButton>
-                      ) : null}
-                    </>
-                  )}
-                </div>
 
                 {confirmAnalyseInjection ? (
                   <div
@@ -3830,30 +3613,7 @@ export function DesktopInbox({
                     onClose={selectionAi.closePlan}
                   />
                 ) : null}
-              </div>
-
-              <div
-                className={cn(
-                  "min-h-0 flex-1 overflow-y-auto bg-reader-canvas py-4 pb-8",
-                  !portrait && tier === "wide" ? "px-6" : "px-4",
-                )}
-              >
-                <div>
-                  {linkedTask && linkedTaskUpdate && !readOnly ? (
-                    <div className="mb-5">
-                      <TaskReplyCard
-                        task={linkedTask}
-                        update={linkedTaskUpdate}
-                        showTaskTitle
-                        onApplyState={(state) =>
-                          applyReplyState(linkedTask, state, linkedTaskUpdate.replyId)
-                        }
-                        onApplyAssignee={(name) => applyReplyAssignee(linkedTask, name)}
-                        onDismiss={() => dismissReplyUpdate(linkedTask, linkedTaskUpdate.replyId)}
-                      />
-                    </div>
-                  ) : null}
-
+                <div className={smallReader ? "px-4" : "px-6"}>
                   {leadReply && openReplyStatus ? (
                     <div className="mb-5">
                       <section
@@ -3961,6 +3721,20 @@ export function DesktopInbox({
                     }}
                   />
 
+                  {linkedTask && linkedTaskUpdate && !readOnly ? (
+                    <div ref={taskRef}>
+                      <TaskReplyCard
+                        key={linkedTaskUpdate.replyId}
+                        variant={smallReader ? "reader" : "reader-menu"}
+                        task={linkedTask}
+                        update={linkedTaskUpdate}
+                        onApplyState={(state) => applyReplyState(linkedTask, state, linkedTaskUpdate.replyId)}
+                        onApplyAssignee={(name) => applyReplyAssignee(linkedTask, name)}
+                        onDismiss={() => dismissReplyUpdate(linkedTask, linkedTaskUpdate.replyId)}
+                      />
+                    </div>
+                  ) : null}
+
                   {historySection(earlier, true)}
                   {historySection(laterDisplay, false)}
                   {earlier.length === 0 && laterDisplay.length === 0 && threadMessages.length > 1 && (
@@ -3979,16 +3753,19 @@ export function DesktopInbox({
                 transition={{ duration: reduceMotion ? 0 : 0.12 }}
               >
                 <EmptyState
-                  icon={<MailIcon className="size-5" />}
-                  title="Sélectionne un message"
-                  hint="La conversation s'ouvre ici, sans quitter ta boîte."
+                  icon={selectedMails.length ? <CheckCheck className="size-6 text-accent-ink" /> : <MailIcon className="size-5" />}
+                  title={selectedMails.length
+                    ? `${selectedMails.length} conversation${selectedMails.length > 1 ? "s sélectionnées" : " sélectionnée"}`
+                    : "Sélectionne un message"}
+                  hint={selectedMails.length ? "Échap pour annuler la sélection" : "La conversation s'ouvre ici, sans quitter ta boîte."}
+                  className={selectedMails.length ? "[&>div:first-child]:bg-accent-soft" : undefined}
                 />
               </motion.div>
             )}
           </AnimatePresence>
         </section>
 
-        {(tier === "wide" || portrait) && draggingPane ? (
+        {wide && draggingPane ? (
           <div aria-hidden className="absolute inset-0 z-40" />
         ) : null}
       </div>

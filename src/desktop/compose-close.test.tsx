@@ -5,6 +5,8 @@ import { PrefsProvider } from "@/lib/prefs";
 import { PlanningProvider } from "@/lib/planning-store";
 import { MailStoreProvider, useMailStore } from "@/lib/store";
 import { MAILS } from "@/lib/mail";
+import { baseDraft, type ComposeDraft } from "@/lib/draft";
+import { loadPersistedCompose } from "@/lib/compose-bus";
 import type { Mail } from "@/lib/mail";
 import { createMemoryStorage } from "@/lib/sync/storage";
 import { DesktopCompose } from "@/desktop/compose";
@@ -23,8 +25,14 @@ function Probe() {
 
 let replyToStore: (mail: Mail) => void = () => {};
 
+let newDraft: (values?: Partial<ComposeDraft>) => void;
+
 function ReplyTrigger() {
-  const { replyTo } = useMailStore();
+  const { replyTo, openComposer, setComposeDraft } = useMailStore();
+  newDraft = (values) => {
+    openComposer();
+    if (values) setComposeDraft({ ...baseDraft("perso", false, false), ...values });
+  };
   replyToStore = (mail) => replyTo(mail);
   return null;
 }
@@ -65,6 +73,89 @@ async function openReplyAndClickClose() {
 beforeEach(() => {
   window.localStorage.clear();
   mount();
+});
+
+describe("composition PC · réduction et rédaction", () => {
+  it.each(["Échap", "Réduire"])("%s ne laisse pas de brouillon vierge en mémoire ou en pastille", async (action) => {
+    act(() => newDraft());
+    await screen.findByTestId("desktop-compose");
+    if (action === "Échap") fireEvent.keyDown(window, { key: "Escape" });
+    else fireEvent.click(screen.getByLabelText("Réduire le brouillon"));
+    await waitFor(() => expect(probe()).toBe("closed:none"));
+    expect(screen.queryByTestId("desktop-compose-pill")).toBeNull();
+    expect(loadPersistedCompose()).toBeNull();
+  });
+
+  it.each([
+    { replyTargetId: "parent", body: "<p></p>" },
+    { body: "<p>Contenu</p>" },
+    { body: '<img src="data:image/png;base64,AAAA">' },
+    { attachments: [{ filename: "note.txt", size: 1, mime: "text/plain", data_base64: "YQ==" }] },
+  ])("Échap conserve le contenu ou contexte %j et réserve une place à la pastille", async (values) => {
+    act(() => newDraft(values));
+    await screen.findByTestId("desktop-compose");
+    fireEvent.keyDown(window, { key: "Escape" });
+    const pill = await screen.findByTestId("desktop-compose-pill");
+    expect(pill.classList.contains("absolute")).toBe(false);
+    expect(probe()).toBe("closed:draft");
+    fireEvent.click(screen.getByLabelText("Reprendre le brouillon"));
+    expect(probe()).toBe("open:draft");
+    expect(loadPersistedCompose()?.draft).toMatchObject(values);
+  });
+
+  it("actualise le motif près d’Envoyer et permet de créer une signature sans perdre le message", async () => {
+    act(() => newDraft({ subject: "Mon objet", body: "<p>Bonjour</p>" }));
+    const recipient = await screen.findByLabelText("À");
+    expect(screen.getByText("Destinataire manquant")).toBeTruthy();
+    fireEvent.change(recipient, { target: { value: "alice" } });
+    expect(screen.getByText("Adresse invalide")).toBeTruthy();
+    expect(screen.queryByText("Destinataire manquant")).toBeNull();
+    fireEvent.change(recipient, { target: { value: "alice@example.org" } });
+    expect(screen.queryByText("Adresse invalide")).toBeNull();
+    fireEvent.click(screen.getByText("Ajouter une signature"));
+    fireEvent.click(screen.getByText("Créer ma signature"));
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Signature du compte" })).toBeNull();
+    expect(screen.getByTestId("signature-preview")).toBeTruthy();
+    expect(probe()).toBe("open:draft");
+    expect(loadPersistedCompose()?.draft).toMatchObject({ subject: "Mon objet", body: "<p>Bonjour</p>", to: "alice@example.org" });
+  });
+
+  it("garde les commandes essentielles et referme chaque menu avant de réduire", async () => {
+    vi.stubGlobal("innerWidth", 380);
+    fireEvent(window, new Event("resize"));
+    act(() => newDraft({ body: "<p>Bonjour Alice</p>" }));
+    expect(await screen.findByLabelText("Joindre un fichier")).toBeTruthy();
+    expect(screen.queryByLabelText("Ajouter une image")).toBeNull();
+    fireEvent.click(screen.getByLabelText("Plus d’actions de rédaction"));
+    expect(screen.getByLabelText("Ajouter une image")).toBeTruthy();
+    expect(screen.getByLabelText("Détacher dans une nouvelle fenêtre")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByLabelText("Ajouter une image")).toBeNull();
+    const more = await screen.findByLabelText("Plus de mise en forme");
+    expect(screen.getByLabelText("Lien (Markdown : [texte](url))")).toBeTruthy();
+    expect(screen.getByLabelText("Annuler")).toBeTruthy();
+    expect(screen.getByLabelText("Rétablir")).toBeTruthy();
+    expect(fireEvent.mouseDown(more)).toBe(false);
+    fireEvent.click(more);
+    expect(screen.getByLabelText("Barré")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByLabelText("Barré")).toBeNull();
+    expect(probe()).toBe("open:draft");
+
+    const text = screen.getByText("Bonjour Alice").firstChild!;
+    const selection = document.getSelection()!;
+    act(() => {
+      (text.parentElement!.closest("[contenteditable]") as HTMLElement).focus();
+      selection.setBaseAndExtent(text, 8, text, 13);
+      fireEvent(document, new Event("selectionchange"));
+    });
+    fireEvent.mouseDown(more);
+    fireEvent.click(more);
+    expect(selection.toString()).toBe("Alice");
+    fireEvent.click(screen.getByLabelText("Barré"));
+    await waitFor(() => expect(loadPersistedCompose()?.draft.body).toBe("<p>Bonjour <s>Alice</s></p>"));
+  });
 });
 
 describe("composition PC · la croix de l'en-tête ferme ou demande un choix visible", () => {

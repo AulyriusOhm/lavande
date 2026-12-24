@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { CalendarDays, CalendarPlus, ListChecks, Mail, Moon, Plus, Search, Settings, SquarePen, Sun } from "lucide-react";
 import { BrandMark } from "@/components/brand-mark";
 import { DButton, DIconButton, Kbd } from "@/desktop/ui";
-import { usePrefs } from "@/lib/prefs";
+import { DEFAULT_INBOX_PANES, usePrefs } from "@/lib/prefs";
 import { detectModKey } from "@/lib/shortcuts";
 import { useMailStore } from "@/lib/store";
 import { useTheme } from "@/lib/theme";
@@ -61,11 +61,13 @@ export function DesktopDock({
       )}
     >
       <div
-        style={{ width: `clamp(160px, ${inboxPanes.rail}px, 480px)` }}
+        style={{ width: inboxPanes.rail === DEFAULT_INBOX_PANES.rail
+          ? `min(${DEFAULT_INBOX_PANES.rail}px, calc(20vw - 2px))`
+          : `clamp(160px, ${inboxPanes.rail}px, 480px)` }}
         className={cn(
           "flex shrink-0 items-center border-r border-b border-line bg-sidebar",
           compact ? "gap-2 pl-4" : "gap-2.5 pl-5",
-          "max-[1100px]:max-w-[217px] max-[1100px]:pl-4 max-[981px]:max-w-14 max-[981px]:pl-3 max-[390px]:hidden",
+          "max-[1100px]:max-w-[217px] max-[1100px]:pl-4 max-[981px]:max-w-14 max-[981px]:pl-3 max-[360px]:hidden",
           active === "inbox" && "group-has-[[data-tier=wide]]/desktop:border-b-0",
         )}
       >

@@ -129,6 +129,7 @@ export const RichEditor = forwardRef<
     onChange: (html: string) => void;
     onDropAttachments?: (files: File[]) => void;
     onDropHandled?: () => void;
+    renderOverflow?: (tools: React.ReactNode) => React.ReactNode;
     placeholder?: string;
     minHeight?: string;
     autoFocus?: boolean;
@@ -142,6 +143,7 @@ export const RichEditor = forwardRef<
     onChange,
     onDropAttachments,
     onDropHandled,
+    renderOverflow,
     placeholder = "Écris ton message…",
     minHeight = "10rem",
     autoFocus = false,
@@ -240,7 +242,7 @@ export const RichEditor = forwardRef<
 
   useEffect(() => {
     const el = toolbarRef.current;
-    if (!el) return;
+    if (!el || renderOverflow) return;
     const sync = () =>
       setToolbarEdges({
         left: el.scrollLeft > 4,
@@ -253,7 +255,7 @@ export const RichEditor = forwardRef<
       el.removeEventListener("scroll", sync);
       window.removeEventListener("resize", sync);
     };
-  }, [editor]);
+  }, [editor, renderOverflow]);
 
   useEffect(() => {
     if (!editor) return;
@@ -322,6 +324,47 @@ export const RichEditor = forwardRef<
     return <div className={cn("animate-pulse rounded-xl bg-surface-2", className)} style={{ minHeight }} />;
   }
 
+  const headings = (
+    <>
+      <ToolButton label="Barré" active={state?.strike} onClick={() => run((c) => c.toggleStrike())}>
+        <Strikethrough className="size-4" strokeWidth={2.4} />
+      </ToolButton>
+      {!renderOverflow && <Divider />}
+      <ToolButton label="Titre 1 (Markdown : #)" active={state?.h1} onClick={() => run((c) => c.toggleHeading({ level: 1 }))}>
+        <Heading1 className="size-4" strokeWidth={2.4} />
+      </ToolButton>
+      <ToolButton label="Titre 2 (Markdown : ##)" active={state?.h2} onClick={() => run((c) => c.toggleHeading({ level: 2 }))}>
+        <Heading2 className="size-4" strokeWidth={2.4} />
+      </ToolButton>
+      <ToolButton label="Titre 3 (Markdown : ###)" active={state?.h3} onClick={() => run((c) => c.toggleHeading({ level: 3 }))}>
+        <Heading3 className="size-4" strokeWidth={2.4} />
+      </ToolButton>
+    </>
+  );
+  const blocks = (
+    <>
+      <ToolButton label="Liste numérotée (Markdown : 1.)" active={state?.orderedList} onClick={() => run((c) => c.toggleOrderedList())}>
+        <ListOrdered className="size-4" strokeWidth={2.4} />
+      </ToolButton>
+      <ToolButton label="Citation (Markdown : >)" active={state?.blockquote} onClick={() => run((c) => c.toggleBlockquote())}>
+        <Quote className="size-4" strokeWidth={2.4} />
+      </ToolButton>
+      <ToolButton label="Bloc de code (Markdown : ```)" active={state?.codeBlock} onClick={() => run((c) => c.toggleCodeBlock())}>
+        <SquareCode className="size-4" strokeWidth={2.4} />
+      </ToolButton>
+    </>
+  );
+  const separator = (
+    <ToolButton label="Séparateur" onClick={() => run((c) => c.setHorizontalRule())}>
+      <Minus className="size-4" strokeWidth={2.4} />
+    </ToolButton>
+  );
+  const clear = (
+    <ToolButton label="Effacer la mise en forme" onClick={() => run((c) => c.clearNodes().unsetAllMarks())}>
+      <RemoveFormatting className="size-4" strokeWidth={2.4} />
+    </ToolButton>
+  );
+
   return (
     <div className={cn("flex flex-col", className)}>
       <div className="relative">
@@ -329,7 +372,10 @@ export const RichEditor = forwardRef<
           ref={toolbarRef}
           role="toolbar"
           aria-label="Mise en forme du message"
-          className="flex items-center gap-0.5 overflow-x-auto no-scrollbar rounded-xl border border-line bg-surface px-1.5 py-1"
+          className={cn(
+            "flex items-center rounded-xl border border-line bg-surface px-1.5 py-1",
+            renderOverflow ? "justify-between [&>button]:size-8" : "gap-0.5 overflow-x-auto no-scrollbar",
+          )}
         >
           <ToolButton label="Gras (Markdown : **texte**)" active={state?.bold} onClick={() => run((c) => c.toggleBold())}>
             <Bold className="size-4" strokeWidth={2.4} />
@@ -340,54 +386,27 @@ export const RichEditor = forwardRef<
           <ToolButton label="Souligné" active={state?.underline} onClick={() => run((c) => c.toggleUnderline())}>
             <Underline className="size-4" strokeWidth={2.4} />
           </ToolButton>
-          <ToolButton label="Barré" active={state?.strike} onClick={() => run((c) => c.toggleStrike())}>
-            <Strikethrough className="size-4" strokeWidth={2.4} />
-          </ToolButton>
-          <Divider />
-          <ToolButton label="Titre 1 (Markdown : #)" active={state?.h1} onClick={() => run((c) => c.toggleHeading({ level: 1 }))}>
-            <Heading1 className="size-4" strokeWidth={2.4} />
-          </ToolButton>
-          <ToolButton label="Titre 2 (Markdown : ##)" active={state?.h2} onClick={() => run((c) => c.toggleHeading({ level: 2 }))}>
-            <Heading2 className="size-4" strokeWidth={2.4} />
-          </ToolButton>
-          <ToolButton label="Titre 3 (Markdown : ###)" active={state?.h3} onClick={() => run((c) => c.toggleHeading({ level: 3 }))}>
-            <Heading3 className="size-4" strokeWidth={2.4} />
-          </ToolButton>
-          <Divider />
+          {!renderOverflow && <>{headings}<Divider /></>}
           <ToolButton label="Liste à puces (Markdown : -)" active={state?.bulletList} onClick={() => run((c) => c.toggleBulletList())}>
             <List className="size-4" strokeWidth={2.4} />
           </ToolButton>
-          <ToolButton label="Liste numérotée (Markdown : 1.)" active={state?.orderedList} onClick={() => run((c) => c.toggleOrderedList())}>
-            <ListOrdered className="size-4" strokeWidth={2.4} />
-          </ToolButton>
-          <ToolButton label="Citation (Markdown : >)" active={state?.blockquote} onClick={() => run((c) => c.toggleBlockquote())}>
-            <Quote className="size-4" strokeWidth={2.4} />
-          </ToolButton>
-          <ToolButton label="Bloc de code (Markdown : ```)" active={state?.codeBlock} onClick={() => run((c) => c.toggleCodeBlock())}>
-            <SquareCode className="size-4" strokeWidth={2.4} />
-          </ToolButton>
-          <Divider />
+          {!renderOverflow && <>{blocks}<Divider /></>}
           <ToolButton label="Lien (Markdown : [texte](url))" active={state?.link} onClick={openLink}>
             <Link2 className="size-4" strokeWidth={2.4} />
           </ToolButton>
-          <ToolButton label="Séparateur" onClick={() => run((c) => c.setHorizontalRule())}>
-            <Minus className="size-4" strokeWidth={2.4} />
-          </ToolButton>
-          <Divider />
+          {!renderOverflow && <>{separator}<Divider /></>}
           <ToolButton label="Annuler" disabled={!state?.canUndo} onClick={() => run((c) => c.undo())}>
             <Undo2 className="size-4" strokeWidth={2.4} />
           </ToolButton>
           <ToolButton label="Rétablir" disabled={!state?.canRedo} onClick={() => run((c) => c.redo())}>
             <Redo2 className="size-4" strokeWidth={2.4} />
           </ToolButton>
-          <ToolButton label="Effacer la mise en forme" onClick={() => run((c) => c.clearNodes().unsetAllMarks())}>
-            <RemoveFormatting className="size-4" strokeWidth={2.4} />
-          </ToolButton>
+          {renderOverflow ? renderOverflow(<>{headings}{blocks}{separator}{clear}</>) : clear}
         </div>
-        {toolbarEdges.left ? (
+        {!renderOverflow && toolbarEdges.left ? (
           <div className="pointer-events-none absolute inset-y-px left-px w-6 rounded-l-xl bg-gradient-to-r from-surface to-transparent" />
         ) : null}
-        {toolbarEdges.right ? (
+        {!renderOverflow && toolbarEdges.right ? (
           <div className="pointer-events-none absolute inset-y-px right-px w-7 rounded-r-xl bg-gradient-to-l from-surface to-transparent" />
         ) : null}
 

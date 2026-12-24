@@ -1,7 +1,7 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { DesktopPlanning } from "@/desktop/planning";
+import { DesktopPlanning, NewTaskDialog } from "@/desktop/planning";
 import { MailStoreProvider } from "@/lib/store";
 import { PlanningProvider } from "@/lib/planning-store";
 import { PrefsProvider } from "@/lib/prefs";
@@ -44,6 +44,16 @@ function seededStorage(docs: Doc[]): SyncStorage {
   });
 }
 
+function PlanningWithDialog() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <DesktopPlanning onNewTask={() => setOpen(true)} onOpenSync={() => {}} />
+      <NewTaskDialog open={open} onClose={() => setOpen(false)} />
+    </>
+  );
+}
+
 function mount(storage: SyncStorage) {
   const wrapper = ({ children }: { children: ReactNode }) => (
     <PrefsProvider>
@@ -54,7 +64,7 @@ function mount(storage: SyncStorage) {
       </ThemeProvider>
     </PrefsProvider>
   );
-  return render(<DesktopPlanning onNewTask={() => {}} onOpenSync={() => {}} />, { wrapper });
+  return render(<PlanningWithDialog />, { wrapper });
 }
 
 beforeEach(() => {
@@ -63,6 +73,45 @@ beforeEach(() => {
     "fetch",
     vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ keys: [] }) }) as unknown as Response),
   );
+});
+
+describe("Nouvelle tâche · focus", () => {
+  it("cible le titre, boucle dans les deux sens et revient au déclencheur après Échap", () => {
+    mount(seededStorage([taskDoc("a", "Relire", "todo")]));
+    const trigger = screen.getByRole("button", { name: "Nouvelle tâche" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dialog = within(screen.getByRole("dialog", { name: "Nouvelle tâche" }));
+    expect(document.activeElement).toBe(dialog.getByLabelText("Intitulé"));
+    const close = dialog.getByRole("button", { name: "Fermer" });
+    const cancel = dialog.getByRole("button", { name: "Annuler" });
+    close.focus();
+    fireEvent.keyDown(close, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(cancel);
+    fireEvent.keyDown(cancel, { key: "Tab" });
+    expect(document.activeElement).toBe(close);
+    fireEvent.keyDown(close, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("cible la tâche créée ou le déclencheur si le filtre masque la carte", () => {
+    mount(seededStorage([taskDoc("a", "Relire", "todo")]));
+    const trigger = screen.getByRole("button", { name: "Nouvelle tâche" });
+    const create = (title: string) => {
+      trigger.focus();
+      fireEvent.click(trigger);
+      const input = screen.getByLabelText("Intitulé");
+      fireEvent.change(input, { target: { value: title } });
+      expect(fireEvent.keyDown(input, { key: "Enter" })).toBe(false);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    };
+    create("Nouvelle carte");
+    expect(document.activeElement).toBe(screen.getByText("Nouvelle carte").closest("button"));
+    fireEvent.change(screen.getByLabelText("Rechercher une tâche"), { target: { value: "Relire" } });
+    create("Carte masquée");
+    expect(document.activeElement).toBe(trigger);
+  });
 });
 
 describe("Kanban PC (#6) · recherche, filtres, ajout rapide et sous-tâches", () => {
@@ -111,6 +160,35 @@ describe("Kanban PC (#6) · recherche, filtres, ajout rapide et sous-tâches", (
     fireEvent.submit(input.closest("form")!);
 
     expect(within(screen.getByTestId("column-doing")).getByText("Déployer la 0.9.9")).toBeTruthy();
+  });
+
+  it("explique le stockage local et garde un accès aux réglages", () => {
+    mount(seededStorage([taskDoc("a", "Relire", "todo")]));
+    const local = screen.getByRole("button", { name: "En local" });
+    local.focus();
+    fireEvent.click(local);
+    const detail = within(screen.getByRole("dialog", { name: "En local" }));
+    expect(detail.getByText(/enregistrées sur cet appareil/)).toBeTruthy();
+    expect(detail.getByRole("button", { name: "Ouvrir les réglages" })).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(document.activeElement).toBe(local);
+  });
+
+  it("déplie les libellés de Plus et les replie au clavier sans ouvrir la tâche", () => {
+    mount(seededStorage([taskDoc("a", "Relire", "doing")]));
+    const more = screen.getByRole("button", { name: /Plus d’actions pour « Relire »/ });
+    const back = screen.getByLabelText("Revenir « Relire » en À faire");
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(more);
+    expect(more.getAttribute("aria-expanded")).toBe("true");
+    expect(back.textContent).toBe("À faire");
+    back.focus();
+    fireEvent.keyDown(back, { key: "Escape" });
+    expect(document.activeElement).toBe(more);
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(back);
+    expect(within(screen.getByTestId("column-todo")).getByText("Relire")).toBeTruthy();
   });
 
   it("avance une carte ou la marque faite d'un clic sans ouvrir le panneau", () => {

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { StrictMode, useState, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { DesktopCalendar, NewEventDialog } from "@/desktop/calendar";
@@ -217,7 +217,8 @@ describe("Agenda PC · layout responsive", () => {
     expect(layout().className).toContain("flex-row");
     expect(layout().className).not.toContain("flex-col");
     expect(dayPanel().className).toContain("w-[clamp(275px,25vw,405px)]");
-    expect(within(screen.getByTestId("calendar-header")).getByText(/^\d+ sur \d+ événements?$/)).toBeTruthy();
+    expect(within(screen.getByTestId("calendar-header")).queryByText(/sur \d+ événements?/)).toBeNull();
+    expect(groupToggle("Mes calendriers").textContent).toMatch(/\d+ événements? ce mois-ci/);
     expect(periodLabel()).toBe(`${monthLabel(CURRENT_MONTH)} ${CURRENT_YEAR}`);
   });
 
@@ -253,6 +254,53 @@ describe("Agenda PC · layout responsive", () => {
 });
 
 describe("Agenda PC · vue mois", () => {
+  it("adapte les pastilles à la hauteur et ouvre la liste complète au clavier", async () => {
+    let resize: (height: number) => void;
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: (entries: { contentRect: { height: number } }[]) => void) {
+        resize = (height) => callback([{ contentRect: { height } }]);
+      }
+      observe() {}
+      disconnect() {}
+    });
+    mount(1100);
+    const cell = monthGrid().querySelector<HTMLElement>(`[data-date="${TODAY_ISO}"]`)!;
+    const pills = () => cell.querySelectorAll("button[title]");
+    act(() => resize(65));
+    expect(pills()).toHaveLength(2);
+    fireEvent.click(pills()[0]);
+    expect(screen.getByTestId("event-detail")).toBeTruthy();
+    fireEvent.click(within(cell).getByRole("button", { name: /^\+ 1 autre · Voir la journée/ }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("day-heading")));
+    expect(screen.getAllByTestId("day-event")).toHaveLength(3);
+    act(() => resize(38));
+    expect(pills()).toHaveLength(0);
+    expect(within(cell).getByText("+ 3 autres")).toBeTruthy();
+    act(() => resize(66));
+    expect(pills()).toHaveLength(3);
+    expect(within(cell).queryByText(/autre/)).toBeNull();
+  });
+
+  it("remplace les titres par des repères à 380 px sans perdre la quatrième entrée ni son détail", () => {
+    seedEvents(Array.from({ length: 4 }, (_, index) => ({
+      id: `rdv-${index}`, date: TODAY_ISO, start: `${10 + index}:00`, end: `${10 + index}:30`, title: `Rendez-vous ${index}`,
+    })));
+    const { viewport } = mount(380);
+    const cell = monthGrid().querySelector<HTMLElement>(`[data-date="${TODAY_ISO}"]`)!;
+    const day = within(cell).getByRole("button", { name: / — 4 événements$/ });
+    expect(day.getAttribute("aria-label")).toContain(new Intl.DateTimeFormat("fr-FR", { month: "long" }).format(new Date()));
+    expect(cell.textContent).not.toContain("Rendez-vous");
+    expect(cell.textContent).toContain("+1");
+    expect(screen.getByTestId("day-heading").textContent).toContain("4 rendez-vous");
+    expect(screen.getAllByTestId("day-event")).toHaveLength(4);
+    fireEvent.click(within(dayPanel()).getByText("Rendez-vous 3"));
+    expect(screen.getByTestId("event-detail").textContent).toContain("Rendez-vous 3");
+    fireEvent.click(day);
+    expect(screen.getAllByTestId("day-event")).toHaveLength(4);
+    viewport.resize(1100);
+    expect(cell.textContent).toContain("Rendez-vous 0");
+  });
+
   it("sélectionne le jour depuis la case entière", () => {
     mount(1440);
 
@@ -358,10 +406,16 @@ describe("Agenda PC · repère de l'heure courante", () => {
     const repere = () => screen.getByTestId("timeline-now").textContent;
 
     expect(repere()).toBe("10:07");
+    const gutter = screen.getByTestId("week-grid").firstElementChild!;
+    expect(gutter.contains(screen.getByTestId("timeline-now"))).toBe(true);
+    expect(gutter.textContent).not.toContain("10:00");
+    expect(gutter.textContent).toContain("11:00");
     act(() => {
       vi.advanceTimersByTime(60_000);
     });
     expect(repere()).toBe("10:08");
+    act(() => vi.advanceTimersByTime(15 * 60_000));
+    expect(gutter.textContent).toContain("10:00");
     vi.useRealTimers();
   });
 });
@@ -403,10 +457,10 @@ describe("Agenda PC · événements sans calendrier", () => {
     ]);
     mount(1440);
 
-    fireEvent.change(screen.getByLabelText("Rechercher"), { target: { value: "Avec" } });
+    fireEvent.change(screen.getByLabelText("Filtrer les événements"), { target: { value: "Avec" } });
 
     expect(countOf("Sans calendrier")).toBe(0);
-    fireEvent.change(screen.getByLabelText("Rechercher"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Filtrer les événements"), { target: { value: "" } });
     expect(countOf("Sans calendrier")).toBe(1);
   });
 });
@@ -437,6 +491,28 @@ describe("Agenda PC · compteurs de filtres", () => {
 });
 
 describe("Agenda PC · filtres", () => {
+  it("distingue la semaine du total filtré et rend le focus au champ après effacement", () => {
+    seedEvents([
+      { id: "a", title: "Atelier", date: TODAY_ISO, start: "10:00", end: "11:00" },
+      { id: "b", title: "Atelier", date: isoInDays(9), start: "10:00", end: "11:00" },
+      { id: "c", title: "Cours", date: TODAY_ISO, start: "12:00", end: "13:00" },
+    ]);
+    mount(380);
+    fireEvent.click(screen.getByTestId("view-week"));
+    const header = within(screen.getByTestId("calendar-header"));
+    const filter = header.getByRole("searchbox", { name: "Filtrer les événements" });
+    expect(filter.getAttribute("placeholder")).toBe("Filtrer…");
+    expect(header.queryByRole("status")).toBeNull();
+    fireEvent.click(screen.getByText("Calendriers et filtres"));
+    expect(groupToggle("Mes calendriers").textContent).toContain("2 événements cette semaine");
+    fireEvent.change(filter, { target: { value: "Atelier" } });
+    expect(header.getByRole("status").textContent).toContain("2 sur 3 événements");
+    expect(groupToggle("Mes calendriers").textContent).toContain("1 événement cette semaine");
+    fireEvent.click(header.getByRole("button", { name: "Effacer le filtre" }));
+    expect(document.activeElement).toBe(filter);
+    expect(header.queryByRole("status")).toBeNull();
+  });
+
   it("masque un calendrier décoché", () => {
     mount(1440);
 
@@ -452,7 +528,7 @@ describe("Agenda PC · filtres", () => {
   it("filtre la recherche en direct", () => {
     mount(1440);
 
-    fireEvent.change(screen.getByLabelText("Rechercher"), { target: { value: "déjeuner" } });
+    fireEvent.change(screen.getByLabelText("Filtrer les événements"), { target: { value: "déjeuner" } });
 
     expect(within(dayPanel()).getByText("Déjeuner — café des Lilas")).toBeTruthy();
     expect(within(dayPanel()).queryByText("Point maquettes v3")).toBeNull();
@@ -504,6 +580,43 @@ describe("Agenda PC · groupes de filtres repliables", () => {
 });
 
 describe("Agenda PC · dialogue de rendez-vous", () => {
+  it("confine Tab et Maj+Tab selon l'état de Créer et restaure le déclencheur sur Échap", () => {
+    function Launcher() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button onClick={() => setOpen(true)}>{CTA}</button>
+          <NewEventDialog open={open} event={null} onClose={() => setOpen(false)} />
+        </>
+      );
+    }
+    installViewport(380);
+    render(<StrictMode><Launcher /></StrictMode>, { wrapper: Providers });
+    const trigger = screen.getByRole("button", { name: CTA });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dialog = within(screen.getByRole("dialog"));
+    const title = dialog.getByLabelText("Titre");
+    const close = dialog.getByRole("button", { name: "Fermer" });
+    const cancel = dialog.getByRole("button", { name: "Annuler" });
+    const create = dialog.getByRole("button", { name: "Créer le rendez-vous" });
+    expect(document.activeElement).toBe(title);
+    expect(create).toHaveProperty("disabled", true);
+    close.focus();
+    fireEvent.keyDown(close, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(cancel);
+    fireEvent.keyDown(cancel, { key: "Tab" });
+    expect(document.activeElement).toBe(close);
+    fireEvent.change(title, { target: { value: "Test" } });
+    fireEvent.keyDown(close, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(create);
+    fireEvent.keyDown(create, { key: "Tab" });
+    expect(document.activeElement).toBe(close);
+    fireEvent.keyDown(close, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
   it("crée un rendez-vous et ferme le dialogue", () => {
     const { onClose } = mountDialog(null);
 

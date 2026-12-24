@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Archive, Search, Star, Trash2, X } from "lucide-react";
 import { useMailStore } from "@/lib/store";
 import { useEscapeLayer } from "@/desktop/escape";
+import { SearchFilters } from "@/desktop/search-filters";
+import { useFocusTrap } from "@/components/ui/modal-dialog";
 import { useContacts } from "@/lib/contacts";
 import { mailFolderLabel } from "@/lib/mail";
 import type { Mail } from "@/lib/mail";
@@ -11,9 +13,7 @@ import { parseSearchQuery, searchTerms } from "@/lib/search-query";
 import { buildThreads } from "@/lib/threads";
 import { cn } from "@/lib/utils";
 import { Avatar } from "@/components/ui/primitives";
-import { Badge, DIconButton, EmptyState, Kbd, SectionLabel } from "@/desktop/ui";
-
-const OPERATORS = "from: to: subject: in: is:unread is:starred has:attachment before:2026-01-31 after:2026-01-01";
+import { Badge, DIconButton, Kbd, SectionLabel } from "@/desktop/ui";
 
 const escapeTerm = (term: string) => term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -37,10 +37,12 @@ function Highlight({ text, terms }: { text: string; terms: string[] }) {
 
 function RowAction({
   label,
+  tabIndex,
   onClick,
   children,
 }: {
   label: string;
+  tabIndex: number;
   onClick: () => void;
   children: React.ReactNode;
 }) {
@@ -48,6 +50,7 @@ function RowAction({
     <button
       type="button"
       aria-label={label}
+      tabIndex={tabIndex}
       title={label}
       onClick={onClick}
       className="focus-ring grid size-7 place-items-center rounded-full text-ink-muted transition-colors duration-200 hover:bg-surface hover:text-ink"
@@ -58,48 +61,70 @@ function RowAction({
 }
 
 export function DesktopSearch({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { openMessage, toggleStar, mailAction, accountById, searchMails, loadMoreSearch, searchHasMore } =
+  const { openMessage, toggleStar, mailAction, accountById, searchMails, loadMoreSearch, searchHasMore, readOnly } =
     useMailStore();
+  const dialog = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const gridId = useId();
   const [query, setQuery] = useState("");
   const [recent, setRecent] = useState<string[]>(readRecentSearches);
-  const [selected, setSelected] = useState(0);
-  const [results, setResults] = useState<Mail[]>([]);
-  const [searching, setSearching] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
-
+  const [selectedId, setSelectedId] = useState<string>();
+  const contacts = useContacts("", 6);
   const trimmed = query.trim();
-  const terms = useMemo(() => searchTerms(parseSearchQuery(trimmed).text ?? ""), [trimmed]);
+  const criteria = useMemo(() => parseSearchQuery(trimmed), [trimmed]);
+  const terms = useMemo(() => searchTerms(criteria.text ?? ""), [criteria]);
+
+  // Une nouvelle identité dès le rendu, même pour A → B → A pendant les 250 ms.
+  const request = useMemo(() => ({ query: open ? trimmed : "", searchMails }), [open, trimmed, searchMails]);
+  const [page, setPage] = useState<{
+    request: typeof request;
+    mails: Mail[];
+    removed: string[];
+    loadingMore: boolean;
+    error?: string;
+  }>();
+  const current = page?.request === request ? page : undefined;
+  const results = useMemo(
+    () => current?.mails.filter((mail) => !current.removed.includes(mail.id)) ?? [],
+    [current?.mails, current?.removed],
+  );
+  const threads = useMemo(() => buildThreads(results), [results]);
+  const selected = Math.max(0, threads.findIndex((thread) => thread.id === selectedId));
+  const rowAt = (index: number) => document.getElementById(`${gridId}-${index}`);
+  let status = `Recherche de « ${trimmed} »…`;
+  if (threads.length) {
+    status = `${threads.length} conversation${threads.length > 1 ? "s" : ""} · ${results.length} message${results.length > 1 ? "s" : ""}`;
+  } else if (current) {
+    status = current.error ? "" : `Aucun mail pour “${trimmed}”. Essaie un nom ou un mot de l’objet.`;
+  }
+
+  useFocusTrap(dialog, open);
+  useEscapeLayer(open, onClose);
 
   useEffect(() => {
-    if (!trimmed) {
-      setResults([]);
-      setSearching(false);
-      return;
-    }
-    setSearching(true);
+    setSelectedId(undefined);
+    if (!request.query) return;
     let cancelled = false;
-    const timer = window.setTimeout(() => {
-      void searchMails(trimmed).then((found) => {
+    const timer = window.setTimeout(async () => {
+      try {
+        const mails = await request.searchMails(request.query);
+        if (!cancelled) setPage({ request, mails, removed: [], loadingMore: false });
+      } catch {
         if (cancelled) return;
-        setResults(found);
-        setSearching(false);
-      });
+        setPage({ request, mails: [], removed: [], loadingMore: false, error: "La recherche a échoué. Réessaie." });
+      }
     }, 250);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [trimmed, searchMails]);
+  }, [request]);
 
-  const threads = useMemo(() => buildThreads(results), [results]);
-
-  const contacts = useContacts("", 6);
-
-  useEffect(() => {
-    setSelected(0);
-  }, [trimmed]);
-
-  useEscapeLayer(open, onClose);
+  const applyQuery = (value: string, start = value.length, end = value.length) => {
+    setQuery(value);
+    input.current?.focus();
+    input.current?.setSelectionRange(start, end);
+  };
 
   const commit = (value: string) => {
     const next = [value, ...recent.filter((entry) => entry !== value)].slice(0, 6);
@@ -111,16 +136,30 @@ export function DesktopSearch({ open, onClose }: { open: boolean; onClose: () =>
     const next = recent.filter((entry) => entry !== value);
     setRecent(next);
     writeRecentSearches(next);
+    input.current?.focus();
   };
 
-  const loadMore = () => {
-    setLoadingMore(true);
-    void loadMoreSearch()
-      .then((merged) => {
-        setResults(merged);
-      })
-      .catch(() => {})
-      .finally(() => setLoadingMore(false));
+  const loadMore = async () => {
+    if (!current || current.loadingMore || !searchHasMore) return;
+    const last = rowAt(threads.length - 1)?.querySelector("button");
+    (last ?? input.current)?.focus();
+    setPage({ ...current, loadingMore: true, error: undefined });
+    try {
+      const mails = await loadMoreSearch();
+      setPage((prev) => prev?.request === request ? { ...prev, mails, loadingMore: false } : prev);
+    } catch {
+      setPage((prev) => prev?.request === request
+        ? { ...prev, loadingMore: false, error: "Impossible de charger la suite. Réessaie." } : prev);
+    }
+  };
+
+  const remove = (kind: "archive" | "delete", mail: Mail) => {
+    mailAction(kind, mail);
+    if (readOnly || !current) return;
+    const index = threads.findIndex((thread) => thread.primary.id === mail.id);
+    if (threads[index]?.count === 1) setSelectedId((threads[index + 1] ?? threads[index - 1])?.id);
+    setPage({ ...current, removed: [...current.removed, mail.id] });
+    input.current?.focus();
   };
 
   const openThread = (index: number) => {
@@ -132,17 +171,22 @@ export function DesktopSearch({ open, onClose }: { open: boolean; onClose: () =>
   };
 
   const onPanelKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (!threads.length) return;
-    if (event.key === "ArrowDown") {
-      event.preventDefault();
-      setSelected((current) => (current + 1) % threads.length);
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault();
-      setSelected((current) => (current - 1 + threads.length) % threads.length);
-    } else if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
+    if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    const inInput = event.target === input.current;
+    if (inInput && event.key === "Enter") {
       event.preventDefault();
       openThread(selected);
+      return;
     }
+    if (!threads.length || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return;
+    if (!inInput && !(event.target as Element).closest('[role="row"]')) return;
+    event.preventDefault();
+    const delta = event.key === "ArrowDown" ? 1 : -1;
+    const next = (selected + delta + threads.length) % threads.length;
+    setSelectedId(threads[next].id);
+    const row = rowAt(next);
+    if (inInput) row?.scrollIntoView?.({ block: "nearest" });
+    else row?.querySelector("button")?.focus({ preventScroll: true });
   };
 
   return (
@@ -152,18 +196,21 @@ export function DesktopSearch({ open, onClose }: { open: boolean; onClose: () =>
           key="search"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
+          exit={{ opacity: 0, pointerEvents: "none" }}
           transition={{ duration: 0.16 }}
-          className="fixed inset-0 z-40 flex items-start justify-center bg-scrim px-6 pt-[12vh] backdrop-blur-[2px]"
+          className="fixed inset-0 z-40 flex items-start justify-center bg-scrim px-3 pt-[12vh] backdrop-blur-[2px] sm:px-6"
         >
           <button
             type="button"
-            aria-label="Fermer la recherche"
+            tabIndex={-1}
+            aria-hidden="true"
+            onMouseDown={(event) => event.preventDefault()}
             onClick={onClose}
             className="absolute inset-0 cursor-default"
           />
 
           <motion.div
+            ref={dialog}
             role="dialog"
             aria-modal="true"
             aria-label="Recherche globale"
@@ -173,23 +220,31 @@ export function DesktopSearch({ open, onClose }: { open: boolean; onClose: () =>
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -10, scale: 0.985 }}
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            className="relative flex max-h-[min(620px,calc(100vh-12rem))] w-[min(760px,100%)] flex-col overflow-hidden rounded-[26px] border border-line bg-canvas shadow-[0_50px_120px_-50px_var(--accent)]"
+            className="relative flex max-h-[min(620px,82vh)] w-[min(760px,100%)] flex-col overflow-hidden rounded-[26px] border border-line bg-canvas shadow-[0_50px_120px_-50px_var(--accent)]"
           >
             <div className="flex shrink-0 items-center gap-3 px-4 py-3">
               <Search className="size-4.5 shrink-0 text-ink-muted" strokeWidth={2.2} />
               <input
-                autoFocus
+                ref={input}
+                data-initial-focus
+                role="combobox"
+                aria-autocomplete="list"
+                aria-haspopup="grid"
+                aria-expanded={threads.length > 0}
+                aria-controls={threads.length ? gridId : undefined}
+                aria-activedescendant={threads.length ? `${gridId}-${selected}` : undefined}
+                autoComplete="off"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 aria-label="Rechercher dans tous les comptes"
                 placeholder="Rechercher dans tous les comptes…"
-                className="focus-ring min-w-0 flex-1 rounded bg-transparent text-[13.5px] font-medium text-ink placeholder:font-medium placeholder:text-ink-muted"
+                className="focus-ring min-w-0 flex-1 rounded-lg bg-transparent px-2 py-2 text-[13.5px] font-medium text-ink placeholder:font-medium placeholder:text-ink-muted"
               />
               {query ? (
                 <button
                   type="button"
                   aria-label="Effacer la recherche"
-                  onClick={() => setQuery("")}
+                  onClick={() => applyQuery("")}
                   className="focus-ring grid size-6 place-items-center rounded-full bg-surface-2 text-ink-muted transition-colors hover:text-ink"
                 >
                   <X className="size-3.5" />
@@ -201,11 +256,15 @@ export function DesktopSearch({ open, onClose }: { open: boolean; onClose: () =>
               </DIconButton>
             </div>
 
-            <p className="shrink-0 border-b border-line px-4 pb-2 text-[10.5px] font-semibold text-ink-muted">
-              Opérateurs : {OPERATORS}
-            </p>
+            <SearchFilters query={query} criteria={criteria} onApply={applyQuery} />
 
-            <div className="min-h-0 flex-1 overflow-y-auto p-2">
+            <div
+              className="min-h-0 flex-1 overflow-y-auto p-2"
+              onFocus={(event) => {
+                const target = event.target.closest('[role="row"]') ?? event.target;
+                target.scrollIntoView?.({ block: "nearest" });
+              }}
+            >
               {trimmed === "" ? (
                 <div className="space-y-5 px-1.5 pt-2 pb-3">
                   <section>
@@ -217,10 +276,11 @@ export function DesktopSearch({ open, onClose }: { open: boolean; onClose: () =>
                           onClick={() => {
                             setRecent([]);
                             writeRecentSearches([]);
+                            input.current?.focus();
                           }}
                           className="focus-ring rounded-full px-1 text-[11px] font-bold text-accent-ink"
                         >
-                          Tout effacer
+                          Effacer l’historique
                         </button>
                       ) : null}
                     </div>
@@ -233,7 +293,7 @@ export function DesktopSearch({ open, onClose }: { open: boolean; onClose: () =>
                           >
                             <button
                               type="button"
-                              onClick={() => setQuery(item)}
+                              onClick={() => applyQuery(item)}
                               className="focus-ring rounded-full py-1.5 pr-0.5 pl-3 text-[12px] font-semibold text-ink-soft transition-colors duration-200 hover:text-accent-ink"
                             >
                               {item}
@@ -261,7 +321,7 @@ export function DesktopSearch({ open, onClose }: { open: boolean; onClose: () =>
                         <button
                           key={contact.email}
                           type="button"
-                          onClick={() => setQuery(contact.name ?? contact.email)}
+                          onClick={() => applyQuery(contact.name ?? contact.email)}
                           className="focus-ring flex items-center gap-2.5 rounded-[16px] px-2 py-2 text-left transition-colors duration-200 hover:bg-surface-2"
                         >
                           <Avatar
@@ -285,16 +345,25 @@ export function DesktopSearch({ open, onClose }: { open: boolean; onClose: () =>
                 </div>
               ) : (
                 <div className="pb-1">
-                  <p role="status" className="px-2.5 pt-1.5 pb-2 text-[11.5px] font-semibold text-ink-muted">
-                    {searching
-                      ? `Recherche de « ${trimmed} »…`
-                      : `${results.length} résultat${results.length > 1 ? "s" : ""} pour « ${trimmed} »`}
+                  <p role="status" className="px-2.5 pt-1.5 pb-2 text-[12px] font-semibold break-words text-ink-soft">
+                    {status}
                   </p>
+                  {current?.error && <p role="alert" className="px-2.5 text-[12px] text-ink">{current.error}</p>}
+                  {current && !threads.length && (
+                    <button
+                      type="button"
+                      onClick={() => applyQuery("")}
+                      className="focus-ring mx-2.5 mb-3 rounded-lg bg-surface px-3 py-1.5 text-[12px] font-bold text-accent-ink"
+                    >
+                      Effacer
+                    </button>
+                  )}
 
-                  <div className="space-y-0.5">
+                  <div id={gridId} role="grid" aria-label="Conversations" hidden={!threads.length} className="space-y-0.5">
                     {threads.map((thread, index) => {
                       const primary = thread.primary;
                       const isSelected = index === selected;
+                      const tabIndex = isSelected ? 0 : -1;
                       const label =
                         thread.count > 1 && thread.participants.length
                           ? `${thread.participants.slice(0, 2).join(", ")}${
@@ -307,49 +376,61 @@ export function DesktopSearch({ open, onClose }: { open: boolean; onClose: () =>
                       return (
                         <div
                           key={thread.id}
+                          id={`${gridId}-${index}`}
+                          role="row"
+                          aria-label={`${label}, ${thread.subject}`}
+                          aria-selected={isSelected}
                           data-selected={isSelected}
-                          onMouseEnter={() => setSelected(index)}
+                          onFocus={() => setSelectedId(thread.id)}
+                          onMouseMove={() => {
+                            if (!isSelected && document.activeElement === input.current) setSelectedId(thread.id);
+                          }}
                           className={cn(
                             "group flex items-center gap-1.5 rounded-[16px] px-2 py-2 transition-colors duration-200",
                             isSelected ? "bg-accent-soft/60" : "hover:bg-surface-2",
                           )}
                         >
-                          <button
-                            type="button"
-                            onClick={() => openThread(index)}
-                            className="focus-row flex min-w-0 flex-1 items-center gap-2.5 rounded-xl text-left"
-                          >
-                            <Avatar name={label} tone={primary.tone} size={34} rounded="rounded-xl" />
-                            <span className="min-w-0 flex-1">
-                              <span className="flex items-baseline gap-2">
-                                <span className="min-w-0 flex-1 truncate text-[13px] font-bold text-ink">{label}</span>
-                                {thread.unread > 0 ? (
-                                  <span className="size-1.5 shrink-0 rounded-full bg-accent" />
-                                ) : null}
-                                <span className="shrink-0 text-[10.5px] font-semibold text-ink-muted tabular-nums">
-                                  {thread.time}
+                          <div role="gridcell" className="min-w-0 flex-1">
+                            <button
+                              type="button"
+                              tabIndex={tabIndex}
+                              onClick={() => openThread(index)}
+                              className="focus-row flex w-full min-w-0 items-center gap-2.5 rounded-xl text-left"
+                            >
+                              <Avatar name={label} tone={primary.tone} size={34} rounded="rounded-xl" />
+                              <span className="min-w-0 flex-1">
+                                <span className="flex items-baseline gap-2">
+                                  <span className="min-w-0 flex-1 truncate text-[13px] font-bold text-ink">{label}</span>
+                                  {thread.unread > 0 && <span className="size-1.5 shrink-0 rounded-full bg-accent" />}
+                                  <span className="shrink-0 text-[10.5px] font-semibold text-ink-muted tabular-nums">
+                                    {thread.time}
+                                  </span>
+                                </span>
+                                <span className="mt-0.5 flex items-center gap-1.5">
+                                  <span className="min-w-0 flex-1 truncate text-[12px] font-semibold text-ink-soft">
+                                    <Highlight text={thread.subject} terms={terms} />
+                                  </span>
+                                  <Badge className="max-sm:sr-only" tone="accent">
+                                    {accountById(primary.account)?.label ?? primary.account}
+                                  </Badge>
+                                  <Badge className="max-sm:sr-only">{mailFolderLabel(primary)}</Badge>
+                                </span>
+                                <span className="mt-0.5 block truncate text-[11.5px] font-medium text-ink-muted">
+                                  <Highlight text={thread.preview} terms={terms} />
                                 </span>
                               </span>
-                              <span className="mt-0.5 flex items-center gap-1.5">
-                                <span className="min-w-0 flex-1 truncate text-[12px] font-semibold text-ink-soft">
-                                  <Highlight text={thread.subject} terms={terms} />
-                                </span>
-                                <Badge tone="accent">{accountById(primary.account)?.label ?? primary.account}</Badge>
-                                <Badge>{mailFolderLabel(primary)}</Badge>
-                              </span>
-                              <span className="mt-0.5 block truncate text-[11.5px] font-medium text-ink-muted">
-                                <Highlight text={thread.preview} terms={terms} />
-                              </span>
-                            </span>
-                          </button>
+                            </button>
+                          </div>
 
                           <span
+                            role="gridcell"
                             className={cn(
                               "flex shrink-0 items-center gap-0.5 transition-opacity duration-200",
                               isSelected ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
                             )}
                           >
                             <RowAction
+                              tabIndex={tabIndex}
                               label={thread.starred ? "Retirer l'étoile" : "Étoiler"}
                               onClick={() => toggleStar(primary.id)}
                             >
@@ -360,22 +441,10 @@ export function DesktopSearch({ open, onClose }: { open: boolean; onClose: () =>
                                 )}
                               />
                             </RowAction>
-                            <RowAction
-                              label="Archiver"
-                              onClick={() => {
-                                mailAction("archive", primary);
-                                setResults((prev) => prev.filter((m) => m.id !== primary.id));
-                              }}
-                            >
+                            <RowAction tabIndex={tabIndex} label="Archiver" onClick={() => remove("archive", primary)}>
                               <Archive className="size-3.5" />
                             </RowAction>
-                            <RowAction
-                              label="Supprimer"
-                              onClick={() => {
-                                mailAction("delete", primary);
-                                setResults((prev) => prev.filter((m) => m.id !== primary.id));
-                              }}
-                            >
+                            <RowAction tabIndex={tabIndex} label="Supprimer" onClick={() => remove("delete", primary)}>
                               <Trash2 className="size-3.5" />
                             </RowAction>
                           </span>
@@ -384,27 +453,23 @@ export function DesktopSearch({ open, onClose }: { open: boolean; onClose: () =>
                     })}
                   </div>
 
-                  {searchHasMore && !searching ? (
+                  {current && searchHasMore && (threads.length > 0 || !current.error) ? (
                     <button
                       type="button"
                       onClick={loadMore}
-                      disabled={loadingMore}
+                      disabled={current.loadingMore}
                       className="focus-ring mx-auto mt-2 block rounded-full border border-line bg-surface px-4 py-1.5 text-[12px] font-bold text-ink-soft transition-colors hover:border-accent-ring hover:text-accent-ink disabled:opacity-60"
                     >
-                      {loadingMore ? "Chargement…" : "Charger plus"}
+                      {current.loadingMore ? "Chargement…" : "Charger plus"}
                     </button>
-                  ) : null}
-
-                  {threads.length === 0 && !searching ? (
-                    <EmptyState
-                      icon={<Search className="size-5" />}
-                      title="Aucun message ne correspond"
-                      hint={`Rien pour « ${trimmed} » dans aucun compte. Essayez un nom, un objet ou un mot du message.`}
-                      className="py-14"
-                    />
                   ) : null}
                 </div>
               )}
+            </div>
+            <div className="flex shrink-0 flex-wrap gap-x-5 gap-y-1 border-t border-line bg-surface-2 px-4 py-3 text-[11.5px] font-semibold text-ink-soft sm:gap-x-10">
+              <span>↑ ↓ Parcourir les résultats</span>
+              <span>Entrée Ouvrir</span>
+              <span>Échap Fermer</span>
             </div>
           </motion.div>
         </motion.div>

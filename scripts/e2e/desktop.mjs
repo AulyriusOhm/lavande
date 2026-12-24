@@ -458,7 +458,7 @@ export async function desktopSearch({ page, api, seed, check }) {
     !(await check("recherche : le sujet seedé remonte un résultat", async () => {
       const dialog = page.getByRole("dialog", { name: "Recherche globale" });
       await dialog.getByLabel("Rechercher dans tous les comptes").fill(subject);
-      await dialog.getByText(/^1 résultat pour/).waitFor({ timeout: 60_000 });
+      await dialog.getByText("1 conversation · 1 message", { exact: true }).waitFor({ timeout: 60_000 });
       await dialog.getByRole("button").filter({ hasText: subject }).first().waitFor({ timeout: 30_000 });
       return "1 résultat";
     }))

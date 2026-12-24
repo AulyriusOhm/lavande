@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { DesktopPlanning } from "@/desktop/planning";
 import { MailStoreProvider, useMailStore } from "@/lib/store";
 import { PlanningProvider } from "@/lib/planning-store";
@@ -89,7 +89,9 @@ describe("Planification desktop · origine des suggestions", () => {
     expect(card.querySelector('[data-testid="suggestion-ai"]')).not.toBeNull();
     expect(card.querySelector('[data-testid="suggestion-account"]')?.textContent).toBe("Studio");
     expect(card.textContent).toContain("Camille");
-    expect(card.textContent).toContain("Maquettes v3");
+    expect(card.textContent).not.toContain("Maquettes v3");
+    fireEvent.click(within(card).getByText("Action s-ia"));
+    expect(within(screen.getByRole("dialog")).getByText("Maquettes v3")).toBeTruthy();
   });
 
   it("n'affiche pas l'icône sur une suggestion non-IA et retombe sur l'id inconnu", async () => {
@@ -155,13 +157,66 @@ describe("Planification desktop · mail d'origine d'une suggestion", () => {
 });
 
 describe("Kanban PC · reflow", () => {
-  it("défile horizontalement au lieu d'écraser les cinq colonnes", () => {
+  function mountResizable() {
+    const callbacks: (() => void)[] = [];
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: () => void) { callbacks.push(callback); }
+      observe() {}
+      disconnect() {}
+    });
     mount(seededStorage([]));
-    const kanban = screen.getByTestId("column-todo").parentElement!;
+    const board = screen.getByTestId("column-todo").parentElement!;
+    const pane = board.parentElement!;
+    const controls = board.previousElementSibling!;
+    const resize = (width: number, height: number, controlsHeight = 150) => {
+      Object.defineProperties(pane, {
+        clientWidth: { configurable: true, value: width },
+        clientHeight: { configurable: true, value: height },
+      });
+      const strip = screen.queryAllByTestId("suggestion-card")[0]?.parentElement;
+      if (strip) Object.defineProperty(strip, "offsetHeight", { configurable: true, value: 110 });
+      Object.defineProperty(controls, "scrollHeight", {
+        configurable: true, value: controlsHeight + (strip?.offsetHeight ?? 0),
+      });
+      act(() => callbacks.forEach((callback) => callback()));
+    };
+    return { board, resize };
+  }
 
-    expect(kanban.className).toContain("overflow-x-auto");
-    expect(kanban.className).toContain("grid-cols-[repeat(5,minmax(220px,1fr))]");
-    expect(kanban.className).not.toContain("grid-cols-5");
+  it("propose la liste sous 1 024 px et respecte ensuite le choix manuel", () => {
+    const { board, resize } = mountResizable();
+    resize(1024, 588);
+    expect(screen.getByRole("button", { name: "Liste" })).toBeTruthy();
+    expect(board.style.gridTemplateColumns).toContain("repeat(5,");
+    resize(900, 588);
+    expect(board.style.gridTemplateColumns).toBe("");
+    resize(1100, 728);
+    expect(screen.getByRole("button", { name: "Liste" })).toBeTruthy();
+    resize(380, 588);
+    fireEvent.click(screen.getByRole("button", { name: "Tableau" }));
+    expect(board.className).toContain("overflow-x-auto");
+    resize(800, 588);
+    expect(screen.getByRole("button", { name: "Liste" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Liste" }));
+    resize(1100, 728);
+    expect(screen.getByRole("button", { name: "Tableau" })).toBeTruthy();
+  });
+
+  it("replie les suggestions selon la place restante, sans perdre leur nombre ni bloquer la réouverture", () => {
+    const { resize } = mountResizable();
+    const toggle = screen.getByRole("button", { name: /3 suggestions/ });
+    resize(1024, 588);
+    expect(screen.getAllByTestId("suggestion-card")).toHaveLength(3);
+    resize(380, 588, 260);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryAllByTestId("suggestion-card")).toHaveLength(0);
+    resize(380, 588, 260);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    resize(380, 588, 200);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    resize(380, 588, 260);
+    fireEvent.click(toggle);
+    expect(screen.getAllByTestId("suggestion-card")).toHaveLength(3);
   });
 });
 

@@ -161,6 +161,7 @@ describe("Agenda · événements d'un calendrier Google", () => {
     expect(within(dayPanel()).getByText("Point Google")).toBeTruthy();
     expect(within(dayPanel()).getByText("Google")).toBeTruthy();
     expect(within(dayPanel()).getByText("Point maquettes v3")).toBeTruthy();
+    fireEvent.change(within(header()).getByRole("searchbox"), { target: { value: "Google" } });
     expect(within(header()).getByText(new RegExp(`sur ${EVENTS.length + 1} événements?`))).toBeTruthy();
     expect(screen.getByText("Agendas Google · 1 événement")).toBeTruthy();
   });
@@ -269,6 +270,7 @@ describe("Agenda · événements d'un calendrier Google", () => {
     mount();
 
     expect(within(dayPanel()).queryByText("Point Google")).toBeNull();
+    fireEvent.change(within(header()).getByRole("searchbox"), { target: { value: "Google" } });
     expect(within(header()).getByText(new RegExp(`sur ${EVENTS.length} événements?`))).toBeTruthy();
   });
 });

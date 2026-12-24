@@ -148,7 +148,7 @@ export function ToggleRow({
       </span>
       <span className="min-w-0 flex-1 leading-tight">
         <span className="block text-[12.5px] font-bold text-ink">{label}</span>
-        <span className="block text-[10.5px] font-medium text-ink-muted">{hint}</span>
+        <span className="mt-0.5 block text-xs leading-snug font-medium text-ink-soft">{hint}</span>
       </span>
       <SwitchTrack checked={checked} />
     </button>

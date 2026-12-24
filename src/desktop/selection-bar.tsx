@@ -12,12 +12,11 @@ import {
 import type { FolderId, Mail } from "@/lib/mail";
 import type { BulkKind } from "@/lib/store";
 import { cn } from "@/lib/utils";
-import { BlurFade } from "@/components/ui/blur-fade";
 
 const BUTTON =
-  "focus-ring inline-flex h-8 w-8 min-w-6 items-center justify-center gap-1.5 rounded-full text-[11.5px] font-bold whitespace-nowrap transition-colors @[300px]:size-9 @[820px]:w-auto @[820px]:px-2.5";
-const SOFT = cn(BUTTON, "text-canvas/90 hover:bg-canvas/15 hover:text-canvas");
-const DANGER = cn(BUTTON, "bg-rose-600 text-white hover:bg-rose-700");
+  "focus-ring inline-flex size-7 shrink-0 items-center justify-center gap-1 rounded-lg text-[11.5px] font-bold whitespace-nowrap transition-colors hover:bg-accent-soft @[305px]:size-8 @[370px]:size-9 @[820px]:w-auto @[820px]:px-2";
+const SOFT = cn(BUTTON, "text-ink-soft hover:text-accent-ink");
+const DANGER = cn(BUTTON, "text-rose-600 hover:bg-rose-500/10 dark:text-rose-300");
 
 type SelectionAction = { label: string; icon: LucideIcon; kind: BulkKind };
 
@@ -26,7 +25,6 @@ export function SelectionBar({
   mails,
   folder,
   allSelected,
-  bottomClass = "bottom-24",
   onAction,
   onSelectAll,
   onClear,
@@ -35,7 +33,6 @@ export function SelectionBar({
   mails: Mail[];
   folder: FolderId;
   allSelected: boolean;
-  bottomClass?: string;
   onAction: (kind: BulkKind) => void;
   onSelectAll: () => void;
   onClear: () => void;
@@ -61,57 +58,54 @@ export function SelectionBar({
   ];
 
   return (
-    <div className={cn("@container pointer-events-none absolute inset-x-0 z-30 flex justify-center px-1.5", bottomClass)}>
-      <BlurFade yOffset={16} className="pointer-events-auto min-w-0 max-w-full">
-        <div
-          role="toolbar"
-          aria-label="Sélection multiple"
-          className="flex max-w-full items-center gap-0.5 rounded-full bg-ink p-1 text-canvas shadow-[0_8px_24px_-8px_rgba(0,0,0,0.45)] @[300px]:gap-1 @[300px]:p-1.5"
-        >
-          <span aria-live="polite" className="flex shrink-0 items-baseline gap-1 px-2 text-[11.5px] font-bold whitespace-nowrap">
-            <span className="text-[13px] tabular-nums">{count}</span>
-            <span className="sr-only @[420px]:not-sr-only">{count > 1 ? "sélectionnés" : "sélectionné"}</span>
-          </span>
-          <span aria-hidden className="mr-0.5 h-5 w-px shrink-0 bg-canvas/25" />
-
-          {actions.map((action) => (
-            <button
-              key={action.label}
-              type="button"
-              onClick={() => onAction(action.kind)}
-              aria-label={action.label}
-              title={action.label}
-              className={action.kind === "delete" ? DANGER : SOFT}
-            >
-              <action.icon className="size-4" />
-              <span className="hidden @[820px]:inline">{action.label}</span>
-            </button>
-          ))}
-
-          {allSelected ? null : (
-            <button
-              type="button"
-              onClick={onSelectAll}
-              aria-label="Tout sélectionner"
-              title="Tout sélectionner"
-              className={SOFT}
-            >
-              <CheckCheck className="size-4" />
-              <span className="hidden @[820px]:inline">Tout</span>
-            </button>
-          )}
-
+    <div className="@container mt-2 border-b border-accent-ring">
+      <div
+        role="toolbar"
+        aria-label="Sélection multiple"
+        className="flex min-h-10 flex-wrap items-center text-[12px] font-bold text-accent-ink @[370px]:gap-0.5"
+      >
+        <span aria-live="polite" className="mr-1 whitespace-nowrap">
+          <span className="tabular-nums">{count}</span> {count > 1 ? "fils" : "fil"}
+          <span className="sr-only @[305px]:not-sr-only"> {count > 1 ? "sélectionnés" : "sélectionné"}</span>
+        </span>
+        {!allSelected && (
           <button
             type="button"
-            onClick={onClear}
-            aria-label="Annuler la sélection"
-            title="Annuler la sélection"
-            className={SOFT}
+            onClick={onSelectAll}
+            aria-label="Tout sélectionner"
+            title="Tout sélectionner"
+            className={cn(BUTTON, "w-auto px-1 @[305px]:w-auto @[370px]:w-auto @[370px]:px-2")}
           >
-            <X className="size-4" />
+            <CheckCheck className="hidden size-4 @[270px]:block" />
+            Tout
           </button>
-        </div>
-      </BlurFade>
+        )}
+        <span aria-hidden className="ml-auto h-4 w-px bg-line" />
+
+        {actions.map((action) => (
+          <button
+            key={action.label}
+            type="button"
+            onClick={() => onAction(action.kind)}
+            aria-label={action.label}
+            title={action.label}
+            className={action.kind === "delete" ? DANGER : SOFT}
+          >
+            <action.icon className="size-4" />
+            <span className="hidden @[820px]:inline">{action.label}</span>
+          </button>
+        ))}
+
+        <button
+          type="button"
+          onClick={onClear}
+          aria-label="Annuler la sélection"
+          title="Annuler la sélection"
+          className={SOFT}
+        >
+          <X className="size-4" />
+        </button>
+      </div>
     </div>
   );
 }

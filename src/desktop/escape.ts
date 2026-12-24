@@ -4,6 +4,10 @@ type Layer = { run: () => void };
 
 const stack: Layer[] = [];
 
+export function hasEscapeLayer() {
+  return stack.length > 0;
+}
+
 export function useEscapeLayer(active: boolean, run: () => void) {
   const current = useRef(run);
 
