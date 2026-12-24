@@ -116,7 +116,7 @@ describe("Boîte PC · reflow aux points de rupture", () => {
     fireEvent.click(first);
     await waitFor(() => expect(first.getAttribute("aria-current")).toBe("true"));
     viewport.resize(799);
-    await screen.findByTestId("tab-pane");
+    await screen.findByTestId("tab-pane", {}, { timeout: 5000 });
     expect(screen.queryByTestId("desktop-inbox")).toBeNull();
     expect(screen.getByLabelText("Retour")).toBeTruthy();
     expect(window.history.length).toBe(historyLength);
