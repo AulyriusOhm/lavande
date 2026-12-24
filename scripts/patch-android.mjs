@@ -2509,12 +2509,12 @@ const summary = [];
 let modified = 0;
 
 async function writeStatic(file, content, label) {
-  if (existsSync(file) && (await readFile(file, "utf8")) === content) {
+  if (existsSync(file) && (await readFile(file)).equals(Buffer.from(content))) {
     summary.push(`${label} : déjà à jour`);
     return;
   }
   await mkdir(path.dirname(file), { recursive: true });
-  await writeFile(file, content, "utf8");
+  await writeFile(file, content);
   modified += 1;
   summary.push(`${label} : écrit`);
 }
@@ -2740,6 +2740,17 @@ await patchFile(
   patchThemes,
   "res/values-night/themes.xml",
 );
+
+// Un projet Android fraîchement généré contient les PNG de Tauri, même avec nos XML adaptatifs.
+const iconsDir = path.join(import.meta.dirname, "..", "src-tauri", "icons", "android");
+for (const density of ["mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"]) {
+  for (const dir of [`mipmap-${density}`, `mipmap-night-${density}`]) {
+    for (const name of ["ic_launcher.png", "ic_launcher_foreground.png", "ic_launcher_round.png"]) {
+      const png = await readFile(path.join(iconsDir, dir, name));
+      await writeStatic(path.join(appDir, "res", dir, name), png, `res/${dir}/${name}`);
+    }
+  }
+}
 
 for (const name of ["ic_launcher.xml", "ic_launcher_round.xml"]) {
   await writeStatic(

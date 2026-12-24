@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -25,6 +25,8 @@ beforeAll(() => {
   const source = path.join(main, "java", "mail", "lavande", "app");
   mkdirSync(source, { recursive: true });
   mkdirSync(path.join(main, "res", "values"), { recursive: true });
+  mkdirSync(path.join(main, "res", "mipmap-mdpi"));
+  writeFileSync(path.join(main, "res", "mipmap-mdpi", "ic_launcher_foreground.png"), "Tauri");
   writeFileSync(
     path.join(source, "MainActivity.kt"),
     `package mail.lavande.app\n\nimport android.os.Bundle\n\nclass MainActivity : TauriActivity() {\n}\n`,
@@ -51,6 +53,19 @@ describe("glue Android des notifications (générateur sur un projet temporaire)
     const second = runGenerator();
     expect(first.trim().length).toBeGreaterThan(0);
     expect(second).toContain("aucune modification nécessaire");
+  });
+
+  it("remplace les icônes Tauri et installe toutes les variantes Lavande claires et sombres", () => {
+    const icons = path.join(repo, "src-tauri", "icons", "android");
+    const res = path.join(root, "src-tauri", "gen", "android", "app", "src", "main", "res");
+    const files = readdirSync(icons, { recursive: true, encoding: "utf8" }).filter((file) =>
+      file.endsWith(".png"),
+    );
+    expect(files).toHaveLength(30);
+    for (const file of files) {
+      const expected = readFileSync(path.join(icons, file));
+      expect(readFileSync(path.join(res, file)).equals(expected), file).toBe(true);
+    }
   });
 
   it("donne à chaque mail son contentIntent avec l'identité compte + message", () => {
