@@ -147,40 +147,12 @@ describe("Réglages IA · segmentation Modèle de décision (Système 1) vs LLM"
     await waitFor(() => expect(stored().decision).toMatchObject({ recentMailCount: 200 }));
   });
 
-  it("expose la catégorie Anti-spam & phishing hors IA et persiste les bascules Rspamd", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: unknown) => {
-        if (String(input).endsWith("/ai/rspamd/probe")) {
-          return response({
-            ok: true,
-            url: "http://127.0.0.1:11333",
-            controller_ok: true,
-            controller_url: "http://127.0.0.1:11334",
-            latency_ms: 4,
-            scored_count: 5,
-            spam_count: 1,
-            phishing_count: 0,
-            error: null,
-          });
-        }
-        return response([]);
-      }),
-    );
-
+  it("conserve la liste de confiance sans proposer Rspamd dans l’IA ni dans le menu", () => {
+    vi.stubGlobal("fetch", vi.fn(async () => response([])));
     mount();
-    // Revenir au menu principal des réglages puis ouvrir Anti-spam & phishing.
+    expect(screen.getByLabelText("Expéditeur ou domaine de confiance")).toBeTruthy();
+    expect(screen.queryByText(/Rspamd/i)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Retour/i }));
-    fireEvent.click(screen.getByText("Anti-spam & phishing"));
-
-    const toggle = screen.getByRole("switch", { name: /Activer la protection Rspamd/ });
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
-    await waitFor(() => expect(stored().decision).toMatchObject({ rspamdEnabled: false }));
-
-    fireEvent.click(toggle);
-    await waitFor(() => expect(stored().decision).toMatchObject({ rspamdEnabled: true }));
-    expect(
-      screen.getByRole("switch", { name: /Activer la protection Rspamd/ }).getAttribute("aria-checked"),
-    ).toBe("true");
+    expect(screen.queryByText(/Anti-spam|Rspamd/i)).toBeNull();
   });
 });

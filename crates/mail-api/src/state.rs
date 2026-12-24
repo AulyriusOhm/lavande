@@ -40,6 +40,8 @@ pub struct AppState {
     accounts_path: PathBuf,
     calendars_path: PathBuf,
     decision_path: PathBuf,
+    pub(crate) spam_policy: crate::extensions::SpamPolicy,
+    pub(crate) rspamd_gate: tokio::sync::RwLock<()>,
     llm_path: PathBuf,
     backup_path: PathBuf,
     client_snapshot_path: PathBuf,
@@ -92,6 +94,8 @@ impl AppState {
             accounts_path: data_dir.join(ACCOUNTS_FILE),
             calendars_path: data_dir.join(calendar_sources::SOURCES_FILE),
             decision_path: data_dir.join(decision::CONFIG_FILE),
+            spam_policy: Default::default(),
+            rspamd_gate: Default::default(),
             llm_path: data_dir.join(llm::CONFIG_FILE),
             backup_path: data_dir.join(BACKUP_CONFIG_FILE),
             client_snapshot_path: data_dir.join(CLIENT_SNAPSHOT_FILE),
@@ -846,7 +850,9 @@ impl AppState {
     }
 
     pub fn decision_config(&self) -> Result<DecisionConfig, ApiError> {
-        decision::load_config(&self.decision_path)
+        let mut config = decision::load_config(&self.decision_path)?;
+        self.spam_policy.apply(self, &mut config);
+        Ok(config)
     }
 
     pub fn save_decision_config(&self, config: &DecisionConfig) -> Result<(), ApiError> {

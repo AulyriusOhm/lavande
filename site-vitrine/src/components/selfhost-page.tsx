@@ -63,7 +63,7 @@ docker compose ps`}</pre>
         <h2>Anti-spam et notifications</h2>
         <p>
           Les profils Compose sont cumulables. Ajoutez <code>--profile rspamd</code> pour Rspamd et Valkey,
-          puis configurez <code>http://rspamd:11333</code> dans les réglages anti-spam. Le profil{" "}
+          puis installez et activez <strong>Anti-spam &amp; phishing</strong> dans Réglages → Extensions. Le profil{" "}
           <code>--profile ntfy</code> permet de réveiller Android à l’arrivée d’un mail sans inclure son
           contenu dans la notification de réveil.
         </p>

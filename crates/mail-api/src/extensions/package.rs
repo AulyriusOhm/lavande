@@ -51,6 +51,7 @@ pub(super) enum Panel {
         label: String,
         button: String,
     },
+    Rspamd {},
     Aliases {
         info_path: String,
         aliases_path: String,
@@ -235,6 +236,7 @@ impl Metadata {
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
             || self.id == "greeting"
+            || (self.id == "rspamd") != matches!(self.panel, Panel::Rspamd {})
             || self.id.starts_with("lavande-")
             || version(&self.version).is_none()
             || !text(&self.name, 80)
@@ -256,6 +258,14 @@ impl Metadata {
                     && template.matches("{input}").count() == 1
             }
             Panel::Wasm { label, button } => self.local_panel(label, button),
+            Panel::Rspamd {} => {
+                self.permissions
+                    == [
+                        Capability::MailScan,
+                        Capability::SpamMove,
+                        Capability::SpamLearn,
+                    ]
+            }
             Panel::Aliases {
                 info_path,
                 aliases_path,

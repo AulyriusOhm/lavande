@@ -27,6 +27,9 @@ const wasm: Manifest = { ...template, id: "taille", name: "Compteur", category: 
 const aliases: Manifest = { ...template, id: "masque", name: "Masque", category: "Confidentialité",
   permissions: ["credentials", "network", "remote_write"],
   panel: { kind: "aliases", infoPath: "/api/info", aliasesPath: "/api/aliases", activePath: "/api/active-aliases" } };
+const rspamd: Manifest = { ...template, id: "rspamd", name: "Anti-spam & phishing", author: "Lavande",
+  category: "Sécurité", description: "Analyse locale des nouveaux mails.", panel: { kind: "rspamd" },
+  permissions: ["mail_scan", "spam_move", "spam_learn"] };
 const offer: Offer = { sourceId: source.id, sha256, manifest: template };
 const installed: Installed = { ...offer, publicKey, enabled: false };
 const initial: Snapshot = { sources: [source], available: [offer], installed: [], audit: [] };
@@ -99,6 +102,51 @@ it("installe sans activer, demande le consentement, révoque immédiatement, jou
   click("Confirmer la suppression");
   sent({ action: "uninstall", id: template.id, sha256 });
   await screen.findByText(/Aucune extension installée/);
+});
+
+it("ne charge Rspamd qu’après consentement, teste à la demande et enregistre explicitement", async () => {
+  const catalogue = { ...initial, available: [{ ...offer, manifest: rspamd }] };
+  const item = { ...installed, manifest: rspamd };
+  const defaults = { threshold: 6, moveToSpam: false, phishingAlerts: true, learnOnMove: false };
+  const path = "/extensions/store/rspamd/actions";
+  await open(catalogue);
+  api.mockResolvedValueOnce({ ...catalogue, installed: [item] })
+    .mockResolvedValueOnce({ ...catalogue, installed: [{ ...item, enabled: true }] })
+    .mockResolvedValueOnce(defaults);
+  click("Installer");
+  fireEvent.click(await screen.findByRole("switch", { name: rspamd.name }));
+  expect(screen.getByText(/contenu brut des nouveaux mails.*notifications/)).toBeTruthy();
+  expect(screen.getAllByText(/si vous activez cette option/)).toHaveLength(2);
+  expect(screen.queryByRole("spinbutton")).toBeNull();
+  expect(api).toHaveBeenCalledTimes(2);
+  click("Autoriser et activer");
+  sent({ action: "enable", id: "rspamd", sha256, enabled: true, permissions: rspamd.permissions });
+  const threshold = await screen.findByRole("spinbutton", { name: "Seuil de spam" });
+  sent({ sha256, request: { action: "settings" } }, path);
+  expect((threshold as HTMLInputElement).value).toBe("6");
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.getAllByRole("switch").map((el) => el.getAttribute("aria-checked"))).toEqual(["true", "false", "true", "false"]);
+  const save = screen.getByRole("button", { name: "Enregistrer" });
+  for (const value of ["", "-1", "51"]) {
+    fireEvent.change(threshold, { target: { value } });
+    expect(save.hasAttribute("disabled")).toBe(true);
+  }
+  fireEvent.change(threshold, { target: { value: "4.5" } });
+  fireEvent.click(screen.getByRole("switch", { name: "Déplacer vers Spam" }));
+  expect(api).toHaveBeenCalledTimes(4);
+  const settings = { ...defaults, threshold: 4.5, moveToSpam: true };
+  api.mockResolvedValueOnce(settings);
+  fireEvent.click(save);
+  sent({ sha256, request: { action: "save", settings } }, path);
+  await screen.findByText("Réglages enregistrés.");
+  api.mockResolvedValueOnce({ ok: true, controller_ok: false, latency_ms: 3, scored_count: 7, spam_count: 2, phishing_count: 1, error: null });
+  click("Tester Rspamd");
+  sent({ sha256, request: { action: "probe" } }, path);
+  await screen.findByText("Contrôleur : injoignable");
+  expect(screen.getByText(/Rspamd opérationnel · 3 ms/)).toBeTruthy();
+  const signal = api.mock.calls.at(-1)?.[1]?.signal;
+  click("Découvrir");
+  expect(signal?.aborted).toBe(true);
 });
 
 it.each([template, wasm])("fait exécuter $id par l’hôte, borne l’UTF-8 et n’interprète aucun HTML", async (manifest) => {
@@ -256,6 +304,12 @@ it.each([
   { ...aliases, panel: { ...aliases.panel, aliasesPath: "/api//aliases" } },
   { ...aliases, permissions: ["network", "credentials", "remote_write"] },
   { ...template, permissions: ["network"] },
+  { ...rspamd, id: "autre" },
+  { ...rspamd, name: "Autre" },
+  { ...template, id: "rspamd" },
+  { ...rspamd, panel: { kind: "rspamd", url: "https://exemple.fr" } },
+  { ...rspamd, permissions: ["mail_scan", "spam_learn", "spam_move"] },
+  { ...rspamd, permissions: ["mail_scan", "spam_move"] },
   { ...wasm, panel: { kind: "script" } },
   { ...template, id: "../compte" },
 ])("rejette les panneaux et consentements mal formés sans exécution ni repli V1 (%#)", async (manifest) => {

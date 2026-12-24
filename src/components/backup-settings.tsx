@@ -525,8 +525,8 @@ export function BackupSettings({ variant = "desktop" }: { variant?: "mobile" | "
             />
             <ScopeCheckbox
               checked={exportScope.decision}
-              label={`Triage, catégories (${inventory?.custom_categories_count ?? 0}) & anti-spam`}
-              detail="Catégories personnalisées, listes de confiance, Rspamd"
+              label={`Triage et catégories (${inventory?.custom_categories_count ?? 0})`}
+              detail="Catégories personnalisées, listes de confiance"
               onChange={(checked) => toggleExportField("decision", checked)}
             />
             <ScopeCheckbox
@@ -804,7 +804,7 @@ export function BackupSettings({ variant = "desktop" }: { variant?: "mobile" | "
               {inspection.has_decision ? (
                 <ScopeCheckbox
                   checked={importScope.decision}
-                  label={`Triage, catégories (${inspection.custom_categories_count}) & anti-spam`}
+                  label={`Triage et catégories (${inspection.custom_categories_count})`}
                   onChange={(checked) => setImportScope((prev) => ({ ...prev, decision: checked }))}
                 />
               ) : null}

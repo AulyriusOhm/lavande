@@ -1031,6 +1031,20 @@ describe("préférences · modèle de décision", () => {
     expect(asDecision({ spamEnabled: true }).spamEnabled).toBe(true);
   });
 
+  it("ignore les anciennes préférences Rspamd sans toucher à la confiance", () => {
+    const parsed = asDecision({
+      rspamdEnabled: true,
+      rspamdUrl: "https://example.org",
+      rspamdThreshold: 42,
+      rspamdMoveToSpam: false,
+      rspamdPhishingAlerts: false,
+      rspamdLearnOnMove: false,
+      trustedDomains: ["example.org"],
+    });
+    expect(Object.keys(parsed).filter((key) => key.startsWith("rspamd"))).toEqual([]);
+    expect(parsed.trustedDomains).toEqual(["example.org"]);
+  });
+
   it("ignore les réglages de description hérités (modèle et source)", () => {
     const parsed = asDecision({ descriptionModel: "nw-flash", descriptionSource: "llm" });
     expect("descriptionModel" in parsed).toBe(false);

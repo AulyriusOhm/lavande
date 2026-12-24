@@ -906,8 +906,8 @@ async fn move_message(
     )
     .await?;
     logout(session).await;
-    if let Some((kind, url, raws)) = learn_job {
-        crate::rspamd::spawn_learn(kind, url, raws);
+    if let Some((kind, raws)) = learn_job {
+        crate::rspamd::spawn_learn(state, kind, raws);
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1016,8 +1016,8 @@ async fn move_bulk(
     )
     .await?;
     logout(session).await;
-    if let Some((kind, url, raws)) = learn_job {
-        crate::rspamd::spawn_learn(kind, url, raws);
+    if let Some((kind, raws)) = learn_job {
+        crate::rspamd::spawn_learn(state, kind, raws);
     }
     Ok(StatusCode::NO_CONTENT)
 }

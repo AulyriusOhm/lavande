@@ -142,8 +142,10 @@ impl Catalog {
 }
 
 pub(super) fn check_identity(id: &str, key: &str) -> Result<(), ApiError> {
-    if id == "umbra" && key != bundle().public_key {
-        return Err(bad("Seule la clé officielle peut signer Umbra."));
+    if matches!(id, "umbra" | "rspamd") && key != bundle().public_key {
+        return Err(bad(
+            "Cette extension exige la signature officielle de Lavande.",
+        ));
     }
     Ok(())
 }

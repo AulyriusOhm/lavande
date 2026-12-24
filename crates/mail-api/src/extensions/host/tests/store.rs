@@ -1,3 +1,5 @@
+mod antispam;
+
 use super::*;
 use crate::extensions::package::sha256;
 use axum::http::StatusCode as S;

@@ -21,8 +21,8 @@ export type Manifest = {
   description: string;
   category: string;
   sdk: 2;
-  permissions: ("credentials" | "network" | "remote_write")[];
-  panel: TextPanel | AliasPanel;
+  permissions: ("credentials" | "network" | "remote_write" | "mail_scan" | "spam_move" | "spam_learn")[];
+  panel: TextPanel | AliasPanel | { kind: "rspamd" };
 };
 export type Offer = { sourceId: string; manifest: Manifest; sha256: string };
 export type Installed = {
@@ -76,6 +76,12 @@ function validPackage(item: Offer | Installed) {
     || !text(m.name, 80) || !text(m.author, 80) || !text(m.description, 300) || !text(m.category, 40)
     || !text(item.sha256) || !/^[a-f0-9]{64}$/.test(item.sha256) || !Array.isArray(m.permissions)) return false;
   const panel = m.panel;
+  if (m.id === "rspamd" || panel?.kind === "rspamd") {
+    return m.id === "rspamd" && m.name === "Anti-spam & phishing" && panel?.kind === "rspamd"
+      && Object.keys(panel).length === 1
+      && m.permissions.length === 3 && m.permissions[0] === "mail_scan"
+      && m.permissions[1] === "spam_move" && m.permissions[2] === "spam_learn";
+  }
   switch (panel?.kind) {
     case "aliases":
       return [panel.infoPath, panel.aliasesPath, panel.activePath].every(validPath)

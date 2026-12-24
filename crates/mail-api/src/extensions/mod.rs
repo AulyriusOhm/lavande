@@ -6,6 +6,7 @@ mod aliases;
 mod greeting;
 mod host;
 mod package;
+pub mod rspamd;
 mod sandbox;
 mod services;
 mod store;
@@ -19,10 +20,12 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 
 use crate::error::ApiError;
+pub use services::{Connection, Context};
+pub(crate) use store::SpamPolicy;
+
 pub(crate) fn router() -> axum::Router<std::sync::Arc<crate::state::AppState>> {
     host::router().merge(store::router())
 }
-pub use services::{Connection, Context};
 
 fn modules() -> Vec<Module> {
     vec![
@@ -38,6 +41,9 @@ pub enum Capability {
     Credentials,
     Network,
     RemoteWrite,
+    MailScan,
+    SpamMove,
+    SpamLearn,
 }
 
 #[derive(Clone, Copy, Serialize)]

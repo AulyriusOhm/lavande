@@ -40,11 +40,20 @@ const reply = (body: unknown) =>
 
 const requested: string[] = [];
 
-function mockBackend(accounts: ApiAccount[] = [apiAccount(ALPHA), apiAccount(BETA)]) {
+function mockBackend(accounts: ApiAccount[] = [apiAccount(ALPHA), apiAccount(BETA)], rspamd?: { enabled: boolean }) {
   vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
     const { pathname } = new URL(String(input), "http://localhost");
     const path = decodeURIComponent(pathname);
     requested.push(path);
+    if (rspamd && path.endsWith("/ai/decision/config")) {
+      return reply({ ready: false, rspamd_enabled: rspamd.enabled });
+    }
+    if (rspamd && path.endsWith("/ai/decisions")) {
+      return reply([{
+        account_id: ALPHA, folder_path: "INBOX", uid: 421, source: "rspamd", decided_at: 42,
+        category: "spam", category_probs: { spam: 1 }, security: "phishing",
+      }]);
+    }
     if (path.endsWith("/sync")) return reply({ reports: [] });
     if (path.endsWith("/api/accounts")) return reply(accounts);
     if (path.endsWith("/folder-counts")) return reply([]);
@@ -143,6 +152,24 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+it.each([true, false])("réévalue le cache Rspamd sans recharger les décisions (synchro mails : %s)", async (mails) => {
+  const rspamd = { enabled: true };
+  mockBackend(undefined, rspamd);
+  window.localStorage.setItem("lavande.prefs", JSON.stringify({ sync: { mails }, decision: { spamEnabled: true } }));
+  const { result } = mount();
+  const source = await arrivalListener();
+  const current = () => Object.values(result.current.decisions).find((item) => item.uid === 421);
+  await waitFor(() => expect(current()).toMatchObject({ category: "spam", source: "rspamd" }));
+  rspamd.enabled = false;
+  source.emit("decision-config-updated", {});
+  await waitFor(() => expect(current()).toMatchObject({ category: "info", security: "phishing" }));
+  rspamd.enabled = true;
+  source.emit("decision-config-updated", {});
+  await waitFor(() => expect(current()?.category).toBe("spam"));
+  expect(requested.filter((path) => path.endsWith("/ai/decisions"))).toHaveLength(1);
+  if (!mails) expect(requested.some((path) => path.endsWith("/sync"))).toBe(false);
 });
 
 describe("couleurs des dossiers en direct", () => {

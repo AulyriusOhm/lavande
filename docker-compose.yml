@@ -7,7 +7,7 @@
 #
 # Profils optionnels cumulables :
 #   --profile caddy   Reverse proxy Caddy avec certificat HTTPS Let's Encrypt automatique
-#   --profile rspamd  Anti-spam serveur Rspamd + Valkey (à activer ensuite dans Réglages → Anti-spam : http://rspamd:11333)
+#   --profile rspamd  Rspamd + Valkey (installer et activer Anti-spam & phishing dans Réglages → Extensions)
 #   --profile ntfy    Réveil push instantané Android (renseigner LAVANDE_NTFY_URL dans .env)
 
 services:
@@ -85,7 +85,10 @@ services:
     container_name: lavande-rspamd
     profiles: ["rspamd"]
     restart: unless-stopped
+    # L’adaptateur officiel ne contacte que 127.0.0.1. Ne publier aucun port Rspamd.
+    network_mode: "service:lavande"
     depends_on:
+      - lavande
       - valkey
     volumes:
       - rspamd_data:/var/lib/rspamd

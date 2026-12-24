@@ -52,7 +52,10 @@ function mockBackend() {
 
 class FakeEventSource {
   static opened = 0;
-  addEventListener() {}
+  static events = new Set<string>();
+  addEventListener(name: string) {
+    FakeEventSource.events.add(name);
+  }
   close() {}
   constructor() {
     FakeEventSource.opened += 1;
@@ -79,6 +82,7 @@ const storePerimeters = (perimeters: Record<string, unknown>) =>
 beforeEach(() => {
   window.localStorage.clear();
   FakeEventSource.opened = 0;
+  FakeEventSource.events.clear();
   vi.stubGlobal("EventSource", FakeEventSource);
 });
 
@@ -105,7 +109,8 @@ describe("synchronisation des mails · interrupteurs", () => {
     await waitFor(() => expect(result.current.store.phase).toBe("ready"));
     expect(result.current.store.accounts.map((entry) => entry.id)).toEqual([ACCOUNT]);
     expect(syncs).toHaveLength(0);
-    expect(FakeEventSource.opened).toBe(0);
+    await waitFor(() => expect(FakeEventSource.events.has("decision-config-updated")).toBe(true));
+    expect(FakeEventSource.events.has("mail")).toBe(false);
   });
 
   it("ne relève plus rien quand le maître est coupé", async () => {
@@ -115,7 +120,8 @@ describe("synchronisation des mails · interrupteurs", () => {
 
     await waitFor(() => expect(result.current.store.phase).toBe("ready"));
     expect(syncs).toHaveLength(0);
-    expect(FakeEventSource.opened).toBe(0);
+    await waitFor(() => expect(FakeEventSource.events.has("decision-config-updated")).toBe(true));
+    expect(FakeEventSource.events.has("mail")).toBe(false);
   });
 
   it("reprend la relève quand le domaine est réactivé à chaud", async () => {
@@ -129,7 +135,8 @@ describe("synchronisation des mails · interrupteurs", () => {
     act(() => result.current.prefs.setSync({ mails: true }));
 
     await waitFor(() => expect(syncs).toHaveLength(1));
-    await waitFor(() => expect(FakeEventSource.opened).toBeGreaterThan(0));
+    await waitFor(() => expect(FakeEventSource.events.has("mail")).toBe(true));
+    expect(FakeEventSource.opened).toBe(1);
   });
 
   it("garde la synchronisation manuelle d'un dossier quand les mails sont coupés", async () => {

@@ -1,7 +1,10 @@
 //! Boutique v2. Les données signées ne sont jamais extraites sur le disque ni
 //! chargées comme code natif. Seuls les adaptateurs de l’hôte effectuent des E/S.
 
+mod antispam;
 mod catalog;
+
+pub(crate) use antispam::SpamPolicy;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
@@ -69,6 +72,8 @@ struct Installed {
 struct Installation {
     entry: Installed,
     envelope: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    spam: Option<antispam::Settings>,
 }
 
 impl Installation {
@@ -93,6 +98,7 @@ impl Installation {
                 enabled: false,
             },
             envelope,
+            spam: None,
         })
     }
 
@@ -133,6 +139,8 @@ struct Store {
     sources: BTreeMap<String, Catalog>,
     installed: BTreeMap<String, Installation>,
     audit: VecDeque<Event>,
+    #[serde(skip)]
+    previous_spam: Option<antispam::Settings>,
 }
 
 impl Store {
@@ -141,10 +149,11 @@ impl Store {
             services::read_json(&state.data_dir().join(STORE_FILE))?.unwrap_or_default();
         // L’instantané est fourni par Lavande, jamais par un paquet importé.
         store.sources.insert(OFFICIAL.into(), Catalog::bundled()?);
+        store.previous_spam = store.spam_settings();
         Ok(store)
     }
 
-    fn save(
+    async fn save(
         &mut self,
         state: &AppState,
         id: &str,
@@ -158,7 +167,20 @@ impl Store {
             success,
         });
         self.audit.truncate(MAX_AUDIT);
-        services::write_json(&state.data_dir().join(STORE_FILE), self)
+        // L’autorisation et les réglages sont publiés ensemble, jamais au milieu
+        // d’un envoi au démon local ou d’un déplacement IMAP déjà engagé.
+        let current = self.spam_settings();
+        let guard = if self.previous_spam != current {
+            Some(state.rspamd_gate.write().await)
+        } else {
+            None
+        };
+        services::write_json(&state.data_dir().join(STORE_FILE), self)?;
+        if guard.is_some() {
+            self.previous_spam = current;
+            state.spam_policy.changed(state);
+        }
+        Ok(())
     }
 
     fn snapshot(&self) -> Reply {
@@ -200,7 +222,7 @@ impl Store {
         Ok(())
     }
 
-    async fn install(&mut self, state: &AppState, item: Installation) -> Result<(), ApiError> {
+    async fn install(&mut self, state: &AppState, mut item: Installation) -> Result<(), ApiError> {
         let next = &item.entry;
         let id = &next.manifest.id;
         self.check_source(next)?;
@@ -217,6 +239,7 @@ impl Store {
                 ));
             }
             previous.revoke(state).await?;
+            item.spam = previous.spam;
             "update"
         } else {
             if self.installed.len() >= MAX_INSTALLED {
@@ -230,7 +253,7 @@ impl Store {
         };
         let id = id.clone();
         self.installed.insert(id.clone(), item);
-        self.save(state, &id, event, true)
+        self.save(state, &id, event, true).await
     }
 }
 
@@ -316,7 +339,7 @@ async fn change(
                 return Err(conflict("Cette adresse est déjà enregistrée."));
             }
             store.sources.insert(catalog.source.id.clone(), catalog);
-            store.save(&state, "store", "add_source", true)?;
+            store.save(&state, "store", "add_source", true).await?;
         }
         Command::Refresh { source_id } => {
             let current = &store.sources.get(&source_id).ok_or_else(changed)?.source;
@@ -326,7 +349,7 @@ async fn change(
                     return Err(changed());
                 }
                 store.sources.insert(source_id, new);
-                store.save(&state, "store", "refresh", true)?;
+                store.save(&state, "store", "refresh", true).await?;
             }
         }
         Command::RemoveSource { source_id } => {
@@ -340,7 +363,7 @@ async fn change(
             {
                 item.entry.enabled = false;
             }
-            store.save(&state, "store", "remove_source", true)?;
+            store.save(&state, "store", "remove_source", true).await?;
             for item in store
                 .installed
                 .values()
@@ -380,7 +403,7 @@ async fn change(
         Command::Uninstall { id, sha256 } => {
             store.lookup(&id, &sha256)?.revoke(&state).await?;
             store.installed.remove(&id);
-            store.save(&state, &id, "uninstall", true)?;
+            store.save(&state, &id, "uninstall", true).await?;
         }
         Command::Enable {
             id,
@@ -405,12 +428,14 @@ async fn change(
                 .ok_or_else(changed)?
                 .entry
                 .enabled = enabled;
-            store.save(
-                &state,
-                &id,
-                if enabled { "enable" } else { "disable" },
-                true,
-            )?;
+            store
+                .save(
+                    &state,
+                    &id,
+                    if enabled { "enable" } else { "disable" },
+                    true,
+                )
+                .await?;
             if !enabled {
                 store.lookup(&id, &sha256)?.revoke(&state).await?;
             }
@@ -434,7 +459,7 @@ enum TextAction {
 
 async fn execute(
     state: &AppState,
-    store: &Store,
+    store: &mut Store,
     id: &str,
     input: Invocation,
 ) -> Result<Value, ApiError> {
@@ -449,40 +474,47 @@ async fn execute(
     store.check_source(&installed.entry)?;
     let package = installed.verified()?;
     let m = package.manifest;
-    if let Panel::Aliases {
-        info_path,
-        aliases_path,
-        active_path,
-    } = &m.panel
-    {
-        let protocol = aliases::Protocol {
-            info: info_path,
-            aliases: aliases_path,
-            active: active_path,
-        };
-        return aliases::handle(
-            protocol,
-            Context::for_package(state, id, &m.permissions),
-            input.request,
-        )
-        .await;
+    match m.panel {
+        Panel::Rspamd {} => antispam::handle(state, store, input.request).await,
+        Panel::Aliases {
+            info_path,
+            aliases_path,
+            active_path,
+        } => {
+            let protocol = aliases::Protocol {
+                info: &info_path,
+                aliases: &aliases_path,
+                active: &active_path,
+            };
+            aliases::handle(
+                protocol,
+                Context::for_package(state, id, &m.permissions),
+                input.request,
+            )
+            .await
+        }
+        Panel::Template { template, .. } => {
+            let input = text_input(input.request)?;
+            Ok(json!({"output": template.replacen("{input}", &input, 1)}))
+        }
+        Panel::Wasm { .. } => {
+            let input = text_input(input.request)?;
+            let bytes = package.wasm.ok_or_else(changed)?;
+            let output = tokio::task::spawn_blocking(move || sandbox::run(&bytes, &input))
+                .await
+                .map_err(|_| bad("Calcul WebAssembly interrompu."))??;
+            Ok(json!({"output": output}))
+        }
     }
+}
+
+fn text_input(request: Value) -> Result<String, ApiError> {
     let TextAction::Run { input } =
-        serde_json::from_value(input.request).map_err(|_| bad("Action invalide."))?;
+        serde_json::from_value(request).map_err(|_| bad("Action invalide."))?;
     if input.len() > 4096 {
         return Err(bad("Le texte dépasse 4 096 octets."));
     }
-    let output = match m.panel {
-        Panel::Template { template, .. } => template.replacen("{input}", &input, 1),
-        Panel::Wasm { .. } => {
-            let bytes = package.wasm.ok_or_else(changed)?;
-            tokio::task::spawn_blocking(move || sandbox::run(&bytes, &input))
-                .await
-                .map_err(|_| bad("Calcul WebAssembly interrompu."))??
-        }
-        Panel::Aliases { .. } => unreachable!(),
-    };
-    Ok(json!({"output": output}))
+    Ok(input)
 }
 
 async fn invoke(
@@ -494,14 +526,15 @@ async fn invoke(
     let _guard = gate.lock().await;
     let mut store = Store::load(&state)?;
     let event = match input.request.get("action").and_then(Value::as_str) {
-        Some(event @ ("status" | "connect" | "disconnect" | "list" | "set_active" | "run")) => {
-            event.to_owned()
-        }
+        Some(
+            event @ ("status" | "connect" | "disconnect" | "list" | "set_active" | "run" | "probe"
+            | "settings" | "save"),
+        ) => event.to_owned(),
         _ => "run".to_owned(),
     };
-    let result = execute(&state, &store, &id, input).await;
+    let result = execute(&state, &mut store, &id, input).await;
     if store.installed.contains_key(&id) {
-        store.save(&state, &id, &event, result.is_ok())?;
+        store.save(&state, &id, &event, result.is_ok()).await?;
     }
     result.map(reply)
 }

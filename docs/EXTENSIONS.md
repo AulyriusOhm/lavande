@@ -4,7 +4,7 @@ Dans **Réglages → Extensions**, une extension peut être installée sans reco
 
 ## Utiliser la boutique
 
-- **Découvrir** : rechercher et filtrer les paquets par catégorie. L’instantané intégré fonctionne hors ligne avec Remerciement, Majuscules ASCII et Umbra. Aucun catalogue public n’est configuré par défaut. L’ouverture de la boutique ne contacte ni les dépôts tiers ni les fournisseurs d’alias.
+- **Découvrir** : rechercher et filtrer les paquets par catégorie. L’instantané intégré fonctionne hors ligne avec Remerciement, Majuscules ASCII, Umbra et Anti-spam & phishing. Aucun catalogue public n’est configuré par défaut. L’ouverture de la boutique ne contacte ni les dépôts tiers ni les fournisseurs d’alias.
 - **Importer un fichier** : sélectionner un `.lavande-ext` signé (1 Mio au maximum). Comparer la clé publique affichée avec celle communiquée par l’auteur **par un autre canal fiable** avant de confirmer. L’import ne crée pas de source de confiance.
 - **Sources** : saisir l’URL complète `https://exemple.org/extensions/lavande-store.json`. Vérifier la clé de la même façon. L’instance relit l’index à la confirmation avec cette clé, puis l’exige à chaque actualisation. Retirer une source désactive ses paquets sans les désinstaller. Pour les réactiver, rétablir la même adresse et la même clé.
 - **Installées** : ouvrir l’interrupteur, vérifier les autorisations et confirmer. La désactivation bloque les actions suivantes et efface le jeton local. Elle ne révoque pas le jeton sur le site du fournisseur et n’annule pas une action déjà transmise. La suppression retire le paquet. Le journal garde les 100 derniers événements (date, identifiant, action et résultat), sans texte saisi, alias ou jeton.
@@ -23,23 +23,35 @@ node scripts/sdk.mjs init salutation --src mes-extensions
 node scripts/sdk.mjs pack mes-extensions/salutation --key ../ma-cle.pem --out sortie
 ```
 
-Importer `sortie/packages/salutation-1.0.0.lavande-ext` et comparer avec la clé publique affichée par `keygen`. Garder la clé privée hors des dépôts. Pour publier sa propre source, utiliser `build --src mes-extensions --key ../ma-cle.pem --out catalogue` dans un dossier vide, vérifier le résultat avec `verify catalogue --public-key <clé-publique>`, puis servir uniquement `catalogue/` en HTTPS. Ne pas reprendre le paquet réservé `umbra` dans un dépôt tiers. Le README de `lavande-ext` décrit les commandes, les exemples et la publication manuelle.
+Importer `sortie/packages/salutation-1.0.0.lavande-ext` et comparer avec la clé publique affichée par `keygen`. Garder la clé privée hors des dépôts. Pour publier sa propre source, utiliser `build --src mes-extensions --key ../ma-cle.pem --out catalogue` dans un dossier vide, vérifier le résultat avec `verify catalogue --public-key <clé-publique>`, puis servir uniquement `catalogue/` en HTTPS. Ne pas reprendre les paquets réservés `umbra` et `rspamd` dans un dépôt tiers. Le README de `lavande-ext` décrit les commandes, les exemples et la publication manuelle.
 
 ### Contrat de distribution
 
-- Un manifeste `lavande-extension.json` déclare `id`, `name`, `author`, `description`, `category`, `version` (trois entiers décimaux `X.Y.Z`), `sdk: 2`, `permissions` et `panel`. Identifiants ASCII `[a-z][a-z0-9-]{0,47}` ; `greeting` et le préfixe `lavande-` sont réservés. La clé de l’instantané est requise pour `umbra`.
+- Un manifeste `lavande-extension.json` déclare `id`, `name`, `author`, `description`, `category`, `version` (trois entiers décimaux `X.Y.Z`), `sdk: 2`, `permissions` et `panel`. Identifiants ASCII `[a-z][a-z0-9-]{0,47}` ; `greeting` et le préfixe `lavande-` sont réservés. La clé de l’instantané est requise pour `umbra` et `rspamd`.
 - `lavande-store.json` et les paquets `packages/<id>-<version>.lavande-ext` sont des enveloppes JSON `{publicKey,payload,signature}` en base64 standard avec padding. Ed25519 signe les octets UTF-8 décodés du `payload`, sans normalisation. Index : `{format:"lavande-store/2",name,packages:[{manifest,sha256}]}`. Paquet : `{format:"lavande-ext/2",manifest,wasm?}`. Le SHA-256 hexadécimal minuscule couvre l’enveloppe exacte du paquet. Clé commune à l’index et aux paquets, manifeste identique exigé. Pas d’archive, de script distant ni de chemin de téléchargement libre.
 - Limites : huit sources externes, cent offres par source, trente-deux installations. État privé `extension-store-v2.json`, écrit par remplacement atomique ; secrets dans le coffre de l’instance. Les fichiers locaux de l’instance et le processus hôte doivent rester de confiance.
 
-### Trois panneaux pris en charge
+### Quatre panneaux pris en charge
 
 | `panel.kind` | Contrat |
 | --- | --- |
 | `template` | `label`, `button`, `template` avec exactement un `{input}`. Substitution texte, sans HTML ni permission. |
 | `wasm` | `label`, `button`, `module.wasm` fourni au SDK de publication. Pas de permission. L’hôte écrit l’entrée UTF-8 à l’adresse 0 de `memory`, appelle `run(i32) -> i32` avec la longueur et lit la longueur retournée à la même adresse. |
 | `aliases` | `infoPath`, `aliasesPath`, `activePath` sous `/api/` avec suffixes `/info`, `/aliases`, `/active-aliases`. Permissions dans l’ordre : `credentials`, `network`, `remote_write`. L’utilisateur choisit le domaine. L’hôte construit les requêtes et gère le jeton, jamais le paquet. |
+| `rspamd` | Panneau sans paramètre réservé au paquet officiel `rspamd`. Permissions dans l’ordre : `mail_scan`, `spam_move`, `spam_learn`. L’hôte ne fournit aucun contenu de message au paquet. |
 
 Le panneau texte reçoit au plus 4 096 octets. Wasmi interprète un binaire de 128 Kio maximum dans une instance neuve par appel : pas d’import, de WASI ni de fonction `start`, une mémoire de 1 à 16 pages de 64 Kio, sortie UTF-8 de 4 096 octets maximum, budget de 1 000 000 unités de calcul, limites de pile et de récursion. Le mode `portable-dispatch` est nécessaire, y compris en développement. Le budget borne le calcul, pas une durée murale précise. **Isolation logique dans le processus, pas de processus séparé.** Aucun accès des modules aux fichiers, à SQLite, au réseau, à Tauri, au DOM, aux messages ou au coffre. Un nouveau type de contribution nécessite un changement de l’hôte ; pas de thèmes, badges du lecteur ou script JavaScript arbitraire.
+
+## Anti-spam & phishing — extension officielle facultative
+
+Le dossier Spam, les déplacements manuels, les listes de confiance et les protections du lecteur restent dans Lavande. L’ancien écran Rspamd n’apparaît plus dans les réglages généraux. **Aucune migration** : les anciens champs `rspamd_*`, l’API de configuration IA et les sauvegardes ne peuvent pas activer l’extension. Le champ public `rspamd_enabled` est seulement le reflet de l’autorisation effective. La sonde de l’ancienne route IA a été supprimée.
+
+1. Installer le service Rspamd séparément, sur la machine du démon ou du serveur qui relève les messages. Pour Docker, voir [Auto-hébergement](SELFHOST.md#anti-spam-serveur-rspamd--valkey).
+2. Dans **Découvrir**, installer **Anti-spam & phishing**. Dans **Installées**, activer l’extension après lecture des permissions. Aucun paquet tiers ne peut déclarer ce panneau ou utiliser ces permissions. Le paquet officiel est déclaratif : l’adaptateur Rust reste compilé avec l’hôte ; le panneau React est chargé à la demande. Aucune API générique de lecture du courrier n’est ouverte aux extensions.
+3. Cliquer sur **Tester Rspamd** pour vérifier les deux services. Il n’y a pas de sonde automatique. Le démon d’analyse et son contrôleur sont limités à `127.0.0.1:11333` et `127.0.0.1:11334`, sans proxy ni redirection. Vérifier la configuration de ce service local avant d’autoriser l’analyse : ses propres modules peuvent interroger des services externes.
+4. Régler le seuil (6 par défaut, de 0 à 50). Les nouveaux messages éligibles de 2 Mio au maximum sont transmis en brut à Rspamd. Le score peut neutraliser les notifications ; les alertes de phishing sont actives par défaut. Le déplacement automatique vers Spam et l’apprentissage sur les déplacements manuels sont deux options désactivées par défaut. Cliquer sur **Enregistrer**.
+
+Les actions du panneau sont `settings`, `save` avec `settings: {threshold, moveToSpam, phishingAlerts, learnOnMove}`, et `probe`. Aucune ne prend d’URL ni de message. Le consentement, le signataire et les réglages sont contrôlés par l’hôte, y compris pour le traitement en arrière-plan. La désactivation attend la fin de l’opération protégée en cours, interdit les suivantes et conserve les préférences du panneau. La désinstallation supprime les préférences, pas le service Rspamd externe. Les messages déjà déplacés ne sont pas remis dans la boîte de réception ; les verdicts historiques ne sont pas effacés.
 
 ## Pilote Umbra / Addy.io
 
@@ -66,4 +78,4 @@ cargo build -p lavande-mail-api --bin lavande-maild
 LAVANDE_MAILD=./target/debug/lavande-maild LAVANDE_EXT_DIR=../lavande-ext node scripts/e2e/extensions.mjs
 ```
 
-Le dernier test utilise Chromium (`CHROMIUM_BIN` si nécessaire), un démon jetable et des clés temporaires. Il vérifie l’import et la mise à jour d’un paquet fabriqué dans l’autre dépôt, ainsi que l’activation du pilote et un calcul Wasm, sur les interfaces PC et mobile.
+Le dernier test utilise Chromium (`CHROMIUM_BIN` si nécessaire), un démon jetable et des clés temporaires. Il vérifie l’import et la mise à jour d’un paquet fabriqué dans l’autre dépôt, ainsi que l’activation d’Umbra, les préférences de l’extension Rspamd et un calcul Wasm, sur les interfaces PC et mobile.

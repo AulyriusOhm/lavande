@@ -21,6 +21,7 @@ const events = new Map(Object.entries({
   install: "Installation", install_file: "Import de fichier", update: "Mise à jour", uninstall: "Suppression",
   enable: "Activation", disable: "Désactivation", add_source: "Ajout de source", remove_source: "Retrait de source",
   refresh: "Actualisation", run: "Exécution", connect: "Connexion", disconnect: "Déconnexion",
+  settings: "Consultation des réglages", save: "Enregistrement des réglages", probe: "Test de Rspamd",
   list: "Consultation des alias", set_active: "Modification d’un alias", status: "État de la connexion",
 }));
 

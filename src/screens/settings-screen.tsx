@@ -26,7 +26,6 @@ import {
   PlugZap,
   Plus,
   RefreshCw,
-  ShieldOff,
   Sparkles,
   Sun,
   SunMoon,
@@ -133,7 +132,6 @@ import { SyncSettings } from "@/components/sync-settings";
 import { DevicesSettings } from "@/components/devices-settings";
 import { LocalAuthSettings } from "@/components/local-auth-settings";
 import { ExtensionsSettings } from "@/extensions/settings";
-import { AntispamSettings } from "@/components/antispam-settings";
 import { BackupSettings } from "@/components/backup-settings";
 import { ServerConnection } from "@/components/server-connection";
 import { connectionMode, inTauriShell } from "@/lib/connection";
@@ -183,7 +181,6 @@ type GroupId =
   | "apparence"
   | "synchronisation"
   | "securite"
-  | "antispam"
   | "ia"
   | "nettoyage"
   | "mcp"
@@ -196,7 +193,6 @@ const GROUPS: { id: GroupId; label: string; hint: string; icon: typeof Sun }[] =
   { id: "apparence", label: "Apparence", hint: "Thème, couleur d'accent, modules", icon: Palette },
   { id: "synchronisation", label: "Synchronisation", hint: "Appareils, calendriers, notifications", icon: RefreshCw },
   { id: "securite", label: "Sécurité & PGP", hint: "Clés et chiffrement de bout en bout", icon: KeyRound },
-  { id: "antispam", label: "Anti-spam & phishing", hint: "Rspamd, dossier Spam et apprentissage", icon: ShieldOff },
   { id: "ia", label: "IA", hint: "Modèle, résumés, suggestions de tâches", icon: Sparkles },
   { id: "nettoyage", label: "Nettoyage intelligent", hint: "Catégories et expéditeurs protégés", icon: Sparkles },
   { id: "mcp", label: "MCP", hint: "Serveurs et outils de l'assistant", icon: Blocks },
@@ -1696,19 +1692,6 @@ export function SettingsScreen({
 
       {openGroup === "extensions" ? (
         <div className="mx-5"><ExtensionsSettings /></div>
-      ) : null}
-
-      {openGroup === "antispam" ? (
-        <>
-          <SectionTitle hint={decision.rspamdEnabled ? "Rspamd actif" : "Rspamd désactivé"}>
-            Anti-spam &amp; phishing
-          </SectionTitle>
-          <BlurFade delay={0.06}>
-            <div className="mx-5">
-              <AntispamSettings decision={decision} onUpdate={updateDecision} />
-            </div>
-          </BlurFade>
-        </>
       ) : null}
 
       {openGroup === "ia" ? (

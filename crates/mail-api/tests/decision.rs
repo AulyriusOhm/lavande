@@ -422,6 +422,34 @@ async fn config_probe_triage_cache_and_sync_import() {
         listed[0]["description"], "Relevé important à traiter.",
         "l'import E2EE garde la description reçue"
     );
+
+    let mut legacy = listed[0].clone();
+    legacy["source"] = json!("rspamd");
+    legacy["category"] = json!("spam");
+    legacy["decided_at"] = json!(1700000101);
+    let (status, _) = send_json(
+        &router,
+        &token,
+        Method::PUT,
+        "/api/ai/decision/config",
+        Some(json!({ "spam_enabled": true, "rspamd_enabled": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, imported) = send_json(
+        &router,
+        &token,
+        Method::POST,
+        "/api/ai/decisions/import",
+        Some(json!({ "decisions": [legacy] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(imported["imported"], 1);
+    let (status, listed) = send_json(&router, &token, Method::GET, "/api/ai/decisions", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(listed[0]["source"], "rspamd");
+    assert_eq!(listed[0]["category"], "info");
 }
 
 /// Les réglages de description écrits par une version antérieure (modèle de
@@ -1284,41 +1312,57 @@ async fn a_triage_batch_above_the_cap_is_refused() {
     assert_eq!(reply["kind"], "decision");
 }
 
-/// Un client qui ne connaît pas encore les champs `rspamd_*` (comme l'UI)
-/// ne doit pas les réinitialiser en sauvegardant un autre réglage IA.
 #[tokio::test]
-async fn put_config_without_rspamd_fields_preserves_existing_rspamd_settings() {
-    let (_dir, state, router, token) = setup_daemon().await;
-    state
-        .save_decision_config(&lavande_mail_api::decision::DecisionConfig {
-            rspamd_enabled: true,
-            rspamd_url: "http://127.0.0.1:11334".to_string(),
-            rspamd_threshold: 8.5,
-            ..Default::default()
-        })
-        .expect("seed config");
+async fn legacy_file_and_decision_put_cannot_configure_rspamd() {
+    let (dir, state, router, token) = setup_daemon().await;
+    let path = dir.path().join(lavande_mail_api::decision::CONFIG_FILE);
+    let legacy = json!({
+        "rspamd_enabled": true,
+        "rspamd_url": "https://example.org",
+        "rspamd_threshold": 42,
+        "rspamd_move_to_spam": true,
+        "rspamd_phishing_alerts": false,
+        "rspamd_learn_on_move": true,
+        "trusted_senders": ["alice@lavande.fr"]
+    });
+    std::fs::write(&path, legacy.to_string()).unwrap();
+    let config = lavande_mail_api::decision::load_config(&path).unwrap();
+    assert!(!config.rspamd_enabled);
+    assert_ne!(config.rspamd_url, "https://example.org");
+    assert_ne!(config.rspamd_threshold, 42.0);
+    assert!(
+        !config.rspamd_move_to_spam
+            && config.rspamd_phishing_alerts
+            && !config.rspamd_learn_on_move
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), legacy.to_string());
 
-    let (status, reply) = send_json(
-        &router,
-        &token,
-        Method::PUT,
-        "/api/ai/decision/config",
-        Some(json!({
-            "enabled": true,
-            "provider": "neuralwatt",
-            "protocol": "systemone",
-            "endpoint": "https://api.neuralwatt.com/v1/decision",
-            "model": "systemone-v1",
-            "auth_header": "bearer",
-            "notif_mode": "smart",
-            "trusted_senders": ["alice@lavande.fr"]
-        })),
-    )
-    .await;
+    for (method, body) in [(Method::GET, None), (Method::PUT, Some(legacy))] {
+        let (status, reply) =
+            send_json(&router, &token, method, "/api/ai/decision/config", body).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(reply["rspamd_enabled"], false);
+        assert!(reply
+            .as_object()
+            .unwrap()
+            .keys()
+            .all(|key| !key.starts_with("rspamd_") || key == "rspamd_enabled"));
+        assert_eq!(reply["trusted_senders"], json!(["alice@lavande.fr"]));
+        assert!(!state.decision_config().unwrap().rspamd_enabled);
+    }
+    assert!(!std::fs::read_to_string(path).unwrap().contains("rspamd_"));
+}
 
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(reply["rspamd_enabled"], true);
-    assert_eq!(reply["rspamd_url"], "http://127.0.0.1:11334");
-    assert_eq!(reply["rspamd_threshold"], 8.5);
-    assert_eq!(reply["trusted_senders"], json!(["alice@lavande.fr"]));
+#[tokio::test]
+async fn legacy_rspamd_probe_is_not_routed() {
+    let (_dir, _state, router, token) = setup_daemon().await;
+    let request = Request::post("/api/ai/rspamd/probe")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from("{}"))
+        .unwrap();
+    assert_eq!(
+        router.oneshot(request).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
 }

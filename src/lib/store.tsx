@@ -729,9 +729,22 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   const [summaryLoading, setSummaryLoading] = useState(false);
   const summaryRun = useRef<string | null>(null);
   const summaryRunning = useRef(false);
-  const [decisions, setDecisions] = useState<Record<string, MailDecision>>(() =>
+  const [cachedDecisions, setDecisions] = useState<Record<string, MailDecision>>(() =>
     mode === "demo" && DEMO_DECISIONS_ON ? buildDemoDecisions() : {},
   );
+  const [rspamdEnabled, setRspamdEnabled] = useState(false);
+  // Garder les décisions brutes : la configuration peut arriver après le cache local.
+  const decisions = useMemo(() => {
+    const active = mode === "api" && rspamdEnabled;
+    let visible = cachedDecisions;
+    for (const [key, item] of Object.entries(cachedDecisions)) {
+      const normalized = withoutSpamCategory(item, prefs.decision.spamEnabled, active);
+      if (normalized === item) continue;
+      if (visible === cachedDecisions) visible = { ...cachedDecisions };
+      visible[key] = normalized;
+    }
+    return visible;
+  }, [cachedDecisions, mode, prefs.decision.spamEnabled, rspamdEnabled]);
   const decisionsRef = useRef(decisions);
   decisionsRef.current = decisions;
   const [daemonDecisionReady, setDaemonDecisionReady] = useState(false);
@@ -1236,13 +1249,10 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
 
   const mergeDecisions = useCallback((items: MailDecision[]) => {
     if (items.length === 0) return;
-    const spamEnabled = decisionPrefsRef.current.spamEnabled;
-    const rspamdEnabled = Boolean(decisionPrefsRef.current.rspamdEnabled);
-    const incoming = items.map((item) => withoutSpamCategory(item, spamEnabled, rspamdEnabled));
     setDecisions((current) => {
       let changed = false;
       const next = { ...current };
-      for (const item of incoming) {
+      for (const item of items) {
         const key = decisionMailKey(item.accountId, item.folderPath, item.uid);
         const existing = next[key];
         if (!existing || item.decidedAt >= existing.decidedAt) {
@@ -1255,25 +1265,6 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       return changed ? next : current;
     });
   }, []);
-
-  // Couper la catégorisation spam en session doit neutraliser les décisions
-  // déjà en mémoire, pas seulement les prochaines : sans cela les badges Spam
-  // et le filtre pub resteraient affichés jusqu'au rechargement.
-  useEffect(() => {
-    if (prefs.decision.spamEnabled) return;
-    setDecisions((current) => {
-      let changed = false;
-      const next = { ...current };
-      for (const [key, item] of Object.entries(next)) {
-        const normalized = withoutSpamCategory(item, false, Boolean(prefs.decision.rspamdEnabled));
-        if (normalized !== item) {
-          next[key] = normalized;
-          changed = true;
-        }
-      }
-      return changed ? next : current;
-    });
-  }, [prefs.decision.spamEnabled]);
 
   useEffect(() => {
     if (isComposeWindow()) return;
@@ -1291,15 +1282,29 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (mode !== "api" || phase !== "ready" || isComposeWindow()) return;
-    let cancelled = false;
-    void mailApi
-      .decisionConfig()
-      .then((cfg) => {
-        if (!cancelled && cfg && typeof cfg.ready === "boolean") {
+    let revision = 0;
+    const reload = () => {
+      const request = ++revision;
+      void mailApi
+        .decisionConfig()
+        .then((cfg) => {
+          if (request !== revision || typeof cfg?.ready !== "boolean") return;
           setDaemonDecisionReady(cfg.ready);
-        }
-      })
-      .catch(() => {});
+          setRspamdEnabled(cfg.rspamd_enabled === true);
+        })
+        .catch(() => {});
+    };
+    reload();
+    const stream = subscribeEvents({ handlers: { "decision-config-updated": reload } });
+    return () => {
+      revision++;
+      stream.close();
+    };
+  }, [mode, phase]);
+
+  useEffect(() => {
+    if (mode !== "api" || phase !== "ready" || isComposeWindow()) return;
+    let cancelled = false;
     void mailApi
       .listDecisions({ limit: 500 })
       .then((items) => {

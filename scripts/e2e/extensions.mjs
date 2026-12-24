@@ -41,11 +41,42 @@ async function exercise(page, mode, files) {
     await button("Découvrir").click();
   }
   await page.goto(`http://127.0.0.1:1439/?${mode}`);
+  const spam = "Anti-spam & phishing";
+  const spamRequests = [];
+  page.on("request", (req) => {
+    if (req.url().endsWith("/extensions/store/rspamd/actions")) spamRequests.push(req.postDataJSON().request.action);
+  });
   await button("Réglages").first().click();
-  await page.getByRole("button", { name: /^Extensions/ }).first().click();
+  const extensions = page.getByRole("button", { name: /^Extensions/ }).first();
+  await extensions.waitFor();
+  assert.equal(await button(spam).count(), 0);
+  await extensions.click();
   await card("Umbra").waitFor();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   if (process.env.LAVANDE_CAPTURE) await page.screenshot({ path: `${process.env.LAVANDE_CAPTURE}-${mode}.png` });
+  await card(spam).getByText("Installer", { exact: true }).click();
+  await enable(spam);
+  const threshold = page.getByRole("spinbutton", { name: "Seuil de spam" });
+  await threshold.waitFor();
+  assert.equal(await threshold.inputValue(), "6");
+  assert.ok(spamRequests.length && spamRequests.every((action) => action === "settings"));
+  const move = page.getByRole("switch", { name: "Déplacer vers Spam" });
+  assert.equal(await move.getAttribute("aria-checked"), "false");
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  if (process.env.LAVANDE_CAPTURE) await page.screenshot({ path: `${process.env.LAVANDE_CAPTURE}-rspamd-${mode}.png` });
+  await threshold.fill("8");
+  await move.click();
+  await card(spam).getByRole("button", { name: "Enregistrer", exact: true }).click();
+  await page.getByText("Réglages enregistrés.").waitFor();
+  await page.getByRole("switch", { name: spam, exact: true }).click();
+  await threshold.waitFor({ state: "detached" });
+  // Le panneau disparaît dès le clic, avant que le serveur confirme la révocation.
+  await page.getByRole("switch", { name: spam, exact: true, checked: false }).waitFor();
+  await enable(spam);
+  assert.equal(await threshold.inputValue(), "8");
+  assert.equal(await move.getAttribute("aria-checked"), "true");
+  assert.ok(!spamRequests.includes("probe"));
+  await remove(spam);
   await card("Umbra").getByText("Installer", { exact: true }).click();
   await enable("Umbra");
   await page.getByLabel("Jeton API dédié").waitFor();
@@ -67,7 +98,7 @@ async function exercise(page, mode, files) {
     if (!i) await button("Découvrir").click();
   }
   await remove("salutation");
-  console.log(`${mode} : Umbra, Wasm, import externe, mise à jour, nouveau consentement et suppression OK`);
+  console.log(`${mode} : Rspamd optionnel, Umbra, Wasm, import externe, mise à jour, nouveau consentement et suppression OK`);
 }
 
 let daemon, server, browser, page;

@@ -36,7 +36,6 @@ import {
   Search,
   Server,
   ShieldCheck,
-  ShieldOff,
   SlidersHorizontal,
   Sparkles,
   Sun,
@@ -179,7 +178,6 @@ import { SyncSettings } from "@/components/sync-settings";
 import { DevicesSettings } from "@/components/devices-settings";
 import { LocalAuthSettings } from "@/components/local-auth-settings";
 import { ExtensionsSettings } from "@/extensions/settings";
-import { AntispamSettings } from "@/components/antispam-settings";
 import { BackupSettings } from "@/components/backup-settings";
 import { EnvironmentsSettings } from "@/components/environments-settings";
 import { OAuthProviderSettings } from "@/components/oauth-provider-settings";
@@ -258,11 +256,6 @@ const SECTION_GROUPS = [
     sections: [{ id: "securite", label: "Sécurité & PGP" }, ...WEBMAIL_SECTIONS],
   },
   {
-    id: "antispam",
-    label: "Anti-spam",
-    sections: [{ id: "antispam", label: "Anti-spam & phishing" }],
-  },
-  {
     id: "ia",
     label: "IA",
     sections: [
@@ -308,7 +301,6 @@ const SECTION_ICONS: Record<SectionId, LucideIcon> = {
   notifications: Bell,
   securite: ShieldCheck,
   appareils: MonitorSmartphone,
-  antispam: ShieldOff,
   ia: Sparkles,
   resumes: FileText,
   "taches-ia": ListChecks,
@@ -336,7 +328,6 @@ const SECTION_KEYWORDS: Record<SectionId, string> = {
   notifications: "notification rappel son alerte",
   securite: "pgp cle chiffrement openpgp empreinte confiance images",
   appareils: "appareil appairage qr code device jeton revoquer ordinateur telephone pc android",
-  antispam: "spam rspamd phishing whitelist liste blanche indesirable filtre bayesien",
   ia: "llm copilot openai modele decision triage providers",
   resumes: "resume digest matin midi soir",
   "taches-ia": "taches suggestions planif",
@@ -2864,14 +2855,6 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: (options: PgpPanelO
 
               <Block id="extensions" label="Extensions">
                 <ExtensionsSettings />
-              </Block>
-
-              <Block
-                id="antispam"
-                label="Anti-spam & phishing"
-                hint={decision.rspamdEnabled ? "Rspamd actif" : "Rspamd désactivé"}
-              >
-                <AntispamSettings decision={decision} onUpdate={updateDecision} />
               </Block>
 
               <Block id="ia" label="Intelligence artificielle" hint="suggestions & réécriture">

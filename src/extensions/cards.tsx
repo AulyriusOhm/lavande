@@ -5,9 +5,16 @@ import {
 } from "lucide-react";
 import { Switch } from "@/components/ui/primitives";
 import { NativePanel } from "./native";
-import { access, PanelBoundary } from "./sdk";
+import { access as sdkAccess, PanelBoundary } from "./sdk";
 import type { Inspection, Installed, Manifest, Mutate, Offer, Source } from "./store";
 import { card, danger, primary, secondary, subtle } from "./styles";
+
+const access = {
+  ...sdkAccess,
+  mail_scan: "Autoriser Rspamd, installé séparément sur cette instance, à lire le contenu brut des nouveaux mails en local pour filtrer les notifications.",
+  spam_move: "Déplacer automatiquement les indésirables vers Spam, si vous activez cette option.",
+  spam_learn: "Apprendre de vos déplacements vers ou depuis Spam, si vous activez cette option.",
+};
 
 function Permissions({ manifest }: { manifest: Manifest }) {
   if (!manifest.permissions.length) return <p>Aucune permission requise. Traitement sans accès réseau.</p>;
@@ -21,7 +28,7 @@ function Permissions({ manifest }: { manifest: Manifest }) {
 }
 
 function Identity({ manifest, source, children }: { manifest: Manifest; source?: Source; children?: ReactNode }) {
-  const Icon = { aliases: MailCheck, template: FileText, wasm: Cpu }[manifest.panel.kind];
+  const Icon = { aliases: MailCheck, template: FileText, wasm: Cpu, rspamd: ShieldCheck }[manifest.panel.kind];
   return (
     <div className="flex items-start gap-3">
       <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent"><Icon aria-hidden size={21} /></span>
