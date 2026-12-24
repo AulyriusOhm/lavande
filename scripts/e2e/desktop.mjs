@@ -57,6 +57,14 @@ async function fillConnectForm(page, account) {
   await page.fill("#connect-email", account.email);
 }
 
+async function previewFolders(page) {
+  await page.getByRole("button", { name: "Tester et continuer" }).click();
+  await page.getByRole("heading", { name: "Configurer le compte" }).waitFor({ timeout: 90_000 });
+  const folders = page.getByRole("checkbox", { name: /^Synchroniser / });
+  await folders.first().waitFor();
+  return folders.count();
+}
+
 /** Attente d'une ligne de la liste, avec le délai que le repli lui donne. */
 const waitRow = (page, subject) => (timeout) => row(page, subject).waitFor({ timeout });
 
@@ -108,11 +116,7 @@ export async function desktopSmoke({ page, baseUrl, seed, check }) {
 
   if (
     !(await check("smoke : dossiers listés par le serveur", async () => {
-      await page.getByRole("button", { name: "Prévisualiser les dossiers" }).click();
-      await page.getByRole("heading", { name: "Configurer le compte" }).waitFor({ timeout: 90_000 });
-      const folders = await page.getByRole("checkbox").count();
-      if (folders === 0) throw new Error("aucun dossier proposé");
-      return `${folders} dossiers`;
+      return `${await previewFolders(page)} dossiers`;
     }))
   ) {
     return;
@@ -585,10 +589,7 @@ export async function desktopUnified({ page, api, seed, check }) {
 
   if (
     !(await check("unifiée : les dossiers de bob sont publiés puis le compte créé", async () => {
-      await page.getByRole("button", { name: "Prévisualiser les dossiers" }).click();
-      await page.getByRole("heading", { name: "Configurer le compte" }).waitFor({ timeout: 90_000 });
-      const folders = await page.getByRole("checkbox").count();
-      if (folders === 0) throw new Error("aucun dossier proposé");
+      const folders = await previewFolders(page);
       await page.getByRole("button", { name: "Connecter le compte" }).click();
       await page
         .getByRole("heading", { name: "Configurer le compte" })

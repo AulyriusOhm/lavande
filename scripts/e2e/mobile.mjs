@@ -2,7 +2,7 @@
 // GreenMail. Même contrat que desktop.mjs : { page, baseUrl, api, token, seed,
 // check }, arrêt au premier échec. La page est un contexte tactile 390×844.
 
-import { accountId, disablePgp, folderThreads, inboxMessageBody, messageBody, syncAccount } from "./lib.mjs";
+import { disablePgp, folderThreads, inboxMessageBody, messageBody, syncAccount } from "./lib.mjs";
 
 const ACCOUNT_EMAIL = "roman@lavande.test";
 
@@ -134,8 +134,10 @@ export async function mobileReplySend({ page, api, seed, check }) {
 
   if (
     !(await check("réponse mobile : mail seedé et relevé", async () => {
+      // Dans l’unifiée, la copie Envoyés d’un mail à soi-même peut ouvrir le fil à la place de la réception.
+      await selectAccount(page, /roman@lavande\.test/);
       await gotoInbox(page);
-      await seed(subject, original);
+      await seed(subject, original, ACCOUNT_EMAIL);
       await syncInbox(page, api);
       await row(page, subject).waitFor({ timeout: 90_000 });
       return subject;
@@ -198,14 +200,12 @@ export async function mobileReplySend({ page, api, seed, check }) {
     await syncInbox(page, api);
     const thread = row(page, subject);
     await thread.waitFor({ timeout: 90_000 });
-    // #55 : « Boîte de réception » en tous-comptes est l'unifiée (charge aussi les
-    // Envoyés) : une réponse à soi-même y compte 3 copies. On vérifie le fil
-    // multi-messages ; le compte exact (2 dans INBOX) est asserté via l'API plus bas.
+    // Le nombre exact de messages reçus est vérifié via l’API ci-dessous.
     const label = (await thread.getAttribute("aria-label")) ?? "";
     if (!/[2-9] messages|\d{2,} messages/.test(label)) {
       throw new Error(`réponse non jointe au fil : « ${label} »`);
     }
-    const id = await accountId(api, ACCOUNT_EMAIL);
+    const id = await syncAccount(api, ACCOUNT_EMAIL);
     const threads = await folderThreads(api, id, "INBOX");
     const found = threads.find((entry) =>
       entry.messages.some((message) => message.subject.includes(subject)),
