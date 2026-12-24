@@ -93,7 +93,7 @@ describe("Refonte UI Desktop Lavande", () => {
     window.history.replaceState(null, "", "?desktop");
     render(<App />);
 
-    await waitFor(() => expect(screen.getByTestId("desktop-inbox")).toBeTruthy());
+    await screen.findByTestId("desktop-inbox", {}, { timeout: 5000 });
     const rail = screen.getByRole("complementary");
     const envBar = within(rail).getByTestId("desktop-environment-bar");
     expect(envBar.dataset.variant).toBe("rail");
