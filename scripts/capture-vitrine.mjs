@@ -2,7 +2,9 @@ import { chromium } from "playwright-core";
 import { launchBrowser } from "./e2e/lib.mjs";
 import { createServer } from "vite";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 process.env.VITE_MAIL_BACKEND = "demo";
 delete process.env.VITE_DISTRIBUTION;
@@ -11,14 +13,13 @@ const FFMPEG = process.env.FFMPEG ?? "ffmpeg";
 const RAW_DIR = "artifacts/vitrine-shots";
 const OUT_DIR = "site-vitrine/public/shots";
 const PORT = 1426;
-const CACHE_DIR = "/tmp/lavande-vite-capture";
+const CACHE_DIR = mkdtempSync(join(tmpdir(), "lavande-vite-capture-"));
 const BASE = `http://127.0.0.1:${PORT}`;
 const SETTLE = 400;
 const QUALITIES = [90, 85, 80, 75, 70];
 
 mkdirSync(RAW_DIR, { recursive: true });
 mkdirSync(OUT_DIR, { recursive: true });
-rmSync(CACHE_DIR, { recursive: true, force: true });
 
 const results = [];
 const THEMES = ["dark", "light"];
@@ -177,7 +178,7 @@ const PC_SHOTS = [
     ready: '[data-mail-row][aria-label*="Déjeuner jeudi"]',
     act: async (page) => {
       await page.locator('[data-mail-row][aria-label*="Déjeuner jeudi"]').first().click();
-      await page.getByRole("button", { name: "Prompt IA", exact: true }).click();
+      await page.getByRole("button", { name: "Prompt IA pour ce message", exact: true }).click();
       const bar = page.getByTestId("selection-prompt-bar");
       await bar.getByRole("textbox").fill(
         "Confirme à Léa pour jeudi, ajoute le déjeuner à mon agenda et rappelle-moi de lui rapporter son livre.",
@@ -298,6 +299,7 @@ try {
 } finally {
   await browser.close();
   await server.close();
+  rmSync(CACHE_DIR, { recursive: true, force: true });
 }
 
 console.log(
