@@ -20,6 +20,30 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [1.1.1] — 2026-12-24 — Plus de place pour lire, même en petite fenêtre
+
+Réduis la fenêtre de Lavande pour retrouver la navigation mobile. Rouvre-la en grand pour revenir aux colonnes, sans perdre le message en cours de lecture.
+
+### Nouveautés
+- **Navigation en petite fenêtre** — Sous 800 pixels de large, les onglets passent en bas de l’écran et les messages s’ouvrent en pleine page.
+- **Filtres de recherche** — Choisis un expéditeur, un destinataire, un objet, une date ou les mails avec pièce jointe sans avoir à mémoriser les commandes.
+
+### Améliorations
+- **Lecture du courrier** — Les colonnes s’adaptent à l’espace disponible. Les actions secondaires passent dans le menu Plus pour laisser toute la largeur à l’objet.
+- **Sélection multiple** — Les commandes remplacent les filtres au-dessus de la liste sans masquer les conversations.
+- **Suivi des réponses** — Lis le message avant de décider si tu veux changer le statut de la tâche liée.
+- **Planification** — Le tableau garde ses cinq colonnes sur un portable et propose une liste quand la place manque.
+- **Rédaction** — Les commandes de mise en forme se regroupent dans un menu en petite fenêtre. Une indication près d’Envoyer précise ce qui manque.
+- **Réglages** — La recherche reste accessible à côté du sélecteur de rubriques quand le volet latéral se replie.
+- **Assistant IA** — Vérifie quels extraits accompagneront ta consigne avant de demander une proposition. Par défaut, aucun mail n’est joint.
+
+### Correctifs
+- **Résultats de recherche** — Entrée n’ouvre plus un résultat de la recherche précédente. La conversation choisie au clavier reste visible.
+- **Agenda** — L’heure actuelle ne recouvre plus les rendez-vous de la semaine. Dans le mois, un compteur signale les événements qui ne tiennent pas dans une case.
+- **Formulaires** — Les champs de création de tâche et de rendez-vous restent accessibles lorsque tu réduis la fenêtre.
+- **Navigation au clavier** — Tab reste dans la recherche ou le formulaire ouvert. À la fermeture, le clavier revient à la commande de départ.
+- **Brouillons vides** — Réduire un nouveau message vide ne laisse plus de pastille sur les autres écrans.
+
 ## [1.1.0] — 2026-12-24 — Prompt IA et suivi des réponses dans la planification
 
 Depuis la boîte de réception, demande un résumé ou prépare un brouillon. Quand une réponse arrive dans un fil lié à une tâche, Lavande te propose de mettre son statut à jour. Tu gardes la main sur chaque action.
