@@ -1,6 +1,6 @@
 [package]
 name = "lavande"
-version = "1.0.5"
+version = "1.1.0"
 description = "Lavande — client mail Rust + Tauri (Orchidée en thème sombre)"
 authors = ["Roman"]
 edition = "2021"
