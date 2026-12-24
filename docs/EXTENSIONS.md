@@ -76,7 +76,7 @@ L’authentification habituelle s’applique : jeton de démon ou d’appareil, 
 - `POST /api/extensions/store/{id}/actions` : `{sha256,request}`. Vérification de l’activation, de la source, du manifeste, de l’empreinte et de la signature avant exécution. Pour les deux panneaux texte, `{action:"run",input}` retourne `{output}`.
 - Le registre natif v1 est distinct. `greeting` illustre les modules compilés en développement, sous **Installées → Modules de développement**. Un ancien serveur sans v2 conserve l’interface de compatibilité. Aucun jeton du prototype natif Umbra n’est réutilisé.
 
-Pour renouveler l’instantané, générer `snapshot` depuis le catalogue vérifié avec la clé publique attendue, puis remplacer `crates/mail-api/src/extensions/store/official.json` après revue. **La clé actuelle est une clé de développement locale** ; choisir et sécuriser la clé de production avant publication. Ne pas commiter de clé privée.
+Pour renouveler l’instantané, générer `snapshot` depuis le catalogue vérifié avec la clé publique attendue, puis remplacer `crates/mail-api/src/extensions/store/official.json` après revue. Depuis la version 1.2.0, la clé publique du catalogue intégré est `AzQHpVbAqUKq17yBS6CACyEjwz7vMBzoC3oWuckUGbc=` (Ed25519). Ne pas utiliser la clé de développement pour une publication. Sauvegarder la clé privée hors ligne et ne jamais la commiter.
 
 ```sh
 cargo test -p lavande-mail-api --lib extensions::
