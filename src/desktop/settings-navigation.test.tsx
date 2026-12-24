@@ -44,7 +44,7 @@ const GROUP_SECTIONS: Record<string, string[]> = {
   IA: ["Intelligence artificielle", "Résumés", "Suggestions de tâches"],
   Nettoyage: ["Nettoyage intelligent"],
   MCP: ["Serveurs MCP"],
-  Application: ["Raccourcis clavier", "Mise à jour", "Sauvegarde", "À propos"],
+  Application: ["Extensions", "Raccourcis clavier", "Mise à jour", "Sauvegarde", "À propos"],
 };
 
 const SECTIONS = [
@@ -66,6 +66,7 @@ const SECTIONS = [
   { label: "Suggestions de tâches", anchor: "reglages-taches-ia" },
   { label: "Nettoyage intelligent", anchor: "reglages-nettoyage" },
   { label: "Serveurs MCP", anchor: "reglages-assistant" },
+  { label: "Extensions", anchor: "reglages-extensions" },
   { label: "Raccourcis clavier", anchor: "reglages-clavier" },
   { label: "Mise à jour", anchor: "reglages-mise-a-jour" },
   { label: "Sauvegarde", anchor: "reglages-sauvegarde" },

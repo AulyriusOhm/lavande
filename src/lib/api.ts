@@ -181,6 +181,7 @@ export type LavandeBundle = {
 };
 
 export type ApiErrorKind =
+  | "extension"
   | "config"
   | "auth"
   | "imap"
@@ -1189,6 +1190,7 @@ export async function apiToken(): Promise<string> {
 }
 
 const KINDS: readonly ApiErrorKind[] = [
+  "extension",
   "config",
   "auth",
   "imap",

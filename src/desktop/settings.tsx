@@ -174,6 +174,7 @@ import { SignatureEditor } from "@/components/signature-editor";
 import { SyncSettings } from "@/components/sync-settings";
 import { DevicesSettings } from "@/components/devices-settings";
 import { LocalAuthSettings } from "@/components/local-auth-settings";
+import { ExtensionsSettings } from "@/extensions/settings";
 import { AntispamSettings } from "@/components/antispam-settings";
 import { BackupSettings } from "@/components/backup-settings";
 import { EnvironmentsSettings } from "@/components/environments-settings";
@@ -272,6 +273,7 @@ const SECTION_GROUPS = [
     id: "application",
     label: "Application",
     sections: [
+      { id: "extensions", label: "Extensions" },
       { id: "clavier", label: "Raccourcis clavier" },
       { id: "mise-a-jour", label: "Mise à jour" },
       { id: "sauvegarde", label: "Sauvegarde" },
@@ -308,6 +310,7 @@ const SECTION_ICONS: Record<SectionId, LucideIcon> = {
   "taches-ia": ListChecks,
   nettoyage: Sparkles,
   assistant: PlugZap,
+  extensions: Blocks,
   clavier: Keyboard,
   "mise-a-jour": Download,
   sauvegarde: Archive,
@@ -335,6 +338,7 @@ const SECTION_KEYWORDS: Record<SectionId, string> = {
   "taches-ia": "taches suggestions planif",
   nettoyage: "protection expediteurs categories corbeille",
   assistant: "mcp serveurs outils droits journal",
+  extensions: "plugins intégrations alias umbra addy",
   clavier: "raccourcis touches keyboard",
   "mise-a-jour": "update version installer mise a jour patchnote notes historique changelog nouveautes",
   sauvegarde: "sauvegarde backup export import archive chiffree restaurer automatique migration",
@@ -2829,6 +2833,10 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: () => void }) {
                   </div>
                 </Block>
               ) : null}
+
+              <Block id="extensions" label="Extensions">
+                <ExtensionsSettings />
+              </Block>
 
               <Block
                 id="antispam"

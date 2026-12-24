@@ -19,6 +19,7 @@ const GROUPS = [
   "IA",
   "Nettoyage intelligent",
   "MCP",
+  "Extensions",
   "Application",
 ];
 
@@ -32,6 +33,7 @@ const GROUP_SECTIONS: Record<string, string[]> = {
   IA: ["Intelligence artificielle"],
   "Nettoyage intelligent": ["Expéditeurs protégés"],
   MCP: ["Assistant"],
+  Extensions: ["Extensions"],
   Application: ["Gestes des mails", "Raccourcis clavier"],
 };
 
@@ -73,7 +75,7 @@ afterEach(() => {
 });
 
 describe("Réglages mobile · navigation par groupes", () => {
-  it("ouvre sur la liste des dix groupes, dans l'ordre", () => {
+  it("ouvre sur la liste des onze groupes, dans l'ordre", () => {
     mount();
 
     expect(groupRows()).toEqual(GROUPS);
@@ -81,7 +83,7 @@ describe("Réglages mobile · navigation par groupes", () => {
     expect(screen.queryByRole("heading", { name: "Gestes des mails" })).toBeNull();
   });
 
-  it("sous VITE_PLATFORM=android : neuf groupes, MCP retiré", () => {
+  it("sous VITE_PLATFORM=android : dix groupes, MCP retiré", () => {
     vi.stubEnv("VITE_PLATFORM", "android");
     mount();
 

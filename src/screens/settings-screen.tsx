@@ -132,6 +132,7 @@ import { FolderRow } from "@/components/folder-row";
 import { SyncSettings } from "@/components/sync-settings";
 import { DevicesSettings } from "@/components/devices-settings";
 import { LocalAuthSettings } from "@/components/local-auth-settings";
+import { ExtensionsSettings } from "@/extensions/settings";
 import { AntispamSettings } from "@/components/antispam-settings";
 import { BackupSettings } from "@/components/backup-settings";
 import { ServerConnection } from "@/components/server-connection";
@@ -186,6 +187,7 @@ type GroupId =
   | "ia"
   | "nettoyage"
   | "mcp"
+  | "extensions"
   | "application";
 
 const GROUPS: { id: GroupId; label: string; hint: string; icon: typeof Sun }[] = [
@@ -198,6 +200,7 @@ const GROUPS: { id: GroupId; label: string; hint: string; icon: typeof Sun }[] =
   { id: "ia", label: "IA", hint: "Modèle, résumés, suggestions de tâches", icon: Sparkles },
   { id: "nettoyage", label: "Nettoyage intelligent", hint: "Catégories et expéditeurs protégés", icon: Sparkles },
   { id: "mcp", label: "MCP", hint: "Serveurs et outils de l'assistant", icon: Blocks },
+  { id: "extensions", label: "Extensions", hint: "Intégrations et accès autorisés", icon: Blocks },
   { id: "application", label: "Application", hint: "Gestes, raccourcis clavier, version", icon: Keyboard },
 ];
 
@@ -1689,6 +1692,10 @@ export function SettingsScreen({
             </>
           ) : null}
         </>
+      ) : null}
+
+      {openGroup === "extensions" ? (
+        <div className="mx-5"><ExtensionsSettings /></div>
       ) : null}
 
       {openGroup === "antispam" ? (

@@ -1,0 +1,19 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import { ExtensionsSettings } from "./settings";
+
+it("exécute Bonjour via l’hôte sans fournisseur ni accès réseau externe", async () => {
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json([{ id: "greeting", name: "Bonjour", enabled: true, apiVersion: 1, capabilities: ["settings"] }]))
+    .mockResolvedValueOnce(Response.json({ name: "", message: "" }))
+    .mockResolvedValueOnce(Response.json({ name: "Léa", message: "Bonjour Léa !" }));
+  vi.stubGlobal("fetch", fetch);
+  render(<ExtensionsSettings />);
+  fireEvent.change(await screen.findByLabelText("Prénom"), { target: { value: "Léa" } });
+  fireEvent.click(screen.getByText("Dire bonjour"));
+  await screen.findByText("Bonjour Léa !");
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    "/api/extensions", "/api/extensions/greeting/actions", "/api/extensions/greeting/actions",
+  ]);
+  expect(JSON.parse(fetch.mock.calls[2][1].body).request).toEqual({ action: "greet", name: "Léa" });
+});
