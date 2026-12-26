@@ -2,6 +2,12 @@ use rusqlite::{params, Connection};
 
 use super::{delete_messages_on, get_folder_on, Flags, MailError, Store};
 
+const SELECT_GENERATIONS: &str =
+    "SELECT u.value, m.uidvalidity FROM json_each(?3) u LEFT JOIN messages m \
+     ON m.account_id = ?1 AND m.folder_path = ?2 AND m.uid = u.value";
+const UPDATE_FLAGS: &str = "UPDATE messages SET unread = ?4, starred = ?5 WHERE account_id = ?1 \
+     AND folder_path = ?2 AND uid IN (SELECT value FROM json_each(?3))";
+
 #[derive(Clone, Copy)]
 pub enum Mutation<'a> {
     Flags(&'a [u32], Flags),
@@ -43,10 +49,7 @@ impl Mutation<'_> {
             Self::Answered(uid) => std::slice::from_ref(uid),
             Self::Flags(uids, _) | Self::Move(uids, _) | Self::Delete(uids) => *uids,
         };
-        let mut stmt = conn.prepare(
-            "SELECT u.value, m.uidvalidity FROM json_each(?3) u LEFT JOIN messages m \
-             ON m.account_id = ?1 AND m.folder_path = ?2 AND m.uid = u.value",
-        )?;
+        let mut stmt = conn.prepare_cached(SELECT_GENERATIONS)?;
         let mut rows = stmt.query(params![account, path, serde_json::to_string(uids)?])?;
         let mut missing = None;
         while let Some(row) = rows.next()? {
@@ -90,17 +93,13 @@ impl Store {
         mutation.uidvalidity_on(&tx, account, path, Some(uidvalidity))?;
         match mutation {
             Mutation::Flags(uids, flags) => {
-                tx.execute(
-                    "UPDATE messages SET unread = ?4, starred = ?5 WHERE account_id = ?1 \
-                     AND folder_path = ?2 AND uid IN (SELECT value FROM json_each(?3))",
-                    params![
-                        account,
-                        path,
-                        serde_json::to_string(uids)?,
-                        flags.unread,
-                        flags.starred
-                    ],
-                )?;
+                tx.prepare_cached(UPDATE_FLAGS)?.execute(params![
+                    account,
+                    path,
+                    serde_json::to_string(uids)?,
+                    flags.unread,
+                    flags.starred
+                ])?;
             }
             Mutation::Answered(uid) => {
                 tx.execute(
@@ -123,6 +122,30 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bulk_flags_look_up_each_uid_instead_of_scanning_the_folder() {
+        let store = Store::open_in_memory().unwrap();
+        store.migrate().unwrap();
+        let conn = store.conn().unwrap();
+        for sql in [SELECT_GENERATIONS, UPDATE_FLAGS] {
+            let mut statement = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            let args = params!["a", "INBOX", "[1,3]", true, false];
+            let plan = statement
+                .query_map(&args[..statement.parameter_count()], |row| {
+                    row.get::<_, String>(3)
+                })
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            // An index on (account_id, folder_path) alone still reads every message.
+            assert!(
+                plan.iter()
+                    .any(|step| step.contains("account_id=? AND folder_path=? AND uid=?")),
+                "{sql}: {plan:?}"
+            );
+        }
+    }
 
     #[test]
     fn reused_uid_cannot_be_modified_or_hidden_by_an_in_flight_mutation() {
