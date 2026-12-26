@@ -9,7 +9,11 @@ struct Provider {
     active: AtomicBool,
 }
 
-async fn mock(info_status: S) -> (String, Arc<Provider>) {
+fn connect(url: &str, token: &str) -> Value {
+    json!({"action":"connect","url":url,"token":token})
+}
+
+async fn mock(info_status: S, list_status: S) -> (String, Arc<Provider>) {
     let state = Arc::new(Provider::default());
     let app = Router::new()
         .route("/api/v1/umbra/info", get(move |State(state): State<Arc<Provider>>, headers: HeaderMap| async move {
@@ -17,10 +21,15 @@ async fn mock(info_status: S) -> (String, Arc<Provider>) {
             let status = if headers["authorization"] == "Bearer token-private" { info_status } else { S::UNAUTHORIZED };
             (status, [("location", "/api/v1/aliases")], Json(json!({"capabilities":{"llm_filter":true}, "secret":"token-private"})))
         }))
-        .route("/api/v1/aliases", get(|State(state): State<Arc<Provider>>, headers: HeaderMap| async move {
+        .route("/api/v1/aliases", get(move |State(state): State<Arc<Provider>>, headers: HeaderMap| async move {
             state.calls.fetch_add(1, Ordering::SeqCst);
             assert_eq!(headers["authorization"], "Bearer token-private");
-            Json(json!({"data":[{"id":"al_1","email":"shop@example.org","active":state.active.load(Ordering::SeqCst),"llm_filter":{"prompt":"token-private"}}],"meta":{"last_page":2}}))
+            assert_eq!(headers["accept"], "application/json");
+            assert_eq!(headers["x-requested-with"], "XMLHttpRequest");
+            (list_status, Json(json!({
+                "data":[{"id":"al_1","email":"shop@example.org","active":state.active.load(Ordering::SeqCst),"llm_filter":{"prompt":"token-private"}}],
+                "meta":{"last_page":2}
+            })))
         }))
         .route("/api/v1/active-aliases", post(|State(state): State<Arc<Provider>>, Json(input): Json<Value>| async move {
             assert_eq!(input, json!({"id":"al_1"}));
@@ -91,9 +100,8 @@ async fn action(app: &Router, request: Value, status: S) -> Value {
 async fn umbra_and_addy_round_trip_with_explicit_actions() {
     for (status, provider) in [(S::OK, "Umbra"), (S::NOT_FOUND, "Addy.io")] {
         let (_dir, app) = app().await;
-        let (url, remote) = mock(status).await;
-        let connect = json!({"action":"connect","url":url,"token":"token-private"});
-        action(&app, connect.clone(), S::FORBIDDEN).await;
+        let (url, remote) = mock(status, S::OK).await;
+        action(&app, connect(&url, "token-private"), S::FORBIDDEN).await;
         enable(&app, true).await;
         let check = json!({"action":"status"});
         assert_eq!(
@@ -101,7 +109,7 @@ async fn umbra_and_addy_round_trip_with_explicit_actions() {
             Value::Null
         );
         assert_eq!(remote.calls.load(Ordering::SeqCst), 0);
-        let list = action(&app, connect, S::OK).await;
+        let list = action(&app, connect(&url, "token-private"), S::OK).await;
         let binding = &list["binding"];
         assert!(binding.is_string());
         assert_eq!(list["provider"], provider);
@@ -140,12 +148,7 @@ async fn umbra_and_addy_round_trip_with_explicit_actions() {
             action(&app, check.clone(), S::OK).await["destination"],
             Value::Null
         );
-        let reconnected = action(
-            &app,
-            json!({"action":"connect","url":url,"token":"token-private"}),
-            S::OK,
-        )
-        .await;
+        let reconnected = action(&app, connect(&url, "token-private"), S::OK).await;
         assert_ne!(&reconnected["binding"], binding);
         action(
             &app,
@@ -171,31 +174,95 @@ async fn umbra_and_addy_round_trip_with_explicit_actions() {
 }
 
 #[tokio::test]
+#[ignore = "requires a disposable Umbra instance with 28 example.test aliases"]
+async fn disposable_umbra_round_trip() {
+    let url = std::env::var("LAVANDE_TEST_UMBRA_URL").unwrap();
+    let token = std::env::var("LAVANDE_TEST_UMBRA_TOKEN").unwrap();
+    let port = url.strip_prefix("http://127.0.0.1:").unwrap();
+    assert!(port.parse::<u16>().is_ok_and(|port| port > 0));
+    let (_dir, app) = app().await;
+    enable(&app, true).await;
+    action(&app, connect(&url, "refused-test-token"), S::BAD_GATEWAY).await;
+    assert_eq!(
+        action(&app, json!({"action":"status"}), S::OK).await,
+        Value::Null
+    );
+    let first = action(&app, connect(&url, &token), S::OK).await;
+    assert_eq!(first["provider"], "Umbra");
+    assert_eq!(first["aliases"].as_array().unwrap().len(), 25);
+    assert_eq!(first["more"], true);
+    let binding = &first["binding"];
+    let list = json!({"action":"list","binding":binding,"page":2});
+    let second = action(&app, list.clone(), S::OK).await;
+    let aliases = second["aliases"].as_array().unwrap();
+    assert_eq!(aliases.len(), 3);
+    assert_eq!(second["more"], false);
+    let alias = &aliases[0];
+    assert!(alias["email"].as_str().unwrap().ends_with("@example.test"));
+    assert_eq!(alias["active"], true);
+    for active in [false, true] {
+        action(
+            &app,
+            json!({"action":"set_active","binding":binding,"id":alias["id"],"active":active}),
+            S::OK,
+        )
+        .await;
+        let refreshed = action(&app, list.clone(), S::OK).await;
+        let entry = refreshed["aliases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["id"] == alias["id"])
+            .unwrap();
+        assert_eq!(entry["active"], active);
+    }
+    action(
+        &app,
+        json!({"action":"disconnect","binding":binding}),
+        S::OK,
+    )
+    .await;
+    assert_eq!(
+        action(&app, json!({"action":"status"}), S::OK).await,
+        Value::Null
+    );
+    action(&app, list, S::CONFLICT).await;
+}
+
+#[tokio::test]
 async fn refuses_redirects_errors_and_invalid_destinations_without_saving_tokens() {
     let (_dir, app) = app().await;
     enable(&app, true).await;
-    let connect = |url: &str| json!({"action":"connect","url":url,"token":"token-private"});
     for url in [
         "http://example.org",
         "https://a:b@example.org",
         "https://example.org/api",
         "https://example.org/?token=test",
     ] {
-        action(&app, connect(url), S::BAD_REQUEST).await;
+        action(&app, connect(url, "token-private"), S::BAD_REQUEST).await;
     }
     for status in [
         S::TEMPORARY_REDIRECT,
         S::UNAUTHORIZED,
         S::INTERNAL_SERVER_ERROR,
     ] {
-        let (url, remote) = mock(status).await;
-        action(&app, connect(&url), S::BAD_GATEWAY).await;
+        let (url, remote) = mock(status, S::OK).await;
+        action(&app, connect(&url, "token-private"), S::BAD_GATEWAY).await;
         assert_eq!(remote.calls.load(Ordering::SeqCst), 1);
+    }
+    for status in [S::FORBIDDEN, S::TOO_MANY_REQUESTS] {
+        let (url, remote) = mock(S::OK, status).await;
+        action(&app, connect(&url, "token-private"), S::BAD_GATEWAY).await;
+        assert_eq!(remote.calls.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            action(&app, json!({"action":"status"}), S::OK).await,
+            Value::Null
+        );
     }
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     drop(listener);
-    action(&app, connect(&url), S::BAD_GATEWAY).await;
+    action(&app, connect(&url, "token-private"), S::BAD_GATEWAY).await;
     assert_eq!(
         action(&app, json!({"action":"status"}), S::OK).await["destination"],
         Value::Null

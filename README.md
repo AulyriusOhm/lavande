@@ -185,6 +185,10 @@ npm run mail:clippy
 npm run mail:test              # cargo test --workspace
 ```
 
+Les tests d’intégration de l’extension Rspamd lancent des services factices sur `127.0.0.1:11333`
+et `127.0.0.1:11334`. Exécutez-les dans un environnement où ces deux ports sont libres.
+La [recette Umbra](./docs/EXTENSIONS.md#recette-umbra-sans-compte-de-production) utilise une image Docker locale et des alias jetables.
+
 Le [workspace Cargo](./Cargo.toml) couvre `mail-core`, `mail-api` et `lavande-server`, pas `src-tauri/`
 ni l’ancien serveur `server/`. Pour tester l’appairage et la révocation sur une instance jetable :
 

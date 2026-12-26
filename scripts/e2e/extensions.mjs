@@ -26,6 +26,7 @@ function createPackages() {
 
 async function exercise(page, mode, files) {
   const button = (name) => page.getByRole("button", { name, exact: true });
+  const toggle = (name, state = {}) => page.getByRole("switch", { name, exact: true, ...state });
   const card = (name) => page.getByRole("article").filter({ has: page.getByRole("heading", { name, exact: true }) });
   const mobile = mode === "app";
   const active = page.getByRole("group", { name: "Extensions actives", exact: true });
@@ -60,16 +61,16 @@ async function exercise(page, mode, files) {
     await checkWidth();
   }
   async function enable(name, before = spamRequests.length) {
-    const toggle = page.getByRole("switch", { name, exact: true });
-    await toggle.waitFor();
-    assert.equal(await toggle.getAttribute("aria-checked"), "false");
+    const control = toggle(name, { checked: false });
+    await control.waitFor();
     assert.equal(await open(name).count(), 0);
-    await toggle.click();
+    await control.click();
     await button("Autoriser et activer").click();
     await open(name).waitFor();
     await checkWidth();
     assert.equal(await panelField(name).count(), 0);
     assert.equal(spamRequests.length, before);
+    if (name === "Umbra") assert.deepEqual(umbraRequests, []);
     await open(name).click();
     await checkPanel(name);
   }
@@ -85,6 +86,69 @@ async function exercise(page, mode, files) {
     await button("Confirmer la suppression").click();
     await card(name).waitFor({ state: "detached" });
     await button("Découvrir").click();
+  }
+  const destination = "https://alias.example.invalid";
+  const binding = "umbra-e2e";
+  const alias = { id: "al_1", email: "boutique@example.invalid", active: true };
+  const umbraRequests = [];
+  const confirmation = Promise.withResolvers();
+  await page.route(`${destination}/**`, (route) => {
+    umbraRequests.push({ action: "direct", url: route.request().url() });
+    return route.abort();
+  });
+  await page.route("**/api/extensions/store/umbra/actions", async (route) => {
+    const { request } = route.request().postDataJSON();
+    umbraRequests.push(request);
+    switch (request.action) {
+      case "status":
+        return route.continue(); // Lecture locale du coffre, sans appel fournisseur.
+      case "connect":
+      case "list":
+        return route.fulfill({ json: {
+          destination, binding, provider: "Umbra", aliases: [alias], page: 1, more: false,
+          capabilities: { llm_filter: true, quarantine: false, filter_logs: false },
+        } });
+      case "set_active":
+        await confirmation.promise;
+        alias.active = request.active;
+        return route.fulfill({ json: { id: alias.id, active: alias.active } });
+      case "disconnect":
+        return route.fulfill({ contentType: "application/json", body: "null" });
+      default:
+        return route.abort();
+    }
+  });
+  async function checkUmbra() {
+    const address = page.getByLabel(/Adresse du service/);
+    const fakeToken = "jeton-fictif-e2e";
+    const email = page.getByText(alias.email, { exact: true });
+    const suspended = toggle(alias.email, { checked: false, disabled: false });
+    await address.fill(destination);
+    await token.fill(fakeToken);
+    assert.ok(umbraRequests.length && umbraRequests.every(({ action }) => action === "status"));
+    const before = umbraRequests.length;
+    await button("Connecter et afficher les alias").click();
+    await page.getByText(`Umbra · ${destination}`, { exact: true }).waitFor();
+    await email.waitFor();
+    assert.equal(await token.count(), 0);
+    await checkWidth();
+    await toggle(alias.email, { checked: true }).click();
+    await toggle(alias.email, { checked: true, disabled: true }).waitFor();
+    confirmation.resolve();
+    await suspended.waitFor();
+    await button("Actualiser les alias").click();
+    await suspended.waitFor();
+    await button("Déconnecter et effacer le jeton").click();
+    await token.waitFor();
+    assert.equal(await token.inputValue(), "");
+    assert.equal(await address.inputValue(), "");
+    assert.equal(await email.count(), 0);
+    assert.deepEqual(umbraRequests.slice(before), [
+      { action: "connect", url: destination, token: fakeToken },
+      { action: "set_active", binding, id: alias.id, active: false },
+      { action: "list", binding, page: 1 },
+      { action: "disconnect", binding },
+    ]);
   }
   await page.goto(`http://127.0.0.1:1439/?${mode}`);
   const spam = "Anti-spam & phishing";
@@ -104,7 +168,7 @@ async function exercise(page, mode, files) {
   await enable(spam, 0);
   assert.equal(await threshold.inputValue(), "6");
   assert.ok(spamRequests.length && spamRequests.every((action) => action === "settings"));
-  const move = page.getByRole("switch", { name: "Déplacer vers Spam" });
+  const move = toggle("Déplacer vers Spam");
   assert.equal(await move.getAttribute("aria-checked"), "false");
   await checkWidth();
   if (process.env.LAVANDE_CAPTURE) await page.screenshot({ path: `${process.env.LAVANDE_CAPTURE}-rspamd-${mode}.png` });
@@ -114,8 +178,8 @@ async function exercise(page, mode, files) {
   await page.getByText("Réglages enregistrés.").waitFor();
   await checkMenu(spam);
   await threshold.waitFor({ state: "detached" });
-  await page.getByRole("switch", { name: spam, exact: true }).click();
-  await page.getByRole("switch", { name: spam, exact: true, checked: false }).waitFor();
+  await toggle(spam).click();
+  await toggle(spam, { checked: false }).waitFor();
   await open(spam).waitFor({ state: "detached" });
   if (mobile) {
     await button("Retour aux réglages").click();
@@ -135,6 +199,7 @@ async function exercise(page, mode, files) {
   await card("Umbra").getByText("Installer", { exact: true }).click();
   const reads = spamRequests.length;
   await enable("Umbra");
+  await checkUmbra();
   await checkMenu("Umbra");
   assert.equal(spamRequests.length, reads);
   if (mobile) await button("Retour aux réglages").click();

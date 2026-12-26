@@ -65,7 +65,19 @@ Les actions du panneau sont `settings`, `save` avec `settings: {threshold, moveT
 
 Le paquet fournit les chemins et métadonnées ; l’adaptateur d’alias et son interface sont natifs. Le panneau ne contacte pas le fournisseur à l’ouverture. `connect` et `list` détectent `/api/v1/umbra/info` (200 avec capacités, 404 pour Addy.io) et lisent `/api/v1/aliases`. `set_active` utilise `/api/v1/active-aliases` pour activer ou suspendre le transfert, jamais supprimer un alias. `status` et `disconnect` restent locaux. L’identifiant opaque `binding` empêche un ancien panneau d’agir sur une connexion remplacée.
 
-Services et dépôts : nom de domaine HTTPS public sur le port 443, sans identifiant intégré, IP littérale, redirection ou proxy implicite. Vérification de toutes les adresses DNS puis épinglage, TLS normal, aucune URL de pagination suivie. Résolution 4 s, connexion 5 s, requête 10 s ; index et paquet 1 Mio chacun, réponse du fournisseur 2 Mio. Pas d’instance LAN. Vérifier le domaine et utiliser un jeton dédié. Les tests simulent le fournisseur : une recette réelle reste nécessaire avant officialisation. Filtres LLM, journaux du fournisseur et quarantaine restent hors périmètre.
+Services et dépôts : nom de domaine HTTPS public sur le port 443, sans identifiant intégré, IP littérale, redirection ou proxy implicite. Vérification de toutes les adresses DNS puis épinglage, TLS normal, aucune URL de pagination suivie. Résolution 4 s, connexion 5 s, requête 10 s ; index et paquet 1 Mio chacun, réponse du fournisseur 2 Mio. Pas d’instance LAN. Vérifier le domaine et utiliser un jeton dédié. Filtres LLM, journaux du fournisseur et quarantaine restent hors périmètre. Le pilote reste expérimental jusqu’à décision explicite.
+
+### Recette Umbra sans compte de production
+
+Depuis la racine, avec Docker, Node.js 22 et une image **locale** Umbra 0.10.0 (CLI `umbra`, `sqlite3` et `nc`) :
+
+```sh
+UMBRA_TEST_IMAGE=umbra:0.10.0 node scripts/e2e/umbra.mjs
+```
+
+Remplacer le nom d’image par le tag local. Le script ne télécharge pas d’image. Il démarre uniquement le serveur Umbra, sans Postfix, dans un conteneur sans réseau, sans port publié et avec une base temporaire en mémoire. Il crée un compte, un jeton jetable et 28 alias `example.test`. Le test Rust utilise les routes de la boutique v2 pour vérifier le refus d’un mauvais jeton, la connexion, la pagination (25 + 3), la suspension et la réactivation avec relecture, puis l’effacement du jeton et le rejet d’une ancienne session.
+
+La liaison HTTP sur boucle locale est réservée au binaire de test. Ce scénario ne valide ni le déploiement HTTPS ni la livraison SMTP. Pour une vérification sur une instance publique, utiliser un alias de test sans trafic et un jeton dédié, contrôler l’état depuis le fournisseur après chaque action, puis déconnecter Lavande et révoquer le jeton chez le fournisseur.
 
 ## API et maintenance
 
@@ -86,4 +98,4 @@ cargo build -p lavande-mail-api --bin lavande-maild
 LAVANDE_MAILD=./target/debug/lavande-maild LAVANDE_EXT_DIR=../lavande-ext node scripts/e2e/extensions.mjs
 ```
 
-Le dernier test utilise Chromium (`CHROMIUM_BIN` si nécessaire), un démon jetable et des clés temporaires. Il vérifie l’import et la mise à jour d’un paquet fabriqué dans l’autre dépôt, ainsi que l’activation d’Umbra, les préférences de l’extension Rspamd et un calcul Wasm, sur les interfaces PC et mobile.
+Le dernier test utilise Chromium (`CHROMIUM_BIN` si nécessaire), un démon jetable et des clés temporaires. Il vérifie l’import et la mise à jour d’un paquet fabriqué dans l’autre dépôt, ainsi que l’activation d’Umbra, la connexion, la suspension, l’actualisation et la déconnexion avec des réponses d’alias simulées, les préférences de l’extension Rspamd et un calcul Wasm sur les interfaces PC et mobile.
