@@ -7,14 +7,14 @@ import { field, primary } from "./styles";
 
 const AntispamSettings = lazy(() => import("@/components/antispam-settings"));
 
-export function NativePanel({ item, signal }: { item: Installed; signal: AbortSignal }) {
+export function NativePanel({ item, signal, standalone }: { item: Installed; signal?: AbortSignal; standalone?: boolean }) {
   const [session, setSession] = useState<AbortSignal>();
   useEffect(() => {
     const controller = new AbortController();
     const close = () => controller.abort();
-    signal.addEventListener("abort", close);
-    if (!signal.aborted) setSession(controller.signal);
-    return () => { close(); signal.removeEventListener("abort", close); };
+    signal?.addEventListener("abort", close);
+    if (!signal?.aborted) setSession(controller.signal);
+    return () => { close(); signal?.removeEventListener("abort", close); };
   }, [signal]);
   const { manifest: { id, panel }, sha256 } = item;
   const invoke = useCallback(<T,>(action: string, input: object) => request<T>(`${storePath}/${id}/actions`, {
@@ -31,7 +31,7 @@ export function NativePanel({ item, signal }: { item: Installed; signal: AbortSi
       <AntispamSettings invoke={invoke} signal={session} />
     </Suspense>
   );
-  if (panel.kind === "aliases") return <AliasesPanel invoke={invoke} advanced={id === "umbra"} />;
+  if (panel.kind === "aliases") return <AliasesPanel invoke={invoke} advanced={id === "umbra"} standalone={standalone} />;
   return (
     <form className="space-y-2" onSubmit={async (event) => {
       event.preventDefault();

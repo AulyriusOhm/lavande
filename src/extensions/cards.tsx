@@ -1,10 +1,11 @@
 import { useState, type ReactNode } from "react";
 import {
-  ArrowUpCircle, BadgeCheck, Check, Cpu, Download, FileText, KeyRound, MailCheck,
+  ArrowUpCircle, BadgeCheck, Check, Download, KeyRound,
   RefreshCw, Settings2, ShieldCheck, Trash2, Unplug,
 } from "lucide-react";
 import { Switch } from "@/components/ui/primitives";
 import { access as sdkAccess } from "./sdk";
+import { panelIcons } from "./panel-icons";
 import type { Inspection, Installed, Manifest, Mutate, Offer, Source } from "./store";
 import { card, danger, primary, secondary, subtle } from "./styles";
 
@@ -27,8 +28,6 @@ function Permissions({ manifest }: { manifest: Manifest }) {
     </ul>
   );
 }
-
-export const panelIcons = { aliases: MailCheck, template: FileText, wasm: Cpu, rspamd: ShieldCheck };
 
 function Identity({ manifest, source, children }: { manifest: Manifest; source?: Source; children?: ReactNode }) {
   const Icon = panelIcons[manifest.panel.kind];

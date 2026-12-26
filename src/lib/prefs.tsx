@@ -181,6 +181,7 @@ export type Prefs = {
   mcpConfirmSend: boolean;
   calendarEnabled: boolean;
   planningEnabled: boolean;
+  extensionTab: string | null;
   mcpEnabled: Record<string, boolean>;
   /** Types d'action MCP dispensés de demande d'approbation. */
   mcpAlwaysAllow: Record<string, boolean>;
@@ -240,6 +241,7 @@ const DEFAULTS: Prefs = {
   mcpConfirmSend: true,
   calendarEnabled: true,
   planningEnabled: true,
+  extensionTab: null,
   mcpEnabled: {},
   mcpAlwaysAllow: {},
   signatures: {},
@@ -301,6 +303,7 @@ type PrefsContextValue = Prefs & {
   setAttachPublicKey: (value: boolean) => void;
   setCalendarEnabled: (value: boolean) => void;
   setPlanningEnabled: (value: boolean) => void;
+  setExtensionTab: (value: string | null) => void;
   setMcpEnabled: (serverId: string, value: boolean) => void;
   setMcpAlwaysAllow: (type: string, value: boolean) => void;
   resetMcpAllowances: () => void;
@@ -833,6 +836,8 @@ function parsePrefs(stored: Record<string, unknown>): Prefs {
     mcpConfirmSend: asBoolean(stored.mcpConfirmSend, DEFAULTS.mcpConfirmSend),
     calendarEnabled: asBoolean(stored.calendarEnabled, DEFAULTS.calendarEnabled),
     planningEnabled: asBoolean(stored.planningEnabled, DEFAULTS.planningEnabled),
+    extensionTab: typeof stored.extensionTab === "string" && /^[a-z][a-z0-9-]{0,47}:[A-Za-z0-9+/]{43}=$/.test(stored.extensionTab)
+      ? stored.extensionTab : null,
     mcpEnabled: asFlags(stored.mcpEnabled),
     mcpAlwaysAllow: asFlags(stored.mcpAlwaysAllow),
     signatures: asSignatures(stored.signatures),
@@ -1026,6 +1031,7 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
   const setAttachPublicKey = useCallback((value: boolean) => patch("attachPublicKey", value), [patch]);
   const setCalendarEnabled = useCallback((value: boolean) => patch("calendarEnabled", value), [patch]);
   const setPlanningEnabled = useCallback((value: boolean) => patch("planningEnabled", value), [patch]);
+  const setExtensionTab = useCallback((value: string | null) => patch("extensionTab", value), [patch]);
   const setMcpEnabled = useCallback(
     (serverId: string, value: boolean) =>
       write((current) => ({
@@ -1344,6 +1350,7 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
       setAttachPublicKey,
       setCalendarEnabled,
       setPlanningEnabled,
+      setExtensionTab,
       setMcpEnabled,
       setMcpAlwaysAllow,
       resetMcpAllowances,
@@ -1383,6 +1390,7 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
       setAttachPublicKey,
       setCalendarEnabled,
       setPlanningEnabled,
+      setExtensionTab,
       setMcpEnabled,
       setMcpAlwaysAllow,
       resetMcpAllowances,

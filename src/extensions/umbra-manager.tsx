@@ -14,7 +14,7 @@ export function AliasManager({ session, advanced, initialPage, disconnect }: {
   session: UmbraSession;
   advanced: boolean;
   initialPage?: Page;
-  disconnect: () => void;
+  disconnect?: () => void;
 }) {
   const { binding, invoke, destination } = session;
   const advice = useAliasAdvice();
@@ -96,9 +96,11 @@ export function AliasManager({ session, advanced, initialPage, disconnect }: {
       <div className="flex items-center gap-2">
         <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent"><AtSign aria-hidden size={18} /></span>
         <p className="min-w-0 flex-1 font-semibold break-all text-ink">{page && `${page.provider} · `}{destination}</p>
-        <button type="button" className={cn(danger, "shrink-0")} onClick={disconnect} title="Déconnecter et effacer le jeton">
-          <Unplug aria-hidden size={16} /><span className="sr-only @min-[32rem]:not-sr-only">Déconnecter et effacer le jeton</span>
-        </button>
+        {disconnect && (
+          <button type="button" className={cn(danger, "shrink-0")} onClick={disconnect} title="Déconnecter et effacer le jeton">
+            <Unplug aria-hidden size={16} /><span className="sr-only @min-[32rem]:not-sr-only">Déconnecter et effacer le jeton</span>
+          </button>
+        )}
       </div>
       {feedback}
       {!page && <button type="button" className={primary} onClick={() => load(1)}>Afficher les alias</button>}

@@ -10,11 +10,14 @@ import { invalidateUmbra } from "./use-umbra";
 
 export type { AliasActions } from "./umbra-api";
 
-export function AliasesPanel({ invoke, advanced = false }: { invoke: AliasInvoke; advanced?: boolean }) {
+export function AliasesPanel({ invoke, advanced = false, standalone = false }: {
+  invoke: AliasInvoke; advanced?: boolean; standalone?: boolean;
+}) {
   const [connection, setConnection] = useState<Connection | Page | null>();
   const [error, setError] = useState("");
   const { busy, run, feedback } = useUmbraAction();
   const [pending, setPending] = useState(false);
+  const [revision, setRevision] = useState(0);
   const session = useMemo(() => {
     if (!connection) return;
     const request: AliasInvoke = async (action, input) => {
@@ -32,13 +35,17 @@ export function AliasesPanel({ invoke, advanced = false }: { invoke: AliasInvoke
     let current = true;
     setConnection(undefined);
     setError("");
-    invoke("status", {}).then((result) => {
-      if (current) setConnection(result);
+    invoke("status", {}).then(async (result) => {
+      if (!current) return;
+      if (!result || !standalone) return setConnection(result);
+      const page = await invoke("list", { binding: result.binding, page: 1 });
+      if (page.binding !== result.binding || page.destination !== result.destination) throw new Error("Connexion modifiée. Rouvrez l’onglet.");
+      if (current) setConnection(page);
     }).catch((reason) => {
       if (current) setError(errorText(reason));
     });
     return () => { current = false; };
-  }, [invoke]);
+  }, [invoke, standalone, revision]);
 
   function connect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -54,12 +61,17 @@ export function AliasesPanel({ invoke, advanced = false }: { invoke: AliasInvoke
     });
   }
 
-  if (connection === undefined) return error ? <p role="alert">{error}</p> : <p role="status">Chargement…</p>;
+  if (connection === undefined) return error ? (
+    <div className="space-y-2">
+      <p role="alert">{error}</p>
+      <button type="button" className={primary} onClick={() => setRevision((n) => n + 1)}>Réessayer</button>
+    </div>
+  ) : <p role="status">Chargement…</p>;
   return (
     <fieldset className="min-w-0 space-y-3" disabled={busy || pending} aria-busy={busy || pending}>
       {connection && session ? (
         <AliasManager session={session} advanced={advanced} initialPage={"aliases" in connection ? connection : undefined}
-          disconnect={() => run(async () => {
+          disconnect={standalone ? undefined : () => run(async () => {
             await invoke("disconnect", { binding: connection.binding });
             setConnection(null);
             if (advanced) invalidateUmbra();

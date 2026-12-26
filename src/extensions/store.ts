@@ -21,6 +21,7 @@ export type Manifest = {
   description: string;
   category: string;
   sdk: 2;
+  mainTab?: boolean;
   permissions: ("credentials" | "network" | "remote_write" | "mail_scan" | "spam_move" | "spam_learn")[];
   panel: TextPanel | AliasPanel | { kind: "rspamd" };
 };
@@ -71,7 +72,8 @@ function validPath(path: unknown) {
 // Rust valide les paquets signés. Côté UI, refuser tout panneau ou consentement inconnu.
 function validPackage(item: Offer | Installed) {
   const m = item?.manifest;
-  if (m?.sdk !== 2 || !text(m.id) || !/^[a-z][a-z0-9-]{0,47}$/.test(m.id)
+  if (m?.sdk !== 2 || (m.mainTab !== undefined && typeof m.mainTab !== "boolean")
+    || !text(m.id) || !/^[a-z][a-z0-9-]{0,47}$/.test(m.id)
     || m.id === "greeting" || m.id.startsWith("lavande-") || !text(m.version) || !version.test(m.version)
     || !text(m.name, 80) || !text(m.author, 80) || !text(m.description, 300) || !text(m.category, 40)
     || !text(item.sha256) || !/^[a-f0-9]{64}$/.test(item.sha256) || !Array.isArray(m.permissions)) return false;
@@ -99,6 +101,12 @@ function validPackage(item: Offer | Installed) {
 function validInstalled(item: Installed) {
   return validPackage(item) && (item.sourceId === null || text(item.sourceId))
     && text(item.publicKey) && publicKey.test(item.publicKey) && typeof item.enabled === "boolean";
+}
+
+export function activePackages(store: Snapshot) {
+  const keys = new Map(store.sources.map((source) => [source.id, source.publicKey]));
+  return store.installed.filter(({ enabled, sourceId, publicKey }) =>
+    enabled && (sourceId === null || keys.get(sourceId) === publicKey));
 }
 
 export async function snapshot(signal: AbortSignal, body?: Mutation): Promise<Snapshot> {

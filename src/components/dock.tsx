@@ -1,27 +1,17 @@
 import { memo } from "react";
-import { CalendarDays, CalendarPlus, ListChecks, Mail, Plus, Settings, SquarePen } from "lucide-react";
+import { CalendarPlus, Plus, SquarePen } from "lucide-react";
+import type { Installed } from "@/extensions/store";
+import { enabledTabs, type TabId } from "@/lib/main-tabs";
 import { haptic } from "@/lib/haptics";
 import { isNativeShell } from "@/lib/native";
 import { usePrefs } from "@/lib/prefs";
 import { cn } from "@/lib/utils";
 
-export const TABS = [
-  { id: "inbox", label: "Boîte", title: "Courrier", icon: Mail },
-  { id: "calendar", label: "Agenda", title: "Agenda", icon: CalendarDays },
-  { id: "planning", label: "Planif.", title: "Planification", icon: ListChecks },
-  { id: "settings", label: "Réglages", title: "Réglages", icon: Settings },
-] as const;
-
-export type TabId = (typeof TABS)[number]["id"];
-
-export function enabledTabs(calendarEnabled: boolean, planningEnabled: boolean) {
-  return TABS.filter(
-    ({ id }) => (id !== "calendar" || calendarEnabled) && (id !== "planning" || planningEnabled),
-  );
-}
+export type { TabId };
 
 export const Dock = memo(function Dock({
   active,
+  extension,
   onChange,
   onCompose,
   onNewTask,
@@ -29,6 +19,7 @@ export const Dock = memo(function Dock({
   readOnly = false,
 }: {
   active: TabId;
+  extension?: Installed | null;
   onChange: (id: TabId) => void;
   onCompose: () => void;
   onNewTask: () => void;
@@ -36,11 +27,12 @@ export const Dock = memo(function Dock({
   readOnly?: boolean;
 }) {
   const { calendarEnabled, planningEnabled } = usePrefs();
-  const tabs = enabledTabs(calendarEnabled, planningEnabled);
+  const tabs = enabledTabs(calendarEnabled, planningEnabled, extension);
   const fab = {
     inbox: { icon: SquarePen, label: "Nouveau message", run: onCompose },
     planning: { icon: Plus, label: "Nouvelle tâche", run: onNewTask },
     calendar: { icon: CalendarPlus, label: "Nouveau rendez-vous", run: onNewEvent },
+    extension: null,
     settings: null,
   }[active];
 
@@ -63,7 +55,7 @@ export const Dock = memo(function Dock({
                 )}
               >
                 <Icon aria-hidden="true" className="size-[22px]" strokeWidth={isActive ? 2.2 : 1.8} />
-                <span className="max-w-full truncate">{title}</span>
+                <bdi className="max-w-full truncate">{tabs.length === 5 && id === "planning" ? label : title}</bdi>
               </button>
             );
           })}

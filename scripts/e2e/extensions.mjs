@@ -18,6 +18,7 @@ function createPackages() {
   const manifest = JSON.parse(readFileSync(path, "utf8"));
   return ["1.0.0", "1.1.0"].map((version) => {
     manifest.version = version;
+    if (version === "1.1.0") manifest.mainTab = true;
     manifest.panel.template = `Bonjour {input} ! (${version})`;
     writeFileSync(path, JSON.stringify(manifest));
     return join(dir, cli("pack", "extensions/salutation", "--key", "test.pem"));
@@ -31,7 +32,7 @@ async function exercise(page, mode, files) {
   const mobile = mode === "app";
   const active = page.getByRole("group", { name: "Extensions actives", exact: true });
   const entry = (name) => mobile
-    ? page.getByRole("button", { name: new RegExp(`^${name}`) })
+    ? page.getByRole("button", { name: new RegExp(`^${name}`) }).and(page.locator("button:not(nav[aria-label='Navigation principale'] button)"))
     : active.getByRole("button", { name, exact: true });
   const open = (name) => card(name).getByRole("button", { name: "Ouvrir les réglages", exact: true });
   const manage = button("Gérer l’extension");
@@ -92,6 +93,10 @@ async function exercise(page, mode, files) {
   const alias = { id: "al_1", email: "boutique@example.invalid", active: true, emails_forwarded: 32, emails_blocked: 4, emails_replied: 2, emails_sent: 1 };
   const filter = { enabled: true, prompt: "Factures uniquement", on_error: "forward", threshold: 0.6, bypass_replies: true };
   const umbraRequests = [];
+  let connected = false;
+  const nav = page.getByRole("navigation", { name: "Navigation principale" });
+  const tab = (name) => nav.getByRole("button", { name, exact: true });
+  const pin = page.getByRole("switch", { name: /^Afficher dans la navigation/ });
   const confirmation = Promise.withResolvers();
   await page.route(`${destination}/**`, (route) => {
     umbraRequests.push({ action: "direct", url: route.request().url() });
@@ -102,6 +107,7 @@ async function exercise(page, mode, files) {
     umbraRequests.push(request);
     switch (request.action) {
       case "status":
+        if (connected) return route.fulfill({ json: { binding, destination } });
         return route.continue(); // Lecture locale du coffre, sans appel fournisseur.
       case "connect":
       case "list":
@@ -175,6 +181,41 @@ async function exercise(page, mode, files) {
       { action: "disconnect", binding },
     ]);
   }
+  async function checkUmbraTab() {
+    assert.equal(await tab("Umbra").count(), 0);
+    const before = umbraRequests.length;
+    connected = true;
+    alias.active = true;
+    await pin.click();
+    await tab("Umbra").waitFor();
+    assert.equal(umbraRequests.length, before);
+    assert.equal(await nav.getByRole("button").count(), 5);
+    await tab("Umbra").click();
+    await button(`Détails de ${alias.email}`).click();
+    await button("Afficher le filtre IA").waitFor();
+    assert.equal(await tab("Umbra").getAttribute("aria-current"), "page");
+    // StrictMode peut répéter la lecture locale du coffre, jamais l’appel au fournisseur.
+    assert.deepEqual(umbraRequests.slice(before).filter(({ action }) => action !== "status"), [{ action: "list", binding, page: 1 }]);
+    await checkWidth();
+    if (process.env.LAVANDE_CAPTURE) await page.screenshot({ path: `${process.env.LAVANDE_CAPTURE}-tab-${mode}.png` });
+    await page.getByLabel("Description", { exact: true }).fill("Modification locale");
+    await nav.getByRole("button", { name: /^Boîte/ }).click();
+    await tab("Umbra").click();
+    assert.equal(await page.getByLabel("Description", { exact: true }).inputValue(), "Modification locale");
+    assert.equal(umbraRequests.slice(before).filter(({ action }) => action === "list").length, 1);
+    await page.reload();
+    await tab("Umbra").waitFor();
+    if (mobile) await tab("Umbra").click();
+    await button(`Détails de ${alias.email}`).waitFor();
+    await button("Masquer l’onglet").click();
+    await tab("Umbra").waitFor({ state: "detached" });
+    await nav.getByRole("button", { name: /^Boîte/ }).and(page.locator('[aria-current="page"]')).waitFor();
+    connected = false;
+    await tab("Réglages").click();
+    await entry("Umbra").click();
+    await checkPanel("Umbra");
+    assert.equal(await pin.getAttribute("aria-checked"), "false");
+  }
   await page.goto(`http://127.0.0.1:1439/?${mode}`);
   const spam = "Anti-spam & phishing";
   const spamRequests = [];
@@ -225,6 +266,7 @@ async function exercise(page, mode, files) {
   const reads = spamRequests.length;
   await enable("Umbra");
   await checkUmbra();
+  await checkUmbraTab();
   await checkMenu("Umbra");
   assert.equal(spamRequests.length, reads);
   if (mobile) await button("Retour aux réglages").click();
@@ -255,11 +297,16 @@ async function exercise(page, mode, files) {
     await input.fill("Léa");
     await button("Rédiger").click();
     await page.getByText(`Bonjour Léa ! (1.${i}.0)`, { exact: true }).waitFor();
+    if (i) {
+      await pin.click();
+      await tab("salutation").waitFor();
+    } else assert.equal(await pin.count(), 0);
     await checkMenu("salutation");
     if (!i) await button("Découvrir").click();
   }
   await remove("salutation");
-  console.log(`${mode} : Rspamd optionnel, Umbra, Wasm, import externe, mise à jour, nouveau consentement et suppression OK`);
+  await tab("salutation").waitFor({ state: "detached" });
+  console.log(`${mode} : onglets Umbra et SDK, Rspamd, Wasm, import, mise à jour et suppression OK`);
 }
 
 let daemon, server, browser, page;

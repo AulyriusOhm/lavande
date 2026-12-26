@@ -187,11 +187,14 @@ describe("préférences · webmail", () => {
 
     act(() => result.current.setThreadView("inline"));
     act(() => result.current.setInboxPanes({ rail: 300 }));
+    const tab = `umbra:${"B".repeat(43)}=`;
+    act(() => result.current.setExtensionTab(tab));
     await settle();
 
     expect(server.put).not.toHaveBeenCalled();
     expect(stored().threadView).toBe("inline");
     expect(stored().inboxPanes).toEqual({ rail: 300, list: 420 });
+    expect(stored().extensionTab).toBe(tab);
   });
 
   it("relit le document sur prefs-updated sans le renvoyer", async () => {

@@ -7,10 +7,12 @@ import { usePrefs } from "@/lib/prefs";
 import { Notice } from "@/components/ui/notice";
 import { AccountRemoveDialog, BackendBanner, BackendLoading, ReadOnlyBanner } from "@/components/backend-status";
 import { Deferred } from "@/components/ui/deferred";
-import { ConnectScreen, PgpScreen, ShortcutsOverlay } from "@/screens/lazy-screens";
+import { ConnectScreen, ExtensionScreen, PgpScreen, ShortcutsOverlay } from "@/screens/lazy-screens";
 import { WelcomeOnboarding, hasCompletedWelcome } from "@/screens/welcome-onboarding";
 import { isRemote } from "@/lib/connection";
-import { DESKTOP_TABS, DesktopDock, type DesktopView } from "@/desktop/dock";
+import { DesktopDock, type DesktopView } from "@/desktop/dock";
+import { useExtensionTab } from "@/extensions/main-tab";
+import { isTabId } from "@/lib/main-tabs";
 import { DesktopInbox } from "@/desktop/inbox";
 import { DesktopCompose } from "@/desktop/compose";
 import type { NewEventInit } from "@/desktop/calendar";
@@ -116,9 +118,10 @@ function DesktopMain() {
     setInboxActive,
   } = useMailStore();
   const { calendarEnabled, planningEnabled, environments, cycleEnvironment } = usePrefs();
+  const extension = useExtensionTab();
   const [view, setView] = useState<DesktopView>(() => {
-    const initial = window.location.hash.slice(1) as DesktopView;
-    return DESKTOP_TABS.some((tab) => tab.id === initial) ? initial : "inbox";
+    const initial = window.location.hash.slice(1);
+    return isTabId(initial) ? initial : "inbox";
   });
   const [searchOpen, setSearchOpen] = useState(false);
   const [newTaskOpen, setNewTaskOpen] = useState(false);
@@ -181,12 +184,13 @@ function DesktopMain() {
   useEffect(() => {
     if (view === "calendar" && !calendarEnabled) changeView("inbox");
     if (view === "planning" && !planningEnabled) changeView("inbox");
-  }, [view, calendarEnabled, planningEnabled, changeView]);
+    if (view === "extension" && extension === null) changeView("inbox");
+  }, [view, calendarEnabled, planningEnabled, extension, changeView]);
 
   useEffect(() => {
     const onHashChange = () => {
-      const next = window.location.hash.slice(1) as DesktopView;
-      if (DESKTOP_TABS.some((tab) => tab.id === next)) setView(next);
+      const next = window.location.hash.slice(1);
+      if (isTabId(next)) setView(next);
     };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
@@ -301,7 +305,7 @@ function DesktopMain() {
   if (compact) {
     return (
       <div data-desktop data-compact-window className="relative h-full w-full overflow-hidden bg-canvas text-ink">
-        <CompactLayout native desktopView={view} onDesktopViewChange={changeView} onDialogChange={setCompactDialog} />
+        <CompactLayout native extension={extension} desktopView={view} onDesktopViewChange={changeView} onDialogChange={setCompactDialog} />
       </div>
     );
   }
@@ -352,6 +356,7 @@ function DesktopMain() {
       <BackendBanner variant="desktop" />
       <ReadOnlyBanner variant="desktop" />
       <DesktopDock
+        extension={extension}
         active={view}
         onChange={changeView}
         onCompose={openComposer}
@@ -372,6 +377,13 @@ function DesktopMain() {
               onOpenNewEvent={openNewEvent}
             />
           </div>
+          {extension && view !== "settings" && (
+            <div className="h-full" hidden={view !== "extension"}>
+              <Deferred key={extension.sha256} when={view === "extension"}>
+                <ExtensionScreen item={extension} />
+              </Deferred>
+            </div>
+          )}
           <Deferred>
             {view === "calendar" && (
               <DesktopCalendar
@@ -383,6 +395,7 @@ function DesktopMain() {
               />
             )}
             {view === "planning" && <DesktopPlanning onOpenSync={() => changeView("settings")} />}
+            {view === "extension" && !extension && <BackendLoading />}
             {view === "settings" && <DesktopSettings onOpenPgp={setPgpPanel} />}
           </Deferred>
         </div>

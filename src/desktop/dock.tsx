@@ -1,5 +1,7 @@
 import { useMemo } from "react";
-import { CalendarDays, CalendarPlus, ListChecks, Mail, Moon, Plus, Search, Settings, SquarePen, Sun } from "lucide-react";
+import { CalendarPlus, Moon, Plus, Search, SquarePen, Sun } from "lucide-react";
+import { enabledTabs, type TabId } from "@/lib/main-tabs";
+import type { Installed } from "@/extensions/store";
 import { BrandMark } from "@/components/brand-mark";
 import { DButton, DIconButton, Kbd } from "@/desktop/ui";
 import { DEFAULT_INBOX_PANES, usePrefs } from "@/lib/prefs";
@@ -8,24 +10,19 @@ import { useMailStore } from "@/lib/store";
 import { useTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
-export const DESKTOP_TABS = [
-  { id: "inbox", label: "Courrier", icon: Mail },
-  { id: "calendar", label: "Agenda", icon: CalendarDays },
-  { id: "planning", label: "Planification", icon: ListChecks },
-  { id: "settings", label: "Réglages", icon: Settings },
-] as const;
-
-export type DesktopView = (typeof DESKTOP_TABS)[number]["id"];
+export type DesktopView = TabId;
 
 const CREATE_ACTIONS = {
   inbox: { icon: SquarePen, label: "Nouveau message" },
   calendar: { icon: CalendarPlus, label: "Nouveau rendez-vous" },
   planning: { icon: Plus, label: "Nouvelle tâche" },
+  extension: null,
   settings: null,
 } as const;
 
 export function DesktopDock({
   active,
+  extension,
   onChange,
   onCompose,
   onNewTask,
@@ -33,6 +30,7 @@ export function DesktopDock({
   onSearch,
 }: {
   active: DesktopView;
+  extension?: Installed | null;
   onChange: (view: DesktopView) => void;
   onCompose: () => void;
   onNewTask: () => void;
@@ -45,9 +43,7 @@ export function DesktopDock({
   const { brand, dark, setDark } = useTheme();
   const unread = folderStats("inbox").unread;
   const searchKey = useMemo(() => (detectModKey() === "meta" ? "⌘K" : "Ctrl+K"), []);
-  const tabs = DESKTOP_TABS.filter((tab) =>
-    tab.id === "calendar" ? calendarEnabled : tab.id === "planning" ? planningEnabled : true,
-  );
+  const tabs = enabledTabs(calendarEnabled, planningEnabled, extension);
   const create = CREATE_ACTIONS[active];
   const createRun =
     active === "inbox" ? onCompose : active === "calendar" ? onNewEvent : active === "planning" ? onNewTask : undefined;
@@ -99,7 +95,7 @@ export function DesktopDock({
                 : "@min-[590px]:gap-4 @min-[960px]:gap-[clamp(18px,2vw,34px)]",
             )}
           >
-            {tabs.map(({ id, label, icon: Icon }) => (
+            {tabs.map(({ id, title: label, icon: Icon }) => (
               <button
                 key={id}
                 type="button"
@@ -122,7 +118,8 @@ export function DesktopDock({
               >
                 <Icon className={compact ? "size-[15px]" : "size-[17px]"} strokeWidth={1.8} />
                 {id === "inbox" && <span className="sr-only">Boîte{unread > 0 && ` ${unread}`}</span>}
-                <span aria-hidden={id === "inbox"} className="sr-only @min-[590px]:not-sr-only">{label}</span>
+                <bdi aria-hidden={id === "inbox"} className={cn("sr-only", extension ? "@min-[760px]:not-sr-only" : "@min-[590px]:not-sr-only",
+                  id === "extension" && "@min-[760px]:max-w-28 @min-[760px]:truncate")}>{label}</bdi>
               </button>
             ))}
           </nav>

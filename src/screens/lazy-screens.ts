@@ -6,6 +6,7 @@ export const ConnectScreen = lazy(() =>
 export const CleanupScreen = lazy(() =>
   import("@/screens/cleanup-screen").then((m) => ({ default: m.CleanupScreen })),
 );
+export const ExtensionScreen = lazy(() => import("@/screens/extension-screen"));
 export const PgpScreen = lazy(() =>
   import("@/screens/pgp-screen").then((m) => ({ default: m.PgpScreen })),
 );

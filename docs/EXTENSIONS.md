@@ -20,6 +20,14 @@ Une fois activée, chaque extension SDK 2 a sa propre rubrique dans **Réglages*
 - La désactivation, une mise à jour, la suppression ou le retrait de la source font disparaître la rubrique. Pour la retrouver après une mise à jour, vérifiez les permissions et réactivez l’extension.
 - Le manifeste signé déclare déjà tout le nécessaire : `id` fournit un identifiant isolé (`extension:<id>`), `name` le titre et `panel.kind` le panneau et son icône. `category` reste le filtre de la boutique. Pas de nouvelle permission, de chemin ni de code de navigation fourni par le paquet. Les paquets existants fonctionnent sans nouvelle signature.
 
+## Épingler une extension dans la navigation
+
+Une extension active qui propose un onglet peut rejoindre **Courrier · Agenda · Planification · Réglages**. Dans **Réglages → Umbra**, par exemple, choisissez **Afficher dans la navigation**. On retrouve le même choix dans **Apparence → Modules**. Sur PC, mobile et webmail, un seul emplacement est disponible avant **Réglages**. Remplacer un autre onglet d’extension demande confirmation.
+
+L’onglet est masqué par défaut. Le choix reste sur l’appareil, associé à l’identifiant et à la clé publique du paquet. **Masquer l’onglet** ramène au courrier sans désactiver l’extension ni effacer son jeton. L’onglet disparaît si l’extension n’est plus active ou si sa source n’est plus valide. Sa rubrique de réglages et ses permissions restent indépendantes de ce choix.
+
+Côté SDK 2, déclarer `"mainTab": true` à la racine du manifeste signé. `false` ou l’absence du champ ne proposent aucun onglet ; `null` est invalide. L’ancien pilote officiel Umbra 1.0.0 intégré reste éligible sans modifier son paquet signé. L’hôte reprend le titre, l’icône et le panneau existants. Aucune URL, aucun script et aucun droit supplémentaire. Les anciens démons stricts refusent les catalogues contenant le nouveau champ : les mettre à jour avant de diffuser ces paquets.
+
 ## Créer sa première extension
 
 Dans le dépôt séparé `lavande-ext`, avec Node.js 22 ou plus récent :
@@ -63,7 +71,7 @@ Les actions du panneau sont `settings`, `save` avec `settings: {threshold, moveT
 
 ## Pilote Umbra / Addy.io
 
-Le paquet fournit les chemins et métadonnées ; l’adaptateur d’alias et son interface sont natifs. Le panneau ne contacte pas le fournisseur à l’ouverture. `connect` et `list` détectent `/api/v1/umbra/info` (200 avec capacités, 404 pour Addy.io) et lisent `/api/v1/aliases`. `set_active` utilise `/api/v1/active-aliases` pour activer ou suspendre le transfert, jamais supprimer un alias. `status` et `disconnect` restent locaux. L’identifiant opaque `binding` empêche un ancien panneau d’agir sur une connexion remplacée.
+Le paquet fournit les chemins et métadonnées ; l’adaptateur d’alias et son interface sont natifs. L’ouverture des réglages et l’épinglage ne contactent pas le fournisseur. L’ouverture de l’onglet principal charge la première page d’alias si le compte est déjà connecté. `connect` et `list` détectent `/api/v1/umbra/info` (200 avec capacités, 404 pour Addy.io) et lisent `/api/v1/aliases`. `set_active` utilise `/api/v1/active-aliases` pour activer ou suspendre le transfert, jamais supprimer un alias. `status` et `disconnect` restent locaux. L’identifiant opaque `binding` empêche un ancien panneau d’agir sur une connexion remplacée.
 
 Services et dépôts : nom de domaine HTTPS public sur le port 443, sans identifiant intégré, IP littérale, redirection ou proxy implicite. Vérification de toutes les adresses DNS puis épinglage, TLS normal, aucune URL de pagination suivie. Résolution 4 s, connexion 5 s, requête 10 s ; index et paquet 1 Mio chacun, réponse du fournisseur 2 Mio. Pas d’instance LAN. Vérifier le domaine et utiliser un jeton dédié. Le pilote reste expérimental jusqu’à décision explicite.
 
@@ -110,4 +118,4 @@ cargo build -p lavande-mail-api --bin lavande-maild
 LAVANDE_MAILD=./target/debug/lavande-maild LAVANDE_EXT_DIR=../lavande-ext node scripts/e2e/extensions.mjs
 ```
 
-Le dernier test utilise Chromium (`CHROMIUM_BIN` si nécessaire), un démon jetable et des clés temporaires. Il vérifie l’import et la mise à jour d’un paquet fabriqué dans l’autre dépôt, ainsi que l’activation d’Umbra, la connexion, l’ouverture du compositeur, le filtre IA, la quarantaine, la suspension, l’actualisation et la déconnexion avec des réponses d’alias simulées, les préférences de l’extension Rspamd et un calcul Wasm sur les interfaces PC et mobile.
+Le dernier test utilise Chromium (`CHROMIUM_BIN` si nécessaire), un démon jetable et des clés temporaires. Il vérifie l’import et la mise à jour d’un paquet fabriqué dans l’autre dépôt, l’épinglage de l’onglet Umbra et d’une extension tierce, la persistance et le masquage de l’onglet, ainsi que l’activation d’Umbra, la connexion, l’ouverture du compositeur, le filtre IA, la quarantaine, la suspension, l’actualisation et la déconnexion avec des réponses d’alias simulées, les préférences de l’extension Rspamd et un calcul Wasm sur les interfaces PC et mobile.

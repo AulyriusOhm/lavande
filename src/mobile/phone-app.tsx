@@ -15,7 +15,10 @@ import {
   taskDraftFromMail,
   triageDecisionFor,
 } from "@/lib/triage";
-import { Dock, enabledTabs, type TabId } from "@/components/dock";
+import { Dock } from "@/components/dock";
+import { enabledTabs, isTabId, type TabId } from "@/lib/main-tabs";
+import { useExtensionTab } from "@/extensions/main-tab";
+import type { Installed } from "@/extensions/store";
 import { AccountSwitchSheet, InboxScreen as InboxView, MailboxSheet } from "@/screens/inbox-screen";
 import { MailContextMenu } from "@/components/mail-context-menu";
 import { AnalysePanel } from "@/components/analyse-panel";
@@ -29,7 +32,7 @@ import { useMailSelectionAi } from "@/components/use-selection-ai";
 import { isPromptInjection } from "@/lib/decision";
 import { SearchScreen } from "@/screens/search-screen";
 import { Deferred } from "@/components/ui/deferred";
-import { CleanupScreen, ConnectScreen, PgpScreen, ShortcutsOverlay } from "@/screens/lazy-screens";
+import { CleanupScreen, ConnectScreen, ExtensionScreen, PgpScreen, ShortcutsOverlay } from "@/screens/lazy-screens";
 import { McpApprovalHost, McpScreen } from "@/screens/mcp-screen";
 import { NewTaskSheet, createTask, type NewTaskDraft } from "@/screens/new-task-sheet";
 import { NewEventSheet, type NewEventDraft } from "@/screens/new-event-sheet";
@@ -112,11 +115,13 @@ export function PhoneApp({ native }: { native?: boolean }) {
   useZimbraCalendarAutoAttach(notify);
   useZimbraContactsAutoSync();
   useAiSync();
-  return <PhoneLayout native={native} />;
+  const extension = useExtensionTab();
+  return <PhoneLayout native={native} extension={extension} />;
 }
 
-export function PhoneLayout({ native, desktopView, onDesktopViewChange, onDialogChange }: {
+export function PhoneLayout({ native, desktopView, onDesktopViewChange, onDialogChange, extension }: {
   native?: boolean;
+  extension?: Installed | null;
   desktopView?: TabId;
   onDesktopViewChange?: (view: TabId) => void;
   onDialogChange?: (open: boolean) => void;
@@ -194,13 +199,14 @@ export function PhoneLayout({ native, desktopView, onDesktopViewChange, onDialog
     openNotificationTarget,
   } = useMailStore();
   const order = useMemo<TabId[]>(
-    () => enabledTabs(calendarEnabled, planningEnabled).map((tab) => tab.id),
-    [calendarEnabled, planningEnabled],
+    () => enabledTabs(calendarEnabled, planningEnabled, extension).map((tab) => tab.id),
+    [calendarEnabled, planningEnabled, extension],
   );
 
-  const [mobileTab, setMobileTab] = useState<TabId>(
-    () => order.find((id) => id === window.location.hash.slice(1)) ?? "inbox",
-  );
+  const [mobileTab, setMobileTab] = useState<TabId>(() => {
+    const initial = window.location.hash.slice(1);
+    return isTabId(initial) ? initial : "inbox";
+  });
   const tab = desktopView ?? mobileTab;
   const setTab = onDesktopViewChange ?? setMobileTab;
   const openMail = desktop && tab !== "inbox" ? null : currentMail;
@@ -365,8 +371,9 @@ export function PhoneLayout({ native, desktopView, onDesktopViewChange, onDialog
 
 
   useEffect(() => {
+    if (tab === "extension" && extension === undefined) return;
     if (!order.includes(tab)) setTab("inbox");
-  }, [order, tab, setTab]);
+  }, [order, tab, setTab, extension]);
 
   const closeTaskDraft = useCallback(() => {
     setTaskDraftOpen(false);
@@ -766,8 +773,14 @@ export function PhoneLayout({ native, desktopView, onDesktopViewChange, onDialog
                   onMovingChange={setMovingTask}
                 />
               )}
+              {id === "extension" && extension && tab !== "settings" && (
+                <Deferred key={extension.sha256} when={tab === id}>
+                  <ExtensionScreen item={extension} />
+                </Deferred>
+              )}
               {id === "settings" && (
                 <SettingsScreen
+                  active={tab === id}
                   mails={mails}
                   account={account}
                   onOpenAccounts={openAccounts}
@@ -784,7 +797,7 @@ export function PhoneLayout({ native, desktopView, onDesktopViewChange, onDialog
             className={cn(
               "pointer-events-none z-[24] flex justify-center px-3",
               desktop ? "shrink-0 py-1" : "absolute inset-x-0 bottom-[22px]",
-              tab !== "settings" && !readOnly && "pr-[85px]",
+              tab !== "settings" && tab !== "extension" && !readOnly && "pr-[85px]",
             )}
           >
             <div className="pointer-events-auto inline-flex items-center gap-0.5 rounded-full border border-line py-1 pr-1 pl-3.5 glass shadow-[0_14px_34px_-20px_var(--accent)]">
@@ -810,6 +823,7 @@ export function PhoneLayout({ native, desktopView, onDesktopViewChange, onDialog
       </div>
 
       <Dock
+        extension={extension}
         active={tab}
         onChange={changeTab}
         onCompose={openComposer}

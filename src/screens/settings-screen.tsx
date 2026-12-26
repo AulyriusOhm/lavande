@@ -108,7 +108,7 @@ import { FolderRow } from "@/components/folder-row";
 import { SyncSettings } from "@/components/sync-settings";
 import { DevicesSettings } from "@/components/devices-settings";
 import { LocalAuthSettings } from "@/components/local-auth-settings";
-import { useExtensionSettings, type ExtensionSectionId } from "@/extensions/settings";
+import { ExtensionTabToggle, useExtensionSettings, type ExtensionSectionId } from "@/extensions/settings";
 import { BackupSettings } from "@/components/backup-settings";
 import { ServerConnection } from "@/components/server-connection";
 import { connectionMode, inTauriShell } from "@/lib/connection";
@@ -168,12 +168,14 @@ const GROUPS: { id: GroupId; label: string; hint: string; icon: typeof Sun }[] =
 ];
 
 export function SettingsScreen({
+  active = true,
   mails,
   account,
   onOpenAccounts,
   onOpenPgp,
   onOpenMcp,
 }: {
+  active?: boolean;
   mails: Mail[];
   account: string;
   onOpenAccounts: () => void;
@@ -298,7 +300,7 @@ export function SettingsScreen({
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
   };
 
-  useBackLayer(openGroup !== null, () => showGroup(null));
+  useBackLayer(active && openGroup !== null, () => showGroup(null));
 
   useEffect(() => {
     if (!backgroundSyncOn) return;
@@ -1027,6 +1029,9 @@ export function SettingsScreen({
                 checked={planningEnabled}
                 onChange={setPlanningEnabled}
               />
+              {extensions.sections.map((entry) => entry.tabKey && (
+                <ExtensionTabToggle key={entry.tabKey} value={entry.tabKey} label={`Onglet ${entry.label}`} icon={entry.icon} />
+              ))}
             </Card>
             <p className="mt-2 px-5 text-[12px] leading-relaxed font-medium text-ink-muted">
               Un module désactivé disparaît du dock et du balayage horizontal. Tes données restent en place.
@@ -1479,7 +1484,7 @@ export function SettingsScreen({
         <div className="mx-5">{extensions.shop(showGroup)}</div>
       ) : null}
 
-      {group?.id.startsWith("extension:") ? (
+      {active && group?.id.startsWith("extension:") ? (
         <div key={group.id} className="mx-5 mt-5">
           {extensions.panel(group.id, () => showGroup("extensions"))}
         </div>

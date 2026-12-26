@@ -1,17 +1,19 @@
 import { useEffect, useMemo, useState, type ReactElement } from "react";
 import { Blocks, CodeXml, type LucideIcon } from "lucide-react";
-import { Switch } from "@/components/ui/primitives";
+import { Switch, ToggleRow } from "@/components/ui/primitives";
+import { usePrefs } from "@/lib/prefs";
 import { ApiError, errorText, request } from "@/lib/api";
 import { subscribeConnection } from "@/lib/connection";
 import { demoReadOnly, READ_ONLY_NOTICE } from "@/lib/demo-mode";
 import { panels } from "./registry";
 import { access, compatible, PanelBoundary, setEnabled, type Contribution, type Entry } from "./sdk";
-import { panelIcons } from "./cards";
+import { panelIcons } from "./panel-icons";
 import { NativePanel } from "./native";
 import { invalidateUmbra } from "./use-umbra";
 import { Shop, type ShopSection } from "./shop";
-import { snapshot, type Installed, type Mutation, type Snapshot } from "./store";
-import { card, subtle } from "./styles";
+import { activePackages, snapshot, type Installed, type Mutation, type Snapshot } from "./store";
+import { offersTab, tabKey, updateExtensionTab } from "./main-tab";
+import { card, primary, subtle } from "./styles";
 
 function ExtensionCard({ initial, panel, signal, onFailure }: {
   initial: Entry;
@@ -128,7 +130,7 @@ function sectionId(id: string): ExtensionSectionId {
 }
 
 type ExtensionNavigation = {
-  sections: { id: ExtensionSectionId; label: string; icon: LucideIcon; hint: string; keywords: string }[];
+  sections: { id: ExtensionSectionId; label: string; icon: LucideIcon; hint: string; keywords: string; tabKey?: string }[];
   shop: (open: (id: ExtensionSectionId) => void) => ReactElement;
   panel: (id: string | null, onManage: () => void) => ReactElement | null;
 };
@@ -137,15 +139,14 @@ type Pending = { id?: string; sourceId?: string };
 
 function activeSections(store?: Snapshot, pending?: Pending) {
   if (!store) return [];
-  const keys = new Map(store.sources.map((source) => [source.id, source.publicKey]));
-  return store.installed.filter(({ enabled, sourceId, publicKey, manifest }) =>
-    enabled && manifest.id !== pending?.id && sourceId !== pending?.sourceId
-    && (sourceId === null || keys.get(sourceId) === publicKey),
+  return activePackages(store).filter(({ sourceId, manifest }) =>
+    manifest.id !== pending?.id && sourceId !== pending?.sourceId,
   ).map((item) => {
     const { manifest } = item;
     return {
       item,
       id: sectionId(manifest.id),
+      tabKey: offersTab(item) ? tabKey(item) : undefined,
       label: manifest.name,
       hint: `Extension · ${manifest.author}`,
       keywords: `extension ${manifest.id} ${manifest.category} ${manifest.description}`,
@@ -156,6 +157,29 @@ function activeSections(store?: Snapshot, pending?: Pending) {
 
 const container = "@container min-w-0 space-y-3 text-[13px] leading-relaxed text-ink-soft [overflow-wrap:anywhere]";
 
+export function ExtensionTabToggle({ value, label, icon: Icon }: { value: string; label: string; icon: LucideIcon }) {
+  const { extensionTab, setExtensionTab } = usePrefs();
+  const [replacing, setReplacing] = useState<string>();
+  const selected = extensionTab === value;
+  const hint = "Onglet sur cet appareil uniquement. Le masquer laisse l’extension active.";
+  return (
+    <div className="[overflow-wrap:anywhere]">
+      <ToggleRow icon={<Icon className="size-4" />} label={label} hint={hint} checked={selected}
+        onChange={(checked) => {
+          if (checked && extensionTab) setReplacing(extensionTab);
+          else setExtensionTab(checked ? value : null);
+        }} />
+      {replacing && extensionTab === replacing && (
+        <div className="space-y-2 px-4 pb-3 text-xs text-ink-soft">
+          <p>Remplacer l’onglet de l’extension « {replacing.split(":")[0]} » sur cet appareil ?</p>
+          <button type="button" className={primary} onClick={() => { setReplacing(undefined); setExtensionTab(value); }}>Remplacer l’onglet</button>
+          <button type="button" className={subtle} onClick={() => setReplacing(undefined)}>Annuler</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ExtensionPanel({ item, signal, manage }: { item: Installed; signal: AbortSignal; manage: () => void }) {
   const { manifest } = item;
   return (
@@ -164,6 +188,11 @@ function ExtensionPanel({ item, signal, manage }: { item: Installed; signal: Abo
         <p className="text-xs text-ink-muted">Extension · <bdi>{manifest.author}</bdi> · v{manifest.version}</p>
         <button type="button" className={subtle} onClick={manage}><Blocks aria-hidden size={16} />Gérer l’extension</button>
       </div>
+      {offersTab(item) && (
+        <div className="overflow-hidden rounded-2xl border border-line bg-surface">
+          <ExtensionTabToggle value={tabKey(item)} label="Afficher dans la navigation" icon={panelIcons[manifest.panel.kind]} />
+        </div>
+      )}
       <div className={card}>
         <PanelBoundary><NativePanel item={item} signal={signal} /></PanelBoundary>
       </div>
@@ -193,7 +222,9 @@ export function useExtensionSettings(): ExtensionNavigation {
       refresh();
     });
     snapshot(signal).then((store) => {
-      if (!signal.aborted) setCatalog({ store, signal });
+      if (signal.aborted) return;
+      updateExtensionTab(store);
+      setCatalog({ store, signal });
     }).catch((reason) => {
       if (signal.aborted) return;
       // En V1, la route PUT /extensions/{id} répond 405 au GET /extensions/store.
@@ -210,22 +241,28 @@ export function useExtensionSettings(): ExtensionNavigation {
   async function update(body?: Mutation, fileId?: string) {
     if (!catalog || pending) return;
     const { signal } = catalog;
-    setPending({
-      id: body && "id" in body ? body.id : fileId,
-      sourceId: body?.action === "remove_source" ? body.sourceId : undefined,
-    });
+    const id = body && "id" in body ? body.id : fileId;
+    const sourceId = body?.action === "remove_source" ? body.sourceId : undefined;
+    setPending({ id, sourceId });
+    if (store && (id || sourceId)) {
+      updateExtensionTab({ ...store, installed: store.installed.filter((item) =>
+        item.manifest.id !== id && item.sourceId !== sourceId) });
+    }
     try {
       const next = await snapshot(signal, body);
       if (signal.aborted) return;
+      updateExtensionTab(next);
       setCatalog({ store: next, signal });
       return next;
     } catch (reason) {
       if (signal.aborted) return;
       if (!body) throw reason;
       // Une écriture interrompue peut avoir modifié les droits sur le serveur.
+      updateExtensionTab(null);
       refresh(errorText(reason));
     } finally {
-      if (fileId === "umbra" || (body && "id" in body && body.id === "umbra") || body?.action === "remove_source") {
+      if (signal.aborted && body) updateExtensionTab();
+      if (id === "umbra" || sourceId) {
         invalidateUmbra();
       }
       if (!signal.aborted) setPending(undefined);

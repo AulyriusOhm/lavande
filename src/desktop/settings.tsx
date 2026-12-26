@@ -156,7 +156,7 @@ import { SignatureEditor } from "@/components/signature-editor";
 import { SyncSettings } from "@/components/sync-settings";
 import { DevicesSettings } from "@/components/devices-settings";
 import { LocalAuthSettings } from "@/components/local-auth-settings";
-import { useExtensionSettings, type ExtensionSectionId } from "@/extensions/settings";
+import { ExtensionTabToggle, useExtensionSettings, type ExtensionSectionId } from "@/extensions/settings";
 import { BackupSettings } from "@/components/backup-settings";
 import { EnvironmentsSettings } from "@/components/environments-settings";
 import { OAuthProviderSettings } from "@/components/oauth-provider-settings";
@@ -2114,6 +2114,9 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: (options: PgpPanelO
                     checked={planningEnabled}
                     onChange={setPlanningEnabled}
                   />
+                  {extensions.sections.map((entry) => entry.tabKey && (
+                    <ExtensionTabToggle key={entry.tabKey} value={entry.tabKey} label={`Onglet ${entry.label}`} icon={entry.icon} />
+                  ))}
                 </Surface>
               </Block>
 

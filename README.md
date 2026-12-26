@@ -62,6 +62,7 @@ le redémarrage. Pour retirer l’accès d’un appareil perdu, utilisez **Révo
   dans **Réglages → Extensions**. Le pilote Umbra / Addy.io est expérimental et désactivé par défaut.
   Avec [Umbra](./docs/EXTENSIONS.md#utiliser-umbra-dans-lavande), gérez vos alias, leurs filtres et la quarantaine,
   retrouvez l’alias dans un message reçu et envoyez une réponse sans utiliser votre adresse réelle.
+  Pour ajouter son onglet entre Planification et Réglages, choisissez **Réglages → Umbra → Afficher dans la navigation**.
 - **Confidentialité** : les images distantes sont bloquées par défaut. La signature et le chiffrement
   PGP se règlent par compte. En mode distant ou webmail, c’est le serveur qui effectue les opérations
   PGP : il doit avoir accès aux clés privées utilisées.
