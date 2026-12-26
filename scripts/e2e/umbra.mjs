@@ -1,4 +1,5 @@
-// Recette du pilote contre une image locale Umbra 0.10.0, sans réseau ni données persistantes.
+// Recette Umbra sur une image locale, sans réseau ni données persistantes.
+import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -16,9 +17,11 @@ execFileSync("cargo", [...tests, "--no-run"], { stdio: "inherit" });
 // La CLI crée l’utilisateur mais pas de jeton. Seule l’empreinte entre dans SQLite.
 const seed = `set -eu
 export UMBRA_SECRET=$(head -c 32 /dev/urandom | base64)
+export UMBRA_SMTP_HOST=127.0.0.1 UMBRA_SMTP_PORT=2525 UMBRA_SMTP_TLS=false
 umbra init-db
 umbra create-user --username pilote --email pilote@example.org
 sqlite3 -bail /data/umbra.db <<'SQL'
+UPDATE users SET from_name='Private Name';
 INSERT INTO personal_access_tokens(id, user_id, name, token_hash, created_at, updated_at)
 SELECT '${randomUUID()}', id, 'test', '${digest}', datetime('now'), datetime('now') FROM users;
 WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM numbers WHERE n < 28)
@@ -37,6 +40,42 @@ const bridge = createServer((socket) => {
   socket.on("error", () => socket.destroy());
   socket.on("close", () => relay.kill());
 });
+
+// Le collecteur SMTP écoute uniquement dans le conteneur isolé. Rien n'est relayé.
+function smtpSink() {
+  const smtp = spawn("docker", ["exec", "-i", name, "nc", "-l", "-p", "2525"], { stdio: ["pipe", "pipe", "inherit"] });
+  const recipients = [];
+  const lines = [];
+  let data = false;
+  let accepted = 0;
+  const answer = (line) => smtp.stdin.write(`${line}\r\n`);
+  answer("220 sink.example.test ESMTP");
+  createInterface({ input: smtp.stdout, crlfDelay: Infinity }).on("line", (line) => {
+    if (data) {
+      if (line !== ".") return lines.push(line);
+      data = false;
+      accepted++;
+    } else if (line === "DATA") {
+      data = true;
+      return answer("354 End with dot");
+    } else if (line.startsWith("RCPT TO:")) {
+      recipients.push(line);
+    } else if (line === "QUIT") {
+      return smtp.stdin.end("221 Bye\r\n");
+    }
+    answer("250 OK");
+  });
+  return () => {
+    assert.equal(accepted, 1);
+    assert.deepEqual(recipients, ["RCPT TO:<dest@example.invalid>"]);
+    const message = lines.join("\n");
+    assert.match(message, /^From: .*alias1@example\.test>?$/im);
+    assert.match(message, /^Subject: Lavande alias$/im);
+    assert.match(message, /Test Umbra local/);
+    assert.doesNotMatch(message, /pilote@example\.org|Private Name|^Reply-To:/im);
+    console.log("SMTP isolé : identité de l’alias, destinataire unique et contenu vérifiés.");
+  };
+}
 
 async function ready(service) {
   const lines = createInterface({ input: service.stdout });
@@ -59,6 +98,7 @@ const service = spawn("docker", [
 ], { stdio: ["ignore", "pipe", "inherit"] });
 try {
   await ready(service);
+  const verifyDelivery = smtpSink();
   bridge.listen(0, "127.0.0.1");
   await once(bridge, "listening");
   const run = spawn("cargo", [...tests, "--", "--ignored"], {
@@ -67,10 +107,12 @@ try {
       ...process.env,
       LAVANDE_TEST_UMBRA_URL: `http://127.0.0.1:${bridge.address().port}`,
       LAVANDE_TEST_UMBRA_TOKEN: token,
+      LAVANDE_TEST_UMBRA_SMTP: "sink",
     },
   });
   const [code] = await once(run, "exit");
   if (code !== 0) throw new Error("Échec de la recette Umbra.");
+  verifyDelivery();
 } finally {
   bridge.close();
   if (service.exitCode === null) execFileSync("docker", ["rm", "-f", name], { stdio: "ignore" });

@@ -41,6 +41,7 @@ pub(super) fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/extensions/store", get(snapshot).post(change))
         .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
+        .route("/api/extensions/store/umbra/session", get(umbra_session))
         .route(
             "/api/extensions/store/{id}/actions",
             post(invoke).layer(DefaultBodyLimit::max(32 * 1024)),
@@ -457,6 +458,33 @@ enum TextAction {
     Run { input: String },
 }
 
+// Les lecteurs et le compositeur n'ont besoin ni du catalogue ni d'un appel fournisseur.
+async fn umbra_session(
+    State(state): State<Arc<AppState>>,
+    Extension(gate): Extension<Gate>,
+) -> Result<Reply, ApiError> {
+    let _guard = gate.lock().await;
+    let mut store = Store::load(&state)?;
+    let Some(item) = store.installed.get("umbra").filter(|i| i.entry.enabled) else {
+        return Ok(reply(Value::Null));
+    };
+    let sha256 = item.entry.sha256.clone();
+    let mut session = execute(
+        &state,
+        &mut store,
+        "umbra",
+        Invocation {
+            sha256: sha256.clone(),
+            request: json!({"action":"status"}),
+        },
+    )
+    .await?;
+    if let Some(fields) = session.as_object_mut() {
+        fields.insert("sha256".into(), Value::String(sha256));
+    }
+    Ok(reply(session))
+}
+
 async fn execute(
     state: &AppState,
     store: &mut Store,
@@ -481,6 +509,14 @@ async fn execute(
             aliases_path,
             active_path,
         } => {
+            // Seul le panneau Umbra signé par Lavande dispose des actions étendues.
+            if id != "umbra"
+                && !matches!(input.request["action"].as_str(),
+                Some("status" | "connect" | "disconnect" | "set_active")
+                | Some("list") if input.request.get("search").is_none())
+            {
+                return Err(bad("Action réservée au gestionnaire Umbra."));
+            }
             let protocol = aliases::Protocol {
                 info: &info_path,
                 aliases: &aliases_path,
@@ -526,6 +562,11 @@ async fn invoke(
     let _guard = gate.lock().await;
     let mut store = Store::load(&state)?;
     let event = match input.request.get("action").and_then(Value::as_str) {
+        Some("update") if id == "umbra" => "update_alias".to_owned(),
+        Some(
+            event @ ("inspect_alias" | "domains" | "create" | "filter" | "save_filter" | "logs"
+            | "release" | "send"),
+        ) if id == "umbra" => event.to_owned(),
         Some(
             event @ ("status" | "connect" | "disconnect" | "list" | "set_active" | "run" | "probe"
             | "settings" | "save"),

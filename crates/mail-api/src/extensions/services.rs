@@ -172,7 +172,10 @@ impl Connection<'_> {
             self.context.require(Capability::RemoteWrite)?;
         }
         let invalid = || ApiError::bad_request("extension", "Requête de service invalide.");
-        if !matches!(method, Method::GET | Method::POST | Method::DELETE) || !path.starts_with('/')
+        if !matches!(
+            method,
+            Method::GET | Method::POST | Method::PUT | Method::PATCH | Method::DELETE
+        ) || !path.starts_with('/')
         {
             return Err(invalid());
         }
@@ -311,6 +314,7 @@ pub(super) async fn pinned_client(url: &Url) -> Result<Client, ApiError> {
         .no_proxy()
         .https_only(!test_server)
         .redirect(Policy::none())
+        .retry(reqwest::retry::never())
         .resolve_to_addrs(host, &addresses)
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(10))
