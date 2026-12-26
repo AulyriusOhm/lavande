@@ -26,7 +26,6 @@ import {
   PlugZap,
   Plus,
   RefreshCw,
-  ShieldOff,
   Sparkles,
   Sun,
   SunMoon,
@@ -109,7 +108,7 @@ import { FolderRow } from "@/components/folder-row";
 import { SyncSettings } from "@/components/sync-settings";
 import { DevicesSettings } from "@/components/devices-settings";
 import { LocalAuthSettings } from "@/components/local-auth-settings";
-import { AntispamSettings } from "@/components/antispam-settings";
+import { useExtensionSettings, type ExtensionSectionId } from "@/extensions/settings";
 import { BackupSettings } from "@/components/backup-settings";
 import { ServerConnection } from "@/components/server-connection";
 import { connectionMode, inTauriShell } from "@/lib/connection";
@@ -143,15 +142,16 @@ const LLM_FIELDS: { key: "endpoint" | "model" | "apiKey"; label: string; aria: s
 ];
 
 type GroupId =
+  | ExtensionSectionId
   | "comptes"
   | "moi-equipe"
   | "apparence"
   | "synchronisation"
   | "securite"
-  | "antispam"
   | "ia"
   | "nettoyage"
   | "mcp"
+  | "extensions"
   | "application";
 
 const GROUPS: { id: GroupId; label: string; hint: string; icon: typeof Sun }[] = [
@@ -160,10 +160,10 @@ const GROUPS: { id: GroupId; label: string; hint: string; icon: typeof Sun }[] =
   { id: "apparence", label: "Apparence", hint: "Thème, couleur d'accent, modules", icon: Palette },
   { id: "synchronisation", label: "Synchronisation", hint: "Appareils, calendriers, notifications", icon: RefreshCw },
   { id: "securite", label: "Sécurité & PGP", hint: "Clés et chiffrement de bout en bout", icon: KeyRound },
-  { id: "antispam", label: "Anti-spam & phishing", hint: "Rspamd, dossier Spam et apprentissage", icon: ShieldOff },
   { id: "ia", label: "IA", hint: "Modèle, résumés, suggestions de tâches", icon: Sparkles },
   { id: "nettoyage", label: "Nettoyage intelligent", hint: "Catégories et expéditeurs protégés", icon: Sparkles },
   { id: "mcp", label: "MCP", hint: "Serveurs et outils de l'assistant", icon: Blocks },
+  { id: "extensions", label: "Extensions", hint: "Intégrations et accès autorisés", icon: Blocks },
   { id: "application", label: "Application", hint: "Gestes, raccourcis clavier, version", icon: Keyboard },
 ];
 
@@ -270,9 +270,13 @@ export function SettingsScreen({
   const backgroundSyncOn = backgroundSyncSupported();
   useMutedAccountsSync(accounts, perimeters);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const groups =
-    import.meta.env.VITE_PLATFORM === "android" ? GROUPS.filter((entry) => entry.id !== "mcp") : GROUPS;
+  const extensions = useExtensionSettings();
+  const groups = GROUPS.flatMap((entry) => {
+    if (entry.id === "mcp" && import.meta.env.VITE_PLATFORM === "android") return [];
+    return entry.id === "securite" ? [entry, ...extensions.sections] : [entry];
+  });
   const group = groups.find((entry) => entry.id === openGroup) ?? null;
+  if (openGroup !== null && !group) setOpenGroup(null);
   const enabled = mergeFlags(
     Object.fromEntries(MCP_SERVERS.map((server) => [server.id, server.status === "connected"])),
     mcpEnabled,
@@ -349,7 +353,7 @@ export function SettingsScreen({
           <p className="text-[10.5px] font-bold tracking-[0.18em] text-ink-muted uppercase">{brand}</p>
         )}
         <h1 className="mt-1.5 text-[27px] leading-none font-extrabold tracking-[-0.035em] text-ink">
-          {group ? group.label : "Réglages"}
+          {group ? <bdi className="wrap-anywhere">{group.label}</bdi> : "Réglages"}
         </h1>
       </header>
 
@@ -1471,17 +1475,14 @@ export function SettingsScreen({
         </>
       ) : null}
 
-      {openGroup === "antispam" ? (
-        <>
-          <SectionTitle hint={decision.rspamdEnabled ? "Rspamd actif" : "Rspamd désactivé"}>
-            Anti-spam &amp; phishing
-          </SectionTitle>
-          <BlurFade delay={0.06}>
-            <div className="mx-5">
-              <AntispamSettings decision={decision} onUpdate={updateDecision} />
-            </div>
-          </BlurFade>
-        </>
+      {openGroup === "extensions" ? (
+        <div className="mx-5">{extensions.shop(showGroup)}</div>
+      ) : null}
+
+      {group?.id.startsWith("extension:") ? (
+        <div key={group.id} className="mx-5 mt-5">
+          {extensions.panel(group.id, () => showGroup("extensions"))}
+        </div>
       ) : null}
 
       {openGroup === "ia" ? (
@@ -3413,8 +3414,8 @@ function Row({
     >
       <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-surface-2 text-ink-soft">{icon}</span>
       <span className="min-w-0 flex-1 text-left leading-tight">
-        <span className="block text-[12.5px] font-bold text-ink">{label}</span>
-        <span className="block text-[12px] font-medium text-ink-muted">{hint}</span>
+        <bdi className="block text-[12.5px] font-bold wrap-anywhere text-ink">{label}</bdi>
+        <bdi className="block text-[12px] font-medium wrap-anywhere text-ink-muted">{hint}</bdi>
       </span>
       {children}
     </button>

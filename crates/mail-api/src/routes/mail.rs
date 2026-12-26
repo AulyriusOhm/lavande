@@ -835,7 +835,7 @@ fn percent_encoded(value: &str) -> String {
 }
 
 async fn mutate(
-    state: &AppState,
+    state: &Arc<AppState>,
     id: &str,
     path: &str,
     mutation: Mutation<'_>,
@@ -858,8 +858,8 @@ async fn mutate(
             _ => None,
         };
         let removed = selected.execute().await?;
-        if let Some((kind, url, raws)) = learn_job {
-            crate::rspamd::spawn_learn(kind, url, raws);
+        if let Some((kind, raws)) = learn_job {
+            crate::rspamd::spawn_learn(Arc::clone(state), kind, raws);
         }
         Ok(removed)
     }

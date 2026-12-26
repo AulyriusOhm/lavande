@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import { Blocks } from "lucide-react";
+import * as extensionSettings from "@/extensions/settings";
 import { SettingsScreen } from "@/screens/settings-screen";
 import { MailStoreProvider } from "@/lib/store";
 import { PlanningProvider } from "@/lib/planning-store";
@@ -15,10 +17,10 @@ const GROUPS = [
   "Apparence",
   "Synchronisation",
   "Sécurité & PGP",
-  "Anti-spam & phishing",
   "IA",
   "Nettoyage intelligent",
   "MCP",
+  "Extensions",
   "Application",
 ];
 
@@ -28,10 +30,10 @@ const GROUP_SECTIONS: Record<string, string[]> = {
   Apparence: ["Couleur d'accent", "Modules", "Apparence"],
   Synchronisation: ["Synchronisation", "Calendriers", "Sources", "Notifications", "Notifications par compte"],
   "Sécurité & PGP": ["Sécurité"],
-  "Anti-spam & phishing": ["Anti-spam & phishing"],
   IA: ["Intelligence artificielle"],
   "Nettoyage intelligent": ["Expéditeurs protégés"],
   MCP: ["Assistant"],
+  Extensions: ["Extensions"],
   Application: ["Gestes des mails", "Raccourcis clavier"],
 };
 
@@ -73,6 +75,29 @@ afterEach(() => {
 });
 
 describe("Réglages mobile · navigation par groupes", () => {
+  it("insère les extensions après Sécurité et conserve le retour aux réglages", () => {
+    const entry = {
+      id: "extension:test", label: "Mon outil", icon: Blocks, hint: "Extension · Auteur", keywords: "",
+    } as const;
+    vi.spyOn(extensionSettings, "useExtensionSettings").mockReturnValue({
+      sections: [entry],
+      shop: (open) => <button onClick={() => open(entry.id)}>Ouvrir mon outil</button>,
+      panel: (_, manage) => <button onClick={manage}>Gérer mon outil</button>,
+    });
+    mount();
+    const rows = screen.getAllByRole("button");
+    const row = rows[GROUPS.indexOf("Sécurité & PGP") + 1];
+    expect(within(row).getByText(entry.label).tagName).toBe("BDI");
+    expect(within(row).getByText(entry.hint)).toBeTruthy();
+    fireEvent.click(row);
+    expect(screen.getByRole("heading", { name: entry.label })).toBeTruthy();
+    fireEvent.click(screen.getByText("Gérer mon outil"));
+    fireEvent.click(screen.getByText("Ouvrir mon outil"));
+    expect(screen.getByText("Gérer mon outil")).toBeTruthy();
+    back();
+    expect(screen.getByRole("heading", { name: "Réglages" })).toBeTruthy();
+  });
+
   it("ouvre sur la liste des dix groupes, dans l'ordre", () => {
     mount();
 

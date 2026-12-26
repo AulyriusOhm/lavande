@@ -86,6 +86,11 @@ pub enum AccountSecrets {
     BackupPassphrase {
         passphrase: String,
     },
+    Extension {
+        binding: String,
+        destination: String,
+        token: String,
+    },
     /// Identifiants OAuth2 d'un fournisseur configurés côté serveur
     /// (`oauth:provider:<provider>`, ex. `oauth:provider:google`).
     OAuthProvider {

@@ -92,7 +92,7 @@ export function fromApiDecision(api: ApiMailDecision): MailDecision {
       ? { suggestedFolderConf: api.suggested_folder_conf }
       : {}),
     decidedAt: api.decided_at,
-    source: api.source === "synced" ? "synced" : "local",
+    source: api.source === "synced" || api.source === "rspamd" ? api.source : "local",
   };
 }
 
@@ -942,12 +942,6 @@ export function fromApiDecisionConfig(remote: ApiDecisionPublicConfig): Decision
     recentMailCount: remote.recent_mail_count,
     preloadBodyCount: remote.preload_body_count ?? DEFAULT_DECISION.preloadBodyCount,
     notifTags: remote.notif_tags ?? {},
-    rspamdEnabled: remote.rspamd_enabled ?? false,
-    rspamdUrl: remote.rspamd_url ?? "http://127.0.0.1:11333",
-    rspamdThreshold: remote.rspamd_threshold ?? 6,
-    rspamdMoveToSpam: remote.rspamd_move_to_spam ?? true,
-    rspamdPhishingAlerts: remote.rspamd_phishing_alerts ?? true,
-    rspamdLearnOnMove: remote.rspamd_learn_on_move ?? true,
   };
 }
 
@@ -990,22 +984,6 @@ export function toApiDecisionConfig(
     trusted_domains: config.trustedDomains ?? [],
     recent_mail_count: config.recentMailCount,
     preload_body_count: config.preloadBodyCount,
-    ...(typeof config.rspamdEnabled === "boolean" ? { rspamd_enabled: config.rspamdEnabled } : {}),
-    ...(typeof config.rspamdUrl === "string" && config.rspamdUrl.trim()
-      ? { rspamd_url: config.rspamdUrl.trim() }
-      : {}),
-    ...(typeof config.rspamdThreshold === "number" && Number.isFinite(config.rspamdThreshold)
-      ? { rspamd_threshold: config.rspamdThreshold }
-      : {}),
-    ...(typeof config.rspamdMoveToSpam === "boolean"
-      ? { rspamd_move_to_spam: config.rspamdMoveToSpam }
-      : {}),
-    ...(typeof config.rspamdPhishingAlerts === "boolean"
-      ? { rspamd_phishing_alerts: config.rspamdPhishingAlerts }
-      : {}),
-    ...(typeof config.rspamdLearnOnMove === "boolean"
-      ? { rspamd_learn_on_move: config.rspamdLearnOnMove }
-      : {}),
     ...(options?.apiKey ? { api_key: options.apiKey } : {}),
     ...(options?.clearApiKey ? { clear_api_key: true } : {}),
   };

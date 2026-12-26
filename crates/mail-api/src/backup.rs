@@ -195,7 +195,11 @@ pub struct BundleSections {
     pub planning: Option<BundledPlanning>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pgp: Option<Vec<BundledPgpKey>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "backup_prefs"
+    )]
     pub prefs: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mail_cache: Option<BundledMailCache>,
@@ -285,7 +289,11 @@ pub struct BundledMailCache {
 /// import en mode local.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ClientBackupData {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "backup_prefs"
+    )]
     pub prefs: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub llm: Option<ClientLlmData>,
@@ -293,6 +301,35 @@ pub struct ClientBackupData {
     pub calendar_definitions: Option<Vec<Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub planning: Option<BundledPlanning>,
+}
+
+// Les anciens clichés contiennent aussi une copie libre de lavande.prefs.decision.
+mod backup_prefs {
+    use super::*;
+
+    fn sanitized(mut prefs: Option<Value>) -> Option<Value> {
+        if let Some(decision) = prefs
+            .as_mut()
+            .and_then(|prefs| prefs.get_mut("decision"))
+            .and_then(Value::as_object_mut)
+        {
+            decision.retain(|key, _| !key.starts_with("rspamd"));
+        }
+        prefs
+    }
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Value>, D::Error> {
+        Option::<Value>::deserialize(deserializer).map(sanitized)
+    }
+
+    pub fn serialize<S: serde::Serializer>(
+        prefs: &Option<Value>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        sanitized(prefs.clone()).serialize(serializer)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -825,8 +862,7 @@ pub async fn daemon_inventory(
         || decision_has_key
         || !decision_cfg.custom_categories.is_empty()
         || !decision_cfg.trusted_senders.is_empty()
-        || !decision_cfg.trusted_domains.is_empty()
-        || decision_cfg.rspamd_enabled;
+        || !decision_cfg.trusted_domains.is_empty();
 
     let calendar_sources = state.calendar_sources()?;
     let pgp_keys = state.pgp().keys()?;
@@ -1276,7 +1312,7 @@ pub async fn apply_daemon_bundle(
         }
     }
 
-    // 4. Configuration décision, catégories personnalisées, listes de confiance, anti-spam.
+    // 4. Configuration décision, catégories personnalisées, listes de confiance.
     if scope.decision {
         if let Some(bundled_decision) = &bundle.sections.decision {
             let current = state.decision_config()?;
@@ -1406,14 +1442,6 @@ fn merge_decision_config(mut current: DecisionConfig, incoming: &DecisionConfig)
         current.spam_enabled = incoming.spam_enabled;
         current.recent_mail_count = incoming.recent_mail_count;
         current.preload_body_count = incoming.preload_body_count;
-    }
-    if !current.rspamd_enabled && incoming.rspamd_enabled {
-        current.rspamd_enabled = true;
-        current.rspamd_url = incoming.rspamd_url;
-        current.rspamd_threshold = incoming.rspamd_threshold;
-        current.rspamd_move_to_spam = incoming.rspamd_move_to_spam;
-        current.rspamd_phishing_alerts = incoming.rspamd_phishing_alerts;
-        current.rspamd_learn_on_move = incoming.rspamd_learn_on_move;
     }
     for cat in incoming.custom_categories {
         if !current.custom_categories.iter().any(|c| c.id == cat.id) {
@@ -1691,6 +1719,57 @@ mod tests {
     use crate::secrets::SecretBackend;
     use lavande_mail::config::{AccountConfig, AuthConfig, Encryption, Endpoint};
     use lavande_mail::tls::TlsOptions;
+
+    #[test]
+    fn raw_client_prefs_cannot_restore_or_export_rspamd() {
+        let prefs = serde_json::json!({"decision": {
+            "rspamdEnabled": true, "rspamdUrl": "https://example.org", "rspamd_threshold": 42,
+            "trustedDomains": ["example.org"], "spamEnabled": true
+        }});
+        let expected = serde_json::json!({"decision": {
+            "trustedDomains": ["example.org"], "spamEnabled": true
+        }});
+        let sections: BundleSections =
+            serde_json::from_value(serde_json::json!({"prefs": prefs})).unwrap();
+        assert_eq!(sections.prefs.unwrap(), expected);
+        let client = ClientBackupData {
+            prefs: Some(prefs),
+            ..Default::default()
+        };
+        assert_eq!(serde_json::to_value(client).unwrap()["prefs"], expected);
+    }
+
+    #[test]
+    fn decision_backup_ignores_legacy_rspamd_settings_but_keeps_trust() {
+        let mut bundle: BundledDecision = serde_json::from_value(serde_json::json!({
+            "config": {
+                "trusted_domains": ["example.org"],
+                "rspamd_enabled": true,
+                "rspamd_url": "https://example.org",
+                "rspamd_threshold": 42,
+                "rspamd_move_to_spam": true,
+                "rspamd_phishing_alerts": false,
+                "rspamd_learn_on_move": true
+            }
+        }))
+        .unwrap();
+        let expected = DecisionConfig {
+            trusted_domains: vec!["example.org".to_string()],
+            ..Default::default()
+        };
+        assert_eq!(bundle.config, expected);
+        bundle.config.rspamd_enabled = true;
+        assert_eq!(
+            merge_decision_config(DecisionConfig::default(), &bundle.config),
+            expected
+        );
+        let exported = serde_json::to_value(bundle).unwrap();
+        assert!(!exported["config"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .any(|key| key.starts_with("rspamd_")));
+    }
 
     const FAST_KDF: KdfParams = KdfParams {
         m_cost: 1024,

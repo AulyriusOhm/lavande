@@ -36,7 +36,6 @@ import {
   Search,
   Server,
   ShieldCheck,
-  ShieldOff,
   SlidersHorizontal,
   Sparkles,
   Sun,
@@ -157,7 +156,7 @@ import { SignatureEditor } from "@/components/signature-editor";
 import { SyncSettings } from "@/components/sync-settings";
 import { DevicesSettings } from "@/components/devices-settings";
 import { LocalAuthSettings } from "@/components/local-auth-settings";
-import { AntispamSettings } from "@/components/antispam-settings";
+import { useExtensionSettings, type ExtensionSectionId } from "@/extensions/settings";
 import { BackupSettings } from "@/components/backup-settings";
 import { EnvironmentsSettings } from "@/components/environments-settings";
 import { OAuthProviderSettings } from "@/components/oauth-provider-settings";
@@ -236,11 +235,6 @@ const SECTION_GROUPS = [
     sections: [{ id: "securite", label: "Sécurité & PGP" }, ...WEBMAIL_SECTIONS],
   },
   {
-    id: "antispam",
-    label: "Anti-spam",
-    sections: [{ id: "antispam", label: "Anti-spam & phishing" }],
-  },
-  {
     id: "ia",
     label: "IA",
     sections: [
@@ -255,6 +249,7 @@ const SECTION_GROUPS = [
     id: "application",
     label: "Application",
     sections: [
+      { id: "extensions", label: "Extensions" },
       { id: "clavier", label: "Raccourcis clavier" },
       { id: "mise-a-jour", label: "Mise à jour" },
       { id: "sauvegarde", label: "Sauvegarde" },
@@ -264,14 +259,16 @@ const SECTION_GROUPS = [
   },
 ] as const;
 
-type SectionId = (typeof SECTION_GROUPS)[number]["sections"][number]["id"];
-
-type SectionEntry = { id: SectionId; label: string };
+type StaticSectionId = (typeof SECTION_GROUPS)[number]["sections"][number]["id"];
+type SectionId = StaticSectionId | ExtensionSectionId;
+type SectionEntry =
+  | { id: StaticSectionId; label: string }
+  | { id: ExtensionSectionId; label: string; icon: LucideIcon; keywords: string };
 
 const NAV_GROUPS: readonly { id: string; label: string; sections: readonly SectionEntry[] }[] =
   SECTION_GROUPS.filter((group) => group.sections.length > 0);
 
-const SECTION_ICONS: Record<SectionId, LucideIcon> = {
+const SECTION_ICONS: Record<StaticSectionId, LucideIcon> = {
   comptes: Mail,
   environnements: Layers,
   signatures: PenLine,
@@ -285,12 +282,12 @@ const SECTION_ICONS: Record<SectionId, LucideIcon> = {
   notifications: Bell,
   securite: ShieldCheck,
   appareils: MonitorSmartphone,
-  antispam: ShieldOff,
   ia: Sparkles,
   resumes: FileText,
   "taches-ia": ListChecks,
   nettoyage: Sparkles,
   assistant: PlugZap,
+  extensions: Blocks,
   clavier: Keyboard,
   "mise-a-jour": Download,
   sauvegarde: Archive,
@@ -298,7 +295,7 @@ const SECTION_ICONS: Record<SectionId, LucideIcon> = {
   apropos: Info,
 };
 
-const SECTION_KEYWORDS: Record<SectionId, string> = {
+const SECTION_KEYWORDS: Record<StaticSectionId, string> = {
   comptes: "imap smtp gmail google adresse ajouter boite bal",
   environnements: "environnements perso travail bascule horaire planning focus switch",
   signatures: "signature pied de page editeur",
@@ -312,12 +309,12 @@ const SECTION_KEYWORDS: Record<SectionId, string> = {
   notifications: "notification rappel son alerte",
   securite: "pgp cle chiffrement openpgp empreinte confiance images",
   appareils: "appareil appairage qr code device jeton revoquer ordinateur telephone pc android",
-  antispam: "spam rspamd phishing whitelist liste blanche indesirable filtre bayesien",
   ia: "llm copilot openai modele decision triage providers",
   resumes: "resume digest matin midi soir",
   "taches-ia": "taches suggestions planif",
   nettoyage: "protection expediteurs categories corbeille",
   assistant: "mcp serveurs outils droits journal",
+  extensions: "plugins intégrations alias umbra addy",
   clavier: "raccourcis touches keyboard",
   "mise-a-jour": "update version installer mise a jour patchnote notes historique changelog nouveautes",
   sauvegarde: "sauvegarde backup export import archive chiffree restaurer automatique migration",
@@ -329,8 +326,12 @@ const ActiveSectionContext = createContext<SectionId>("comptes");
 
 const normalize = (value: string) => value.toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "");
 
-const sectionMatches = (section: SectionEntry, needle: string) =>
-  needle === "" || normalize(`${section.label} ${SECTION_KEYWORDS[section.id]}`).includes(needle);
+const sectionIcon = (section: SectionEntry) => "icon" in section ? section.icon : SECTION_ICONS[section.id];
+
+const sectionMatches = (section: SectionEntry, needle: string) => {
+  const keywords = "keywords" in section ? section.keywords : SECTION_KEYWORDS[section.id];
+  return needle === "" || normalize(`${section.label} ${keywords}`).includes(needle);
+};
 
 const PREVIEW_EXAMPLES: readonly {
   id: MailPreviewStyle;
@@ -1111,7 +1112,10 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: (options: PgpPanelO
   } = useDecisionSettings(ai, mode === "api");
   const { aiUsage, aiDays, aiPeak, aiModels, decisionAvgLatency } = useAiUsageSummary();
   const smartActive = decisionReady(decision) || Object.keys(decisions).length > 0;
+  const extensions = useExtensionSettings();
   const [active, setActive] = useState<SectionId>("comptes");
+  const activeExtension = extensions.sections.find((section) => section.id === active);
+  if (active.startsWith("extension:") && !activeExtension) setActive("extensions");
   const [query, setQuery] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
   const [hex, setHex] = useState(accent);
@@ -1249,9 +1253,14 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: (options: PgpPanelO
 
   const needle = normalize(query.trim());
   const zimbraPresent = hasZimbraAccount(accounts);
+  const groups = NAV_GROUPS.flatMap((group) =>
+    group.id === "securite" && extensions.sections.length > 0
+      ? [group, { id: "extensions-actives", label: "Extensions actives", sections: extensions.sections }]
+      : [group],
+  );
   const baseGroups = zimbraPresent
-    ? NAV_GROUPS
-    : NAV_GROUPS.map((group) => ({
+    ? groups
+    : groups.map((group) => ({
         ...group,
         sections: group.sections.filter((section) => section.id !== "messagerie"),
       })).filter((group) => group.sections.length > 0);
@@ -1297,7 +1306,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: (options: PgpPanelO
             )}
             {visibleGroups.map((group) => (
               <optgroup key={group.id} label={group.label}>
-                {group.sections.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+                {group.sections.map(({ id, label }) => <option key={id} value={id} dir="auto">{label}</option>)}
               </optgroup>
             ))}
           </select>
@@ -1309,7 +1318,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: (options: PgpPanelO
                 </p>
                 <ul className="space-y-0.5">
                   {group.sections.map((section) => {
-                    const Icon = SECTION_ICONS[section.id];
+                    const Icon = sectionIcon(section);
                     return (
                       <li key={section.id}>
                         <button
@@ -1333,7 +1342,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: (options: PgpPanelO
                           >
                             <Icon className="size-3.5" />
                           </span>
-                          {section.label}
+                          <bdi className="truncate">{section.label}</bdi>
                         </button>
                       </li>
                     );
@@ -2587,13 +2596,14 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: (options: PgpPanelO
                 </Block>
               ) : null}
 
-              <Block
-                id="antispam"
-                label="Anti-spam & phishing"
-                hint={decision.rspamdEnabled ? "Rspamd actif" : "Rspamd désactivé"}
-              >
-                <AntispamSettings decision={decision} onUpdate={updateDecision} />
+              <Block id="extensions" label="Extensions">
+                {extensions.shop(goTo)}
               </Block>
+              {activeExtension ? (
+                <Block id={activeExtension.id} label={activeExtension.label}>
+                  {extensions.panel(activeExtension.id, () => goTo("extensions"))}
+                </Block>
+              ) : null}
 
               <Block id="ia" label="Intelligence artificielle" hint="suggestions & réécriture">
                 <Surface className="space-y-3 p-4">
@@ -4068,7 +4078,9 @@ function Block({
   return (
     <section id={anchor(id)}>
       <div className="flex items-baseline justify-between gap-3">
-        <h2 className="text-[19px] font-extrabold tracking-[-0.03em] text-ink">{label}</h2>
+        <h2 className="min-w-0 text-[19px] font-extrabold tracking-[-0.03em] wrap-anywhere text-ink">
+          <bdi>{label}</bdi>
+        </h2>
         {hint ? <span className="text-[10.5px] font-semibold text-ink-muted">{hint}</span> : null}
       </div>
       <div className="mt-3">{children}</div>

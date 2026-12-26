@@ -860,6 +860,43 @@ async fn legacy_and_explicit_flags_use_one_select_and_preserve_answered() {
     }
 }
 
+async fn enable_spam_learning(state: &Arc<AppState>) {
+    const STORE: &str = "/api/extensions/store";
+    let (status, body) = call(state, get(STORE)).await;
+    assert_eq!(status, StatusCode::OK);
+    let snapshot = json_of(&body);
+    let offer = snapshot["available"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|offer| offer["manifest"]["id"] == "rspamd")
+        .unwrap();
+    let sha = &offer["sha256"];
+    for (uri, payload) in [
+        (
+            STORE,
+            json!({"action":"install", "id":"rspamd", "sourceId":"official", "sha256":sha}),
+        ),
+        (
+            STORE,
+            json!({"action":"enable", "id":"rspamd", "enabled":true, "sha256":sha,
+            "permissions":["mail_scan", "spam_move", "spam_learn"]}),
+        ),
+        (
+            "/api/extensions/store/rspamd/actions",
+            json!({"sha256":sha, "request":{"action":"save",
+            "settings":{"threshold":6, "phishingAlerts":true, "moveToSpam":false, "learnOnMove":true}}}),
+        ),
+    ] {
+        let request = Request::post(uri)
+            .header("content-type", "application/json")
+            .body(Body::from(payload.to_string()))
+            .unwrap();
+        let (status, body) = call(state, request).await;
+        assert_eq!(status, StatusCode::OK, "{body:?}");
+    }
+}
+
 #[tokio::test]
 async fn move_preserves_the_source_on_refusal_and_learns_after_success() {
     if tls_material().is_none() {
@@ -869,11 +906,11 @@ async fn move_preserves_the_source_on_refusal_and_learns_after_success() {
     let state = &scenario.state;
     let store = state.store();
     let before = store.get_message("perso", "INBOX", 1).unwrap().unwrap();
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let mut settings = state.decision_config().unwrap();
-    settings.rspamd_enabled = true;
-    settings.rspamd_url = format!("http://{}", listener.local_addr().unwrap());
-    state.save_decision_config(&settings).unwrap();
+    // The extension only accepts its fixed loopback controller. Never send test mail to a real one.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:11334")
+        .await
+        .expect("le test exige le port du contrôleur Rspamd libre sur 127.0.0.1:11334");
+    enable_spam_learning(state).await;
     let (tx, mut learned) = tokio::sync::mpsc::unbounded_channel();
     let router = Router::new().route(
         "/learnspam",

@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { Blocks } from "lucide-react";
+import * as extensionSettings from "@/extensions/settings";
 import { DesktopSettings } from "@/desktop/settings";
 import { MailStoreProvider } from "@/lib/store";
 import { PlanningProvider } from "@/lib/planning-store";
@@ -27,7 +29,6 @@ const GROUPS = [
   "Apparence",
   "Synchronisation",
   "Sécurité",
-  "Anti-spam",
   "IA",
   "Nettoyage",
   "MCP",
@@ -40,11 +41,10 @@ const GROUP_SECTIONS: Record<string, string[]> = {
   Apparence: ["Apparence", "Modules", "Kanban"],
   Synchronisation: ["Synchronisation", "Calendriers", "Notifications"],
   Sécurité: ["Sécurité & PGP"],
-  "Anti-spam": ["Anti-spam & phishing"],
   IA: ["Intelligence artificielle", "Résumés", "Suggestions de tâches"],
   Nettoyage: ["Nettoyage intelligent"],
   MCP: ["Serveurs MCP"],
-  Application: ["Raccourcis clavier", "Mise à jour", "Sauvegarde", "À propos"],
+  Application: ["Extensions", "Raccourcis clavier", "Mise à jour", "Sauvegarde", "À propos"],
 };
 
 const SECTIONS = [
@@ -60,12 +60,12 @@ const SECTIONS = [
   { label: "Calendriers", anchor: "reglages-calendriers" },
   { label: "Notifications", anchor: "reglages-notifications" },
   { label: "Sécurité & PGP", anchor: "reglages-securite" },
-  { label: "Anti-spam & phishing", anchor: "reglages-antispam" },
   { label: "Intelligence artificielle", anchor: "reglages-ia" },
   { label: "Résumés", anchor: "reglages-resumes" },
   { label: "Suggestions de tâches", anchor: "reglages-taches-ia" },
   { label: "Nettoyage intelligent", anchor: "reglages-nettoyage" },
   { label: "Serveurs MCP", anchor: "reglages-assistant" },
+  { label: "Extensions", anchor: "reglages-extensions" },
   { label: "Raccourcis clavier", anchor: "reglages-clavier" },
   { label: "Mise à jour", anchor: "reglages-mise-a-jour" },
   { label: "Sauvegarde", anchor: "reglages-sauvegarde" },
@@ -159,6 +159,34 @@ describe("Réglages · sommaire groupé", () => {
 });
 
 describe("Réglages · une page à la fois", () => {
+  it("recherche une extension active et ne la rouvre pas après sa disparition", () => {
+    const entry = {
+      id: "extension:test", label: "Mon outil", icon: Blocks, hint: "Extension · Auteur", keywords: "réponses",
+    } as const;
+    const sections = [entry];
+    vi.spyOn(extensionSettings, "useExtensionSettings").mockReturnValue({
+      sections,
+      shop: (open) => <button onClick={() => open(entry.id)}>Ouvrir mon outil</button>,
+      panel: (_, manage) => <button onClick={manage}>Gérer mon outil</button>,
+    });
+    renderSettings();
+    const groups = within(nav()).getAllByRole("group").map((group) => group.getAttribute("aria-label"));
+    expect(groups[groups.indexOf("Sécurité") + 1]).toBe("Extensions actives");
+    expect(within(compactNav()).getByRole("option", { name: entry.label })).toBeTruthy();
+    fireEvent.change(search(), { target: { value: "reponses" } });
+    fireEvent.keyDown(search(), { key: "Enter" });
+    expect(mountedAnchors()).toEqual([`reglages-${entry.id}`]);
+    fireEvent.click(screen.getByText("Gérer mon outil"));
+    fireEvent.click(screen.getByText("Ouvrir mon outil"));
+    expect(screen.getByText("Gérer mon outil")).toBeTruthy();
+    sections.pop();
+    fireEvent.change(search(), { target: { value: "x" } });
+    expect(mountedAnchors()).toEqual(["reglages-extensions"]);
+    sections.push(entry);
+    fireEvent.change(search(), { target: { value: "" } });
+    expect(mountedAnchors()).toEqual(["reglages-extensions"]);
+  });
+
   it("ne monte que la section active, Comptes au départ", () => {
     renderSettings();
 

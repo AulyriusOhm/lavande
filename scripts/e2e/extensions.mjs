@@ -1,0 +1,202 @@
+// Exécuter avec un checkout de lavande-ext et un démon de développement déjà compilé.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { createServer } from "vite";
+import { launchBrowser, startDaemon } from "./lib.mjs";
+
+const sdk = resolve(process.env.LAVANDE_EXT_DIR ?? "../lavande-ext", "scripts/sdk.mjs");
+const dir = mkdtempSync(join(tmpdir(), "lavande-ext-e2e-"));
+function cli(...args) {
+  return execFileSync(process.execPath, [sdk, ...args], { cwd: dir, encoding: "utf8" }).trim();
+}
+function createPackages() {
+  cli("keygen", "--key", "test.pem");
+  const path = join(dir, cli("init", "salutation"));
+  const manifest = JSON.parse(readFileSync(path, "utf8"));
+  return ["1.0.0", "1.1.0"].map((version) => {
+    manifest.version = version;
+    manifest.panel.template = `Bonjour {input} ! (${version})`;
+    writeFileSync(path, JSON.stringify(manifest));
+    return join(dir, cli("pack", "extensions/salutation", "--key", "test.pem"));
+  });
+}
+
+async function exercise(page, mode, files) {
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const card = (name) => page.getByRole("article").filter({ has: page.getByRole("heading", { name, exact: true }) });
+  const mobile = mode === "app";
+  const active = page.getByRole("group", { name: "Extensions actives", exact: true });
+  const entry = (name) => mobile
+    ? page.getByRole("button", { name: new RegExp(`^${name}`) })
+    : active.getByRole("button", { name, exact: true });
+  const open = (name) => card(name).getByRole("button", { name: "Ouvrir les réglages", exact: true });
+  const manage = button("Gérer l’extension");
+  const threshold = page.getByRole("spinbutton", { name: "Seuil de spam" });
+  const token = page.getByLabel("Jeton API dédié");
+  const input = page.locator('textarea[name="input"]');
+  function panelField(name) {
+    if (name === spam) return threshold;
+    if (name === "Umbra") return token;
+    return input;
+  }
+  async function checkWidth() {
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  async function checkPanel(name) {
+    await page.getByRole("heading", { level: mobile ? 1 : 2, name, exact: true }).waitFor();
+    await manage.waitFor();
+    await panelField(name).waitFor();
+    assert.equal(await page.getByRole("article").count(), 0);
+    await checkWidth();
+  }
+  async function backToShop(name) {
+    await manage.click();
+    await page.getByRole("button", { name: "Installées", exact: true, pressed: true }).waitFor();
+    await open(name).waitFor();
+    assert.equal(await panelField(name).count(), 0);
+    await checkWidth();
+  }
+  async function enable(name, before = spamRequests.length) {
+    const toggle = page.getByRole("switch", { name, exact: true });
+    await toggle.waitFor();
+    assert.equal(await toggle.getAttribute("aria-checked"), "false");
+    assert.equal(await open(name).count(), 0);
+    await toggle.click();
+    await button("Autoriser et activer").click();
+    await open(name).waitFor();
+    await checkWidth();
+    assert.equal(await panelField(name).count(), 0);
+    assert.equal(spamRequests.length, before);
+    await open(name).click();
+    await checkPanel(name);
+  }
+  async function checkMenu(name) {
+    if (mobile) await button("Retour aux réglages").click();
+    else await backToShop(name);
+    await entry(name).click();
+    await checkPanel(name);
+    await backToShop(name);
+  }
+  async function remove(name) {
+    await card(name).getByText("Supprimer", { exact: true }).click();
+    await button("Confirmer la suppression").click();
+    await card(name).waitFor({ state: "detached" });
+    await button("Découvrir").click();
+  }
+  await page.goto(`http://127.0.0.1:1439/?${mode}`);
+  const spam = "Anti-spam & phishing";
+  const spamRequests = [];
+  page.on("request", (req) => {
+    if (req.url().endsWith("/extensions/store/rspamd/actions")) spamRequests.push(req.postDataJSON().request.action);
+  });
+  await button("Réglages").first().click();
+  const extensions = page.getByRole("button", { name: /^Extensions/ }).first();
+  await extensions.waitFor();
+  assert.equal(await entry(spam).count(), 0);
+  await extensions.click();
+  await card("Umbra").waitFor();
+  await checkWidth();
+  if (process.env.LAVANDE_CAPTURE) await page.screenshot({ path: `${process.env.LAVANDE_CAPTURE}-${mode}.png` });
+  await card(spam).getByText("Installer", { exact: true }).click();
+  await enable(spam, 0);
+  assert.equal(await threshold.inputValue(), "6");
+  assert.ok(spamRequests.length && spamRequests.every((action) => action === "settings"));
+  const move = page.getByRole("switch", { name: "Déplacer vers Spam" });
+  assert.equal(await move.getAttribute("aria-checked"), "false");
+  await checkWidth();
+  if (process.env.LAVANDE_CAPTURE) await page.screenshot({ path: `${process.env.LAVANDE_CAPTURE}-rspamd-${mode}.png` });
+  await threshold.fill("8");
+  await move.click();
+  await button("Enregistrer").click();
+  await page.getByText("Réglages enregistrés.").waitFor();
+  await checkMenu(spam);
+  await threshold.waitFor({ state: "detached" });
+  await page.getByRole("switch", { name: spam, exact: true }).click();
+  await page.getByRole("switch", { name: spam, exact: true, checked: false }).waitFor();
+  await open(spam).waitFor({ state: "detached" });
+  if (mobile) {
+    await button("Retour aux réglages").click();
+    await extensions.waitFor();
+  }
+  await entry(spam).waitFor({ state: "detached" });
+  if (mobile) {
+    await extensions.click();
+    await button("Installées").click();
+  }
+  await enable(spam);
+  assert.equal(await threshold.inputValue(), "8");
+  assert.equal(await move.getAttribute("aria-checked"), "true");
+  assert.ok(!spamRequests.includes("probe"));
+  await backToShop(spam);
+  await button("Découvrir").click();
+  await card("Umbra").getByText("Installer", { exact: true }).click();
+  const reads = spamRequests.length;
+  await enable("Umbra");
+  await checkMenu("Umbra");
+  assert.equal(spamRequests.length, reads);
+  if (mobile) await button("Retour aux réglages").click();
+  await entry(spam).waitFor();
+  await entry("Umbra").waitFor();
+  await checkWidth();
+  if (process.env.LAVANDE_CAPTURE) await page.screenshot({ path: `${process.env.LAVANDE_CAPTURE}-menu-${mode}.png` });
+  await entry(spam).click();
+  await checkPanel(spam);
+  if (process.env.LAVANDE_CAPTURE) await page.screenshot({ path: `${process.env.LAVANDE_CAPTURE}-active-${mode}.png` });
+  assert.equal(await token.count(), 0);
+  await backToShop(spam);
+  await remove(spam);
+  await button("Installées").click();
+  await remove("Umbra");
+  await card("Majuscules ASCII").getByText("Installer", { exact: true }).click();
+  await enable("Majuscules ASCII");
+  await input.fill("café");
+  await button("Convertir").click();
+  await page.getByText("CAFé", { exact: true }).waitFor();
+  await checkMenu("Majuscules ASCII");
+  await remove("Majuscules ASCII");
+  for (const [i, file] of files.entries()) {
+    await page.getByLabel("Importer un fichier").setInputFiles(file);
+    await page.getByLabel(/J’ai vérifié la clé/).check();
+    await button("Installer le fichier").click();
+    await enable("salutation");
+    await input.fill("Léa");
+    await button("Rédiger").click();
+    await page.getByText(`Bonjour Léa ! (1.${i}.0)`, { exact: true }).waitFor();
+    await checkMenu("salutation");
+    if (!i) await button("Découvrir").click();
+  }
+  await remove("salutation");
+  console.log(`${mode} : Rspamd optionnel, Umbra, Wasm, import externe, mise à jour, nouveau consentement et suppression OK`);
+}
+
+let daemon, server, browser, page;
+try {
+  const files = createPackages();
+  daemon = await startDaemon({ port: 18873, bin: process.env.LAVANDE_MAILD });
+  process.env.MAIL_API = daemon.base;
+  process.env.LAVANDE_MAIL_DATA_DIR = daemon.dataDir;
+  process.env.VITE_MAIL_BACKEND = "demo";
+  server = await createServer({ cacheDir: join(dir, "vite"), server: { host: "127.0.0.1", port: 1439, strictPort: true } });
+  await server.listen();
+  browser = await launchBrowser();
+  for (const [mode, width, height] of [["desktop", 1366, 880], ["app", 360, 800]]) {
+    page = await browser.newPage({
+      viewport: { width, height }, isMobile: mode === "app", hasTouch: mode === "app",
+      reducedMotion: process.env.LAVANDE_CAPTURE ? "reduce" : "no-preference",
+    });
+    page.setDefaultTimeout(12_000);
+    await exercise(page, mode, files);
+    await page.close();
+  }
+} catch (error) {
+  if (page && !page.isClosed()) console.error((await page.locator("body").innerText()).slice(-1400));
+  throw error;
+} finally {
+  await browser?.close();
+  await server?.close();
+  await daemon?.stop();
+  rmSync(dir, { recursive: true, force: true });
+}

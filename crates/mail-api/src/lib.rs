@@ -14,12 +14,13 @@ pub mod dns;
 pub mod dto;
 pub mod error;
 pub mod events;
+pub mod extensions;
 pub mod llm;
 pub mod oauth_flow;
 pub mod pgp_keys;
 pub mod private_file;
 pub mod routes;
-pub mod rspamd;
+pub use extensions::rspamd;
 pub mod secrets;
 pub mod state;
 pub mod sync_secrets;
@@ -113,6 +114,7 @@ pub fn api_routes(state: Arc<AppState>) -> Router {
         .merge(routes::search::router())
         .merge(routes::sync::router())
         .merge(routes::events::router())
+        .merge(extensions::router())
         .merge(routes::zimbra::router())
         .with_state(state)
 }

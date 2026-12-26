@@ -238,6 +238,14 @@ describe("decision · catégorisation spam désactivée", () => {
     expect(decision.categoryProbs).toEqual({ spam: 0.95, important: 0.05 });
   });
 
+  it("applique uniquement le réglage de la source sans effacer l’alerte phishing", () => {
+    const spam = spamDecision();
+    const rspamd = { ...spam, source: "rspamd" as const, security: "phishing" as const };
+    expect(withoutSpamCategory(rspamd, true, false)).toMatchObject({ category: "info", security: "phishing" });
+    expect(withoutSpamCategory(rspamd, false, true)).toBe(rspamd);
+    expect(withoutSpamCategory(spam, false, true).category).toBe("info");
+  });
+
   it("garde la probabilité info déjà présente", () => {
     const decision = { ...spamDecision(), categoryProbs: { spam: 0.6, info: 0.35 } };
     expect(withoutSpamCategory(decision, false).categoryProbs).toEqual({ info: 0.35 });

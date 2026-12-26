@@ -357,41 +357,13 @@ describe("Réglages PC · Modèle de décision · Système 1", () => {
     );
   });
 
-  it("expose la catégorie Anti-spam & phishing hors IA et persiste les bascules Rspamd", async () => {
+  it("conserve la liste de confiance sans proposer Rspamd dans les réglages de base", () => {
     vi.stubEnv("VITE_MAIL_BACKEND", "demo");
-    const fetchMock = vi.fn(async (input: unknown) => {
-      if (String(input).endsWith("/pgp/keys")) return response({ keys: [] });
-      if (String(input).endsWith("/ai/rspamd/probe")) {
-        return response({
-          ok: true,
-          url: "http://127.0.0.1:11333",
-          controller_ok: true,
-          controller_url: "http://127.0.0.1:11334",
-          latency_ms: 3,
-          scored_count: 12,
-          spam_count: 2,
-          phishing_count: 1,
-          error: null,
-        });
-      }
-      return response([]);
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
+    vi.stubGlobal("fetch", vi.fn(async () => response([])));
     mount(<DesktopSettings />);
-    openSection("Anti-spam & phishing");
-
-    const toggle = screen.getByRole("switch", { name: /Activer la protection Rspamd/ });
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
-    await waitFor(() => expect(storedPrefs().decision).toMatchObject({ rspamdEnabled: false }));
-
-    fireEvent.click(toggle);
-    await waitFor(() => expect(storedPrefs().decision).toMatchObject({ rspamdEnabled: true }));
-
-    const moveToggle = screen.getByRole("switch", { name: /Déplacer automatiquement dans le dossier Spam/ });
-    expect(moveToggle.getAttribute("aria-checked")).toBe("true");
-    fireEvent.click(moveToggle);
-    await waitFor(() => expect(storedPrefs().decision).toMatchObject({ rspamdMoveToSpam: false }));
+    openSection("Intelligence artificielle");
+    expect(screen.getByLabelText("Expéditeur ou domaine de confiance")).toBeTruthy();
+    expect(screen.queryByText(/Anti-spam|Rspamd/i)).toBeNull();
   });
 });
 

@@ -181,6 +181,7 @@ export type LavandeBundle = {
 };
 
 export type ApiErrorKind =
+  | "extension"
   | "config"
   | "auth"
   | "imap"
@@ -757,13 +758,6 @@ export type ApiDecisionConfig = {
   notif_tags?: Record<string, boolean>;
   /** Corps des mails récents préchargés après la synchro (0 à 500, 0 = jamais). */
   preload_body_count?: number;
-  /** Anti-spam & phishing Rspamd local (opt-in). */
-  rspamd_enabled?: boolean;
-  rspamd_url?: string;
-  rspamd_threshold?: number;
-  rspamd_move_to_spam?: boolean;
-  rspamd_phishing_alerts?: boolean;
-  rspamd_learn_on_move?: boolean;
 };
 
 export type ApiRspamdProbeReply = {
@@ -779,6 +773,7 @@ export type ApiRspamdProbeReply = {
 };
 
 export type ApiDecisionPublicConfig = ApiDecisionConfig & {
+  readonly rspamd_enabled?: boolean;
   has_api_key: boolean;
   ready: boolean;
 };
@@ -1169,6 +1164,7 @@ export async function apiToken(): Promise<string> {
 }
 
 const KINDS: readonly ApiErrorKind[] = [
+  "extension",
   "config",
   "auth",
   "imap",
@@ -1766,13 +1762,6 @@ export const mailApi = {
       method: "POST",
       body: input,
       timeout: AI_TIMEOUT,
-    }),
-
-  rspamdProbe: (input: { url?: string; threshold?: number } = {}) =>
-    request<ApiRspamdProbeReply>("/ai/rspamd/probe", {
-      method: "POST",
-      body: input,
-      timeout: 30_000,
     }),
 
   decisionDecide: (input: ApiDecisionDecideInput, signal?: AbortSignal) =>

@@ -3,16 +3,18 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use lavande_mail::config::AccountConfig;
 use lavande_mail::imap::{self, SelectedMutation};
 use lavande_mail::model::{FolderRole, Message};
-use lavande_mail::store::{MailDecision, Mutation, Store};
+use lavande_mail::store::{MailDecision, Mutation};
 use reqwest::header::CONTENT_TYPE;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
+use tokio::sync::RwLockReadGuard;
 
 use crate::decision::{self, DecisionConfig};
 use crate::error::ApiError;
@@ -81,7 +83,7 @@ struct CheckReply {
     symbols: HashMap<String, serde_json::Value>,
 }
 
-/// Résultat d'une sonde `/api/ai/rspamd/probe` : état des workers normal
+/// Résultat du test manuel de l’extension : état des workers normal
 /// (`:11333`) et contrôleur (`:11334`), latence et compteurs en base.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RspamdProbeResponse {
@@ -96,16 +98,33 @@ pub struct RspamdProbeResponse {
     pub error: Option<String>,
 }
 
+// Une seule opération par garde : laisser passer une révocation en attente
+// avant de relire la configuration, sans jamais reprendre le verrou en lecture.
+async fn permit(state: &AppState) -> Result<(RwLockReadGuard<'_, ()>, DecisionConfig), ApiError> {
+    let guard = state.rspamd_gate.read().await;
+    let settings = state.decision_config()?;
+    if !settings.rspamd_enabled || settings.rspamd_url != "http://127.0.0.1:11333" {
+        return Err(ApiError::bad_request(
+            KIND,
+            "Extension Rspamd inactive ou mal configurée",
+        ));
+    }
+    Ok((guard, settings))
+}
+
 /// Teste la connectivité Rspamd (`GET /ping` sur le worker normal et le worker
 /// contrôleur) et renvoie les compteurs de mails scorés en base.
-pub async fn probe(store: &Store, url: &str, threshold: f64) -> RspamdProbeResponse {
-    let base = url.trim().trim_end_matches('/').to_string();
+pub async fn probe(state: &AppState) -> Result<RspamdProbeResponse, ApiError> {
+    let (_guard, settings) = permit(state).await?;
+    let base = settings.rspamd_url;
     let ctrl = controller_url(&base);
-    let (scored_count, spam_count, phishing_count) =
-        store.spam_stats(threshold).unwrap_or((0, 0, 0));
+    let (scored_count, spam_count, phishing_count) = state
+        .store()
+        .spam_stats(settings.rspamd_threshold)
+        .unwrap_or((0, 0, 0));
 
     let Ok(client) = http_client() else {
-        return RspamdProbeResponse {
+        return Ok(RspamdProbeResponse {
             ok: false,
             url: base,
             controller_ok: false,
@@ -115,18 +134,25 @@ pub async fn probe(store: &Store, url: &str, threshold: f64) -> RspamdProbeRespo
             spam_count,
             phishing_count,
             error: Some("Client HTTP indisponible".to_string()),
-        };
+        });
     };
 
-    let started = Instant::now();
-    let (ok, error) = match ping_worker(&client, &base).await {
-        Ok(()) => (true, None),
-        Err(err) => (false, Some(err)),
+    let (worker, controller) = tokio::join!(
+        async {
+            let started = Instant::now();
+            ping_worker(&client, &base)
+                .await
+                .map(|()| started.elapsed().as_millis() as u64)
+        },
+        ping_worker(&client, &ctrl)
+    );
+    let (ok, latency_ms, error) = match worker {
+        Ok(ms) => (true, Some(ms), None),
+        Err(err) => (false, None, Some(err)),
     };
-    let latency_ms = ok.then(|| u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
-    let controller_ok = ping_worker(&client, &ctrl).await.is_ok();
+    let controller_ok = controller.is_ok();
 
-    RspamdProbeResponse {
+    Ok(RspamdProbeResponse {
         ok,
         url: base,
         controller_ok,
@@ -136,7 +162,7 @@ pub async fn probe(store: &Store, url: &str, threshold: f64) -> RspamdProbeRespo
         spam_count,
         phishing_count,
         error,
-    }
+    })
 }
 
 async fn ping_worker(client: &Client, base: &str) -> Result<(), String> {
@@ -149,11 +175,10 @@ async fn ping_worker(client: &Client, base: &str) -> Result<(), String> {
     if !response.status().is_success() {
         return Err(format!("{endpoint} a répondu {}", response.status()));
     }
-    let body = response
-        .text()
+    let body = super::services::read_limited(response, 1024)
         .await
-        .map_err(|err| format!("réponse interrompue : {err}"))?;
-    if body.trim().eq_ignore_ascii_case("pong") {
+        .map_err(|_| "Réponse de la sonde invalide.")?;
+    if body.trim_ascii().eq_ignore_ascii_case(b"pong") {
         Ok(())
     } else {
         Err(format!("réponse inattendue de {endpoint}"))
@@ -161,8 +186,10 @@ async fn ping_worker(client: &Client, base: &str) -> Result<(), String> {
 }
 
 /// Client du scoring et de l'apprentissage.
-pub fn http_client() -> Result<Client, ApiError> {
+fn http_client() -> Result<Client, ApiError> {
     Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(CHECK_TIMEOUT)
         .build()
         .map_err(|error| ApiError::internal(KIND, format!("client HTTP : {error}")))
@@ -171,7 +198,7 @@ pub fn http_client() -> Result<Client, ApiError> {
 /// Note un message : POST de ses octets bruts sur `/checkv2`, accompagné de
 /// `Pass: all` (évite que Rspamd court-circuite les règles sur `127.0.0.1`) et
 /// des en-têtes `IP`/`From`/`Rcpt` extraits du brut pour SPF/DNSBL/DMARC.
-pub async fn check(client: &Client, url: &str, raw: &[u8]) -> Result<RspamdVerdict, ApiError> {
+async fn check(client: &Client, url: &str, raw: &[u8]) -> Result<RspamdVerdict, ApiError> {
     let endpoint = format!("{}/checkv2", url.trim_end_matches('/'));
     let headers = extract_check_headers(raw);
     let mut request = client
@@ -192,16 +219,13 @@ pub async fn check(client: &Client, url: &str, raw: &[u8]) -> Result<RspamdVerdi
             ApiError::transport(KIND, format!("{endpoint} injoignable : {error}"))
         })?;
     let status = response.status();
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|error| ApiError::transport(KIND, format!("réponse interrompue : {error}")))?;
     if !status.is_success() {
         return Err(ApiError::gateway(
             KIND,
             format!("{endpoint} a répondu {status}"),
         ));
     }
+    let bytes = super::services::read_limited(response, 1024 * 1024).await?;
     let reply: CheckReply = serde_json::from_slice(&bytes).map_err(|error| {
         ApiError::gateway(KIND, format!("verdict illisible sur {endpoint} : {error}"))
     })?;
@@ -216,12 +240,7 @@ pub async fn check(client: &Client, url: &str, raw: &[u8]) -> Result<RspamdVerdi
 /// Envoie un message brut à `/learnspam` ou `/learnham` pour entraîner le
 /// classifieur bayésien de Rspamd. Sur une installation standard, le worker
 /// contrôleur écoute sur `:11334` quand le worker normal est sur `:11333`.
-pub async fn learn(
-    client: &Client,
-    url: &str,
-    kind: LearnKind,
-    raw: &[u8],
-) -> Result<(), ApiError> {
+async fn learn(client: &Client, url: &str, kind: LearnKind, raw: &[u8]) -> Result<(), ApiError> {
     let base = controller_url(url);
     let endpoint = format!("{}{}", base.trim_end_matches('/'), kind.path());
     let response = client
@@ -270,6 +289,13 @@ pub fn learn_direction(
     }
 }
 
+async fn learning_permit(state: &AppState) -> Option<(RwLockReadGuard<'_, ()>, String)> {
+    let (guard, settings) = permit(state).await.ok()?;
+    settings
+        .rspamd_learn_on_move
+        .then_some((guard, settings.rspamd_url))
+}
+
 /// Prépare un lot d'apprentissage en relisant les octets bruts sur la session
 /// IMAP déjà sélectionnée et validée (avant le `MOVE`), si Rspamd est activé et que
 /// le déplacement correspond à un signal spam/ham. Best-effort : une erreur ne
@@ -281,18 +307,11 @@ pub async fn fetch_raw_for_learning(
     from_path: &str,
     to_path: &str,
     uids: &[u32],
-) -> Option<(LearnKind, String, Vec<Vec<u8>>)> {
+) -> Option<(LearnKind, Vec<Vec<u8>>)> {
     if uids.is_empty() {
         return None;
     }
-    let settings = state.decision_config().ok()?;
-    if !settings.rspamd_enabled || !settings.rspamd_learn_on_move {
-        return None;
-    }
-    let url = settings.rspamd_url.trim().to_string();
-    if url.is_empty() {
-        return None;
-    }
+    let (guard, _) = learning_permit(state).await?;
     let from_role = state
         .store()
         .get_folder(account_id, from_path)
@@ -307,8 +326,10 @@ pub async fn fetch_raw_for_learning(
         .map(|f| f.role);
     let kind = learn_direction(from_role, to_role)?;
 
+    drop(guard);
     let mut raws = Vec::new();
     for &uid in uids.iter().take(MAX_LEARN_BATCH) {
+        let (_guard, _) = learning_permit(state).await?;
         if let Ok(raw) = selected.fetch_raw(uid).await {
             if raw.len() <= MAX_SCORING_BYTES as usize {
                 raws.push(raw);
@@ -318,13 +339,13 @@ pub async fn fetch_raw_for_learning(
     if raws.is_empty() {
         None
     } else {
-        Some((kind, url, raws))
+        Some((kind, raws))
     }
 }
 
 /// Lance l'apprentissage Rspamd en tâche de fond (sans jamais retarder la
 /// réponse HTTP d'un déplacement).
-pub fn spawn_learn(kind: LearnKind, url: String, raws: Vec<Vec<u8>>) {
+pub fn spawn_learn(state: Arc<AppState>, kind: LearnKind, raws: Vec<Vec<u8>>) {
     if raws.is_empty() {
         return;
     }
@@ -333,6 +354,9 @@ pub fn spawn_learn(kind: LearnKind, url: String, raws: Vec<Vec<u8>>) {
             return;
         };
         for raw in raws {
+            let Some((_guard, url)) = learning_permit(&state).await else {
+                break;
+            };
             if let Err(error) = learn(&client, &url, kind, &raw).await {
                 if error.is_transient() {
                     tracing::warn!(
@@ -467,11 +491,7 @@ fn candidates_for_folder(
             if message.spam_score.is_some() || message.size > MAX_SCORING_BYTES {
                 return None;
             }
-            if decision::is_trusted_sender(
-                &message.from.email,
-                &settings.trusted_senders,
-                &settings.trusted_domains,
-            ) {
+            if trusted(settings, &message) {
                 return None;
             }
             Some(message)
@@ -495,10 +515,16 @@ fn find_spam_folder(state: &AppState, account_id: &str) -> Option<String> {
 struct ScoringContext<'a> {
     state: &'a AppState,
     config: &'a AccountConfig,
-    settings: &'a DecisionConfig,
     client: &'a reqwest::Client,
-    url: &'a str,
     spam_folder: Option<&'a str>,
+}
+
+fn trusted(settings: &DecisionConfig, message: &Message) -> bool {
+    decision::is_trusted_sender(
+        &message.from.email,
+        &settings.trusted_senders,
+        &settings.trusted_domains,
+    )
 }
 
 /// Note les candidats d'un dossier sur une session IMAP **déjà sélectionnée**
@@ -513,13 +539,17 @@ async fn score_candidates_selected(
     let ScoringContext {
         state,
         config,
-        settings,
         client,
-        url,
         spam_folder,
     } = *ctx;
     for message in to_score {
         let uid = message.uid;
+        let Ok((fetch_guard, initial)) = permit(state).await else {
+            return false;
+        };
+        if trusted(&initial, &message) {
+            continue;
+        }
         let raw = match imap::fetch_raw_selected(session, uid).await {
             Ok(raw) => raw,
             Err(error) => {
@@ -533,6 +563,14 @@ async fn score_candidates_selected(
                 continue;
             }
         };
+        drop(fetch_guard);
+        let Ok((send_guard, settings)) = permit(state).await else {
+            return false;
+        };
+        if raw.len() > MAX_SCORING_BYTES as usize || trusted(&settings, &message) {
+            continue;
+        }
+        let url = &settings.rspamd_url;
         let verdict = match check(client, url, &raw).await {
             Ok(verdict) => verdict,
             Err(error) => {
@@ -576,11 +614,21 @@ async fn score_candidates_selected(
         let spam = is_spam(Some(verdict.score), settings.rspamd_threshold);
         let phishing = settings.rspamd_phishing_alerts && is_phishing(&verdict.symbols);
         if spam || phishing {
-            record_rspamd_decision(state, settings, &message, spam, phishing);
+            record_rspamd_decision(state, &settings, &message, spam, phishing);
         }
+        drop(send_guard);
         if spam && settings.rspamd_move_to_spam {
             if let Some(target_spam) = spam_folder {
                 if target_spam != folder_path {
+                    let Ok((_guard, current)) = permit(state).await else {
+                        return false;
+                    };
+                    if trusted(&current, &message)
+                        || !current.rspamd_move_to_spam
+                        || !is_spam(Some(verdict.score), current.rspamd_threshold)
+                    {
+                        continue;
+                    }
                     match imap::mutate(
                         session,
                         state.store(),
@@ -638,10 +686,6 @@ pub async fn score_new_uids_selected(
     if !settings.rspamd_enabled {
         return;
     }
-    let url = settings.rspamd_url.trim();
-    if url.is_empty() {
-        return;
-    }
     let to_score = candidates_for_folder(state, config, &settings, folder_path, uids);
     if to_score.is_empty() {
         return;
@@ -653,9 +697,7 @@ pub async fn score_new_uids_selected(
     let ctx = ScoringContext {
         state,
         config,
-        settings: &settings,
         client: &client,
-        url,
         spam_folder: spam_folder.as_deref(),
     };
     let scoring = score_candidates_selected(&ctx, session, folder_path, to_score);
@@ -683,10 +725,6 @@ pub async fn score_folders_batch(
     if !settings.rspamd_enabled {
         return;
     }
-    let url = settings.rspamd_url.trim();
-    if url.is_empty() {
-        return;
-    }
     let mut batches: Vec<(&str, Vec<Message>)> = Vec::new();
     for (folder_path, uids) in folders {
         let to_score = candidates_for_folder(state, config, &settings, folder_path, uids);
@@ -704,12 +742,13 @@ pub async fn score_folders_batch(
     let ctx = ScoringContext {
         state,
         config,
-        settings: &settings,
         client: &client,
-        url,
         spam_folder: spam_folder.as_deref(),
     };
     let scoring = async {
+        let Ok((guard, _)) = permit(state).await else {
+            return;
+        };
         let mut session = match imap::connect_with(config, state.tls()).await {
             Ok(session) => session,
             Err(error) => {
@@ -717,7 +756,11 @@ pub async fn score_folders_batch(
                 return;
             }
         };
+        drop(guard);
         for (folder_path, to_score) in batches {
+            let Ok((guard, _)) = permit(state).await else {
+                break;
+            };
             if let Err(error) = session.select(folder_path).await {
                 tracing::debug!(
                     account = %config.id,
@@ -727,6 +770,7 @@ pub async fn score_folders_batch(
                 );
                 continue;
             }
+            drop(guard);
             if !score_candidates_selected(&ctx, &mut session, folder_path, to_score).await {
                 break;
             }
@@ -1248,6 +1292,56 @@ mod tests {
             .await
             .expect("learnham");
         assert_eq!(hits.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn apprentissage_attend_le_store_et_refuse_sans_consentement() {
+        let directory = tempfile::tempdir().expect("répertoire temporaire");
+        let state = AppState::open_with(
+            directory.path(),
+            Default::default(),
+            Default::default(),
+            crate::secrets::SecretBackend::File,
+        )
+        .await
+        .expect("état");
+        let writer = state.rspamd_gate.write().await;
+        let pending = learning_permit(&state);
+        tokio::pin!(pending);
+        tokio::select! {
+            biased;
+            _ = &mut pending => panic!("lecture pendant une modification du consentement"),
+            _ = std::future::ready(()) => {}
+        }
+        drop(writer);
+        assert!(pending.await.is_none());
+    }
+
+    #[tokio::test]
+    async fn apprentissage_ne_transmet_pas_le_brut_apres_redirection() {
+        let router = Router::new()
+            .route(
+                "/learnspam",
+                post(|| async { axum::response::Redirect::temporary("/cible") }),
+            )
+            .route("/cible", post(|| async { StatusCode::OK }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("écoute");
+        let address = listener.local_addr().expect("adresse");
+        tokio::spawn(async move {
+            axum::serve(listener, router).await.expect("serveur");
+        });
+        let client = http_client().expect("client");
+        let error = learn(
+            &client,
+            &format!("http://{address}"),
+            LearnKind::Spam,
+            b"mail",
+        )
+        .await
+        .expect_err("redirection refusée");
+        assert!(error.message().contains("307"));
     }
 
     /// Un Rspamd qui répond autre chose qu'un JSON exploitable est une erreur,

@@ -67,6 +67,7 @@ const publicLlm = (hasKey = true, model = REMOTE_LLM.model) => ({
 
 const REMOTE_DECISION = {
   enabled: true,
+  rspamd_enabled: true,
   provider: "custom" as const,
   protocol: "systemone" as const,
   endpoint: "https://decision.example/v1",
@@ -252,12 +253,6 @@ describe("réglages IA · webmail", () => {
       recent_mail_count: 80,
       preload_body_count: 50,
       notif_tags: {},
-      rspamd_enabled: false,
-      rspamd_url: "http://127.0.0.1:11333",
-      rspamd_threshold: 6,
-      rspamd_move_to_spam: true,
-      rspamd_phishing_alerts: true,
-      rspamd_learn_on_move: true,
     });
 
     act(() => result.current.patchDecision({ apiKey: "nw-neuve" }));

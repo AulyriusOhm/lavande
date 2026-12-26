@@ -2,7 +2,7 @@
 
 Lavande fonctionne en **mode autonome** (l'application PC ou Android parle directement à vos boîtes IMAP/SMTP), mais peut aussi tourner en **mode Client–Serveur** sur une machine à vous (NAS, mini-PC, Raspberry Pi, VPS).
 
-En mode serveur, une seule instance `lavande-server` veille 24h/24 sur vos boîtes, calcule vos résumés et suggestions IA une seule fois, filtre le spam, met en cache vos calendriers et sert un **Webmail complet** auquel vos apps PC et Android s'appairent en un scan de QR code.
+En mode serveur, une seule instance `lavande-server` veille 24h/24 sur vos boîtes, calcule vos résumés et suggestions IA une seule fois, peut filtrer le spam avec l’extension Anti-spam & phishing, met en cache vos calendriers et sert un **Webmail complet** auquel vos apps PC et Android s'appairent en un scan de QR code.
 
 ---
 
@@ -84,8 +84,9 @@ docker compose --profile caddy --profile rspamd --profile ntfy up -d
 
 ### Anti-spam serveur (Rspamd + Valkey)
 
-Le profil `--profile rspamd` démarre **Rspamd** et **Valkey** sur le réseau interne Docker.
-Activez ensuite l'anti-spam dans le Webmail : **Réglages → Anti-spam & phishing**, URL `http://rspamd:11333`, seuil recommandé `6.0`.
+Le profil `--profile rspamd` démarre **Rspamd** et **Valkey**, mais n’active aucune analyse. Le conteneur Rspamd partage le réseau de `lavande` pour que l’adaptateur officiel puisse contacter la boucle locale (`127.0.0.1:11333`, contrôleur `:11334`). Ne publiez pas ces ports. Hors Docker, installez Rspamd sur la même machine que le serveur.
+
+Dans le webmail, ouvrez **Réglages → Extensions → Découvrir**, installez **Anti-spam & phishing**, puis activez-le dans **Installées**. Dans la nouvelle rubrique **Réglages → Anti-spam & phishing**, cliquez sur **Tester Rspamd**. Seuil initial : 6. Le classement automatique et l’apprentissage restent facultatifs. Les anciens réglages Rspamd n’activent pas l’extension. La désinstallation de l’extension ne désinstalle pas les services Docker.
 
 ### Notifications push instantanées Android (ntfy / UnifiedPush)
 
@@ -194,5 +195,5 @@ Placez ensuite un reverse proxy HTTPS (Caddy, Nginx via [`docker/nginx.conf.exam
 
 Le dépôt contient deux serveurs Rust distincts :
 
-- **`crates/lavande-server` (`lavande-server`, recommandé)** : le serveur tout-en-un documenté sur cette page — relève IMAP/SMTP 24h/24, Webmail, agenda, planification, IA, anti-spam Rspamd, appairage PC/Android, une seule base SQLite sans dépendance externe.
+- **`crates/lavande-server` (`lavande-server`, recommandé)** : le serveur tout-en-un documenté sur cette page — relève IMAP/SMTP 24h/24, Webmail, agenda, planification, IA, extension Rspamd facultative, appairage PC/Android, une seule base SQLite sans dépendance externe.
 - **`server/` (`lavande-sync`, historique / optionnel)** : ancien serveur dédié uniquement à la synchronisation chiffrée de bout en bout (E2EE) de la planification sur PostgreSQL ([`docs/SYNC.md`](./SYNC.md)). Il n'est **pas nécessaire** pour auto-héberger Lavande : utilisez `lavande-server`.

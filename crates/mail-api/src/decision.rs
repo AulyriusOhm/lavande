@@ -251,27 +251,26 @@ pub struct DecisionConfig {
     /// synchro (0 à 500, 0 = jamais) : le lecteur s'ouvre sans relecture IMAP.
     #[serde(default = "default_preload_body_count")]
     pub preload_body_count: usize,
-    /// Scoring anti-spam Rspamd sur les mails qui arrivent. Désactivé par
-    /// défaut : c'est l'hôte qui a un Rspamd à joindre, pas le poste.
-    #[serde(default)]
+    /// Valeurs effectives de l'extension, jamais lues ni écrites par la config IA.
+    #[serde(skip)]
     pub rspamd_enabled: bool,
-    #[serde(default = "default_rspamd_url")]
+    #[serde(skip, default = "default_rspamd_url")]
     pub rspamd_url: String,
     /// Score à partir duquel un message est tenu pour du spam : il coupe sa
     /// notification, le catégorise en spam et peut le déplacer vers le dossier
     /// Spam (sans jamais le supprimer).
-    #[serde(default = "default_rspamd_threshold")]
+    #[serde(skip, default = "default_rspamd_threshold")]
     pub rspamd_threshold: f64,
     /// Déplace automatiquement les spams détectés par Rspamd dans le dossier
     /// Spam (sans jamais supprimer aucun mail).
-    #[serde(default = "default_true")]
+    #[serde(skip)]
     pub rspamd_move_to_spam: bool,
     /// Remonte les symboles phishing Rspamd en alerte sécurité dans l'UI.
-    #[serde(default = "default_true")]
+    #[serde(skip, default = "default_true")]
     pub rspamd_phishing_alerts: bool,
     /// Entraîne Rspamd (`/learnspam` / `/learnham`) lors des déplacements vers
     /// ou hors du dossier Spam.
-    #[serde(default = "default_true")]
+    #[serde(skip)]
     pub rspamd_learn_on_move: bool,
 }
 
@@ -301,9 +300,9 @@ impl Default for DecisionConfig {
             rspamd_enabled: false,
             rspamd_url: default_rspamd_url(),
             rspamd_threshold: default_rspamd_threshold(),
-            rspamd_move_to_spam: true,
+            rspamd_move_to_spam: false,
             rspamd_phishing_alerts: true,
-            rspamd_learn_on_move: true,
+            rspamd_learn_on_move: false,
         }
     }
 }
@@ -392,8 +391,7 @@ pub fn apply_trust_rules(config: &DecisionConfig, sender_email: &str, decision: 
 /// En lecture seulement : les décisions stockées ne sont jamais réécrites, donc
 /// réactiver la catégorisation rend les libellés d'origine.
 pub fn neutralize_spam(config: &DecisionConfig, decision: &mut MailDecision) {
-    let keep_spam = config.spam_enabled || (config.rspamd_enabled && decision.source == "rspamd");
-    if keep_spam || decision.category != "spam" {
+    if config.spam_active_for(decision) || decision.category != "spam" {
         return;
     }
     decision.category = "info".to_string();
@@ -406,6 +404,14 @@ pub fn neutralize_spam(config: &DecisionConfig, decision: &mut MailDecision) {
 }
 
 impl DecisionConfig {
+    fn spam_active_for(&self, decision: &MailDecision) -> bool {
+        if decision.source == "rspamd" {
+            self.rspamd_enabled
+        } else {
+            self.spam_enabled
+        }
+    }
+
     pub fn normalized(mut self) -> Self {
         self.endpoint = self.endpoint.trim().to_string();
         self.model = self.model.trim().to_string();
@@ -461,6 +467,8 @@ impl DecisionConfig {
 pub struct PublicDecisionConfig {
     #[serde(flatten)]
     pub config: DecisionConfig,
+    #[serde(skip_deserializing)]
+    pub rspamd_enabled: bool,
     pub has_api_key: bool,
     pub ready: bool,
 }
@@ -1476,8 +1484,7 @@ pub async fn triage_message_with_timeout(
 /// pouvant signaler une intrusion), l'hameçonnage (`security == "phishing"`) et
 /// `urgency >= 2.0`. `All` notifie tout.
 pub fn should_notify(config: &DecisionConfig, decision: &MailDecision) -> bool {
-    let keep_spam = config.spam_enabled || (config.rspamd_enabled && decision.source == "rspamd");
-    let category = if !keep_spam && decision.category == "spam" {
+    let category = if !config.spam_active_for(decision) && decision.category == "spam" {
         "info"
     } else {
         decision.category.as_str()
@@ -2106,6 +2113,23 @@ mod tests {
         let mut promo = mail_decision("promo");
         neutralize_spam(&DecisionConfig::default(), &mut promo);
         assert_eq!(promo.category, "promo");
+    }
+
+    #[test]
+    fn disabled_rspamd_cannot_silence_notifications_even_with_ai_spam_enabled() {
+        let mut config = DecisionConfig {
+            spam_enabled: true,
+            notif_mode: NotifFilterMode::All,
+            ..Default::default()
+        };
+        let mut spam = mail_decision("spam");
+        spam.source = "rspamd".to_string();
+        assert!(should_notify(&config, &spam));
+        config.rspamd_enabled = true;
+        assert!(!should_notify(&config, &spam));
+        config.rspamd_enabled = false;
+        neutralize_spam(&config, &mut spam);
+        assert_eq!(spam.category, "info");
     }
 
     #[test]
