@@ -52,6 +52,8 @@ export type ComposeDraft = {
   references?: string[];
   /** Message du fil auquel ce brouillon répond : la cible, pas forcément le dernier. */
   replyTargetId?: string;
+  /** La fenêtre détachée ne charge pas forcément le message d’origine. */
+  umbraReply?: boolean;
 };
 
 /** 25 Mo par fichier, et autant pour l'ensemble : le démon encode tout en base64. */
@@ -167,15 +169,16 @@ export function baseDraft(account: string, pgpEncrypt: boolean, pgpSign: boolean
   return { to: "", cc: "", cci: "", subject: "", body: "", account, pgpEncrypt, pgpSign, includeSignature: true, threadId };
 }
 
-/**
- * En-têtes et citation d'une réponse à un message précis : la même règle pour
- * une réponse neuve et pour un brouillon réorienté vers un autre message.
- */
+export function replySubject(subject: string) {
+  return /^re\s*:/i.test(subject.trim()) ? subject : `Re: ${subject}`;
+}
+
+/** En-têtes et citation communs aux réponses neuves et aux brouillons réorientés. */
 export function replyFields(mail: Mail, all: boolean, self?: string) {
   return {
     to: replyRecipients(mail, all, self),
     cc: all ? (mail.cc ?? "") : "",
-    subject: /^re\s*:/i.test(mail.subject.trim()) ? mail.subject : `Re: ${mail.subject}`,
+    subject: replySubject(mail.subject),
     quoted: buildQuotedHtml(
       `Le ${mail.date ?? mail.time}, ${mail.name} a écrit :`,
       textToHtml(mail.body.join("\n")),
@@ -184,6 +187,7 @@ export function replyFields(mail: Mail, all: boolean, self?: string) {
     references: [...(mail.references ?? []), ...(mail.messageId ? [mail.messageId] : [])],
     threadId: mail.threadId ?? mail.id,
     replyTargetId: mail.id,
+    umbraReply: Boolean(mail.umbra),
   };
 }
 

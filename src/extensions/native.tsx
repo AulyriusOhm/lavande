@@ -31,7 +31,7 @@ export function NativePanel({ item, signal }: { item: Installed; signal: AbortSi
       <AntispamSettings invoke={invoke} signal={session} />
     </Suspense>
   );
-  if (panel.kind === "aliases") return <AliasesPanel invoke={invoke} />;
+  if (panel.kind === "aliases") return <AliasesPanel invoke={invoke} advanced={id === "umbra"} />;
   return (
     <form className="space-y-2" onSubmit={async (event) => {
       event.preventDefault();

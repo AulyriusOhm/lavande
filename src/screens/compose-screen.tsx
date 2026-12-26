@@ -42,6 +42,7 @@ import { ReplySuggestSheet, RewriteSheet } from "@/screens/assist-sheet";
 import { IconButton } from "@/components/ui/primitives";
 import { useFocusTrap } from "@/components/ui/modal-dialog";
 import { SignatureEditor } from "@/components/signature-editor";
+import { UmbraComposeButton } from "@/extensions/umbra-compose";
 import { isNativeShell, shellLayout } from "@/lib/native";
 import { useEscapeLayer } from "@/desktop/escape";
 import { useBackLayer } from "@/lib/back";
@@ -191,6 +192,7 @@ export function ComposeScreen({
   const {
     mailAccounts,
     mails,
+    openMail,
     openThread,
     saveToDrafts,
     mode,
@@ -207,6 +209,12 @@ export function ComposeScreen({
   const accountSignature = activeSignature(signatures, draft.account);
   const desktop = variant === "desktop";
   const sender = mailAccounts.find((entry) => entry.id === draft.account);
+  const umbraReply = useMemo(() => {
+    if (mode !== "api" || !draft.replyTargetId) return false;
+    if (draft.umbraReply) return true;
+    const matches = (mail: Mail) => mail.id === draft.replyTargetId && Boolean(mail.umbra);
+    return Boolean((openMail && matches(openMail)) || openThread?.messages.some(matches) || mails?.some(matches));
+  }, [mode, draft.replyTargetId, draft.umbraReply, openMail, openThread, mails]);
   const signatureDialog = useRef<HTMLDivElement>(null);
   const [signatureOpen, setSignatureOpen] = useState(false);
   useFocusTrap(signatureDialog, signatureOpen);
@@ -732,7 +740,7 @@ export function ComposeScreen({
       </div>
 
       <div className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto no-scrollbar", compact ? "px-3.5" : "px-5")}>
-        <div className="flex items-center gap-2 border-b border-line py-3">
+        <div className="flex flex-wrap items-center gap-2 border-b border-line py-3">
           <label htmlFor="compose-from" className="text-[12px] font-bold tracking-[0.1em] text-ink-muted uppercase">
             De
           </label>
@@ -751,6 +759,9 @@ export function ComposeScreen({
               </option>
             ))}
           </select>
+          {mode === "api" && !readOnly && !sent && !sending && !checkingGuard && (
+            <UmbraComposeButton reply={umbraReply} />
+          )}
         </div>
 
         <div className={cn("flex items-center gap-2 border-b border-line", compact ? "py-1.5" : "py-3")}>

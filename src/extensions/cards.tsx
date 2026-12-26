@@ -20,7 +20,9 @@ function Permissions({ manifest }: { manifest: Manifest }) {
   return (
     <ul className="space-y-1">
       {manifest.permissions.map((key) => (
-        <li key={key} className="flex items-start gap-2"><ShieldCheck aria-hidden className="mt-0.5 shrink-0 text-accent" size={16} />{access[key]}</li>
+        <li key={key} className="flex items-start gap-2"><ShieldCheck aria-hidden className="mt-0.5 shrink-0 text-accent" size={16} />{manifest.id === "umbra" && key === "remote_write"
+          ? "À votre demande : gérer les alias et leurs filtres, libérer des messages et envoyer du texte depuis un alias."
+          : access[key]}</li>
       ))}
     </ul>
   );

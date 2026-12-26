@@ -193,6 +193,8 @@ export type Mail = {
   bodyFetched?: boolean;
   name: string;
   email: string;
+  /** Indice non vérifié : replyTo est l’expéditeur décodé, jamais un destinataire implicite. */
+  umbra?: { id: string; email: string; replyTo?: string };
   to?: string;
   cc?: string;
   subject: string;

@@ -1,48 +1,44 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { Switch } from "@/components/ui/primitives";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { KeyRound } from "lucide-react";
 import { errorText } from "@/lib/api";
-import { defineExtension, type Invoke } from "./sdk";
-import { field, secondary as button } from "./styles";
+import { defineExtension } from "./sdk";
+import { field, primary } from "./styles";
+import type { AliasActions, AliasInvoke, Connection, Page } from "./umbra-api";
+import { AliasManager } from "./umbra-manager";
+import { useUmbraAction } from "./umbra-manager-action";
+import { invalidateUmbra } from "./use-umbra";
 
-type Alias = { id: string; email: string; active: boolean };
-type Connection = { destination: string; binding: string };
-type Page = Connection & {
-  provider: string;
-  capabilities: { llm_filter: boolean; quarantine: boolean; filter_logs: boolean };
-  aliases: Alias[];
-  page: number;
-  more: boolean;
-};
-export type AliasActions = {
-  status: { input: Record<string, never>; output: Connection | null };
-  connect: { input: { url: string; token: string }; output: Page };
-  disconnect: { input: { binding: string }; output: null };
-  list: { input: { binding: string; page: number }; output: Page };
-  set_active: { input: { binding: string; id: string; active: boolean }; output: Pick<Alias, "id" | "active"> };
-};
+export type { AliasActions } from "./umbra-api";
 
-export function AliasesPanel({ invoke }: { invoke: Invoke<AliasActions> }) {
-  const [connection, setConnection] = useState<Connection | null>();
-  const [page, setPage] = useState<Page>();
-  const [busy, setBusy] = useState(false);
+export function AliasesPanel({ invoke, advanced = false }: { invoke: AliasInvoke; advanced?: boolean }) {
+  const [connection, setConnection] = useState<Connection | Page | null>();
   const [error, setError] = useState("");
+  const { busy, run, feedback } = useUmbraAction();
+  const [pending, setPending] = useState(false);
+  const session = useMemo(() => {
+    if (!connection) return;
+    const request: AliasInvoke = async (action, input) => {
+      setPending(true);
+      try {
+        return await invoke(action, input);
+      } finally {
+        setPending(false);
+      }
+    };
+    return { binding: connection.binding, destination: connection.destination, invoke: request };
+  }, [connection, invoke]);
 
   useEffect(() => {
-    invoke("status", {}).then(setConnection)
-      .catch((reason) => setError(errorText(reason)));
-  }, [invoke]);
-
-  async function run(operation: () => Promise<void>) {
-    setBusy(true);
+    let current = true;
+    setConnection(undefined);
     setError("");
-    try {
-      await operation();
-    } catch (reason) {
-      setError(errorText(reason));
-    } finally {
-      setBusy(false);
-    }
-  }
+    invoke("status", {}).then((result) => {
+      if (current) setConnection(result);
+    }).catch((reason) => {
+      if (current) setError(errorText(reason));
+    });
+    return () => { current = false; };
+  }, [invoke]);
 
   function connect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -53,76 +49,36 @@ export function AliasesPanel({ invoke }: { invoke: Invoke<AliasActions> }) {
     const password = form.elements.namedItem("token");
     if (password instanceof HTMLInputElement) password.value = "";
     void run(async () => {
-      const result = await invoke("connect", { url, token });
-      setConnection({ destination: result.destination, binding: result.binding });
-      setPage(result);
+      setConnection(await invoke("connect", { url, token }));
+      if (advanced) invalidateUmbra();
     });
   }
 
-  function load(number: number) {
-    if (!connection) return;
-    void run(async () => setPage(await invoke("list", { binding: connection.binding, page: number })));
-  }
-
-  function toggle(current: Page, id: string, active: boolean) {
-    void run(async () => {
-      const changed = await invoke("set_active", { binding: current.binding, id, active });
-      setPage({ ...current, aliases: current.aliases.map((item) => item.id === changed.id ? { ...item, ...changed } : item) });
-    });
-  }
-
+  if (connection === undefined) return error ? <p role="alert">{error}</p> : <p role="status">Chargement…</p>;
   return (
-    <div className="space-y-3">
-      {connection === null && (
+    <fieldset className="min-w-0 space-y-3" disabled={busy || pending} aria-busy={busy || pending}>
+      {connection && session ? (
+        <AliasManager session={session} advanced={advanced} initialPage={"aliases" in connection ? connection : undefined}
+          disconnect={() => run(async () => {
+            await invoke("disconnect", { binding: connection.binding });
+            setConnection(null);
+            if (advanced) invalidateUmbra();
+          })} />
+      ) : (
         <form className="space-y-3" onSubmit={connect}>
-          <label className="block">Adresse du service HTTPS public (port 443)
-            <input name="url" type="url" required pattern="https://.+" placeholder="https://alias.exemple.fr" className={field} />
+          <label className="block font-semibold text-ink">Adresse du service HTTPS public (port 443)
+            <input name="url" type="url" required pattern="https://.+" placeholder="https://alias.exemple.fr"
+              autoCapitalize="none" spellCheck={false} className={`${field} mt-1 font-normal`} />
           </label>
-          <label className="block">Jeton API dédié
-            <input name="token" type="password" required autoComplete="off" className={field} />
+          <label className="block font-semibold text-ink">Jeton API dédié
+            <input name="token" type="password" required autoComplete="off" className={`${field} mt-1 font-normal`} />
           </label>
           <p>Vérifiez l’adresse avant l’envoi. Le jeton est conservé dans le coffre de Lavande après une connexion réussie.</p>
-          <button className={button} disabled={busy}>Connecter et afficher les alias</button>
+          <button className={primary}><KeyRound aria-hidden size={16} />Connecter et afficher les alias</button>
         </form>
       )}
-      {connection && (
-        <>
-          <p className="break-all font-semibold">{page && `${page.provider} · `}{connection.destination}</p>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" className={button} disabled={busy} onClick={() => load(page?.page ?? 1)}>
-              {page ? "Actualiser les alias" : "Afficher les alias"}
-            </button>
-            <button type="button" className={button} disabled={busy} onClick={() => run(async () => {
-              await invoke("disconnect", { binding: connection.binding });
-              setPage(undefined);
-              setConnection(null);
-            })}>Déconnecter et effacer le jeton</button>
-          </div>
-        </>
-      )}
-      {error && <p role="alert" className="text-red-600 dark:text-red-300">{error}</p>}
-      {(busy || (connection === undefined && !error)) && <p role="status">Chargement…</p>}
-      {page && (
-        <>
-          <p>{page.aliases.length ? "Désactiver un alias interrompt le transfert de ses messages." : "Aucun alias sur cette page."}</p>
-          <ul className="divide-y divide-line">
-            {page.aliases.map((alias) => (
-              <li key={alias.id} className="flex items-center justify-between gap-2 py-1">
-                <span className="min-w-0 break-all text-ink">{alias.email}</span>
-                <Switch checked={alias.active} disabled={busy} label={alias.email} onChange={(active) => toggle(page, alias.id, active)} />
-              </li>
-            ))}
-          </ul>
-          {(page.page > 1 || page.more) && (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <button type="button" className={button} disabled={busy || page.page === 1} onClick={() => load(page.page - 1)}>Précédente</button>
-              <span>Page {page.page}</span>
-              <button type="button" className={button} disabled={busy || !page.more} onClick={() => load(page.page + 1)}>Suivante</button>
-            </div>
-          )}
-        </>
-      )}
-    </div>
+      {feedback}
+    </fieldset>
   );
 }
 

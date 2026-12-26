@@ -182,6 +182,7 @@ export type LavandeBundle = {
 
 export type ApiErrorKind =
   | "extension"
+  | "alias_inactive"
   | "config"
   | "auth"
   | "imap"
@@ -239,6 +240,7 @@ export type ApiMessage = {
   in_reply_to: string | null;
   references: string[];
   from: ApiAddress;
+  umbra?: { id: string; email: string; reply_to?: string | null } | null;
   to: ApiAddress[];
   cc: ApiAddress[];
   subject: string;
@@ -1165,6 +1167,7 @@ export async function apiToken(): Promise<string> {
 
 const KINDS: readonly ApiErrorKind[] = [
   "extension",
+  "alias_inactive",
   "config",
   "auth",
   "imap",

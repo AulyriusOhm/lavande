@@ -38,6 +38,7 @@ export function useMailDecisions({ mode, phase, notify, readOnlyBlocked }: Optio
     mode === "demo" && DEMO_DECISIONS_ON ? buildDemoDecisions() : {},
   );
   const [rspamdEnabled, setRspamdEnabled] = useState(false);
+  const [serverConfig, setServerConfig] = useState<typeof prefs.decision | null>(null);
   // Garder les décisions brutes : la configuration peut arriver après le cache local.
   const decisions = useMemo(() => {
     const active = mode === "api" && rspamdEnabled;
@@ -160,6 +161,7 @@ export function useMailDecisions({ mode, phase, notify, readOnlyBlocked }: Optio
     if (mode !== "api" || phase !== "ready" || isComposeWindow()) return;
     let revision = 0;
     const reload = () => {
+      setServerConfig(null);
       const request = ++revision;
       void mailApi
         .decisionConfig()
@@ -167,6 +169,7 @@ export function useMailDecisions({ mode, phase, notify, readOnlyBlocked }: Optio
           if (request !== revision || typeof cfg?.ready !== "boolean") return;
           setDaemonDecisionReady(cfg.ready);
           setRspamdEnabled(cfg.rspamd_enabled === true);
+          if (cfg.thresholds) setServerConfig(fromApiDecisionConfig(cfg));
         })
         .catch(() => {});
     };
@@ -308,5 +311,6 @@ export function useMailDecisions({ mode, phase, notify, readOnlyBlocked }: Optio
   return {
     decisionPrefsRef, mergeDecisions, decisions, isDecisionReady, triagePendingKeys, trustSender,
     trustDomain, triageMails, decisionIndex, hasDecisionLayer, publishDecisionSync,
+    serverConfig: mode === "api" && phase === "ready" ? serverConfig : null,
   };
 }

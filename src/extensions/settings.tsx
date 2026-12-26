@@ -8,6 +8,7 @@ import { panels } from "./registry";
 import { access, compatible, PanelBoundary, setEnabled, type Contribution, type Entry } from "./sdk";
 import { panelIcons } from "./cards";
 import { NativePanel } from "./native";
+import { invalidateUmbra } from "./use-umbra";
 import { Shop, type ShopSection } from "./shop";
 import { snapshot, type Installed, type Mutation, type Snapshot } from "./store";
 import { card, subtle } from "./styles";
@@ -224,6 +225,9 @@ export function useExtensionSettings(): ExtensionNavigation {
       // Une écriture interrompue peut avoir modifié les droits sur le serveur.
       refresh(errorText(reason));
     } finally {
+      if (fileId === "umbra" || (body && "id" in body && body.id === "umbra") || body?.action === "remove_source") {
+        invalidateUmbra();
+      }
       if (!signal.aborted) setPending(undefined);
     }
   }

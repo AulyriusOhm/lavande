@@ -267,6 +267,7 @@ export function messageToMail(
   folderIndex?: ReadonlyMap<string, FolderRecord>,
 ): Mail {
   const body = bodyParagraphs(message.body_text);
+  const { umbra } = message;
   const record = folderIndex
     ? folderIndex.get(`${message.account_id}\u0000${message.folder_path}`)
     : records.find(
@@ -291,6 +292,9 @@ export function messageToMail(
     bodyFetched: body.length > 0 || Boolean(message.body_html),
     name: message.from.name?.trim() || message.from.email,
     email: message.from.email,
+    umbra: umbra?.id && umbra.email?.toLowerCase() === message.from.email.toLowerCase()
+      ? { id: umbra.id, email: umbra.email, ...(umbra.reply_to ? { replyTo: umbra.reply_to } : {}) }
+      : undefined,
     to: message.to.map((address) => address.email).join(", ") || undefined,
     cc: message.cc.map((address) => address.email).join(", ") || undefined,
     subject: message.subject || "(sans objet)",

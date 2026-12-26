@@ -22,7 +22,10 @@ const events = new Map(Object.entries({
   enable: "Activation", disable: "Désactivation", add_source: "Ajout de source", remove_source: "Retrait de source",
   refresh: "Actualisation", run: "Exécution", connect: "Connexion", disconnect: "Déconnexion",
   settings: "Consultation des réglages", save: "Enregistrement des réglages", probe: "Test de Rspamd",
-  list: "Consultation des alias", set_active: "Modification d’un alias", status: "État de la connexion",
+  list: "Consultation des alias", set_active: "État d’un alias", status: "État de la connexion",
+  inspect_alias: "Vérification d’un alias", domains: "Consultation des domaines", create: "Création d’un alias",
+  update_alias: "Description d’un alias", filter: "Consultation du filtre IA", save_filter: "Modification du filtre IA",
+  logs: "Consultation du journal de filtrage", release: "Sortie de quarantaine", send: "Envoi depuis un alias",
 }));
 
 function Journal({ audit, reload }: { audit: Log[]; reload: () => void }) {

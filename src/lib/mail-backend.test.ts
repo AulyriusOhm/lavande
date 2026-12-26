@@ -11,7 +11,7 @@ import {
   syncNotice,
 } from "@/lib/mail-backend";
 import type { FolderRecord } from "@/lib/mail-backend";
-import { mailFolderLabel } from "@/lib/mail";
+import { mailFolderLabel, replyRecipients } from "@/lib/mail";
 import type { ApiMessage } from "@/lib/api";
 import type { ComposeDraft } from "@/lib/draft";
 import { baseDraft } from "@/lib/draft";
@@ -180,6 +180,25 @@ describe("messageToMail", () => {
     body_html: null,
     attachments: [],
     ...over,
+  });
+
+  it("transmet l’indice Umbra sans changer le destinataire des réponses", () => {
+    const alias = { id: "al_1", email: "camille@test.fr" };
+    const umbra = { ...alias, reply_to: "sender@example.org" };
+    for (const body_text of [null, "Corps reçu"]) {
+      const mail = messageToMail(apiMessage({ umbra, body_text }), RECORDS);
+      expect(mail.umbra).toStrictEqual({ ...alias, replyTo: "sender@example.org" });
+      expect(mail.email).toBe(alias.email);
+      expect(replyRecipients(mail, false)).toBe(alias.email);
+      expect(replyRecipients(mail, true, "roman@test.fr")).toBe(alias.email);
+    }
+    expect(messageToMail(apiMessage({ umbra: alias }), RECORDS).umbra).toStrictEqual(alias);
+  });
+
+  it("ignore les métadonnées absentes ou étrangères à l’expéditeur", () => {
+    for (const umbra of [undefined, null, { id: "al_1", email: "other@test.fr" }]) {
+      expect(messageToMail(apiMessage({ umbra }), RECORDS).umbra).toBeUndefined();
+    }
   });
 
   it("joint les Cc comme les À", () => {

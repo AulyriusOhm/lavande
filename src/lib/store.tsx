@@ -33,6 +33,7 @@ import {
 } from "@/lib/prefs";
 import { usePlanning } from "@/lib/planning-store";
 import type { MailDecision } from "@/lib/decision";
+import { aliasAdvice, AliasDecisionContext } from "@/lib/alias-decisions";
 import { decisionDb } from "@/lib/decision-db";
 import { DEMO_DECISIONS_ON, DEMO_EXTRA_MAILS, DEMO_TOTP_ALERT } from "@/lib/demo-decisions";
 import { fromApiDecision } from "@/lib/triage";
@@ -2639,7 +2640,14 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     ],
   );
 
-  return <MailStoreContext.Provider value={value}>{children}</MailStoreContext.Provider>;
+  const { serverConfig } = decisionState;
+  const advice = useMemo(() => aliasAdvice(serverConfig && { mails: visibleMails, decisions, config: serverConfig }),
+    [visibleMails, decisions, serverConfig]);
+  return (
+    <MailStoreContext.Provider value={value}>
+      <AliasDecisionContext.Provider value={advice}>{children}</AliasDecisionContext.Provider>
+    </MailStoreContext.Provider>
+  );
 }
 
 export function useMailStore() {

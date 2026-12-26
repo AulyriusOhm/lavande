@@ -89,7 +89,8 @@ async function exercise(page, mode, files) {
   }
   const destination = "https://alias.example.invalid";
   const binding = "umbra-e2e";
-  const alias = { id: "al_1", email: "boutique@example.invalid", active: true };
+  const alias = { id: "al_1", email: "boutique@example.invalid", active: true, emails_forwarded: 32, emails_blocked: 4, emails_replied: 2, emails_sent: 1 };
+  const filter = { enabled: true, prompt: "Factures uniquement", on_error: "forward", threshold: 0.6, bypass_replies: true };
   const umbraRequests = [];
   const confirmation = Promise.withResolvers();
   await page.route(`${destination}/**`, (route) => {
@@ -106,8 +107,15 @@ async function exercise(page, mode, files) {
       case "list":
         return route.fulfill({ json: {
           destination, binding, provider: "Umbra", aliases: [alias], page: 1, more: false,
-          capabilities: { llm_filter: true, quarantine: false, filter_logs: false },
+          capabilities: { llm_filter: true, quarantine: true, filter_logs: true, compose: true },
         } });
+      case "filter":
+        return route.fulfill({ json: filter });
+      case "logs":
+        return route.fulfill({ json: { data: [{ id: "log_1", alias_id: alias.id, alias_address: alias.email,
+          subject: "Offre du mois", from: "promo@shop.invalid", received_at: "2026-12-24T11:00:00Z",
+          decision: "quarantined", llm_reason: "Publicité", releasable: true, released_at: null,
+        }], next_cursor: null } });
       case "set_active":
         await confirmation.promise;
         alias.active = request.active;
@@ -132,6 +140,21 @@ async function exercise(page, mode, files) {
     await email.waitFor();
     assert.equal(await token.count(), 0);
     await checkWidth();
+    await button(`Écrire avec ${alias.email}`).click();
+    await page.getByRole("dialog", { name: /Umbra/ }).waitFor();
+    await checkWidth();
+    await button("Fermer le message Umbra").click();
+    await button(`Détails de ${alias.email}`).click();
+    await button("Afficher le filtre IA").click();
+    assert.equal(await page.getByLabel("Consignes de transfert").inputValue(), filter.prompt);
+    await checkWidth();
+    if (process.env.LAVANDE_CAPTURE) await page.screenshot({ path: `${process.env.LAVANDE_CAPTURE}-umbra-${mode}.png` });
+    await button("Quarantaine").click();
+    await button("Libérer").click();
+    await button("Confirmer la libération").waitFor();
+    await checkWidth();
+    await button("Annuler").click();
+    await button("Alias").click();
     await toggle(alias.email, { checked: true }).click();
     await toggle(alias.email, { checked: true, disabled: true }).waitFor();
     confirmation.resolve();
@@ -145,6 +168,8 @@ async function exercise(page, mode, files) {
     assert.equal(await email.count(), 0);
     assert.deepEqual(umbraRequests.slice(before), [
       { action: "connect", url: destination, token: fakeToken },
+      { action: "filter", binding, id: alias.id },
+      { action: "logs", binding },
       { action: "set_active", binding, id: alias.id, active: false },
       { action: "list", binding, page: 1 },
       { action: "disconnect", binding },

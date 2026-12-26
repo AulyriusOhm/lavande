@@ -52,6 +52,7 @@ import { Avatar, IconButton } from "@/components/ui/primitives";
 import { BlurFade } from "@/components/ui/blur-fade";
 import { MailBody, MailBodyLoading, type MailSelectionContext } from "@/components/mail-body";
 import { MailRecipients } from "@/components/mail-recipients";
+import { UmbraReader } from "@/extensions/umbra-reader";
 import { MessageTags } from "@/components/message-tags";
 import { FolderLabelPills } from "@/components/folder-label-pills";
 import { PgpNotice, PgpStatusBadge } from "@/components/ui/pgp-badge";
@@ -474,6 +475,7 @@ export function MessageScreen({
             >
               <div className="px-3 pb-3">
                 {pgpBanner(message)}
+                {!readOnly && message.umbra && <UmbraReader mail={message} />}
                 {bodyFetching === message.id ? (
                   <MailBodyLoading className="mt-2" />
                 ) : message.body.length > 0 || message.html ? (
@@ -862,6 +864,7 @@ export function MessageScreen({
               : "flex-1 overflow-y-auto",
           )}
         >
+          {!readOnly && mail.umbra && <UmbraReader mail={mail} />}
           {mailPgp && (
             <div className="mb-3">
               <div className="flex items-center gap-2">
