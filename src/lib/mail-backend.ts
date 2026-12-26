@@ -33,6 +33,7 @@ export type FolderRecord = {
   path: string;
   name: string;
   role: FolderId;
+  uidValidity?: number;
   delimiter?: string | null;
   color?: string | null;
   textColor?: string | null;
@@ -73,6 +74,7 @@ export function toFolderRecord(folder: ApiFolder): FolderRecord {
     path: folder.path,
     name: folder.name,
     role: ROLE_TO_FOLDER[folder.role],
+    uidValidity: folder.uidvalidity,
     delimiter: folder.delimiter ?? null,
     color: folder.color ?? null,
     textColor: folder.text_color ?? null,
@@ -281,6 +283,7 @@ export function messageToMail(
     source: {
       accountId: message.account_id,
       folderPath: message.folder_path,
+      uidValidity: message.uidvalidity,
       uid: message.uid,
     },
     messageId: message.message_id ?? undefined,

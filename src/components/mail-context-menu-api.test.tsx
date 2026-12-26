@@ -144,7 +144,7 @@ describe("menu contextuel branché sur le démon", () => {
       expect(calls.find((call) => call.path.endsWith("/move"))).toEqual({
         path: `/api/accounts/${ALPHA}/move`,
         method: "POST",
-        body: { from_path: INBOX, uid: 7, to_path: ARCHIVE },
+        body: { from_path: INBOX, uidvalidity: 1, uid: 7, to_path: ARCHIVE },
       }),
     );
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -161,7 +161,7 @@ describe("menu contextuel branché sur le démon", () => {
       expect(calls.find((call) => call.path.endsWith("/flags"))).toEqual({
         path: `/api/accounts/${ALPHA}/flags`,
         method: "POST",
-        body: { folder_path: INBOX, uid: 7, unread: true, starred: false },
+        body: { folder_path: INBOX, uidvalidity: 1, uid: 7, unread: true, starred: false },
       }),
     );
   });

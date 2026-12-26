@@ -184,6 +184,7 @@ export type ApiErrorKind =
   | "config"
   | "auth"
   | "imap"
+  | "uidvalidity"
   | "smtp"
   | "tls"
   | "oauth"
@@ -691,49 +692,28 @@ export type ApiDiscovery = {
   reason?: string;
 };
 
-export type FlagsInput = {
+export type PurgeInput = {
   folder_path: string;
-  uid: number;
-  unread: boolean;
-  starred: boolean;
+  uidvalidity?: number;
 };
+
+export type DeleteInput = PurgeInput & { uid: number };
+export type FlagsInput = DeleteInput & Pick<ApiFlags, "unread" | "starred">;
 
 export type MoveInput = {
   from_path: string;
+  uidvalidity?: number;
   uid: number;
   to_path: string;
-};
-
-export type DeleteInput = {
-  folder_path: string;
-  uid: number;
-};
-
-export type PurgeInput = {
-  folder_path: string;
 };
 
 export type PurgeResult = {
   removed: number;
 };
 
-export type FlagsBulkInput = {
-  folder_path: string;
-  uids: number[];
-  unread: boolean;
-  starred: boolean;
-};
-
-export type MoveBulkInput = {
-  from_path: string;
-  uids: number[];
-  to_path: string;
-};
-
-export type DeleteBulkInput = {
-  folder_path: string;
-  uids: number[];
-};
+export type DeleteBulkInput = PurgeInput & { uids: number[] };
+export type FlagsBulkInput = DeleteBulkInput & Pick<ApiFlags, "unread" | "starred">;
+export type MoveBulkInput = Omit<MoveInput, "uid"> & { uids: number[] };
 
 export type ApiDecisionThresholds = {
   llm_escalate: number;
@@ -1192,6 +1172,7 @@ const KINDS: readonly ApiErrorKind[] = [
   "config",
   "auth",
   "imap",
+  "uidvalidity",
   "smtp",
   "tls",
   "oauth",

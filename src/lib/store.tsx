@@ -115,7 +115,7 @@ import {
 import { ApiError, mailApi, errorText, waitForOAuthSession } from "@/lib/api";
 import type { ApiMessage, LiveEvent } from "@/lib/api";
 import type { NewAccount } from "@/lib/api";
-import { dispatch, enqueue, hasQueuedFlags, isPendingRemoval, outboxGeneration, pendingFlagsOf, startOutbox, type OutboxJob } from "@/lib/outbox";
+import { isPendingRemoval, outboxGeneration, pendingFlagsOf, sendOrQueue, sourcePath, startOutbox, type OutboxJob } from "@/lib/outbox";
 import { listCacheKey, readListCache, scheduleWriteListCache } from "@/lib/offline-cache";
 import { createRefreshGate } from "@/lib/mailbox-refresh";
 import { useMailboxRecovery } from "@/lib/use-mailbox-recovery";
@@ -252,6 +252,20 @@ const PREVIEW_BATCH = 50;
 
 /** Ce qu'annonce une mutation que le réseau n'a pas pu transmettre. */
 const OUTBOX_NOTICE = "En attente de synchronisation";
+
+function mutationKey(mail: Mail): string {
+  return `${mail.id}\u0000${mail.source?.uidValidity ?? ""}`;
+}
+
+function sameMessage(a: Mail, b: Mail): boolean {
+  return a.id === b.id && a.source?.uidValidity === b.source?.uidValidity;
+}
+
+function withBody(entry: Mail, fetched: Mail): Mail {
+  if (!sameMessage(entry, fetched)) return entry;
+  const { folder, unread, starred, answered } = entry;
+  return { ...fetched, folder, unread, starred, answered };
+}
 
 function previewKeyOf(accountId: string, folderPath: string, uid: number): string {
   return `${accountId}\u0000${folderPath}\u0000${uid}`;
@@ -511,7 +525,7 @@ export type MailStoreValue = {
   setComposeTitle: (value: string) => void;
   notify: (message: string, action?: { label: string; run: () => void }) => void;
   dismissNotice: () => void;
-  toggleStar: (id: string) => void;
+  toggleStar: (target: Mail | string) => void;
   mailAction: (kind: "delete" | "archive" | "read", mail: Mail) => void;
   bulkMailAction: (kind: BulkKind, mails: Mail[], context?: "cleanup") => void | Promise<void>;
   moveToInbox: (mail: Mail) => void;
@@ -819,23 +833,24 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   const filterPendingRemovals = useCallback((list: Mail[], fetchEpoch: number): Mail[] => {
     const out: Mail[] = [];
     for (const mail of list) {
-      if (inFlightRemovalsRef.current.has(mail.id)) continue;
-      const removedAt = removedAtEpochRef.current.get(mail.id);
+      const key = mutationKey(mail);
+      if (inFlightRemovalsRef.current.has(key)) continue;
+      const removedAt = removedAtEpochRef.current.get(key);
       if (removedAt !== undefined && removedAt > fetchEpoch) continue;
       if (
         mail.source &&
-        isPendingRemoval(mail.source.accountId, mail.source.folderPath, mail.source.uid)
+        isPendingRemoval(mail.source.accountId, mail.source.folderPath, mail.source.uid, mail.source.uidValidity)
       ) {
         continue;
       }
       let next = mail;
       const queued = mail.source
-        ? pendingFlagsOf(mail.source.accountId, mail.source.folderPath, mail.source.uid)
+        ? pendingFlagsOf(mail.source.accountId, mail.source.folderPath, mail.source.uid, mail.source.uidValidity)
         : null;
       if (queued && (next.unread !== queued.unread || next.starred !== queued.starred)) {
         next = { ...next, unread: queued.unread, starred: queued.starred };
       }
-      const recent = flagsAtEpochRef.current.get(mail.id);
+      const recent = flagsAtEpochRef.current.get(key);
       if (recent && recent.epoch > fetchEpoch) {
         const u = recent.patch.unread ?? next.unread;
         const s = recent.patch.starred ?? next.starred;
@@ -843,7 +858,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
           next = { ...next, unread: u, starred: s };
         }
       }
-      const inFlight = inFlightFlagsRef.current.get(mail.id);
+      const inFlight = inFlightFlagsRef.current.get(key);
       if (inFlight) {
         const u = inFlight.patch.unread ?? next.unread;
         const s = inFlight.patch.starred ?? next.starred;
@@ -1699,15 +1714,27 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       folder,
       folderPath,
     );
-    const key = JSON.stringify([cacheKey, targets, revision]);
+    // La clé « tous les comptes » reste la même quand un compte est désactivé.
+    const readScopedCache = () => {
+      const cached = readListCache(cacheKey);
+      if (!cached) return null;
+      const allowed = new Set(targets.map(({ accountId, path }) => `${accountId}\u0000${path}`));
+      const mails = cached.mails.filter(({ source }) => {
+        if (!source) return false;
+        const path = `${source.accountId}\u0000${source.folderPath}`;
+        const generation = folderRecordIndex.get(path)?.uidValidity;
+        return allowed.has(path) && (!generation || source.uidValidity === generation);
+      });
+      if (mails.length === 0) return null;
+      return { at: cached.at, mails: filterPendingRemovals(mails, fetchEpoch) };
+    };
+    const listKey = JSON.stringify([cacheKey, targets]);
+    const key = `${revision}:${listKey}`;
     const previous = loadedPage.current;
     const append = previous?.key === key && previous.pages + 1 === pages;
-    if (!append && lastCacheKeyRef.current !== cacheKey) {
-      lastCacheKeyRef.current = cacheKey;
-      const warm = readListCache(cacheKey);
-      if (warm) {
-        setMails(filterPendingRemovals(warm.mails, fetchEpoch));
-      }
+    if (!append && lastCacheKeyRef.current !== listKey) {
+      lastCacheKeyRef.current = listKey;
+      setMails(readScopedCache()?.mails ?? []);
     }
     const start = append ? pages - 1 : 0;
     const count = pages - start;
@@ -1731,19 +1758,11 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
           return;
         }
         if (loaded.length === 0 && failed) {
-          /* Réseau muet : la dernière liste vue s'affiche, marquée hors-ligne. */
-          const cached = readListCache(cacheKey);
-          if (cached) {
-            setMails(filterPendingRemovals(cached.mails, fetchEpoch));
-            setHasMore(false);
-            setOfflineAt(cached.at);
-            notify(`Hors-ligne · dernière synchro ${clockOf(cached.at)}`);
-            return;
-          }
-          setMails([]);
+          const cached = readScopedCache();
+          setMails(cached?.mails ?? []);
           setHasMore(false);
-          notify(errorText(failed.reason));
-          setOfflineAt(null);
+          setOfflineAt(cached?.at ?? null);
+          notify(cached ? `Hors-ligne · dernière synchro ${clockOf(cached.at)}` : errorText(failed.reason));
           return;
         }
         loadedPage.current = failed ? null : { key, pages };
@@ -1769,7 +1788,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         }
         setMails(loadedMails);
         setOfflineAt(null);
-        scheduleWriteListCache(cacheKey, loadedMails);
+        if (!failed) scheduleWriteListCache(cacheKey, loadedMails);
         succeeded = true;
         const previewGroups = pendingPreviews(loadedMails, previewAttempts.current);
         if (previewGroups.length > 0) {
@@ -2152,22 +2171,40 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     setPages(pages + 1);
   }, [hasMore, threadsLoading, pages]);
 
+  // Un fil encore ouvert relancerait automatiquement le marquage lu refusé.
+  const closeStaleThread = useCallback((jobs: OutboxJob[]) => {
+    setOpenMail((current) => {
+      const source = current?.source;
+      if (!source) return current;
+      const stale = jobs.some((job) => job.accountId === source.accountId &&
+        job.payload.uidvalidity === source.uidValidity && sourcePath(job) === source.folderPath);
+      return stale ? null : current;
+    });
+  }, []);
+
   /** Rejeu des mutations en outbox : rafraîchit liste et compteurs sans écraser l'UI optimiste. */
   useEffect(() => {
     if (mode !== "api") return;
-    return startOutbox(() => setRevision((value) => value + 1));
-  }, [mode]);
+    return startOutbox(
+      (job, outcome) => {
+        if (outcome === "stale") closeStaleThread([job]);
+        if (outcome !== "sent") notify("Une action en attente n’a pas pu être appliquée. Vérifie le dossier.");
+        setRevision((value) => value + 1);
+      },
+      () => notify("Certaines anciennes actions en attente ont été annulées. Vérifie tes dossiers avant de les refaire."),
+    );
+  }, [closeStaleThread, mode, notify]);
 
   /** Mutation optimiste : un refus réseau met l'opération en outbox sans annuler l'UI. */
   const flagWrites = useRef(new Map<string, Promise<unknown>>());
   /** Sérialise les écritures de drapeaux (simples et groupées) d'un même dossier. */
   const serializedWrite = useCallback(
     <T,>(generation: number, job: OutboxJob, send: () => Promise<T>): Promise<T> => {
-      if (job.kind !== "flags" && job.kind !== "bulkFlags") return send();
-      const key = JSON.stringify([generation, job.accountId, job.payload.folder_path]);
+      const key = JSON.stringify([generation, job.accountId, sourcePath(job), job.payload.uidvalidity]);
       const writes = flagWrites.current;
       const previous = writes.get(key);
       const pending = previous ? previous.catch(() => undefined).then(send) : send();
+      if (job.kind !== "flags" && job.kind !== "bulkFlags") return pending;
       writes.set(key, pending);
       const cleanup = () => {
         if (writes.get(key) === pending) writes.delete(key);
@@ -2177,80 +2214,57 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     },
     [],
   );
-  const commit = useCallback(
-    (job: OutboxJob, onSent?: () => void, onSettled?: () => void) => {
-      const generation = outboxGeneration();
-      const send = async () => {
-        if (generation !== outboxGeneration()) {
-          onSettled?.();
-          return;
-        }
-        if (hasQueuedFlags(job)) {
-          enqueue(job);
-          onSettled?.();
-          return;
-        }
-        try {
-          await dispatch(job);
-        } catch {
-          if (generation !== outboxGeneration()) return onSettled?.();
-          enqueue(job);
-          onSettled?.();
-          notify(OUTBOX_NOTICE);
-          return;
-        }
-        onSettled?.();
-        if (generation === outboxGeneration()) onSent?.();
-      };
-      void serializedWrite(generation, job, send);
-    },
-    [notify, serializedWrite],
-  );
-
-  /** Version groupée : seules les requêtes refusées entrent dans l'outbox. */
   const commitAll = useCallback(
-    (jobs: OutboxJob[], onSent?: () => void, onSettled?: () => void) => {
+    async (jobs: OutboxJob[], onSent?: () => void, onSettled?: () => void) => {
       const generation = outboxGeneration();
-      return Promise.allSettled(
-        jobs.map((job) => serializedWrite(generation, job, () => dispatch(job))),
-      ).then((results) => {
-        if (generation !== outboxGeneration()) {
-          onSettled?.();
-          return false;
-        }
-        const failed = jobs.filter((_, index) => results[index].status === "rejected");
-        if (failed.length === 0) {
-          onSettled?.();
-          onSent?.();
-          return true;
-        }
-        for (const job of failed) enqueue(job);
-        onSettled?.();
+      const results = await Promise.all(
+        jobs.map((job) => serializedWrite(generation, job, () => sendOrQueue(job, generation))),
+      );
+      onSettled?.();
+      if (generation !== outboxGeneration()) return false;
+      if (results.includes("stale")) {
+        closeStaleThread(jobs.filter((_, index) => results[index] === "stale"));
+        notify("Le dossier a changé. Actualise-le avant de refaire l’action.");
+        setRevision((value) => value + 1);
+        return false;
+      }
+      if (results.includes("queued")) {
         notify(OUTBOX_NOTICE);
         return false;
-      });
+      }
+      onSent?.();
+      return true;
     },
-    [notify, serializedWrite],
+    [closeStaleThread, notify, serializedWrite],
+  );
+
+  const commit = useCallback(
+    (job: OutboxJob, onSent?: () => void, onSettled?: () => void) => {
+      void commitAll([job], onSent, onSettled);
+    },
+    [commitAll],
   );
 
   const flagsFor = useCallback(
     (mail: Mail, next: { unread: boolean; starred: boolean }) => {
       if (!mail.source) return;
       const source = mail.source;
-      beginFlag([mail.id], next);
+      const key = mutationKey(mail);
+      beginFlag([key], next);
       commit(
         {
           kind: "flags",
           accountId: source.accountId,
           payload: {
             folder_path: source.folderPath,
+            uidvalidity: source.uidValidity,
             uid: source.uid,
             unread: next.unread,
             starred: next.starred,
           },
         },
         undefined,
-        () => endFlag([mail.id]),
+        () => endFlag([key]),
       );
     },
     [beginFlag, commit, endFlag],
@@ -2264,6 +2278,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       (entry) =>
         entry.account === mail.account &&
         entry.threadId === mail.threadId &&
+        entry.source?.uidValidity === mail.source?.uidValidity &&
         (entry.source?.folderPath ?? entry.folder) === folderKey,
     );
     if (found.some((entry) => entry.id === mail.id)) return found;
@@ -2278,21 +2293,12 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     (targets: Mail[], nextUnread: boolean) => {
       const changed = targets.filter((entry) => entry.unread !== nextUnread);
       if (changed.length === 0) return;
-      const ids = new Set(changed.map((entry) => entry.id));
-      setMails((current) =>
-        current.map((entry) => (ids.has(entry.id) ? { ...entry, unread: nextUnread } : entry)),
-      );
-      setSearchResults((current) =>
-        current.map((entry) => (ids.has(entry.id) ? { ...entry, unread: nextUnread } : entry)),
-      );
-      setFullThread(
-        (current) =>
-          current?.map((entry) => (ids.has(entry.id) ? { ...entry, unread: nextUnread } : entry)) ??
-          null,
-      );
-      setOpenMail((current) =>
-        current && ids.has(current.id) ? { ...current, unread: nextUnread } : current,
-      );
+      const ids = new Set(changed.map(mutationKey));
+      const flag = (entry: Mail) => ids.has(mutationKey(entry)) ? { ...entry, unread: nextUnread } : entry;
+      setMails((current) => current.map(flag));
+      setSearchResults((current) => current.map(flag));
+      setFullThread((current) => current?.map(flag) ?? null);
+      setOpenMail((current) => current && flag(current));
       if (mode !== "api") return;
 
       const withSource = changed.filter((entry): entry is Mail & { source: MailSource } =>
@@ -2314,7 +2320,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         existingCount.count += 1;
         countDeltas.set(countKey, existingCount);
 
-        const groupKey = `${countKey}\u0000${entry.starred}`;
+        const groupKey = `${countKey}\u0000${entry.source.uidValidity}\u0000${entry.starred}`;
         const group = groups.get(groupKey) ?? {
           accountId: entry.source.accountId,
           folderPath: entry.source.folderPath,
@@ -2329,7 +2335,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         adjustCounts(entry.accountId, entry.folderPath, 0, delta * entry.count);
       }
 
-      const trackedIds = withSource.map((entry) => entry.id);
+      const trackedIds = withSource.map(mutationKey);
       beginFlag(trackedIds, { unread: nextUnread });
 
       const jobs: OutboxJob[] = [];
@@ -2341,6 +2347,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
             accountId: group.accountId,
             payload: {
               folder_path: group.folderPath,
+              uidvalidity: only.source.uidValidity,
               uid: only.source.uid,
               unread: nextUnread,
               starred: group.starred,
@@ -2353,6 +2360,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
               accountId: group.accountId,
               payload: {
                 folder_path: group.folderPath,
+                uidvalidity: part[0].source.uidValidity,
                 uids: part.map((item) => item.source.uid),
                 unread: nextUnread,
                 starred: group.starred,
@@ -2362,38 +2370,26 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      if (jobs.length === 1 && jobs[0].kind === "flags") {
-        commit(jobs[0], undefined, () => endFlag(trackedIds));
-      } else {
-        void commitAll(jobs, undefined, () => endFlag(trackedIds));
-      }
+      void commitAll(jobs, undefined, () => endFlag(trackedIds));
     },
-    [adjustCounts, beginFlag, commit, commitAll, endFlag, mode],
+    [adjustCounts, beginFlag, commitAll, endFlag, mode],
   );
 
   const toggleStar = useCallback(
-    (id: string) => {
+    (target: Mail | string) => {
       if (readOnlyBlocked()) return;
-      const mail =
-        mails.find((entry) => entry.id === id) ??
-        searchResults.find((entry) => entry.id === id) ??
-        fullThread?.find((entry) => entry.id === id) ??
-        (openMail?.id === id ? openMail : undefined);
-      setMails((current) =>
-        current.map((entry) => (entry.id === id ? { ...entry, starred: !entry.starred } : entry)),
-      );
-      setSearchResults((current) =>
-        current.map((entry) => (entry.id === id ? { ...entry, starred: !entry.starred } : entry)),
-      );
-      setOpenMail((current) =>
-        current && current.id === id ? { ...current, starred: !current.starred } : current,
-      );
-      setFullThread((current) =>
-        current?.map((entry) => (entry.id === id ? { ...entry, starred: !entry.starred } : entry)) ?? null,
-      );
-      const cached = bodyCacheRef.current.get(id);
-      if (cached) bodyCacheRef.current.set(id, { ...cached, starred: !cached.starred });
-      if (mode !== "api" || !mail) return;
+      const matches = (entry: Mail) => typeof target === "string" ? entry.id === target : sameMessage(entry, target);
+      const mail = mails.find(matches) ?? searchResults.find(matches) ?? fullThread?.find(matches) ??
+        (openMail && matches(openMail) ? openMail : undefined);
+      if (!mail) return;
+      const toggle = (entry: Mail) => sameMessage(entry, mail) ? { ...entry, starred: !entry.starred } : entry;
+      setMails((current) => current.map(toggle));
+      setSearchResults((current) => current.map(toggle));
+      setOpenMail((current) => current && toggle(current));
+      setFullThread((current) => current?.map(toggle) ?? null);
+      const cached = bodyCacheRef.current.get(mail.id);
+      if (cached) bodyCacheRef.current.set(mail.id, toggle(cached));
+      if (mode !== "api") return;
       flagsFor(mail, { unread: mail.unread, starred: !mail.starred });
     },
     [flagsFor, fullThread, mails, mode, openMail, readOnlyBlocked, searchResults],
@@ -2403,9 +2399,10 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     (mail: Mail, targetPath: string, doneMessage: string) => {
       if (!mail.source) return;
       const source = mail.source;
-      beginRemoval([mail.id]);
-      setMails((current) => current.filter((entry) => entry.id !== mail.id));
-      setOpenMail((current) => (current && current.id === mail.id ? null : current));
+      const key = mutationKey(mail);
+      beginRemoval([key]);
+      setMails((current) => current.filter((entry) => !sameMessage(entry, mail)));
+      setOpenMail((current) => (current && sameMessage(current, mail) ? null : current));
       advanceOpenMail(mail);
       adjustCounts(source.accountId, source.folderPath, -1, mail.unread ? -1 : 0);
       adjustCounts(source.accountId, targetPath, 1, mail.unread ? 1 : 0);
@@ -2413,13 +2410,13 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         {
           kind: "move",
           accountId: source.accountId,
-          payload: { from_path: source.folderPath, uid: source.uid, to_path: targetPath },
+          payload: { from_path: source.folderPath, uidvalidity: source.uidValidity, uid: source.uid, to_path: targetPath },
         },
         () => {
           notify(doneMessage);
           setRevision((value) => value + 1);
         },
-        () => endRemoval([mail.id]),
+        () => endRemoval([key]),
       );
     },
     [adjustCounts, advanceOpenMail, beginRemoval, commit, endRemoval, notify],
@@ -2488,22 +2485,23 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       if (mode === "api") {
         if (kind === "delete" && mail.folder === "trash" && mail.source) {
           const source = mail.source;
-          beginRemoval([mail.id]);
-          setMails((current) => current.filter((entry) => entry.id !== mail.id));
-          setOpenMail((current) => (current && current.id === mail.id ? null : current));
+          const key = mutationKey(mail);
+          beginRemoval([key]);
+          setMails((current) => current.filter((entry) => !sameMessage(entry, mail)));
+          setOpenMail((current) => (current && sameMessage(current, mail) ? null : current));
           advanceOpenMail(mail);
           adjustCounts(source.accountId, source.folderPath, -1, mail.unread ? -1 : 0);
           commit(
             {
               kind: "delete",
               accountId: source.accountId,
-              payload: { folder_path: source.folderPath, uid: source.uid },
+              payload: { folder_path: source.folderPath, uidvalidity: source.uidValidity, uid: source.uid },
             },
             () => {
               notify("Message supprimé définitivement");
               setRevision((value) => value + 1);
             },
-            () => endRemoval([mail.id]),
+            () => endRemoval([key]),
           );
           return;
         }
@@ -2561,29 +2559,16 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       const cached = bodyCacheRef.current.get(mail.id);
-      if (cached && cached.pgp !== "encrypted") {
-        // Refresh LRU position
+      const applyBody = (body: Mail) => {
+        const merge = (entry: Mail) => withBody(entry, body);
+        setMails((current) => current.map(merge));
+        setOpenMail((current) => current && merge(current));
+        setFullThread((current) => current?.map(merge) ?? null);
+      };
+      if (cached && sameMessage(mail, cached) && cached.pgp !== "encrypted") {
         bodyCacheRef.current.delete(mail.id);
         bodyCacheRef.current.set(mail.id, cached);
-        setMails((current) =>
-          current.map((entry) =>
-            entry.id === cached.id
-              ? { ...cached, folder: entry.folder, unread: entry.unread, starred: entry.starred, answered: entry.answered }
-              : entry,
-          ),
-        );
-        setOpenMail((current) =>
-          current && current.id === cached.id
-            ? { ...cached, folder: current.folder, unread: current.unread, starred: current.starred, answered: current.answered }
-            : current,
-        );
-        setFullThread((current) =>
-          current?.map((entry) =>
-            entry.id === cached.id
-              ? { ...cached, folder: entry.folder, unread: entry.unread, starred: entry.starred, answered: entry.answered }
-              : entry,
-          ) ?? null,
-        );
+        applyBody(cached);
         return;
       }
       const source = mail.source;
@@ -2592,6 +2577,10 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         .message(source.accountId, source.folderPath, source.uid)
         .then((message) => {
           const fetched = messageToMail(message, folderRecords, folderRecordIndex);
+          if (!sameMessage(mail, fetched)) {
+            notify("Le dossier a changé. Actualise-le avant de rouvrir le message.");
+            return;
+          }
           if (fetched.bodyFetched && fetched.pgp !== "encrypted") {
             const cache = bodyCacheRef.current;
             cache.delete(fetched.id);
@@ -2601,25 +2590,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
               if (oldest !== undefined) cache.delete(oldest);
             }
           }
-          setMails((current) =>
-            current.map((entry) =>
-              entry.id === fetched.id
-                ? { ...fetched, folder: entry.folder, unread: entry.unread, starred: entry.starred, answered: entry.answered }
-                : entry,
-            ),
-          );
-          setOpenMail((current) =>
-            current && current.id === fetched.id
-              ? { ...fetched, folder: current.folder, unread: current.unread, starred: current.starred, answered: current.answered }
-              : current,
-          );
-          setFullThread((current) =>
-            current?.map((entry) =>
-              entry.id === fetched.id
-                ? { ...fetched, folder: entry.folder, unread: entry.unread, starred: entry.starred, answered: entry.answered }
-                : entry,
-            ) ?? null,
-          );
+          applyBody(fetched);
         })
         .catch((error: unknown) => notify(`Corps du message indisponible · ${errorText(error)}`))
         .finally(() => setBodyFetching((current) => (current === mail.id ? null : current)));
@@ -2639,9 +2610,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       const cached = !mail.bodyFetched && mail.pgp !== "encrypted" ? bodyCacheRef.current.get(mail.id) : undefined;
-      const hydrated = cached
-        ? { ...cached, folder: mail.folder, unread: false, starred: mail.starred, answered: mail.answered }
-        : { ...mail, unread: false };
+      const hydrated = { ...(cached ? withBody(mail, cached) : mail), unread: false };
       setOpenMail(hydrated);
       setMessageOpenSeq((value) => value + 1);
       if (!demoReadOnly) {
@@ -2898,7 +2867,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
                 const byId = new Map<string, Mail>();
                 for (const mail of selection) {
                   for (const sibling of sameFolderThreadMails(mail, liveMails.current)) {
-                    byId.set(sibling.id, sibling);
+                    byId.set(mutationKey(sibling), sibling);
                   }
                 }
                 return [...byId.values()];
@@ -2908,9 +2877,9 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
           (mail) => mail[field] !== value && (mode !== "api" || mail.source !== undefined),
         );
         if (touched.length === 0) return;
-        const touchedIds = new Set(touched.map((mail) => mail.id));
+        const touchedIds = new Set(touched.map(mutationKey));
         const flag = (entry: Mail) =>
-          touchedIds.has(entry.id) ? { ...entry, [field]: value } : entry;
+          touchedIds.has(mutationKey(entry)) ? { ...entry, [field]: value } : entry;
         setMails((current) => current.map(flag));
         setSearchResults((current) => current.map(flag));
         setFullThread((current) => current?.map(flag) ?? null);
@@ -2930,7 +2899,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
           const source = mail.source;
           if (!source) continue;
           const preserved = mail[kept];
-          const key = `${source.accountId}\u0000${source.folderPath}\u0000${preserved}`;
+          const key = `${source.accountId}\u0000${source.folderPath}\u0000${source.uidValidity}\u0000${preserved}`;
           const group = groups.get(key) ?? {
             accountId: source.accountId,
             folderPath: source.folderPath,
@@ -2961,8 +2930,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
           }
         }
 
-        const trackedIds = touched.map((mail) => mail.id);
-        beginFlag(trackedIds, { [field]: value });
+        beginFlag(touchedIds, { [field]: value });
         const jobs: OutboxJob[] = [...groups.values()].flatMap((group) =>
           foldChunks(group.mails).map(
             (part): OutboxJob => ({
@@ -2970,6 +2938,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
               accountId: group.accountId,
               payload: {
                 folder_path: group.folderPath,
+                uidvalidity: part[0].source.uidValidity,
                 uids: part.map(({ source }) => source.uid),
                 unread: field === "unread" ? value : group.kept,
                 starred: field === "starred" ? value : group.kept,
@@ -2977,7 +2946,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
             }),
           ),
         );
-        void commitAll(jobs, undefined, () => endFlag(trackedIds));
+        void commitAll(jobs, undefined, () => endFlag(touchedIds));
         return;
       }
 
@@ -3035,10 +3004,10 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       }
       if (plan.length === 0) return;
 
-      const planIds = new Set(plan.map(({ mail }) => mail.id));
+      const planIds = new Set(plan.map(({ mail }) => mutationKey(mail)));
       beginRemoval(planIds);
-      setMails((current) => current.filter((entry) => !planIds.has(entry.id)));
-      setOpenMail((current) => (current && planIds.has(current.id) ? null : current));
+      setMails((current) => current.filter((entry) => !planIds.has(mutationKey(entry))));
+      setOpenMail((current) => (current && planIds.has(mutationKey(current)) ? null : current));
 
       const deltas = new Map<
         string,
@@ -3053,32 +3022,23 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       };
       const moves = new Map<
         string,
-        { accountId: string; from: string; to: string; uids: number[] }
+        { source: MailSource; to: string; uids: number[] }
       >();
-      const deletes = new Map<string, { accountId: string; path: string; uids: number[] }>();
+      const deletes = new Map<string, { source: MailSource; uids: number[] }>();
       for (const { mail, source, target } of plan) {
         bump(source.accountId, source.folderPath, -1, mail.unread ? -1 : 0);
+        const key = `${source.accountId}\u0000${source.folderPath}\u0000${source.uidValidity}`;
         if (target === undefined) {
-          const key = `${source.accountId}\u0000${source.folderPath}`;
-          const group = deletes.get(key) ?? {
-            accountId: source.accountId,
-            path: source.folderPath,
-            uids: [],
-          };
+          const group = deletes.get(key) ?? { source, uids: [] };
           group.uids.push(source.uid);
           deletes.set(key, group);
           continue;
         }
         bump(source.accountId, target, 1, mail.unread ? 1 : 0);
-        const key = `${source.accountId}\u0000${source.folderPath}\u0000${target}`;
-        const group = moves.get(key) ?? {
-          accountId: source.accountId,
-          from: source.folderPath,
-          to: target,
-          uids: [],
-        };
+        const moveKey = `${key}\u0000${target}`;
+        const group = moves.get(moveKey) ?? { source, to: target, uids: [] };
         group.uids.push(source.uid);
-        moves.set(key, group);
+        moves.set(moveKey, group);
       }
       const applyCounts = (sign: number) => {
         for (const entry of deltas.values()) {
@@ -3092,8 +3052,8 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
           foldChunks(group.uids).map(
             (uids): OutboxJob => ({
               kind: "bulkMove",
-              accountId: group.accountId,
-              payload: { from_path: group.from, uids, to_path: group.to },
+              accountId: group.source.accountId,
+              payload: { from_path: group.source.folderPath, uidvalidity: group.source.uidValidity, uids, to_path: group.to },
             }),
           ),
         ),
@@ -3101,8 +3061,8 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
           foldChunks(group.uids).map(
             (uids): OutboxJob => ({
               kind: "bulkDelete",
-              accountId: group.accountId,
-              payload: { folder_path: group.path, uids },
+              accountId: group.source.accountId,
+              payload: { folder_path: group.source.folderPath, uidvalidity: group.source.uidValidity, uids },
             }),
           ),
         ),
@@ -3139,31 +3099,30 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         notify("Ce compte n'a pas de dossier corbeille.");
         return;
       }
-      const purgedIds = mails.filter(inTrash).map((entry) => entry.id);
-      beginRemoval(purgedIds);
-      setMails((current) => current.filter((entry) => !inTrash(entry)));
-      setOpenMail((current) => (current && inTrash(current) ? null : current));
-      setFolderCounts((current) => {
-        const next = { ...current };
-        for (const purge of purges) next[`${purge.accountId}:${purge.path}`] = { total: 0, unread: 0 };
-        return next;
-      });
+      if (mails.some((mail) => inTrash(mail) && (!mail.source?.uidValidity ||
+        mail.source.uidValidity !== folderRecordIndex.get(`${mail.account}\u0000${mail.source.folderPath}`)?.uidValidity))) {
+        notify("La corbeille a changé. Actualise-la avant de confirmer le vidage.");
+        return;
+      }
+      // Une purge rejouée supprimerait aussi les messages arrivés depuis la confirmation.
       const generation = outboxGeneration();
       void Promise.allSettled(
-        purges.map((purge) => mailApi.purgeFolder(purge.accountId, { folder_path: purge.path })),
+        purges.map(({ accountId, path }) => mailApi.purgeFolder(accountId, {
+          folder_path: path,
+          uidvalidity: folderRecordIndex.get(`${accountId}\u0000${path}`)?.uidValidity,
+        })),
       ).then((results) => {
-        if (generation !== outboxGeneration()) return endRemoval(purgedIds);
-        const rejected = purges.filter((_, index) => results[index].status === "rejected");
-        if (rejected.length > 0) {
-          for (const purge of rejected) {
-            enqueue({ kind: "purge", accountId: purge.accountId, payload: { folder_path: purge.path } });
-          }
-          endRemoval(purgedIds);
-          notify(OUTBOX_NOTICE);
+        if (generation !== outboxGeneration()) return;
+        const confirmed = new Set(purges.filter((_, index) => results[index].status === "fulfilled")
+          .map((purge) => purge.accountId));
+        if (confirmed.size > 0) {
+          setOpenMail((current) => current?.folder === "trash" && confirmed.has(current.account) ? null : current);
+          setRevision((value) => value + 1);
+        }
+        if (confirmed.size !== purges.length) {
+          notify("Vidage non confirmé. Vérifie la corbeille avant de réessayer.");
           return;
         }
-        endRemoval(purgedIds);
-        setRevision((value) => value + 1);
         const removed = results.reduce(
           (sum, result) => sum + (result.status === "fulfilled" ? result.value.removed : 0),
           0,
@@ -3189,7 +3148,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
           ...removed.filter((entry) => !current.some((item) => item.id === entry.id)),
         ]),
     });
-  }, [account, beginRemoval, endRemoval, folderRecords, mailAccounts, mails, mode, notify, readOnlyBlocked]);
+  }, [account, folderRecordIndex, folderRecords, mailAccounts, mails, mode, notify, readOnlyBlocked]);
 
   /** Reprise remplacée ou abandonnée : plus rien à supprimer côté serveur. */
   const resetDraftSource = useCallback(() => {
@@ -3205,8 +3164,12 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       setDraftSource(null);
       if (demoId) setMails((current) => current.filter((entry) => entry.id !== demoId));
       if (!source) return;
+      if (!source.uidValidity) {
+        notify("Ancien brouillon conservé : l’identité du dossier n’est pas connue.");
+        return;
+      }
       mailApi
-        .deleteMessage(source.accountId, { folder_path: source.folderPath, uid: source.uid })
+        .deleteMessage(source.accountId, { folder_path: source.folderPath, uidvalidity: source.uidValidity, uid: source.uid })
         .catch((error: unknown) => notify(`Ancien brouillon conservé · ${errorText(error)}`));
     },
     [notify],
@@ -3269,6 +3232,10 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         void (async () => {
           try {
             const message = await mailApi.message(source.accountId, source.folderPath, source.uid);
+            if (message.uidvalidity !== source.uidValidity) {
+              notify("Le dossier a changé. Actualise-le avant de reprendre ce brouillon.");
+              return;
+            }
             const pgp = resolvePgp(pgpPrefs, source.accountId);
             const full = message.body_html ?? textToHtml(message.body_text ?? "");
             const { body, quoted } = splitQuotedBody(full);
@@ -5058,6 +5025,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   const openMailThreadId = openMail?.threadId ?? null;
   const openMailAccount = openMail?.source?.accountId ?? null;
   const openMailFolderPath = openMail?.source?.folderPath ?? null;
+  const openMailGeneration = openMail?.source?.uidValidity;
   useEffect(() => {
     setFullThread(null);
     if (mode !== "api" || !openMailId || !openMailThreadId || !openMailAccount) return;
@@ -5066,10 +5034,14 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       .then((mails) => {
         if (cancelled) return;
         const local = new Map(liveMails.current.map((entry) => [entry.id, entry]));
-        const merged = mails.map((entry) => local.get(entry.id) ?? entry);
+        const merged = mails.map((entry) => {
+          const known = local.get(entry.id);
+          return known && sameMessage(known, entry) ? known : entry;
+        });
         const unreadSameFolder = !demoReadOnly && openMailFolderPath
           ? merged.filter(
-              (entry) => entry.unread && entry.source?.folderPath === openMailFolderPath,
+              (entry) => entry.unread && entry.source?.folderPath === openMailFolderPath &&
+                entry.source.uidValidity === openMailGeneration,
             )
           : [];
         if (unreadSameFolder.length > 0) {
@@ -5088,7 +5060,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [dispatchUnreadChange, folderRecords, mode, openMailAccount, openMailFolderPath, openMailId, openMailThreadId, revision]);
+  }, [dispatchUnreadChange, folderRecords, mode, openMailAccount, openMailFolderPath, openMailGeneration, openMailId, openMailThreadId, revision]);
 
   const visibleMails = useMemo(() => {
     if (mode !== "demo") return mails;
@@ -5098,7 +5070,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
 
   const resolvedOpenMail = useMemo(() => {
     if (!openMail) return null;
-    const listed = visibleMails.find((entry) => entry.id === openMail.id);
+    const listed = visibleMails.find((entry) => sameMessage(entry, openMail));
     if (!listed) return openMail;
     if (listed.bodyFetched || !openMail.bodyFetched || listed.pgp === "encrypted" || openMail.pgp === "encrypted") {
       return listed;

@@ -40,7 +40,7 @@ const failure = (error: string) =>
     json: async () => ({ error, kind: "imap" }),
   }) as unknown as Response;
 
-const SOURCE: MailSource = { accountId: "perso", folderPath: "Drafts", uid: 42 };
+const SOURCE: MailSource = { accountId: "perso", folderPath: "Drafts", uidValidity: 1, uid: 42 };
 
 const MESSAGE: ApiMessage = {
   account_id: "perso",
@@ -259,6 +259,16 @@ describe("reprise d'un brouillon (api)", () => {
 });
 
 describe("ancien brouillon effacé après enregistrement ou envoi", () => {
+  it("ne reprend pas un brouillon différent ayant réutilisé le même UID", async () => {
+    const backend = mockBackend({ ...MESSAGE, uidvalidity: 2 });
+    const { result } = mount();
+    act(() => result.current.resumeDraft(draftMail(SOURCE)));
+    await waitFor(() => expect(result.current.notices.at(-1)?.message).toContain("Le dossier a changé"));
+    expect(result.current.composeDraft).toBeNull();
+    expect(backend.attachments).toEqual([]);
+    expect(backend.deleted).toEqual([]);
+  });
+
   it("enregistrer la reprise supprime le brouillon serveur d'origine", async () => {
     const backend = mockBackend();
     const { result } = mount();
@@ -271,7 +281,7 @@ describe("ancien brouillon effacé après enregistrement ou envoi", () => {
     });
 
     expect(saved).toBe(true);
-    await waitFor(() => expect(backend.deleted).toEqual([{ folder_path: "Drafts", uid: 42 }]));
+    await waitFor(() => expect(backend.deleted).toEqual([{ folder_path: "Drafts", uidvalidity: 1, uid: 42 }]));
     expect(result.current.draftSource).toBeNull();
   });
 
@@ -283,7 +293,7 @@ describe("ancien brouillon effacé après enregistrement ou envoi", () => {
 
     act(() => result.current.sendDraft(result.current.composeDraft!));
 
-    await waitFor(() => expect(backend.deleted).toEqual([{ folder_path: "Drafts", uid: 42 }]));
+    await waitFor(() => expect(backend.deleted).toEqual([{ folder_path: "Drafts", uidvalidity: 1, uid: 42 }]));
     expect(backend.sent).toHaveLength(1);
     expect(result.current.draftSource).toBeNull();
     expect(result.current.composeDraft).toBeNull();

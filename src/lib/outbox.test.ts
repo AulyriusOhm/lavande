@@ -4,7 +4,7 @@ import { OUTBOX_STORAGE_KEY as STORAGE_KEY } from "@/lib/outbox";
 const MOVE = {
   kind: "move",
   accountId: "alpha",
-  payload: { from_path: "INBOX", uid: 7, to_path: "Archive" },
+  payload: { from_path: "INBOX", uidvalidity: 1, uid: 7, to_path: "Archive" },
 } as const;
 
 /** Modules neufs : la file est un singleton de module, chaque test repart à vide. */
@@ -28,6 +28,32 @@ afterEach(() => {
 });
 
 describe("outbox · file persistée", () => {
+  it("écarte les anciennes purges et actions sans génération sans perdre les opérations sûres", async () => {
+    await fresh();
+    const legacy = { accountId: "alpha", attempts: 0, nextRetryAt: 0 };
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify([
+      { ...legacy, id: "op-0", kind: "purge", payload: { folder_path: "Trash" } },
+      { ...legacy, id: "op-1", kind: "delete", payload: { folder_path: "Trash", uid: 5 } },
+      { ...legacy, id: "op-2", ...MOVE },
+    ]));
+    vi.resetModules();
+    const api = await import("@/lib/api");
+    const box = await import("@/lib/outbox");
+    const purge = vi.spyOn(api.mailApi, "purgeFolder");
+    const del = vi.spyOn(api.mailApi, "deleteMessage");
+    const move = vi.spyOn(api.mailApi, "move").mockResolvedValue(undefined);
+    const warn = vi.fn();
+    box.startOutbox(vi.fn(), warn);
+    expect(warn).toHaveBeenCalledOnce();
+    expect(stored()).toHaveLength(1);
+    expect(box.isPendingRemoval("alpha", "INBOX", 7, 2)).toBe(false);
+    expect(box.isPendingRemoval("alpha", "INBOX", 7, 1)).toBe(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(purge).not.toHaveBeenCalled();
+    expect(del).not.toHaveBeenCalled();
+    expect(move).toHaveBeenCalledOnce();
+  });
+
   it("arrête le lot vidé pendant le premier envoi", async () => {
     const box = await fresh();
     let release!: () => void;
@@ -49,7 +75,7 @@ describe("outbox · file persistée", () => {
     const box = await fresh();
     const flags = vi.spyOn(box.mailApi, "setFlags").mockResolvedValue(undefined);
     for (const starred of [true, false, true]) {
-      box.enqueue({ kind: "flags", accountId: "alpha", payload: { folder_path: "INBOX", uid: 7, unread: false, starred } });
+      box.enqueue({ kind: "flags", accountId: "alpha", payload: { folder_path: "INBOX", uidvalidity: 1, uid: 7, unread: false, starred } });
     }
     box.startOutbox(vi.fn());
     await vi.advanceTimersByTimeAsync(1_000);
@@ -200,7 +226,7 @@ describe("outbox · rejeu", () => {
     const outbox = await fresh();
     const flags = vi.spyOn(outbox.mailApi, "setFlags").mockResolvedValue(undefined);
 
-    outbox.enqueue({ kind: "flags", accountId: "alpha", payload: { folder_path: "INBOX", uid: 3, unread: false, starred: true } });
+    outbox.enqueue({ kind: "flags", accountId: "alpha", payload: { folder_path: "INBOX", uidvalidity: 1, uid: 3, unread: false, starred: true } });
     await vi.advanceTimersByTimeAsync(60_000);
 
     expect(flags).not.toHaveBeenCalled();
@@ -268,6 +294,45 @@ describe("outbox · abonnement du compteur", () => {
     outbox.discardOutbox();
 
     expect(counter).not.toHaveBeenCalled();
+  });
+
+  it("rejoue les drapeaux avant le déplacement du même message, y compris après un nouvel échec", async () => {
+    const box = await fresh();
+    const flags = vi.spyOn(box.mailApi, "bulkFlags").mockRejectedValueOnce(new Error("coupure"))
+      .mockResolvedValue(undefined);
+    const move = vi.spyOn(box.mailApi, "move").mockResolvedValue(undefined);
+    box.startOutbox(vi.fn());
+    box.enqueue({
+      kind: "bulkFlags", accountId: "alpha",
+      payload: { folder_path: "INBOX", uidvalidity: 1, uids: [7, 8], unread: false, starred: true },
+    });
+    expect(await box.sendOrQueue(MOVE, box.outboxGeneration())).toBe("queued");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(move).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(flags).toHaveBeenCalledTimes(2);
+    expect(move).toHaveBeenCalledOnce();
+    expect(box.pendingCount()).toBe(0);
+  });
+
+  it("une action groupée supplante une ancienne étoile et uniquement les UID communs aux lots", async () => {
+    const box = await fresh();
+    const body = { folder_path: "INBOX", uidvalidity: 42, unread: false, starred: false };
+    const single = vi.spyOn(box.mailApi, "setFlags").mockResolvedValue(undefined);
+    const bulk = vi.spyOn(box.mailApi, "bulkFlags").mockRejectedValueOnce(new Error("coupure"))
+      .mockResolvedValue(undefined);
+    box.startOutbox(vi.fn());
+    box.enqueue({ kind: "flags", accountId: "alpha", payload: { ...body, uid: 1 } });
+    box.enqueue({ kind: "bulkFlags", accountId: "alpha", payload: { ...body, uids: [2, 3] } });
+    await box.sendOrQueue({
+      kind: "bulkFlags", accountId: "alpha", payload: { ...body, uids: [1, 2], starred: true },
+    }, box.outboxGeneration());
+    expect(box.pendingFlagsOf("alpha", "INBOX", 2, 43)).toBeNull();
+    expect(box.pendingFlagsOf("alpha", "INBOX", 2, 42)?.starred).toBe(true);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(single).not.toHaveBeenCalled();
+    expect(bulk.mock.calls.map(([, p]) => [p.uids, p.starred])).toEqual([[[3], false], [[1, 2], true], [[3], false]]);
+    expect(box.pendingCount()).toBe(0);
   });
 
   it("pendingFlagsOf retrouve les drapeaux en file (simple et groupé) en prenant le dernier", async () => {

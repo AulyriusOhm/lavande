@@ -208,7 +208,7 @@ describe("menu contextuel des dossiers", () => {
     click("Confirmer · 4 messages");
 
     await waitFor(() => expect(posted(calls, "/purge").length).toBe(1));
-    expect(posted(calls, "/purge")[0].body).toEqual({ folder_path: TRASH });
+    expect(posted(calls, "/purge")[0].body).toEqual({ folder_path: TRASH, uidvalidity: 1 });
     expect(menu()).toBeNull();
   });
 
@@ -225,6 +225,7 @@ describe("menu contextuel des dossiers", () => {
     await waitFor(() => expect(posted(calls, "/flags-bulk").length).toBe(1));
     expect(posted(calls, "/flags-bulk")[0].body).toEqual({
       folder_path: INBOX,
+      uidvalidity: 1,
       uids: [7],
       unread: false,
       starred: false,

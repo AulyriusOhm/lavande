@@ -556,6 +556,7 @@ describe("Boîte & Lecteur PC · catégories, nettoyage, sécurité et rangement
     await waitFor(() =>
       expect(moveCalls).toContainEqual({
         from_path: INBOX,
+        uidvalidity: 1,
         uid: 4,
         to_path: "Compta/Factures",
       }),

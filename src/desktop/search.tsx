@@ -432,7 +432,7 @@ export function DesktopSearch({ open, onClose }: { open: boolean; onClose: () =>
                             <RowAction
                               tabIndex={tabIndex}
                               label={thread.starred ? "Retirer l'étoile" : "Étoiler"}
-                              onClick={() => toggleStar(primary.id)}
+                              onClick={() => toggleStar(primary)}
                             >
                               <Star
                                 className={cn(

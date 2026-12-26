@@ -269,7 +269,7 @@ describe("boîte PC · boîte unifiée", () => {
     await waitFor(() => expect(calls.moves).toHaveLength(1));
     expect(calls.moves[0]).toEqual({
       accountId: PRO,
-      body: { from_path: "Envoyés", uid: 1, to_path: "Archive" },
+      body: { from_path: "Envoyés", uidvalidity: 7, uid: 1, to_path: "Archive" },
     });
   });
 });

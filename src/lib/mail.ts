@@ -149,6 +149,8 @@ export function mailMatches(mail: Mail, criteria: SearchCriteria) {
 export type MailSource = {
   accountId: string;
   folderPath: string;
+  /** Absent des anciens caches et brouillons. */
+  uidValidity?: number;
   uid: number;
 };
 

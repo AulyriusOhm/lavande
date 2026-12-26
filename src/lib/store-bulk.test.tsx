@@ -142,7 +142,7 @@ const synthetic = (accountId: string, count: number): Mail[] =>
     id: `${accountId}:${INBOX}:${index + 1}`,
     account: accountId,
     folder: "inbox" as const,
-    source: { accountId, folderPath: INBOX, uid: index + 1 },
+    source: { accountId, folderPath: INBOX, uidValidity: 1, uid: index + 1 },
     name: "Camille",
     email: `camille@${accountId}.test`,
     subject: `Sujet ${index + 1}`,
@@ -197,6 +197,7 @@ describe("actions groupées · drapeaux", () => {
     await waitFor(() => expect(bulkFlags).toHaveBeenCalledTimes(1));
     expect(bulkFlags).toHaveBeenCalledWith(ALPHA, {
       folder_path: INBOX,
+      uidvalidity: 1,
       uids: [1, 2],
       unread: false,
       starred: false,
@@ -217,6 +218,7 @@ describe("actions groupées · drapeaux", () => {
     await waitFor(() =>
       expect(bulkFlags).toHaveBeenCalledWith(ALPHA, {
         folder_path: INBOX,
+        uidvalidity: 1,
         uids: [1, 2],
         unread: true,
         starred: true,
@@ -251,6 +253,35 @@ describe("actions groupées · drapeaux", () => {
     release();
     await waitFor(() => expect(setFlags).toHaveBeenCalledTimes(1));
     expect(order).toEqual(["bulk", "flags"]);
+  });
+
+  it("ne rejoue pas un ancien lot sur le message étoilé pendant la coupure", async () => {
+    mockBackend();
+    const bulk = vi.spyOn(mailApi, "bulkFlags").mockRejectedValueOnce(new Error("hors ligne"))
+      .mockResolvedValue(undefined);
+    const single = vi.spyOn(mailApi, "setFlags").mockResolvedValue(undefined);
+    const { result } = mount();
+    await waitFor(() => expect(result.current.mails).toHaveLength(2));
+    act(() => result.current.bulkMailAction("read", result.current.mails));
+    await waitFor(() => expect(pendingCount()).toBe(1));
+    act(() => result.current.toggleStar(result.current.mails[0].id));
+    await waitFor(() => expect(pendingCount()).toBe(0), { timeout: 3000 });
+    expect(bulk.mock.calls.map(([, body]) => body.uids)).toEqual([[1, 2], [2]]);
+    expect(single).toHaveBeenCalledWith(ALPHA, {
+      folder_path: INBOX, uidvalidity: 1, uid: 1, starred: true, unread: false,
+    });
+  });
+
+  it("sépare les générations d'un même dossier lors des actions groupées", async () => {
+    mockBackend();
+    const move = vi.spyOn(mailApi, "bulkMove").mockResolvedValue(undefined);
+    const { result } = mount();
+    await waitFor(() => expect(result.current.mails).toHaveLength(2));
+    const [first, second] = synthetic(ALPHA, 2);
+    second.source!.uidValidity = 2;
+    act(() => result.current.bulkMailAction("archive", [first, second]));
+    await waitFor(() => expect(move).toHaveBeenCalledTimes(2));
+    expect(move.mock.calls.map(([, p]) => [p.uidvalidity, p.uids])).toEqual([[1, [1]], [2, [2]]]);
   });
 
   it("groupe par compte : deux comptes, deux appels", async () => {
@@ -330,11 +361,38 @@ describe("actions groupées · déplacements", () => {
     await waitFor(() =>
       expect(bulkMove).toHaveBeenCalledWith(ALPHA, {
         from_path: INBOX,
+        uidvalidity: 1,
         uids: [1, 2],
         to_path: ARCHIVE,
       }),
     );
     await waitFor(() => expect(result.current.notices.at(-1)?.message).toBe("2 messages archivés"));
+  });
+
+  it("ne vide pas la corbeille automatiquement après une coupure", async () => {
+    mockBackend({ threads: { [`${ALPHA}:${TRASH}`]: [apiMessage(ALPHA, 7, { folder_path: TRASH })] } });
+    const purge = vi.spyOn(mailApi, "purgeFolder").mockRejectedValue(new Error("coupure"));
+    const { result } = mount();
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    act(() => result.current.setFolder("trash"));
+    await waitFor(() => expect(result.current.mails).toHaveLength(1));
+    act(() => result.current.emptyTrash());
+    await waitFor(() => expect(result.current.notices.at(-1)?.message).toContain("Vidage non confirmé"));
+    expect(purge).toHaveBeenCalledWith(ALPHA, { folder_path: TRASH, uidvalidity: 1 });
+    expect(pendingCount()).toBe(0);
+    expect(result.current.mails).toHaveLength(1);
+  });
+
+  it("refuse le vidage si les messages affichés appartiennent à une autre génération", async () => {
+    mockBackend({ threads: { [`${ALPHA}:${TRASH}`]: [apiMessage(ALPHA, 7, { folder_path: TRASH, uidvalidity: 2 })] } });
+    const purge = vi.spyOn(mailApi, "purgeFolder");
+    const { result } = mount();
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    act(() => result.current.setFolder("trash"));
+    await waitFor(() => expect(result.current.mails).toHaveLength(1));
+    act(() => result.current.emptyTrash());
+    expect(purge).not.toHaveBeenCalled();
+    expect(result.current.notices.at(-1)?.message).toContain("corbeille a changé");
   });
 
   it("supprime définitivement un mail de la corbeille", async () => {
@@ -352,7 +410,7 @@ describe("actions groupées · déplacements", () => {
 
     expect(result.current.mails).toHaveLength(0);
     await waitFor(() =>
-      expect(bulkDelete).toHaveBeenCalledWith(ALPHA, { folder_path: TRASH, uids: [7] }),
+      expect(bulkDelete).toHaveBeenCalledWith(ALPHA, { folder_path: TRASH, uidvalidity: 1, uids: [7] }),
     );
     expect(bulkMove).not.toHaveBeenCalled();
     await waitFor(() =>

@@ -92,7 +92,7 @@ export function MailContextMenu({
     actions.push({
       label: mail.starred ? "Retirer l'étoile" : "Étoiler",
       icon: Star,
-      run: () => toggleStar(mail.id),
+      run: () => toggleStar(mail),
     });
     if (mail.folder !== "archive" && mail.folder !== "trash") {
       actions.push({ label: "Archiver", icon: Archive, run: () => mailAction("archive", mail) });

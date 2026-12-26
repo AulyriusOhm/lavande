@@ -817,7 +817,7 @@ export function PhoneLayout({ native, desktopView, onDesktopViewChange, onDialog
                 bodyFetching={bodyFetching}
                 onFetchBody={fetchBody}
                 onClose={() => closeMessage()}
-                onToggleStar={() => toggleStar(openMail.id)}
+                onToggleStar={() => toggleStar(openMail)}
                 onReply={replyTo}
                 onReplyAll={(mail) => replyTo(mail, true)}
                 onForward={forwardMail}

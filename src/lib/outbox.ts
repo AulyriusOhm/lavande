@@ -8,7 +8,6 @@ import {
   type FlagsInput,
   type MoveBulkInput,
   type MoveInput,
-  type PurgeInput,
 } from "@/lib/api";
 import { subscribeConnection } from "@/lib/connection";
 
@@ -22,7 +21,6 @@ type OutboxPayloads = {
   bulkMove: MoveBulkInput;
   bulkFlags: FlagsBulkInput;
   bulkDelete: DeleteBulkInput;
-  purge: PurgeInput;
 };
 
 export type OutboxKind = keyof OutboxPayloads;
@@ -39,8 +37,8 @@ type OutboxEntry = OutboxJob & {
   nextRetryAt: number;
 };
 
-/** « sent » : le serveur a accepté ; « dropped » : abandonnée, le refresh reconciliera. */
-export type OutboxOutcome = "sent" | "dropped";
+/** « stale » distingue un changement de génération d’un autre abandon. */
+export type OutboxOutcome = "sent" | "dropped" | "stale";
 export type OutboxListener = (job: OutboxJob, outcome: OutboxOutcome) => void;
 
 export const OUTBOX_STORAGE_KEY = "lavande.outbox.v1";
@@ -52,7 +50,6 @@ const KINDS: OutboxKind[] = [
   "bulkMove",
   "bulkFlags",
   "bulkDelete",
-  "purge",
 ];
 const FIRST_DELAY = 1_000;
 const MAX_DELAY = 5 * 60_000;
@@ -73,11 +70,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function validGeneration(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value > 0 && value <= 0xffffffff;
+}
+
 function normalizeEntry(value: unknown): OutboxEntry | null {
   if (!isRecord(value)) return null;
   const kind = KINDS.find((candidate) => candidate === value.kind);
   if (!kind || typeof value.id !== "string" || typeof value.accountId !== "string") return null;
-  if (!isRecord(value.payload)) return null;
+  if (!isRecord(value.payload) || !validGeneration(value.payload.uidvalidity)) return null;
   return {
     id: value.id,
     kind,
@@ -88,6 +89,8 @@ function normalizeEntry(value: unknown): OutboxEntry | null {
   } as OutboxEntry;
 }
 
+let discardedLegacy = false;
+
 function readEntries(): OutboxEntry[] {
   const store = storage();
   if (!store) return [];
@@ -96,6 +99,7 @@ function readEntries(): OutboxEntry[] {
     if (!Array.isArray(parsed)) return [];
     return parsed.flatMap((raw) => {
       const entry = normalizeEntry(raw);
+      if (!entry) discardedLegacy = true;
       return entry === null ? [] : [entry];
     });
   } catch {
@@ -177,7 +181,7 @@ function isPermanent(error: unknown): boolean {
 }
 
 /** Envoi d'une opération : seul endroit qui connaît la route de chaque type. */
-export function dispatch(job: OutboxJob): Promise<unknown> {
+function dispatch(job: OutboxJob): Promise<unknown> {
   switch (job.kind) {
     case "move":
       return mailApi.move(job.accountId, job.payload);
@@ -191,8 +195,6 @@ export function dispatch(job: OutboxJob): Promise<unknown> {
       return mailApi.bulkFlags(job.accountId, job.payload);
     case "bulkDelete":
       return mailApi.bulkDelete(job.accountId, job.payload);
-    case "purge":
-      return mailApi.purgeFolder(job.accountId, job.payload);
   }
 }
 
@@ -201,7 +203,7 @@ function drop(entry: OutboxEntry, error: unknown): void {
   persist();
   notifyCount();
   console.warn(`opération ${entry.kind} abandonnée · ${errorText(error)}`);
-  listener?.(entry, "dropped");
+  listener?.(entry, error instanceof ApiError && error.status === 409 ? "stale" : "dropped");
 }
 
 async function attempt(entry: OutboxEntry): Promise<void> {
@@ -235,7 +237,15 @@ async function drain(): Promise<void> {
   try {
     const now = Date.now();
     for (const entry of queue.filter((item) => item.nextRetryAt <= now)) {
-      if (queue.includes(entry)) await attempt(entry);
+      if (!queue.includes(entry)) continue;
+      if (entry.kind === "move" || entry.kind === "bulkMove") {
+        const flags = pendingFlagWrite(entry);
+        if (flags) {
+          entry.nextRetryAt = flags.nextRetryAt;
+          continue;
+        }
+      }
+      await attempt(entry);
     }
   } finally {
     running = false;
@@ -256,18 +266,70 @@ function program(): void {
   }, Math.max(0, next - Date.now()));
 }
 
-export function hasQueuedFlags(job: OutboxJob): boolean {
-  return job.kind === "flags" && queue.some((item) => sameFlags(item, job));
+type FlagJob = Extract<OutboxJob, { kind: "flags" | "bulkFlags" }>;
+
+function isFlagJob(job: OutboxJob): job is FlagJob {
+  return job.kind === "flags" || job.kind === "bulkFlags";
 }
 
-function sameFlags(item: OutboxEntry, job: OutboxJob): boolean {
-  return item.kind === "flags" && job.kind === "flags" && item.accountId === job.accountId &&
-    item.payload.folder_path === job.payload.folder_path && item.payload.uid === job.payload.uid;
+export function sourcePath(job: OutboxJob): string {
+  return "from_path" in job.payload ? job.payload.from_path : job.payload.folder_path;
 }
+
+function sameFolder(a: OutboxJob, b: OutboxJob): boolean {
+  return a.accountId === b.accountId && sourcePath(a) === sourcePath(b) &&
+    a.payload.uidvalidity === b.payload.uidvalidity;
+}
+
+function jobUids(job: OutboxJob): Set<number> {
+  return new Set("uid" in job.payload ? [job.payload.uid] : job.payload.uids);
+}
+
+/** Un déplacement change l’UID : les drapeaux en attente doivent partir avant lui. */
+function pendingFlagWrite(job: OutboxJob): OutboxEntry | undefined {
+  if (!queue.length || job.kind === "delete" || job.kind === "bulkDelete") return;
+  const ids = jobUids(job);
+  return queue.find((item) => isFlagJob(item) && sameFolder(item, job) &&
+    (item.kind === "flags" ? ids.has(item.payload.uid) : item.payload.uids.some((uid) => ids.has(uid))));
+}
+
+/** L'échec est rangé avant de libérer la prochaine écriture du dossier. */
+export async function sendOrQueue(job: OutboxJob, epoch: number): Promise<"sent" | "queued" | "stale" | "cancelled"> {
+  if (epoch !== generation) return "cancelled";
+  if (!validGeneration(job.payload.uidvalidity)) return "stale";
+  if (pendingFlagWrite(job)) {
+    enqueue(job);
+    return "queued";
+  }
+  try {
+    await dispatch(job);
+    return "sent";
+  } catch (error) {
+    if (epoch !== generation) return "cancelled";
+    if (error instanceof ApiError && error.status === 409) return "stale";
+    enqueue(job);
+    return "queued";
+  }
+}
+
 export function enqueue(job: OutboxJob): void {
-  if (job.kind === "flags") queue = queue.filter((item) => !sameFlags(item, job));
-  const signature = signatureOf(job);
-  if (queue.some((entry) => signatureOf(entry) === signature)) return;
+  if (isFlagJob(job)) {
+    const replaced = jobUids(job);
+    queue = queue.filter((item) => {
+      if (!isFlagJob(item) || !sameFolder(item, job)) return true;
+      if (item.kind === "flags") return !replaced.has(item.payload.uid);
+      if (!item.payload.uids.some((uid) => replaced.has(uid))) return true;
+      const uids = item.payload.uids.filter((uid) => !replaced.has(uid));
+      if (uids.length === 0) return false;
+      // Garder l'identité de l'entrée en vol, sans muter le corps déjà envoyé.
+      item.payload = { ...item.payload, uids };
+      return true;
+    });
+  }
+  if (!isFlagJob(job)) {
+    const signature = signatureOf(job);
+    if (queue.some((entry) => entry.kind === job.kind && signatureOf(entry) === signature)) return;
+  }
   queue = [
     ...queue,
     { ...job, id: nextId(), attempts: 0, nextRetryAt: Date.now() + FIRST_DELAY } as OutboxEntry,
@@ -278,8 +340,13 @@ export function enqueue(job: OutboxJob): void {
 }
 
 /** Démarre le processeur unique ; le retour arrête le rejeu (démontage du store). */
-export function startOutbox(next: OutboxListener): () => void {
+export function startOutbox(next: OutboxListener, onDiscardLegacy?: () => void): () => void {
   listener = next;
+  if (discardedLegacy) {
+    discardedLegacy = false;
+    persist();
+    onDiscardLegacy?.();
+  }
   program();
   return () => {
     if (listener !== next) return;
@@ -308,9 +375,9 @@ export function subscribeOutbox(cb: () => void): () => void {
 }
 
 /** Indique si une suppression ou un déplacement de ce message est encore en file. */
-export function isPendingRemoval(accountId: string, folderPath: string, uid: number): boolean {
+export function isPendingRemoval(accountId: string, folderPath: string, uid: number, uidValidity?: number): boolean {
   return queue.some((entry) => {
-    if (entry.accountId !== accountId) return false;
+    if (entry.accountId !== accountId || entry.payload.uidvalidity !== uidValidity) return false;
     switch (entry.kind) {
       case "move":
         return entry.payload.from_path === folderPath && entry.payload.uid === uid;
@@ -320,8 +387,6 @@ export function isPendingRemoval(accountId: string, folderPath: string, uid: num
         return entry.payload.from_path === folderPath && entry.payload.uids.includes(uid);
       case "bulkDelete":
         return entry.payload.folder_path === folderPath && entry.payload.uids.includes(uid);
-      case "purge":
-        return entry.payload.folder_path === folderPath;
       case "flags":
       case "bulkFlags":
         return false;
@@ -334,10 +399,11 @@ export function pendingFlagsOf(
   accountId: string,
   folderPath: string,
   uid: number,
+  uidValidity?: number,
 ): { unread: boolean; starred: boolean } | null {
   for (let i = queue.length - 1; i >= 0; i -= 1) {
     const entry = queue[i];
-    if (entry.accountId !== accountId) continue;
+    if (entry.accountId !== accountId || entry.payload.uidvalidity !== uidValidity) continue;
     if (
       entry.kind === "flags" &&
       entry.payload.folder_path === folderPath &&

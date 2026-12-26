@@ -204,6 +204,18 @@ describe("fil complet du message ouvert", () => {
     expect(result.current.openThread?.primary.body).toEqual(hit.body);
   });
 
+  it("ne colle pas un ancien corps sur un UID réutilisé dans un dossier recréé", async () => {
+    mockBackend({ listWithoutBody: true, threadStatus: 500 });
+    const { result } = mount();
+    await waitFor(() => expect(result.current.mails).toHaveLength(1));
+    const mail = result.current.mails[0];
+    const old = { ...mail, source: { ...mail.source!, uidValidity: 44 }, body: ["Ancien corps"], bodyFetched: true };
+    act(() => result.current.openMessage(old));
+    expect(result.current.openMail?.source?.uidValidity).toBe(44);
+    expect(result.current.mails[0].source?.uidValidity).toBe(1);
+    expect(result.current.mails[0].body).toEqual([]);
+  });
+
   it("garde la version locale d'un message, drapeaux et corps compris", async () => {
     mockBackend({ threadMessages: [sentMessage(), apiMessage({ body_text: null })] });
     const hook = await openFirstMail();
@@ -385,7 +397,7 @@ describe("marquage lu d'un fil multi-messages et garde anti-retour", () => {
     await waitFor(() => expect(flagCalls).toHaveLength(1));
     expect(flagCalls[0]).toEqual({
       path: `/api/accounts/${ACCOUNT}/flags`,
-      body: { folder_path: INBOX, uid: 1, unread: false, starred: false },
+      body: { folder_path: INBOX, uidvalidity: 1, uid: 1, unread: false, starred: false },
     });
   });
 
@@ -479,6 +491,7 @@ describe("marquage lu d'un fil multi-messages et garde anti-retour", () => {
     await waitFor(() => expect(flagCalls).toHaveLength(1));
     expect(flagCalls[0].body).toEqual({
       folder_path: INBOX,
+      uidvalidity: 1,
       uid: 1,
       unread: false,
       starred: false,

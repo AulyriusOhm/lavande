@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 
 import type { ApiAccount, ApiFolder, ApiFolderRole, ApiMessage, ApiThread } from "@/lib/api";
-import { mailApi } from "@/lib/api";
+import { ApiError, mailApi } from "@/lib/api";
 import { discardOutbox, pendingCount } from "@/lib/outbox";
 import { PlanningProvider } from "@/lib/planning-store";
 import { PrefsProvider } from "@/lib/prefs";
@@ -162,7 +162,7 @@ describe("mutation optimiste · outbox", () => {
 
     expect(result.current.mails).toHaveLength(1);
     await waitFor(() => expect(result.current.notices.at(-1)?.message).toBe("Message archivé"));
-    expect(move).toHaveBeenCalledWith(ALPHA, { from_path: INBOX, uid: 1, to_path: ARCHIVE });
+    expect(move).toHaveBeenCalledWith(ALPHA, { from_path: INBOX, uidvalidity: 1, uid: 1, to_path: ARCHIVE });
     expect(pendingCount()).toBe(0);
   });
 
@@ -177,7 +177,32 @@ describe("mutation optimiste · outbox", () => {
 
     expect(result.current.mails.some((entry) => entry.id === mail.id)).toBe(false);
     await waitFor(() => expect(pendingCount()).toBe(1));
-    expect(move).toHaveBeenCalledWith(ALPHA, { from_path: INBOX, uid: 1, to_path: "Perso" });
+    expect(move).toHaveBeenCalledWith(ALPHA, { from_path: INBOX, uidvalidity: 1, uid: 1, to_path: "Perso" });
+  });
+
+  it("ne transfère pas une étoile vers la nouvelle génération du même UID", async () => {
+    mockBackend();
+    const flags = vi.spyOn(mailApi, "setFlags").mockResolvedValue(undefined);
+    const { result } = mount();
+    await waitFor(() => expect(result.current.mails).toHaveLength(2));
+    const mail = result.current.mails[0];
+    const old = { ...mail, source: { ...mail.source!, uidValidity: 44 }, unread: false };
+    act(() => result.current.openMessage(old));
+    act(() => result.current.toggleStar(old));
+    expect(result.current.mails[0].starred).toBe(false);
+    expect(flags.mock.calls[0][1].uidvalidity).toBe(44);
+  });
+
+  it("actualise sans rejouer un déplacement refusé pour UIDVALIDITY obsolète", async () => {
+    mockBackend();
+    const move = vi.spyOn(mailApi, "move").mockRejectedValue(new ApiError("Dossier recréé", "uidvalidity", 409));
+    const { result } = mount();
+    await waitFor(() => expect(result.current.mails).toHaveLength(2));
+    act(() => result.current.mailAction("archive", result.current.mails[0]));
+    await waitFor(() => expect(result.current.notices.at(-1)?.message).toContain("dossier a changé"));
+    expect(move).toHaveBeenCalledTimes(1);
+    expect(pendingCount()).toBe(0);
+    await waitFor(() => expect(result.current.mails).toHaveLength(2));
   });
 
   it("ne réinsère pas une ancienne opération après changement de connexion", async () => {
@@ -220,6 +245,7 @@ describe("mutation optimiste · outbox", () => {
     await waitFor(() => expect(pendingCount()).toBe(1));
     expect(setFlags).toHaveBeenCalledWith(ALPHA, {
       folder_path: INBOX,
+      uidvalidity: 1,
       uid: 1,
       unread: true,
       starred: true,

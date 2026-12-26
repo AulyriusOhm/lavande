@@ -2142,7 +2142,7 @@ export function DesktopInbox({
       },
       toggleStarSelected: () => {
         if (bulk(selection.current.mails.every((entry) => entry.starred) ? "unstar" : "star")) return;
-        guarded((entry) => toggleStar(entry.id));
+        guarded((entry) => toggleStar(entry));
       },
       toggleReadSelected: () => {
         if (bulk(selection.current.mails.some((entry) => entry.unread) ? "read" : "unread")) return;
@@ -2393,7 +2393,7 @@ export function DesktopInbox({
           label: mail.starred ? "Retirer l'étoile" : "Marquer d'une étoile",
           icon: Star,
           filled: mail.starred,
-          run: () => toggleStar(mail.id),
+          run: () => toggleStar(mail),
         },
         mail.folder === "spam"
           ? {
@@ -3272,7 +3272,7 @@ export function DesktopInbox({
                         showFolder={folder === "merged"}
                         onOpen={(event) => rowActionsRef.current.selectThread(thread, index, event)}
                         onOpenNewTab={() => rowActionsRef.current.openInNewTab(thread.primary)}
-                        onStar={() => rowActionsRef.current.toggleStar(thread.primary.id)}
+                        onStar={() => rowActionsRef.current.toggleStar(thread.primary)}
                         onRead={() => rowActionsRef.current.mailAction("read", thread.primary)}
                         onArchive={() => rowActionsRef.current.mailAction("archive", thread.primary)}
                         onDelete={() => rowActionsRef.current.mailAction("delete", thread.primary)}
