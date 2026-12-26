@@ -83,15 +83,13 @@ export function useMailList({
 
   const [hasMore, setHasMore] = useState(false);
 
+  // Une sonde de compte (Zimbra, par exemple) ne doit pas relancer la pagination du dossier ouvert.
+  const unifiedAccounts = account === ALL_ACCOUNTS ? mailAccounts : null;
   const targets = useMemo(() => {
-    if (mode !== "api") return [];
+    if (mode !== "api" || !account) return [];
     const loaded = folderTargets(
       folderRecords,
-      account === ALL_ACCOUNTS
-        ? mailAccounts.map((entry) => entry.id)
-        : account
-          ? [account]
-          : [],
+      unifiedAccounts ? unifiedAccounts.map((entry) => entry.id) : [account],
       folder,
       folderPath ?? undefined,
       prefs.mergedFolders,
@@ -99,7 +97,7 @@ export function useMailList({
     return folder === "unified"
       ? loaded.filter((target) => !isFolderHidden(prefs.hiddenFolders, target.accountId, target.path))
       : loaded;
-  }, [mode, folderRecords, account, mailAccounts, folder, folderPath, prefs.hiddenFolders, prefs.mergedFolders]);
+  }, [mode, folderRecords, account, unifiedAccounts, folder, folderPath, prefs.hiddenFolders, prefs.mergedFolders]);
 
   /** Priorité : `aiFolders` explicite, sinon dossier fusionné activé, sinon réception par défaut. */
   const aiTargets = useMemo(() => {

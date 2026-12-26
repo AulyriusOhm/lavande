@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useInboxPaging } from "@/lib/use-inbox-paging";
 import { act, fireEvent, renderHook, waitFor } from "@testing-library/react";
-import type { ApiAccount, ApiFolder, ApiMessage, ApiThread } from "@/lib/api";
+import { mailApi, type ApiAccount, type ApiFolder, type ApiMessage, type ApiThread } from "@/lib/api";
 import { PlanningProvider } from "@/lib/planning-store";
 import { PrefsProvider } from "@/lib/prefs";
 import { MailStoreProvider, useMailStore } from "@/lib/store";
@@ -176,6 +176,22 @@ describe("pagination des fils en mode api", () => {
     const ids = result.current.mails.map((mail) => mail.id);
     expect(ids).toHaveLength(THREADS.length);
     expect(new Set(ids).size).toBe(THREADS.length);
+  });
+
+  it("ne recharge pas la deuxième page quand la détection Zimbra se termine", async () => {
+    let finishProbe!: () => void;
+    const probe = new Promise<void>((resolve) => { finishProbe = resolve; });
+    vi.spyOn(mailApi, "zimbraInfo").mockReturnValue(probe);
+    const offsets = mockBackend();
+    const { result, waitForPage } = mount();
+    await waitForPage(FIRST_PAGE);
+    act(() => result.current.loadMore());
+    await waitForPage(THREADS.length);
+
+    await act(async () => finishProbe());
+    expect(result.current.accounts[0].zimbra).toBe(true);
+    expect(offsets.filter((offset) => offset === FIRST_PAGE)).toHaveLength(1);
+    expect(result.current.mails).toHaveLength(THREADS.length);
   });
 
   it("ne recharge pas les pages déjà affichées sur 500 fils", async () => {
