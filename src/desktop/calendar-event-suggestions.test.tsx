@@ -180,7 +180,7 @@ describe("Agenda desktop · accepter une suggestion de rendez-vous", () => {
     const card = await waitFor(() => cardOf("Atelier budget"));
     fireEvent.click(within(card).getByRole("button", { name: "Accepter : Atelier budget" }));
 
-    expect((screen.getByTestId("event-title-input") as HTMLInputElement).value).toBe("Atelier budget");
+    expect((await screen.findByTestId("event-title-input") as HTMLInputElement).value).toBe("Atelier budget");
     expect((screen.getByTestId("event-date-input") as HTMLInputElement).value).toBe(MEETING_DAY);
     expect((screen.getByTestId("event-start-input") as HTMLInputElement).value).toBe("10:00");
     expect((screen.getByTestId("event-end-input") as HTMLInputElement).value).toBe("10:30");
@@ -193,7 +193,7 @@ describe("Agenda desktop · accepter une suggestion de rendez-vous", () => {
 
     const card = await waitFor(() => cardOf("Atelier budget"));
     fireEvent.click(within(card).getByRole("button", { name: "Accepter : Atelier budget" }));
-    fireEvent.click(screen.getByRole("button", { name: "Créer le rendez-vous" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Créer le rendez-vous" }));
 
     await waitFor(() => expect(suggestionCards()).toHaveLength(0));
     expect(probeEvents().filter((line) => line.startsWith("Atelier budget"))).toContain(
@@ -206,7 +206,7 @@ describe("Agenda desktop · accepter une suggestion de rendez-vous", () => {
 
     const card = await waitFor(() => cardOf("Atelier budget"));
     fireEvent.click(within(card).getByRole("button", { name: "Accepter : Atelier budget" }));
-    fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Annuler" }));
 
     await waitFor(() => expect(screen.queryByTestId("event-dialog")).toBeNull());
     expect(suggestionCards()).toHaveLength(1);
@@ -218,7 +218,7 @@ describe("Agenda desktop · accepter une suggestion de rendez-vous", () => {
 
     const card = await waitFor(() => cardOf("Atelier budget"));
     fireEvent.click(within(card).getByRole("button", { name: "Accepter : Atelier budget" }));
-    fireEvent.click(screen.getByRole("button", { name: "Créer le rendez-vous" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Créer le rendez-vous" }));
 
     expect(probeEvents()).toContain("Atelier budget | 2026-02-28 | 10:00 | 10:30");
   });

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { PenLine, X } from "lucide-react";
 import { isFolderHidden, usePrefs } from "@/lib/prefs";
@@ -28,22 +28,18 @@ import {
 import { useMailSelectionAi } from "@/components/use-selection-ai";
 import { isPromptInjection } from "@/lib/decision";
 import { SearchScreen } from "@/screens/search-screen";
-import { CalendarScreen as CalendarView } from "@/screens/calendar-screen";
+import { Deferred } from "@/components/ui/deferred";
+import { CleanupScreen, ConnectScreen, PgpScreen, ShortcutsOverlay } from "@/screens/lazy-screens";
 import { McpApprovalHost, McpScreen } from "@/screens/mcp-screen";
-import { PlanningScreen as PlanningView } from "@/screens/planning-screen";
-import { TaskScreen } from "@/screens/task-screen";
 import { NewTaskSheet, createTask, type NewTaskDraft } from "@/screens/new-task-sheet";
 import { NewEventSheet, type NewEventDraft } from "@/screens/new-event-sheet";
 import { EventDetailSheet } from "@/screens/event-detail-sheet";
-import { SettingsScreen as SettingsView } from "@/screens/settings-screen";
 import { copyConversation } from "@/lib/copy-conversation";
 import { MessageScreen } from "@/screens/message-screen";
 import { ComposeScreen, useDraftPill } from "@/screens/compose-screen";
 import { hasEscapeLayer } from "@/desktop/escape";
 import { cleanupScope } from "@/lib/cleanup";
-import { CleanupScreen } from "@/screens/cleanup-screen";
 import { ThreadSummary } from "@/components/thread-summary";
-import { PgpScreen } from "@/screens/pgp-screen";
 import { Notice } from "@/components/ui/notice";
 import { useFocusTrap } from "@/components/ui/modal-dialog";
 import { conflictingIds, type CalendarEvent } from "@/lib/calendar";
@@ -64,7 +60,6 @@ import { useMutedAccountsSync, useWidgetAgendaSync } from "@/lib/background-sync
 import { useAiSync } from "@/lib/ai-sync";
 import { haptic } from "@/lib/haptics";
 import { AccountRemoveDialog, BackendBanner, BackendLoading, ReadOnlyBanner } from "@/components/backend-status";
-import { ConnectScreen } from "@/screens/connect-screen";
 import { WelcomeOnboarding, hasCompletedWelcome } from "@/screens/welcome-onboarding";
 import { isRemote } from "@/lib/connection";
 import { ALL_ACCOUNTS } from "@/lib/accounts";
@@ -77,14 +72,36 @@ import {
 import { buildThreads } from "@/lib/threads";
 import { useShortcuts } from "@/lib/shortcuts";
 import { appShortcuts, type MailNavigation } from "@/lib/app-shortcuts";
-import { ShortcutsOverlay } from "@/components/shortcuts-overlay";
 import { zimbraAccountOf } from "@/components/zimbra-account";
 import { closeTopBackLayer, onAndroidBack } from "@/lib/back";
 
 const InboxScreen = memo(InboxView);
-const CalendarScreen = memo(CalendarView);
-const PlanningScreen = memo(PlanningView);
-const SettingsScreen = memo(SettingsView);
+const CalendarScreen = memo(lazy(() =>
+  import("@/screens/calendar-screen").then((m) => ({ default: m.CalendarScreen })),
+));
+const PlanningScreen = memo(lazy(() =>
+  import("@/screens/planning-screen").then((m) => ({ default: m.PlanningScreen })),
+));
+const SettingsScreen = memo(lazy(() =>
+  import("@/screens/settings-screen").then((m) => ({ default: m.SettingsScreen })),
+));
+const TaskScreen = lazy(() => import("@/screens/task-screen").then((m) => ({ default: m.TaskScreen })));
+
+function TabPane({ id, active, children }: { id: TabId; active: boolean; children: ReactNode }) {
+  return (
+    <div inert={!active} className="h-full w-full shrink-0 [contain:layout_style_paint]">
+      <Deferred when={active || id === "inbox"}>{children}</Deferred>
+    </div>
+  );
+}
+
+function DeferredSheet({ children }: { children: ReactNode }) {
+  return (
+    <div className="mobile-app-sheet relative h-full w-full overflow-hidden">
+      <Deferred>{children}</Deferred>
+    </div>
+  );
+}
 
 const OVERLAY_STATE = { lavandeOverlay: true };
 const SLIDE_TRANSITION = { duration: 0.26, ease: [0.22, 1, 0.36, 1] } as const;
@@ -675,7 +692,9 @@ export function PhoneLayout({ native, desktopView, onDesktopViewChange, onDialog
             }}
           />
         ) : (
-          <ConnectScreen initialScreen={connectInitialScreen} />
+          <Deferred>
+            <ConnectScreen initialScreen={connectInitialScreen} />
+          </Deferred>
         )}
       </div>
     );
@@ -696,7 +715,7 @@ export function PhoneLayout({ native, desktopView, onDesktopViewChange, onDialog
           style={{ transform: `translate3d(${-index * 100}%, 0, 0)` }}
         >
           {order.map((id) => (
-            <div key={id} inert={id !== tab} className="h-full w-full shrink-0 [contain:layout_style_paint]">
+            <TabPane key={id} id={id} active={id === tab}>
               {id === "inbox" && (
                 <InboxScreen
                   mails={mails}
@@ -756,7 +775,7 @@ export function PhoneLayout({ native, desktopView, onDesktopViewChange, onDialog
                   onOpenMcp={openMcp}
                 />
               )}
-            </div>
+            </TabPane>
           ))}
         </div>
 
@@ -947,7 +966,7 @@ export function PhoneLayout({ native, desktopView, onDesktopViewChange, onDialog
               exit={{ x: "100%" }}
               transition={SLIDE_TRANSITION}
             >
-              <div className="mobile-app-sheet relative h-full w-full overflow-hidden">
+              <DeferredSheet>
                 <CleanupScreen
                   mails={cleanupMails}
                   decisions={decisions}
@@ -964,7 +983,7 @@ export function PhoneLayout({ native, desktopView, onDesktopViewChange, onDialog
                   scanning={cleanupScanning}
                   onClose={() => setCleanupOpen(false)}
                 />
-              </div>
+              </DeferredSheet>
             </motion.div>
           )}
         </AnimatePresence>
@@ -979,9 +998,9 @@ export function PhoneLayout({ native, desktopView, onDesktopViewChange, onDialog
               exit={{ x: "100%" }}
               transition={SLIDE_TRANSITION}
             >
-              <div className="mobile-app-sheet relative h-full w-full overflow-hidden">
+              <DeferredSheet>
                 <PgpScreen onClose={() => setPgpOpen(false)} />
-              </div>
+              </DeferredSheet>
             </motion.div>
           )}
         </AnimatePresence>
@@ -996,7 +1015,7 @@ export function PhoneLayout({ native, desktopView, onDesktopViewChange, onDialog
               exit={{ x: "100%" }}
               transition={SLIDE_TRANSITION}
             >
-              <div className="mobile-app-sheet relative h-full w-full overflow-hidden">
+              <DeferredSheet>
                 <TaskScreen
                 task={detail.task}
                 suggestion={Boolean(detail.suggestion)}
@@ -1059,7 +1078,7 @@ export function PhoneLayout({ native, desktopView, onDesktopViewChange, onDialog
                       }
                 }
                 />
-              </div>
+              </DeferredSheet>
             </motion.div>
           )}
         </AnimatePresence>
@@ -1297,9 +1316,9 @@ export function PhoneLayout({ native, desktopView, onDesktopViewChange, onDialog
               exit={{ x: "100%" }}
               transition={SLIDE_TRANSITION}
             >
-              <div className="mobile-app-sheet relative h-full w-full overflow-hidden">
+              <DeferredSheet>
                 <ConnectScreen onClose={closeConnect} />
-              </div>
+              </DeferredSheet>
             </motion.div>
           )}
         </AnimatePresence>
@@ -1342,12 +1361,14 @@ export function PhoneLayout({ native, desktopView, onDesktopViewChange, onDialog
       <Notice notice={notices[0] ?? null} onClose={dismissNotice} />
       <AccountRemoveDialog />
       <McpApprovalHost />
-      <ShortcutsOverlay
-        open={helpOpen}
-        onClose={() => setHelpOpen(false)}
-        shortcuts={helpShortcuts}
-        mod={mod}
-      />
+      <Deferred when={helpOpen} onCancel={() => setHelpOpen(false)}>
+        <ShortcutsOverlay
+          open={helpOpen}
+          onClose={() => setHelpOpen(false)}
+          shortcuts={helpShortcuts}
+          mod={mod}
+        />
+      </Deferred>
     </div>
   );
 }

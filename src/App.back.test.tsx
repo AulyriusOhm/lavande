@@ -98,7 +98,7 @@ describe("bouton retour Android", () => {
     fireEvent.click(screen.getByRole("button", { name: "Réglages" }));
     await waitFor(() => expect(dockTab("Réglages")).toBe(true));
 
-    fireEvent.click(screen.getByRole("button", { name: /^Apparence/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Apparence/ }));
     await waitFor(() => expect(groupBack()).not.toBeNull());
 
     await pressBack();

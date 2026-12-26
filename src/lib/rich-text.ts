@@ -1,17 +1,3 @@
-import { marked } from "marked";
-
-marked.setOptions({ gfm: true, breaks: true, async: false });
-
-export function markdownToHtml(markdown: string): string {
-  return marked.parse(markdown) as string;
-}
-
-export function looksLikeMarkdown(text: string): boolean {
-  return /(^|\n)\s{0,3}(#{1,6}\s|[-*+]\s|\d+\.\s|>\s|```)|\*\*[^*\n]+\*\*|__[^_\n]+__|\[[^\]\n]+\]\([^)\n]+\)|`[^`\n]+`/.test(
-    text,
-  );
-}
-
 const escapeHtml = (value: string) =>
   value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 

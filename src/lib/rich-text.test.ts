@@ -6,13 +6,12 @@ import {
   htmlToText,
   isHtmlEmpty,
   looksLikeHtml,
-  looksLikeMarkdown,
-  markdownToHtml,
   restoreImageTokens,
   sanitizeHtml,
   splitQuotedBody,
   textToHtml,
 } from "@/lib/rich-text";
+import { looksLikeMarkdown, markdownToHtml } from "@/lib/markdown";
 
 describe("textToHtml", () => {
   it("enveloppe les paragraphes et échappe le HTML", () => {

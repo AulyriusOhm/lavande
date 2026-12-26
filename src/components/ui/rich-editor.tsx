@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { extractDroppedFiles, partitionDroppedFiles } from "@/lib/compose-drop";
-import { looksLikeMarkdown, markdownToHtml } from "@/lib/rich-text";
+import { looksLikeMarkdown, markdownToHtml } from "@/lib/markdown";
 
 function ToolButton({
   label,

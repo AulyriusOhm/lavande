@@ -6,18 +6,17 @@ import { useAiSync } from "@/lib/ai-sync";
 import { usePrefs } from "@/lib/prefs";
 import { Notice } from "@/components/ui/notice";
 import { AccountRemoveDialog, BackendBanner, BackendLoading, ReadOnlyBanner } from "@/components/backend-status";
-import { ConnectScreen } from "@/screens/connect-screen";
+import { Deferred } from "@/components/ui/deferred";
+import { ConnectScreen, PgpScreen, ShortcutsOverlay } from "@/screens/lazy-screens";
 import { WelcomeOnboarding, hasCompletedWelcome } from "@/screens/welcome-onboarding";
 import { isRemote } from "@/lib/connection";
 import { DESKTOP_TABS, DesktopDock, type DesktopView } from "@/desktop/dock";
 import { DesktopInbox } from "@/desktop/inbox";
-import { DesktopSearch } from "@/desktop/search";
 import { DesktopCompose } from "@/desktop/compose";
-import { DesktopCalendar, NewEventDialog, type NewEventInit } from "@/desktop/calendar";
+import type { NewEventInit } from "@/desktop/calendar";
 import type { CalendarEvent } from "@/lib/calendar";
 import type { MailSuggestion } from "@/lib/tasks";
-import { DesktopPlanning, NewTaskDialog, type NewTaskDraft } from "@/desktop/planning";
-import { DesktopSettings } from "@/desktop/settings";
+import type { NewTaskDraft } from "@/desktop/planning";
 import type { PgpPanelOptions } from "@/screens/pgp-screen";
 import { McpApprovalHost } from "@/screens/mcp-screen";
 import { isComposeWindow } from "@/lib/compose-bus";
@@ -28,6 +27,12 @@ import { useEscapeLayer } from "@/desktop/escape";
 import { useShortcuts } from "@/lib/shortcuts";
 import { appShortcuts, type MailNavigation } from "@/lib/app-shortcuts";
 
+const DesktopSettings = lazy(() => import("@/desktop/settings").then((m) => ({ default: m.DesktopSettings })));
+const DesktopCalendar = lazy(() => import("@/desktop/calendar").then((m) => ({ default: m.DesktopCalendar })));
+const NewEventDialog = lazy(() => import("@/desktop/calendar").then((m) => ({ default: m.NewEventDialog })));
+const DesktopPlanning = lazy(() => import("@/desktop/planning").then((m) => ({ default: m.DesktopPlanning })));
+const NewTaskDialog = lazy(() => import("@/desktop/planning").then((m) => ({ default: m.NewTaskDialog })));
+const DesktopSearch = lazy(() => import("@/desktop/search").then((m) => ({ default: m.DesktopSearch })));
 const CompactLayout = lazy(() =>
   import("@/mobile/phone-app").then((m) => ({ default: m.PhoneLayout })),
 );
@@ -36,12 +41,6 @@ const DesktopComposePage = lazy(() =>
 );
 const DesktopMailPage = lazy(() =>
   import("@/desktop/mail-reader-page").then((m) => ({ default: m.DesktopMailPage })),
-);
-const PgpScreen = lazy(() =>
-  import("@/screens/pgp-screen").then((m) => ({ default: m.PgpScreen })),
-);
-const ShortcutsOverlay = lazy(() =>
-  import("@/components/shortcuts-overlay").then((m) => ({ default: m.ShortcutsOverlay })),
 );
 
 export function DesktopApp() {
@@ -216,6 +215,18 @@ function DesktopMain() {
     [readOnly],
   );
 
+  const closeNewTask = () => {
+    setNewTaskOpen(false);
+    setPendingTaskDraft(undefined);
+  };
+  const closeNewEvent = () => {
+    setNewEventOpen(false);
+    setEditingEvent(null);
+    setPendingInit(undefined);
+    setPendingDraft(undefined);
+    setPendingSuggestion(null);
+  };
+
   const overlayOpen =
     searchOpen ||
     newTaskOpen ||
@@ -324,7 +335,9 @@ function DesktopMain() {
               }}
             />
           ) : (
-            <ConnectScreen variant="desktop" initialScreen={connectInitialScreen} />
+            <Deferred>
+              <ConnectScreen variant="desktop" initialScreen={connectInitialScreen} />
+            </Deferred>
           )}
         </div>
       </div>
@@ -359,46 +372,41 @@ function DesktopMain() {
               onOpenNewEvent={openNewEvent}
             />
           </div>
-          {view === "calendar" && (
-            <DesktopCalendar
-              onNewEvent={openNewEvent}
-              onEditEvent={(event) => {
-                setEditingEvent(event);
-                setNewEventOpen(true);
-              }}
-            />
-          )}
-          {view === "planning" && <DesktopPlanning onOpenSync={() => changeView("settings")} />}
-          {view === "settings" && <DesktopSettings onOpenPgp={setPgpPanel} />}
+          <Deferred>
+            {view === "calendar" && (
+              <DesktopCalendar
+                onNewEvent={openNewEvent}
+                onEditEvent={(event) => {
+                  setEditingEvent(event);
+                  setNewEventOpen(true);
+                }}
+              />
+            )}
+            {view === "planning" && <DesktopPlanning onOpenSync={() => changeView("settings")} />}
+            {view === "settings" && <DesktopSettings onOpenPgp={setPgpPanel} />}
+          </Deferred>
         </div>
       </main>
 
       <DesktopCompose />
-      <DesktopSearch open={searchOpen} onClose={() => setSearchOpen(false)} />
-      <NewTaskDialog
-        open={newTaskOpen}
-        draft={pendingTaskDraft}
-        onClose={() => {
-          setNewTaskOpen(false);
-          setPendingTaskDraft(undefined);
-        }}
-      />
-      <NewEventDialog
-        open={newEventOpen}
-        event={editingEvent}
-        initialDate={pendingInit}
-        draft={pendingDraft}
-        onCreated={() => {
-          if (pendingSuggestion) dismissSuggestion(pendingSuggestion);
-        }}
-        onClose={() => {
-          setNewEventOpen(false);
-          setEditingEvent(null);
-          setPendingInit(undefined);
-          setPendingDraft(undefined);
-          setPendingSuggestion(null);
-        }}
-      />
+      <Deferred when={searchOpen} onCancel={() => setSearchOpen(false)}>
+        <DesktopSearch open={searchOpen} onClose={() => setSearchOpen(false)} />
+      </Deferred>
+      <Deferred when={newTaskOpen} onCancel={closeNewTask}>
+        <NewTaskDialog open={newTaskOpen} draft={pendingTaskDraft} onClose={closeNewTask} />
+      </Deferred>
+      <Deferred when={newEventOpen} onCancel={closeNewEvent}>
+        <NewEventDialog
+          open={newEventOpen}
+          event={editingEvent}
+          initialDate={pendingInit}
+          draft={pendingDraft}
+          onCreated={() => {
+            if (pendingSuggestion) dismissSuggestion(pendingSuggestion);
+          }}
+          onClose={closeNewEvent}
+        />
+      </Deferred>
       <Notice notice={notices[0] ?? null} onClose={dismissNotice} />
       <AccountRemoveDialog variant="dialog" />
       <McpApprovalHost />
@@ -420,9 +428,9 @@ function DesktopMain() {
               transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
               className="h-[min(760px,100%)] w-[min(900px,100%)] overflow-hidden rounded-[28px] border border-line bg-canvas shadow-xl shadow-black/10 dark:shadow-black/40"
             >
-              <Suspense fallback={null}>
+              <Deferred>
                 <PgpScreen {...pgpPanel} onClose={() => setPgpPanel(null)} />
-              </Suspense>
+              </Deferred>
             </motion.div>
           </motion.div>
         )}
@@ -445,7 +453,9 @@ function DesktopMain() {
               transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
               className="h-[min(760px,100%)] w-[min(900px,100%)] overflow-hidden rounded-[28px] border border-line bg-canvas shadow-xl shadow-black/10 dark:shadow-black/40"
             >
-              <ConnectScreen variant="desktop" onClose={closeConnect} />
+              <Deferred>
+                <ConnectScreen variant="desktop" onClose={closeConnect} />
+              </Deferred>
             </motion.div>
           </motion.div>
         )}

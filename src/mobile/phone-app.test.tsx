@@ -78,6 +78,25 @@ describe("navigation mobile · swipe d'onglets supprimé (#104)", () => {
   });
 });
 
+describe("onglets mobiles différés", () => {
+  it("ne monte les réglages qu'à la première visite et conserve la section au retour", async () => {
+    mount();
+    const pane = screen.getByTestId("tab-pane");
+    const settings = pane.firstElementChild!.lastElementChild!;
+    expect(settings.hasAttribute("inert")).toBe(true);
+    expect(settings.childElementCount).toBe(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Réglages" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Apparence/ }));
+    const back = screen.getByRole("button", { name: "Retour aux réglages" });
+    fireEvent.click(screen.getByRole("button", { name: "Boîte" }));
+    expect(back.closest("[inert]")).toBe(settings);
+    fireEvent.click(screen.getByRole("button", { name: "Réglages" }));
+    expect(screen.getByRole("button", { name: "Retour aux réglages" })).toBe(back);
+    expect(back.closest("[inert]")).toBeNull();
+  });
+});
+
 describe("couches et historique · retour attendu", () => {
   it("un popstate attendu ne referme pas une couche rouverte entre-temps", async () => {
     mount();

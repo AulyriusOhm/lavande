@@ -145,7 +145,8 @@ import {
   isCategoriesOnboarded,
   markCategoriesOnboarded,
 } from "@/components/category-manager-sheet";
-import { CleanupScreen } from "@/screens/cleanup-screen";
+import { Deferred } from "@/components/ui/deferred";
+import { CleanupScreen } from "@/screens/lazy-screens";
 import { FolderContextMenu } from "@/desktop/folder-context-menu";
 import { MailReaderCard } from "@/desktop/mail-reader-card";
 import { useAttachmentActions } from "@/desktop/use-attachment-actions";
@@ -3820,22 +3821,24 @@ export function DesktopInbox({
           className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4 backdrop-blur-[2px]"
         >
           <div className="h-[min(86vh,760px)] w-full max-w-3xl overflow-hidden rounded-[28px] border border-line bg-canvas shadow-2xl">
-            <CleanupScreen
-              mails={cleanupMails}
-              decisions={decisions}
-              thresholds={decisionPrefs.thresholds}
-              customCategories={decisionPrefs.customCategories}
-              onTrash={(targets) => bulkMailAction("delete", targets, "cleanup")}
-              onArchive={(targets) => bulkMailAction("archive", targets, "cleanup")}
-              onRestore={mode === "api" ? undefined : (targets) => bulkMailAction("restore", targets, "cleanup")}
-              onOpenMail={(target) => {
-                setCleanupOpen(false);
-                openMessage(target);
-              }}
-              onScanMore={handleScanMoreCleanup}
-              scanning={cleanupScanning}
-              onClose={() => setCleanupOpen(false)}
-            />
+            <Deferred>
+              <CleanupScreen
+                mails={cleanupMails}
+                decisions={decisions}
+                thresholds={decisionPrefs.thresholds}
+                customCategories={decisionPrefs.customCategories}
+                onTrash={(targets) => bulkMailAction("delete", targets, "cleanup")}
+                onArchive={(targets) => bulkMailAction("archive", targets, "cleanup")}
+                onRestore={mode === "api" ? undefined : (targets) => bulkMailAction("restore", targets, "cleanup")}
+                onOpenMail={(target) => {
+                  setCleanupOpen(false);
+                  openMessage(target);
+                }}
+                onScanMore={handleScanMoreCleanup}
+                scanning={cleanupScanning}
+                onClose={() => setCleanupOpen(false)}
+              />
+            </Deferred>
           </div>
         </div>
       ) : null}

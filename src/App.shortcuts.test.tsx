@@ -32,7 +32,7 @@ describe("raccourcis · intégration bureau", () => {
     await waitFor(() => expect(help()).toBeNull());
 
     fireEvent.keyDown(window, { key: "2", ctrlKey: true });
-    expect(screen.getByTestId("grid-viewport")).toBeTruthy();
+    expect(await screen.findByTestId("grid-viewport")).toBeTruthy();
     expect(window.location.hash).toBe("#calendar");
     fireEvent.click(screen.getByRole("button", { name: /^Boîte\s*\d*$/ }));
     expect(screen.queryByTestId("grid-viewport")).toBeNull();
