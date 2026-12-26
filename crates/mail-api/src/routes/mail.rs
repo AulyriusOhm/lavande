@@ -196,7 +196,7 @@ pub(crate) async fn sync_folder(
             .await;
         }
         if session_healthy && !report.new_uids.is_empty() {
-            crate::rspamd::score_new_uids_selected(
+            session_healthy = crate::rspamd::score_new_uids_selected(
                 state,
                 config,
                 &mut session,

@@ -503,7 +503,7 @@ async fn watch_once(
             IdleResponse::NewData(_) => {
                 if !sync_and_publish(state, config, &mut session, "INBOX").await {
                     return Err(MailError::Imap(
-                        "session IDLE réinitialisée après lecture des aperçus".to_string(),
+                        "session IDLE réinitialisée après synchronisation".to_string(),
                     ));
                 }
             }
@@ -513,8 +513,7 @@ async fn watch_once(
     }
 }
 
-/// Retourne `false` si la session a rencontré un défaut de lecture des aperçus
-/// et doit être réouverte proprement avant le prochain `IDLE`.
+/// Retourne `false` si la session doit être réouverte avant le prochain `IDLE`.
 async fn sync_and_publish(
     state: &Arc<AppState>,
     config: &AccountConfig,
@@ -532,7 +531,7 @@ async fn sync_and_publish(
                 );
                 return true;
             }
-            let healthy = if report.preview_uids.is_empty() {
+            let mut healthy = if report.preview_uids.is_empty() {
                 true
             } else {
                 imap::fetch_previews_selected(
@@ -545,7 +544,7 @@ async fn sync_and_publish(
                 .await
             };
             if healthy && !report.new_uids.is_empty() {
-                crate::rspamd::score_new_uids_selected(
+                healthy = crate::rspamd::score_new_uids_selected(
                     state,
                     config,
                     session,
@@ -914,14 +913,18 @@ async fn soft_sync_cycle(state: &Arc<AppState>, force_full: bool) -> CycleReport
                     session_healthy = false;
                     break;
                 }
-                crate::rspamd::score_new_uids_selected(
+                if !crate::rspamd::score_new_uids_selected(
                     state,
                     &config,
                     &mut session,
                     &folder_path,
                     &uids,
                 )
-                .await;
+                .await
+                {
+                    session_healthy = false;
+                    break;
+                }
             }
         }
 

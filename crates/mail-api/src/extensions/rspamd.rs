@@ -527,15 +527,19 @@ fn trusted(settings: &DecisionConfig, message: &Message) -> bool {
     )
 }
 
-/// Note les candidats d'un dossier sur une session IMAP **déjà sélectionnée**
-/// sur `folder_path`. Retourne `false` si Rspamd est injoignable (le lot doit
-/// s'arrêter immédiatement).
+enum ScoringOutcome {
+    Complete,
+    StopBatch,
+    DiscardSession,
+}
+
+/// Une indisponibilité de Rspamd interrompt le lot sans invalider la veille IMAP.
 async fn score_candidates_selected(
     ctx: &ScoringContext<'_>,
     session: &mut imap::ImapSession,
     folder_path: &str,
     to_score: Vec<Message>,
-) -> bool {
+) -> ScoringOutcome {
     let ScoringContext {
         state,
         config,
@@ -545,7 +549,7 @@ async fn score_candidates_selected(
     for message in to_score {
         let uid = message.uid;
         let Ok((fetch_guard, initial)) = permit(state).await else {
-            return false;
+            return ScoringOutcome::StopBatch;
         };
         if trusted(&initial, &message) {
             continue;
@@ -565,7 +569,7 @@ async fn score_candidates_selected(
         };
         drop(fetch_guard);
         let Ok((send_guard, settings)) = permit(state).await else {
-            return false;
+            return ScoringOutcome::StopBatch;
         };
         if raw.len() > MAX_SCORING_BYTES as usize || trusted(&settings, &message) {
             continue;
@@ -582,7 +586,7 @@ async fn score_candidates_selected(
                         error = %error.message(),
                         "Rspamd injoignable, lot de scoring interrompu"
                     );
-                    return false;
+                    return ScoringOutcome::StopBatch;
                 }
                 tracing::warn!(
                     account = %config.id,
@@ -621,7 +625,7 @@ async fn score_candidates_selected(
             if let Some(target_spam) = spam_folder {
                 if target_spam != folder_path {
                     let Ok((_guard, current)) = permit(state).await else {
-                        return false;
+                        return ScoringOutcome::StopBatch;
                     };
                     if trusted(&current, &message)
                         || !current.rspamd_move_to_spam
@@ -648,7 +652,11 @@ async fn score_candidates_selected(
                                 score = verdict.score,
                                 "message déplacé vers Spam par Rspamd"
                             );
-                            let _ = session.select(folder_path).await;
+                            if !session.select(folder_path).await.is_ok_and(|mailbox| {
+                                mailbox.uid_validity == Some(message.uidvalidity)
+                            }) {
+                                return ScoringOutcome::DiscardSession;
+                            }
                         }
                         Err(error) => {
                             tracing::warn!(
@@ -659,40 +667,42 @@ async fn score_candidates_selected(
                                 error = %error,
                                 "déplacement Rspamd vers Spam impossible"
                             );
+                            // La réconciliation peut avoir sélectionné Spam avant d'échouer.
+                            return ScoringOutcome::DiscardSession;
                         }
                     }
                 }
             }
         }
     }
-    true
+    ScoringOutcome::Complete
 }
 
-/// Note les messages insérés dans un dossier en **réutilisant** la session IMAP
-/// déjà ouverte et positionnée sur `folder_path` : zéro login supplémentaire.
+/// Réutilise la session positionnée sur `folder_path`. Si la sélection n'est
+/// plus garantie, retourne `false` pour imposer une reconnexion avant IDLE.
 pub async fn score_new_uids_selected(
     state: &AppState,
     config: &AccountConfig,
     session: &mut imap::ImapSession,
     folder_path: &str,
     uids: &[u32],
-) {
+) -> bool {
     if uids.is_empty() {
-        return;
+        return true;
     }
     let Ok(settings) = state.decision_config() else {
-        return;
+        return true;
     };
     if !settings.rspamd_enabled {
-        return;
+        return true;
     }
     let to_score = candidates_for_folder(state, config, &settings, folder_path, uids);
     if to_score.is_empty() {
-        return;
+        return true;
     }
     let spam_folder = find_spam_folder(state, &config.id);
     let Ok(client) = http_client() else {
-        return;
+        return true;
     };
     let ctx = ScoringContext {
         state,
@@ -701,11 +711,13 @@ pub async fn score_new_uids_selected(
         spam_folder: spam_folder.as_deref(),
     };
     let scoring = score_candidates_selected(&ctx, session, folder_path, to_score);
-    if tokio::time::timeout(SCORING_BATCH_TIMEOUT, scoring)
-        .await
-        .is_err()
-    {
-        tracing::debug!(account = %config.id, folder = folder_path, "scoring Rspamd expiré");
+    match tokio::time::timeout(SCORING_BATCH_TIMEOUT, scoring).await {
+        Ok(ScoringOutcome::DiscardSession) => false,
+        Ok(_) => true,
+        Err(_) => {
+            tracing::debug!(account = %config.id, folder = folder_path, "scoring Rspamd expiré");
+            false
+        }
     }
 }
 
@@ -771,8 +783,10 @@ pub async fn score_folders_batch(
                 continue;
             }
             drop(guard);
-            if !score_candidates_selected(&ctx, &mut session, folder_path, to_score).await {
-                break;
+            match score_candidates_selected(&ctx, &mut session, folder_path, to_score).await {
+                ScoringOutcome::Complete => (),
+                ScoringOutcome::StopBatch => break,
+                ScoringOutcome::DiscardSession => return,
             }
         }
         if let Err(error) = session.logout().await {

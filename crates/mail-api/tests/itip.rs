@@ -163,6 +163,7 @@ async fn traced_imap(raw: String, uidvalidity: u32, trace: Arc<Mutex<Vec<String>
                 let _ = socket
                     .write_all(b"* OK [CAPABILITY IMAP4rev1] Lavande fake IMAP\r\n")
                     .await;
+                let mut selected = String::new();
                 let mut buffer = Vec::new();
                 let mut chunk = [0u8; 4096];
                 loop {
@@ -188,10 +189,23 @@ async fn traced_imap(raw: String, uidvalidity: u32, trace: Arc<Mutex<Vec<String>
                             "CAPABILITY" => {
                                 format!("* CAPABILITY IMAP4rev1 MOVE UIDPLUS\r\n{tag} OK done\r\n")
                             }
-                            "SELECT" | "EXAMINE" => format!(
-                                "* 1 EXISTS\r\n* OK [UIDVALIDITY {uidvalidity}]\r\n\
-                                 * OK [UIDNEXT 2]\r\n{tag} OK SELECT completed\r\n"
+                            "SELECT" if selected == "RefuseReturnSpam" => {
+                                format!("{tag} NO source unavailable\r\n")
+                            }
+                            "SELECT" if selected == "ResetSourceSpam" => format!(
+                                "* 1 EXISTS\r\n* OK [UIDVALIDITY 2]\r\n* OK [UIDNEXT 3]\r\n{tag} OK done\r\n"
                             ),
+                            // The move succeeded but the destination cannot be reconciled (no UIDNEXT).
+                            "SELECT" if line.contains("BrokenSpam") => format!(
+                                "* 1 EXISTS\r\n* OK [UIDVALIDITY 1]\r\n{tag} OK SELECT completed\r\n"
+                            ),
+                            "SELECT" | "EXAMINE" => {
+                                selected = parts.next().unwrap().trim_matches('"').to_owned();
+                                format!(
+                                    "* 1 EXISTS\r\n* OK [UIDVALIDITY {uidvalidity}]\r\n\
+                                     * OK [UIDNEXT 2]\r\n{tag} OK SELECT completed\r\n"
+                                )
+                            }
                             "UID" if line.contains("UID MOVE") && line.contains("Missing") => {
                                 format!("{tag} NO missing folder\r\n")
                             }
@@ -860,7 +874,7 @@ async fn legacy_and_explicit_flags_use_one_select_and_preserve_answered() {
     }
 }
 
-async fn enable_spam_learning(state: &Arc<AppState>) {
+async fn enable_rspamd(state: &Arc<AppState>, move_to_spam: bool, learn_on_move: bool) {
     const STORE: &str = "/api/extensions/store";
     let (status, body) = call(state, get(STORE)).await;
     assert_eq!(status, StatusCode::OK);
@@ -885,7 +899,7 @@ async fn enable_spam_learning(state: &Arc<AppState>) {
         (
             "/api/extensions/store/rspamd/actions",
             json!({"sha256":sha, "request":{"action":"save",
-            "settings":{"threshold":6, "phishingAlerts":true, "moveToSpam":false, "learnOnMove":true}}}),
+            "settings":{"threshold":6, "phishingAlerts":true, "moveToSpam":move_to_spam, "learnOnMove":learn_on_move}}}),
         ),
     ] {
         let request = Request::post(uri)
@@ -910,7 +924,7 @@ async fn move_preserves_the_source_on_refusal_and_learns_after_success() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:11334")
         .await
         .expect("le test exige le port du contrôleur Rspamd libre sur 127.0.0.1:11334");
-    enable_spam_learning(state).await;
+    enable_rspamd(state, false, true).await;
     let (tx, mut learned) = tokio::sync::mpsc::unbounded_channel();
     let router = Router::new().route(
         "/learnspam",
@@ -919,24 +933,7 @@ async fn move_preserves_the_source_on_refusal_and_learns_after_success() {
         }),
     );
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    use lavande_mail::model::{Folder, FolderRole};
-    for (path, role) in [("INBOX", FolderRole::Inbox), ("Spam", FolderRole::Spam)] {
-        store
-            .upsert_folder(&Folder {
-                account_id: "perso".into(),
-                path: path.into(),
-                name: path.into(),
-                role,
-                uidvalidity: 1,
-                uidnext: 2,
-                last_sync_at: None,
-                modseq: None,
-                delimiter: None,
-                color: None,
-                text_color: None,
-            })
-            .unwrap();
-    }
+    seed_spam_folders(state, "Spam");
     let request = |to: &str| {
         mutation_request(
             "move",
@@ -970,6 +967,94 @@ async fn move_preserves_the_source_on_refusal_and_learns_after_success() {
     );
     assert!(commands[1].contains("BODY.PEEK"), "{commands:?}");
     assert!(commands[2].starts_with("UID MOVE"), "{commands:?}");
+}
+
+fn seed_spam_folders(state: &AppState, spam: &str) {
+    use lavande_mail::model::{Folder, FolderRole};
+    let store = state.store();
+    for (path, role) in [("INBOX", FolderRole::Inbox), (spam, FolderRole::Spam)] {
+        store
+            .upsert_folder(&Folder {
+                account_id: "perso".into(),
+                path: path.into(),
+                name: path.into(),
+                role,
+                uidvalidity: 1,
+                uidnext: 2,
+                last_sync_at: None,
+                modseq: None,
+                delimiter: None,
+                color: None,
+                text_color: None,
+            })
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn scoring_only_resumes_after_restoring_the_same_source_mailbox() {
+    if tls_material().is_none() {
+        return;
+    }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:11333")
+        .await
+        .expect("le test exige le port du worker Rspamd libre sur 127.0.0.1:11333");
+    let worker = Router::new().route(
+        "/checkv2",
+        axum::routing::post(|| async { axum::Json(json!({"score":12.0, "action":"reject"})) }),
+    );
+    tokio::spawn(async move { axum::serve(listener, worker).await.unwrap() });
+    for spam in ["BrokenSpam", "RefuseReturnSpam", "ResetSourceSpam", "Spam"] {
+        check_scoring_session(spam).await;
+    }
+}
+
+async fn check_scoring_session(spam: &str) {
+    let (scenario, trace) = mutation_scenario(1).await;
+    let state = &scenario.state;
+    enable_rspamd(state, true, false).await;
+    seed_spam_folders(state, spam);
+    let mut second = state
+        .store()
+        .get_message("perso", "INBOX", 1)
+        .unwrap()
+        .unwrap();
+    second.uid = 2;
+    state.store().upsert_message(&second).unwrap();
+    let account = state.account("perso").await.unwrap();
+    let mut session = lavande_mail::imap::connect_with(&account, state.tls())
+        .await
+        .unwrap();
+    session.select("INBOX").await.unwrap();
+    let healthy = lavande_mail_api::rspamd::score_new_uids_selected(
+        state,
+        &account,
+        &mut session,
+        "INBOX",
+        &[1, 2],
+    )
+    .await;
+    let commands = trace.lock().unwrap();
+    let destination = commands
+        .iter()
+        .position(|cmd| cmd.starts_with("SELECT ") && cmd.contains(spam))
+        .expect("Spam sélectionné après MOVE");
+    let after_move = &commands[destination + 1..];
+    assert_eq!(
+        after_move
+            .iter()
+            .any(|cmd| cmd.starts_with("SELECT ") && cmd.contains("INBOX")),
+        spam != "BrokenSpam",
+        "{commands:?}"
+    );
+    assert_eq!(healthy, spam == "Spam", "{commands:?}");
+    for prefix in ["UID FETCH 2 ", "UID MOVE 2 "] {
+        assert_eq!(
+            after_move.iter().any(|cmd| cmd.starts_with(prefix)),
+            healthy,
+            "{commands:?}"
+        );
+    }
 }
 
 #[tokio::test]
