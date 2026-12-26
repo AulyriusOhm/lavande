@@ -544,7 +544,11 @@ fn normalize_template(config: &mut Config, email: &str) {
 /// (`exX.mail.ovh.net`) cluster hosts from `_autodiscover._tcp` SRV records.
 pub fn config_from_ovh_autodiscover(records: &[dns::SrvRecord]) -> Option<Config> {
     let target = records.iter().find_map(|record| {
-        let host = record.target.trim().trim_end_matches('.').to_ascii_lowercase();
+        let host = record
+            .target
+            .trim()
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
         let prefix = host.strip_suffix(".mail.ovh.net")?;
         let digits = prefix
             .strip_prefix("pro")
