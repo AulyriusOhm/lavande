@@ -18,6 +18,7 @@ use lavande_mail::itip::{self, Invitation};
 use lavande_mail::model::{Address, Flags, FolderRole, Message, Thread};
 use lavande_mail::pgp;
 use lavande_mail::smtp::{self, OutgoingMessage};
+use lavande_mail::store::Mutation;
 use lavande_mail::sync as mail_sync;
 use lavande_mail::HTML_POLICY_MARKER;
 use serde::{Deserialize, Serialize};
@@ -833,82 +834,74 @@ fn percent_encoded(value: &str) -> String {
     encoded
 }
 
-/// The local store is updated before the IMAP round-trip so a concurrent list
-/// refresh never restores the stale unread state while `UID STORE` is in
-/// flight; a refused IMAP call rolls the local flags back.
+async fn mutate(
+    state: &AppState,
+    id: &str,
+    path: &str,
+    mutation: Mutation<'_>,
+    uidvalidity: Option<u32>,
+) -> Result<usize, ApiError> {
+    let config = state.account(id).await?;
+    let expected = state
+        .store()
+        .mutation_uidvalidity(id, path, mutation, uidvalidity)?;
+    let mut session = imap::connect_with(&config, state.tls()).await?;
+    let result = async {
+        let mut selected =
+            imap::select_mutation(&mut session, state.store(), id, path, mutation, expected)
+                .await?;
+        let learn_job = match mutation {
+            Mutation::Move(uids, to) => {
+                crate::rspamd::fetch_raw_for_learning(state, &mut selected, id, path, to, uids)
+                    .await
+            }
+            _ => None,
+        };
+        let removed = selected.execute().await?;
+        if let Some((kind, url, raws)) = learn_job {
+            crate::rspamd::spawn_learn(kind, url, raws);
+        }
+        Ok(removed)
+    }
+    .await;
+    logout(session).await;
+    result
+}
+
 async fn set_flags(
     Path(id): Path<String>,
     State(state): State<Arc<AppState>>,
     ApiJson(request): ApiJson<FlagsRequest>,
 ) -> Result<StatusCode, ApiError> {
-    let config = state.account(&id).await?;
-    let stored = state
-        .store()
-        .get_message(&id, &request.folder_path, request.uid)?
-        .ok_or_else(|| unknown(&id, &request.folder_path, request.uid))?;
-    let previous = stored.flags;
     let flags = Flags {
         unread: request.unread,
         starred: request.starred,
-        answered: previous.answered,
+        ..Flags::default()
     };
-
-    state
-        .store()
-        .set_flags(&id, &request.folder_path, request.uid, &flags)?;
-
-    let pushed = async {
-        let mut session = imap::connect_with(&config, state.tls()).await?;
-        let outcome =
-            imap::set_flags(&mut session, &request.folder_path, request.uid, &flags).await;
-        logout(session).await;
-        outcome
-    }
-    .await;
-
-    if let Err(error) = pushed {
-        let _ = state
-            .store()
-            .set_flags(&id, &request.folder_path, request.uid, &previous);
-        return Err(error.into());
-    }
+    mutate(
+        &state,
+        &id,
+        &request.folder_path,
+        Mutation::Flags(&[request.uid], flags),
+        request.uidvalidity,
+    )
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// The rows go before the IMAP session is even opened: an optimistic list is
-/// read while `connect_with` + `SELECT` + `MOVE` are in flight, and a row still
-/// there brings the message the user just deleted back on screen.
 async fn move_message(
     Path(id): Path<String>,
     State(state): State<Arc<AppState>>,
     ApiJson(request): ApiJson<MoveRequest>,
 ) -> Result<StatusCode, ApiError> {
-    let config = state.account(&id).await?;
-    imap::drop_locally(state.store(), &id, &request.from_path, &[request.uid])?;
-    let mut session =
-        session_after_drop(&state, &id, &config, &request.from_path, &[request.uid]).await?;
-    let learn_job = crate::rspamd::fetch_raw_for_learning(
+    mutate(
         &state,
-        &mut session,
         &id,
         &request.from_path,
-        &request.to_path,
-        &[request.uid],
-    )
-    .await;
-    imap::move_message(
-        &mut session,
-        state.store(),
-        &id,
-        &request.from_path,
-        request.uid,
-        &request.to_path,
+        Mutation::Move(&[request.uid], &request.to_path),
+        request.uidvalidity,
     )
     .await?;
-    logout(session).await;
-    if let Some((kind, url, raws)) = learn_job {
-        crate::rspamd::spawn_learn(kind, url, raws);
-    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -917,73 +910,36 @@ async fn delete_message(
     State(state): State<Arc<AppState>>,
     ApiJson(request): ApiJson<DeleteRequest>,
 ) -> Result<StatusCode, ApiError> {
-    let config = state.account(&id).await?;
-    imap::drop_locally(state.store(), &id, &request.folder_path, &[request.uid])?;
-    let mut session =
-        session_after_drop(&state, &id, &config, &request.folder_path, &[request.uid]).await?;
-    imap::delete_message(
-        &mut session,
-        state.store(),
+    mutate(
+        &state,
         &id,
         &request.folder_path,
-        request.uid,
+        Mutation::Delete(&[request.uid]),
+        request.uidvalidity,
     )
     .await?;
-    logout(session).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// The whole selection goes through one IMAP session and one `UID STORE` per
-/// direction; the local rows are written in one statement. Every uid must be
-/// stored: a stale one refuses the batch before the connection is opened.
 async fn set_flags_bulk(
     Path(id): Path<String>,
     State(state): State<Arc<AppState>>,
     ApiJson(request): ApiJson<FlagsBulkRequest>,
 ) -> Result<StatusCode, ApiError> {
     require_uids(&request.uids, MAX_BULK_UIDS)?;
-    let config = state.account(&id).await?;
-    let stored = state.store().flags_in_folder(&id, &request.folder_path)?;
     let flags = Flags {
         unread: request.unread,
         starred: request.starred,
-        answered: false,
+        ..Flags::default()
     };
-    let mut previous = Vec::with_capacity(request.uids.len());
-    let mut updates = Vec::with_capacity(request.uids.len());
-    for uid in &request.uids {
-        let known = stored
-            .get(uid)
-            .ok_or_else(|| unknown(&id, &request.folder_path, *uid))?;
-        previous.push((*uid, *known));
-        updates.push((
-            *uid,
-            Flags {
-                answered: known.answered,
-                ..flags
-            },
-        ));
-    }
-
-    state
-        .store()
-        .set_flags_batch(&id, &request.folder_path, &updates)?;
-
-    let pushed = async {
-        let mut session = imap::connect_with(&config, state.tls()).await?;
-        let outcome =
-            imap::set_flags_many(&mut session, &request.folder_path, &request.uids, &flags).await;
-        logout(session).await;
-        outcome
-    }
-    .await;
-
-    if let Err(error) = pushed {
-        let _ = state
-            .store()
-            .set_flags_batch(&id, &request.folder_path, &previous);
-        return Err(error.into());
-    }
+    mutate(
+        &state,
+        &id,
+        &request.folder_path,
+        Mutation::Flags(&request.uids, flags),
+        request.uidvalidity,
+    )
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -993,32 +949,14 @@ async fn move_bulk(
     ApiJson(request): ApiJson<MoveBulkRequest>,
 ) -> Result<StatusCode, ApiError> {
     require_uids(&request.uids, MAX_BULK_UIDS)?;
-    let config = state.account(&id).await?;
-    imap::drop_locally(state.store(), &id, &request.from_path, &request.uids)?;
-    let mut session =
-        session_after_drop(&state, &id, &config, &request.from_path, &request.uids).await?;
-    let learn_job = crate::rspamd::fetch_raw_for_learning(
+    mutate(
         &state,
-        &mut session,
         &id,
         &request.from_path,
-        &request.to_path,
-        &request.uids,
-    )
-    .await;
-    imap::move_messages(
-        &mut session,
-        state.store(),
-        &id,
-        &request.from_path,
-        &request.uids,
-        &request.to_path,
+        Mutation::Move(&request.uids, &request.to_path),
+        request.uidvalidity,
     )
     .await?;
-    logout(session).await;
-    if let Some((kind, url, raws)) = learn_job {
-        crate::rspamd::spawn_learn(kind, url, raws);
-    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1028,19 +966,14 @@ async fn delete_bulk(
     ApiJson(request): ApiJson<DeleteBulkRequest>,
 ) -> Result<StatusCode, ApiError> {
     require_uids(&request.uids, MAX_BULK_UIDS)?;
-    let config = state.account(&id).await?;
-    imap::drop_locally(state.store(), &id, &request.folder_path, &request.uids)?;
-    let mut session =
-        session_after_drop(&state, &id, &config, &request.folder_path, &request.uids).await?;
-    imap::delete_messages_many(
-        &mut session,
-        state.store(),
+    mutate(
+        &state,
         &id,
         &request.folder_path,
-        &request.uids,
+        Mutation::Delete(&request.uids),
+        request.uidvalidity,
     )
     .await?;
-    logout(session).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1049,11 +982,14 @@ async fn purge_folder(
     State(state): State<Arc<AppState>>,
     ApiJson(request): ApiJson<PurgeRequest>,
 ) -> Result<Json<PurgeResponse>, ApiError> {
-    let config = state.account(&id).await?;
-    let mut session = imap::connect_with(&config, state.tls()).await?;
-    let removed =
-        imap::empty_folder(&mut session, state.store(), &id, &request.folder_path).await?;
-    logout(session).await;
+    let removed = mutate(
+        &state,
+        &id,
+        &request.folder_path,
+        Mutation::Purge,
+        request.uidvalidity,
+    )
+    .await?;
     Ok(Json(PurgeResponse { removed }))
 }
 
@@ -1079,16 +1015,9 @@ async fn send(
     // Best effort en arrière-plan : le mail est déjà parti par SMTP, inutile de
     // bloquer l'éditeur sur la connexion IMAP, l'APPEND « Envoyés », le
     // reconcile du dossier Sent et le push \Answered.
-    let answered_target = in_reply_to.as_deref().and_then(|reply_id| {
-        state
-            .store()
-            .find_by_message_id(&id, reply_id)
-            .ok()
-            .flatten()
-    });
-    if let Some((folder_path, uid)) = &answered_target {
-        let _ = state.store().mark_answered(&id, folder_path, *uid);
-    }
+    let answered_target = in_reply_to
+        .as_deref()
+        .and_then(|reply_id| state.store().reply_target(&id, reply_id).ok().flatten());
     let sent_folder = state.store().list_folders(&id).ok().and_then(|folders| {
         folders
             .into_iter()
@@ -1128,9 +1057,16 @@ async fn send(
                             }
                         }
                     }
-                    if let Some((folder_path, uid)) = answered_target {
-                        if let Err(error) =
-                            imap::mark_answered(&mut session, &folder_path, uid).await
+                    if let Some((folder_path, uid, uidvalidity)) = answered_target {
+                        if let Err(error) = imap::mutate(
+                            &mut session,
+                            state.store(),
+                            &id,
+                            &folder_path,
+                            Mutation::Answered(uid),
+                            Some(uidvalidity),
+                        )
+                        .await
                         {
                             tracing::debug!(%error, "\\Answered non poussé");
                         }
@@ -1239,25 +1175,6 @@ async fn submit(
 async fn logout(mut session: ImapSession) {
     if let Err(error) = session.logout().await {
         tracing::debug!(error = %error, "fermeture de la session imap");
-    }
-}
-
-/// Opens the session of a handler that has already dropped its rows: a server
-/// that cannot be reached must not cost the user the message it never lost, so
-/// the tombstones go and the next sync puts the rows back.
-async fn session_after_drop(
-    state: &Arc<AppState>,
-    id: &str,
-    config: &AccountConfig,
-    folder_path: &str,
-    uids: &[u32],
-) -> Result<ImapSession, ApiError> {
-    match imap::connect_with(config, state.tls()).await {
-        Ok(session) => Ok(session),
-        Err(error) => {
-            state.store().forget_tombstones(id, folder_path, uids);
-            Err(error.into())
-        }
     }
 }
 

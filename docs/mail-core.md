@@ -879,10 +879,10 @@ jamais un reset silencieux.
 | GET | `/api/accounts/{id}/folders/{path}/threads?limit=50&offset=0` | — | `[Thread]` (limit plafonné à 200) |
 | GET | `/api/accounts/{id}/search?q=…&limit=50&offset=0&folder=…&from=…&to=…&subject=…&unread=…&starred=…&has_attachment=…&before=…&after=…` | — | `[Message]` : recherche locale FTS5 + filtres + page, complétée par le serveur si elle ne remplit pas la page (limit plafonné à 200) |
 | GET | `/api/accounts/{id}/folders/{path}/messages/{uid}?fetch_body=true` | — | `Message` (corps rapatrié à la demande) |
-| POST | `/api/accounts/{id}/flags` | `{ folder_path, uid, unread, starred }` | 204 (serveur d'abord, store ensuite) |
-| POST | `/api/accounts/{id}/move` | `{ from_path, uid, to_path }` | 204 (UID local réaligné sur celui du serveur) |
-| POST | `/api/accounts/{id}/delete` | `{ folder_path, uid }` | 204 (serveur d'abord, store ensuite) ; 502 si le serveur n'annonce pas `UIDPLUS` (rien n'est modifié) |
-| POST | `/api/accounts/{id}/purge` | `{ folder_path }` | 200 `{ removed }`, `removed` = nombre de messages **expurgés côté serveur** (dossier vidé des deux côtés) |
+| POST | `/api/accounts/{id}/flags` | `{ folder_path, uidvalidity, uid, unread, starred }` | 204 |
+| POST | `/api/accounts/{id}/move` | `{ from_path, uidvalidity, uid, to_path }` | 204 (dossier de destination resynchronisé) |
+| POST | `/api/accounts/{id}/delete` | `{ folder_path, uidvalidity, uid }` | 204 ; 502 si le serveur n'annonce pas `UIDPLUS` (rien n'est modifié) |
+| POST | `/api/accounts/{id}/purge` | `{ folder_path, uidvalidity }` | 200 `{ removed }`, `removed` = nombre de messages **expurgés côté serveur** (dossier vidé des deux côtés) |
 | POST | `/api/accounts/{id}/send` | `SendRequest` | 204 |
 | POST | `/api/oauth/start` | `OAuthStartRequest` | 201 `{ session, auth_url, redirect_uri }` |
 | GET | `/api/oauth/callback?code=…&state=…` | — | page HTML autonome (jamais de jeton) ; enregistre seulement le code, **aucun appel réseau** |
@@ -894,6 +894,14 @@ jamais un reset silencieux.
 rien n'est persisté si le serveur refuse. Les corps et réponses sont les types de
 `crates/mail-core/src/model.rs` sérialisés tels quels (`folder_path`, `uid`, `flags.unread`, etc.) ;
 `{path}` doit être percent-encodé.
+
+### Identité du dossier lors d’une modification
+
+Les routes `flags`, `move` et `delete` acceptent aussi une variante `-bulk` : remplacer `uid` par `uids` (1 à 500 identifiants). Renvoyer le `uidvalidity` du **message à l’origine de l’action**, sans le remplacer par une valeur plus récente lors d’une nouvelle tentative. Chaque lot doit concerner une seule génération du dossier source. Pour `purge`, utiliser la valeur du dossier.
+
+En cas de désaccord avec le cache ou la réponse IMAP à `SELECT`, l’API renvoie **409** (`kind: "uidvalidity"`). Ne pas rejouer l’action : synchroniser le dossier et laisser l’utilisateur choisir à nouveau. L’omission du champ reste acceptée pour les anciens clients ; le serveur utilise alors l’identité connue localement, ce qui ne permet pas de reconnaître toutes les intentions obsolètes. Mettre à jour le serveur avant les clients distants.
+
+Le client ne rejoue jamais `purge` : un nouvel essai viderait aussi les messages arrivés entre-temps. À la migration, les anciennes purges et les actions en attente sans génération vérifiable sont écartées avec avertissement.
 
 ### Recherche (`GET /api/accounts/{id}/search`)
 

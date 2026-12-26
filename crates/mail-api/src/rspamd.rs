@@ -7,9 +7,9 @@ use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use lavande_mail::config::AccountConfig;
-use lavande_mail::imap::{self, ImapSession};
+use lavande_mail::imap::{self, SelectedMutation};
 use lavande_mail::model::{FolderRole, Message};
-use lavande_mail::store::{MailDecision, Store};
+use lavande_mail::store::{MailDecision, Mutation, Store};
 use reqwest::header::CONTENT_TYPE;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -271,12 +271,12 @@ pub fn learn_direction(
 }
 
 /// Prépare un lot d'apprentissage en relisant les octets bruts sur la session
-/// IMAP déjà ouverte (avant le `MOVE`), uniquement si Rspamd est activé et que
+/// IMAP déjà sélectionnée et validée (avant le `MOVE`), si Rspamd est activé et que
 /// le déplacement correspond à un signal spam/ham. Best-effort : une erreur ne
 /// bloque jamais le déplacement.
 pub async fn fetch_raw_for_learning(
     state: &AppState,
-    session: &mut ImapSession,
+    selected: &mut SelectedMutation<'_>,
     account_id: &str,
     from_path: &str,
     to_path: &str,
@@ -307,12 +307,9 @@ pub async fn fetch_raw_for_learning(
         .map(|f| f.role);
     let kind = learn_direction(from_role, to_role)?;
 
-    if session.select(from_path).await.is_err() {
-        return None;
-    }
     let mut raws = Vec::new();
     for &uid in uids.iter().take(MAX_LEARN_BATCH) {
-        if let Ok(raw) = imap::fetch_raw_selected(session, uid).await {
+        if let Ok(raw) = selected.fetch_raw(uid).await {
             if raw.len() <= MAX_SCORING_BYTES as usize {
                 raws.push(raw);
             }
@@ -584,17 +581,17 @@ async fn score_candidates_selected(
         if spam && settings.rspamd_move_to_spam {
             if let Some(target_spam) = spam_folder {
                 if target_spam != folder_path {
-                    match imap::move_message(
+                    match imap::mutate(
                         session,
                         state.store(),
                         &config.id,
                         folder_path,
-                        uid,
-                        target_spam,
+                        Mutation::Move(&[uid], target_spam),
+                        Some(message.uidvalidity),
                     )
                     .await
                     {
-                        Ok(()) => {
+                        Ok(_) => {
                             tracing::info!(
                                 account = %config.id,
                                 folder = folder_path,

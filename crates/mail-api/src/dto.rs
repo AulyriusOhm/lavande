@@ -209,8 +209,15 @@ impl FolderReport {
     }
 }
 
+// Only omission opts legacy clients into the cached generation.
+fn uidvalidity<'de, D: serde::Deserializer<'de>>(data: D) -> Result<Option<u32>, D::Error> {
+    std::num::NonZeroU32::deserialize(data).map(|value| Some(value.get()))
+}
+
 #[derive(Deserialize)]
 pub struct FlagsRequest {
+    #[serde(default, deserialize_with = "uidvalidity")]
+    pub uidvalidity: Option<u32>,
     pub folder_path: String,
     pub uid: u32,
     pub unread: bool,
@@ -219,6 +226,8 @@ pub struct FlagsRequest {
 
 #[derive(Deserialize)]
 pub struct MoveRequest {
+    #[serde(default, deserialize_with = "uidvalidity")]
+    pub uidvalidity: Option<u32>,
     pub from_path: String,
     pub uid: u32,
     pub to_path: String,
@@ -226,12 +235,16 @@ pub struct MoveRequest {
 
 #[derive(Deserialize)]
 pub struct DeleteRequest {
+    #[serde(default, deserialize_with = "uidvalidity")]
+    pub uidvalidity: Option<u32>,
     pub folder_path: String,
     pub uid: u32,
 }
 
 #[derive(Deserialize)]
 pub struct FlagsBulkRequest {
+    #[serde(default, deserialize_with = "uidvalidity")]
+    pub uidvalidity: Option<u32>,
     pub folder_path: String,
     pub uids: Vec<u32>,
     pub unread: bool,
@@ -240,6 +253,8 @@ pub struct FlagsBulkRequest {
 
 #[derive(Deserialize)]
 pub struct MoveBulkRequest {
+    #[serde(default, deserialize_with = "uidvalidity")]
+    pub uidvalidity: Option<u32>,
     pub from_path: String,
     pub uids: Vec<u32>,
     pub to_path: String,
@@ -247,6 +262,8 @@ pub struct MoveBulkRequest {
 
 #[derive(Deserialize)]
 pub struct DeleteBulkRequest {
+    #[serde(default, deserialize_with = "uidvalidity")]
+    pub uidvalidity: Option<u32>,
     pub folder_path: String,
     pub uids: Vec<u32>,
 }
@@ -266,6 +283,8 @@ pub struct PreviewEntry {
 
 #[derive(Deserialize)]
 pub struct PurgeRequest {
+    #[serde(default, deserialize_with = "uidvalidity")]
+    pub uidvalidity: Option<u32>,
     pub folder_path: String,
 }
 

@@ -32,6 +32,8 @@ pub enum MailError {
     Gcal(String),
     #[error("auth error: {0}")]
     Auth(String),
+    #[error("folder UIDVALIDITY changed")]
+    UidValidity,
     #[error("imap error: {0}")]
     Imap(String),
     #[error("smtp error: {0}")]

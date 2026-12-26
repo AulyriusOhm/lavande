@@ -142,6 +142,10 @@ fn acceptor() -> TlsAcceptor {
 /// Fake IMAP server serving one message: greeting, LOGIN, SELECT and the
 /// `UID FETCH` of the raw message.
 async fn serve_imap(raw: String) -> u16 {
+    traced_imap(raw, 1, Default::default()).await
+}
+
+async fn traced_imap(raw: String, uidvalidity: u32, trace: Arc<Mutex<Vec<String>>>) -> u16 {
     let acceptor = acceptor();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -151,6 +155,7 @@ async fn serve_imap(raw: String) -> u16 {
         while let Ok((socket, _)) = listener.accept().await {
             let acceptor = acceptor.clone();
             let raw = raw.clone();
+            let trace = trace.clone();
             tokio::spawn(async move {
                 let Ok(mut socket) = acceptor.accept(socket).await else {
                     return;
@@ -172,12 +177,25 @@ async fn serve_imap(raw: String) -> u16 {
                         let mut parts = line.split_whitespace();
                         let tag = parts.next().unwrap_or_default().to_string();
                         let command = parts.next().unwrap_or_default().to_ascii_uppercase();
+                        if matches!(command.as_str(), "SELECT" | "UID" | "EXPUNGE") {
+                            trace
+                                .lock()
+                                .unwrap()
+                                .push(line[tag.len() + 1..].to_string());
+                        }
                         let answer = match command.as_str() {
                             "LOGIN" => format!("{tag} OK LOGIN completed\r\n"),
+                            "CAPABILITY" => {
+                                format!("* CAPABILITY IMAP4rev1 MOVE UIDPLUS\r\n{tag} OK done\r\n")
+                            }
                             "SELECT" | "EXAMINE" => format!(
-                                "* 1 EXISTS\r\n* OK [UIDVALIDITY 1]\r\n\
+                                "* 1 EXISTS\r\n* OK [UIDVALIDITY {uidvalidity}]\r\n\
                                  * OK [UIDNEXT 2]\r\n{tag} OK SELECT completed\r\n"
                             ),
+                            "UID" if line.contains("UID MOVE") && line.contains("Missing") => {
+                                format!("{tag} NO missing folder\r\n")
+                            }
+                            "UID" if !line.contains("BODY.PEEK") => format!("{tag} OK done\r\n"),
                             "UID" => format!(
                                 "* 1 FETCH (BODY[] {{{}}}\r\n{raw})\r\n\
                                  {tag} OK FETCH completed\r\n",
@@ -690,6 +708,189 @@ impl Scenario {
             mails,
         }
     }
+}
+
+async fn mutation_scenario(uidvalidity: u32) -> (Scenario, Arc<Mutex<Vec<String>>>) {
+    let trace = Arc::default();
+    let port = traced_imap(message(), uidvalidity, Arc::clone(&trace)).await;
+    let scenario =
+        Scenario::seeded(port, 1, Default::default(), Default::default(), None, None).await;
+    (scenario, trace)
+}
+
+fn mutation_request(action: &str, payload: &Value) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri(format!("/api/accounts/perso/{action}"))
+        .header("content-type", "application/json")
+        .body(Body::from(payload.to_string()))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn uidvalidity_conflicts_never_write_or_reconcile_the_source() {
+    if tls_material().is_none() {
+        return;
+    }
+    let (scenario, trace) = mutation_scenario(2).await;
+    let state = &scenario.state;
+    let snapshot = || {
+        state
+            .store()
+            .get_message("perso", "INBOX", 1)
+            .unwrap()
+            .unwrap()
+    };
+    let before = snapshot();
+    for action in [
+        "flags",
+        "move",
+        "delete",
+        "flags-bulk",
+        "move-bulk",
+        "delete-bulk",
+        "purge",
+    ] {
+        let mut payload = json!({"folder_path":"INBOX", "from_path":"INBOX", "to_path":"Spam",
+            "uid":1, "uids":[1], "unread":false, "starred":true});
+        // Missing generation: legacy clients use the message even without a folder row.
+        for expected in [None, Some(1), Some(2)] {
+            if let Some(value) = expected {
+                payload["uidvalidity"] = json!(value);
+            }
+            let (status, body) = call(state, mutation_request(action, &payload)).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{action}: {body:?}");
+            assert_eq!(json_of(&body)["kind"], "uidvalidity");
+            assert_eq!(snapshot(), before);
+            let commands = std::mem::take(&mut *trace.lock().unwrap());
+            if expected == Some(2) {
+                assert!(commands.is_empty(), "cache conflict: {commands:?}");
+            } else {
+                assert_eq!(commands.len(), 1, "{commands:?}");
+                assert!(commands[0].starts_with("SELECT ") && commands[0].contains("INBOX"));
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn legacy_and_explicit_flags_use_one_select_and_preserve_answered() {
+    if tls_material().is_none() {
+        return;
+    }
+    let (scenario, trace) = mutation_scenario(1).await;
+    let state = &scenario.state;
+    state.store().mark_answered("perso", "INBOX", 1).unwrap();
+    let mut payload =
+        json!({"folder_path":"INBOX", "uid":1, "uids":[1], "unread":false, "starred":true});
+    for value in [
+        json!(0),
+        json!(-1),
+        json!(null),
+        json!("1"),
+        json!(4294967296u64),
+    ] {
+        let mut invalid = payload.clone();
+        invalid["uidvalidity"] = value;
+        let (status, body) = call(state, mutation_request("flags", &invalid)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(json_of(&body)["kind"], "config");
+    }
+    assert!(trace.lock().unwrap().is_empty());
+    for action in ["flags", "flags-bulk"] {
+        let (status, body) = call(state, mutation_request(action, &payload)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body:?}");
+        let flags = state
+            .store()
+            .get_message("perso", "INBOX", 1)
+            .unwrap()
+            .unwrap()
+            .flags;
+        assert!(flags.answered);
+        assert_eq!(flags.unread, action == "flags-bulk");
+        assert_eq!(flags.starred, action == "flags");
+        let commands = std::mem::take(&mut *trace.lock().unwrap());
+        assert_eq!(commands.len(), 2, "{commands:?}");
+        assert!(commands[0].starts_with("SELECT ") && commands[1].starts_with("UID STORE "));
+        payload["uidvalidity"] = json!(1);
+        payload["unread"] = json!(true);
+        payload["starred"] = json!(false);
+    }
+}
+
+#[tokio::test]
+async fn move_preserves_the_source_on_refusal_and_learns_after_success() {
+    if tls_material().is_none() {
+        return;
+    }
+    let (scenario, trace) = mutation_scenario(1).await;
+    let state = &scenario.state;
+    let store = state.store();
+    let before = store.get_message("perso", "INBOX", 1).unwrap().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut settings = state.decision_config().unwrap();
+    settings.rspamd_enabled = true;
+    settings.rspamd_url = format!("http://{}", listener.local_addr().unwrap());
+    state.save_decision_config(&settings).unwrap();
+    let (tx, mut learned) = tokio::sync::mpsc::unbounded_channel();
+    let router = Router::new().route(
+        "/learnspam",
+        axum::routing::post(move |body: Bytes| async move {
+            tx.send(body).unwrap();
+        }),
+    );
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    use lavande_mail::model::{Folder, FolderRole};
+    for (path, role) in [("INBOX", FolderRole::Inbox), ("Spam", FolderRole::Spam)] {
+        store
+            .upsert_folder(&Folder {
+                account_id: "perso".into(),
+                path: path.into(),
+                name: path.into(),
+                role,
+                uidvalidity: 1,
+                uidnext: 2,
+                last_sync_at: None,
+                modseq: None,
+                delimiter: None,
+                color: None,
+                text_color: None,
+            })
+            .unwrap();
+    }
+    let request = |to: &str| {
+        mutation_request(
+            "move",
+            &json!({"from_path":"INBOX", "to_path":to, "uid":1, "uidvalidity":1}),
+        )
+    };
+    let (status, _) = call(state, request("Missing")).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(
+        store.get_message("perso", "INBOX", 1).unwrap(),
+        Some(before)
+    );
+    assert!(!store.is_tombstoned("perso", "INBOX", 1));
+    trace.lock().unwrap().clear();
+    let (status, body) = call(state, request("Spam")).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body:?}");
+    let raw = tokio::time::timeout(std::time::Duration::from_secs(3), learned.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(raw.as_ref(), message().as_bytes());
+    assert!(store.get_message("perso", "INBOX", 1).unwrap().is_none());
+    assert!(store.is_tombstoned("perso", "INBOX", 1));
+    let commands = trace.lock().unwrap();
+    assert_eq!(
+        commands
+            .iter()
+            .filter(|cmd| cmd.starts_with("SELECT ") && cmd.contains("INBOX"))
+            .count(),
+        1
+    );
+    assert!(commands[1].contains("BODY.PEEK"), "{commands:?}");
+    assert!(commands[2].starts_with("UID MOVE"), "{commands:?}");
 }
 
 #[tokio::test]

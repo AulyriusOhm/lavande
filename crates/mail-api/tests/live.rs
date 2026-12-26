@@ -740,6 +740,75 @@ async fn the_pgp_gate_closes_and_reopens_an_encrypted_body_on_the_server() {
 
 #[tokio::test]
 #[ignore = "requires scripts/mail-test-server.sh start"]
+async fn select_rejects_stale_uidvalidity_even_when_request_matches_cache() {
+    let daemon = Daemon::start().await;
+    let client = daemon.client();
+    add_account(&client, &daemon).await;
+    let path = unique("Uidvalidity").replace(' ', "-");
+    let mut session = imap::connect_with(&account(), &tls_options())
+        .await
+        .expect("IMAP");
+    imap::create_folder(&mut session, &path)
+        .await
+        .expect("CREATE");
+    session
+        .append(
+            &path,
+            None,
+            None,
+            b"From: test@lavande.test\r\nSubject: witness\r\n\r\nbody\r\n",
+        )
+        .await
+        .expect("APPEND");
+    sync(&client, &daemon, Some(&path)).await;
+    let uid = find(&threads(&client, &daemon, &path).await, "witness");
+    let before = imap::fetch_flags(&mut session, &path, uid)
+        .await
+        .expect("FLAGS");
+
+    let store = daemon._state.store();
+    let mut folder = store.get_folder(ACCOUNT, &path).unwrap().unwrap();
+    let mut cached = store.get_message(ACCOUNT, &path, uid).unwrap().unwrap();
+    let stale = if folder.uidvalidity == 1 { 2 } else { 1 };
+    folder.uidvalidity = stale;
+    cached.uidvalidity = stale;
+    store.upsert_folder(&folder).unwrap();
+    store.upsert_message(&cached).unwrap();
+
+    for action in ["flags", "delete", "purge"] {
+        let response = client
+            .post(daemon.url(&format!("/api/accounts/{ACCOUNT}/{action}")))
+            .json(
+                &json!({"folder_path": path, "uid": uid, "uidvalidity": stale,
+                "unread": !before.unread, "starred": !before.starred}),
+            )
+            .send()
+            .await
+            .expect("POST");
+        assert_eq!(response.status(), StatusCode::CONFLICT, "{action}");
+        assert_eq!(
+            response.json::<Value>().await.unwrap()["kind"],
+            "uidvalidity"
+        );
+        assert_eq!(
+            store.get_message(ACCOUNT, &path, uid).unwrap(),
+            Some(cached.clone())
+        );
+        assert!(!store.is_tombstoned(ACCOUNT, &path, uid));
+        assert_eq!(
+            imap::fetch_flags(&mut session, &path, uid).await.unwrap(),
+            before
+        );
+    }
+    session.select(INBOX).await.expect("SELECT INBOX");
+    imap::delete_folder(&mut session, &path)
+        .await
+        .expect("DELETE");
+    let _ = session.logout().await;
+}
+
+#[tokio::test]
+#[ignore = "requires scripts/mail-test-server.sh start"]
 async fn flags_reach_the_server() {
     let daemon = Daemon::start().await;
     let client = daemon.client();

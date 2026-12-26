@@ -44,7 +44,10 @@ const MESSAGE_SUMMARY_COLUMNS: &str =
 /// Tombstone TTL for dropped UIDs: covers Exchange async `MOVE` convergence delay.
 const TOMBSTONE_TTL: Duration = Duration::from_secs(600);
 
-type Tombstones = HashMap<(String, String, u32), Instant>;
+type Tombstones = HashMap<(String, String, u32, u32), Instant>;
+
+mod mutation;
+pub use mutation::Mutation;
 
 #[derive(Clone)]
 pub struct Store {
@@ -848,13 +851,23 @@ impl Store {
         account_id: &str,
         message_id: &str,
     ) -> Result<Option<(String, u32)>, MailError> {
+        Ok(self
+            .reply_target(account_id, message_id)?
+            .map(|(path, uid, _)| (path, uid)))
+    }
+
+    pub fn reply_target(
+        &self,
+        account_id: &str,
+        message_id: &str,
+    ) -> Result<Option<(String, u32, u32)>, MailError> {
         let conn = self.read_conn()?;
         let found = conn
             .query_row(
-                "SELECT folder_path, uid FROM messages \
+                "SELECT folder_path, uid, uidvalidity FROM messages \
                  WHERE account_id = ?1 AND message_id = ?2 LIMIT 1",
                 params![account_id, message_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()?;
         Ok(found)
@@ -973,30 +986,66 @@ impl Store {
         Ok(())
     }
 
-    /// Marks `uid` as recently dropped in memory (`TOMBSTONE_TTL`) so resync skips it.
+    fn cached_uidvalidity(&self, account: &str, path: &str) -> Option<u32> {
+        self.get_folder(account, path)
+            .ok()
+            .flatten()
+            .map(|folder| folder.uidvalidity)
+    }
+
     pub fn tombstone_uid(&self, account_id: &str, folder_path: &str, uid: u32) {
+        if let Some(generation) = self.cached_uidvalidity(account_id, folder_path) {
+            self.tombstone_uids(account_id, folder_path, generation, [uid]);
+        }
+    }
+
+    pub(crate) fn tombstone_uids(
+        &self,
+        account: &str,
+        path: &str,
+        generation: u32,
+        uids: impl IntoIterator<Item = u32>,
+    ) {
         let now = Instant::now();
         if let Some(mut tombstones) = self.live_tombstones(now) {
-            tombstones.insert(uid_key(account_id, folder_path, uid), now);
+            for uid in uids {
+                tombstones.insert(uid_key(account, path, generation, uid), now);
+            }
         }
     }
 
     /// Clears tombstones for `uids` so a subsequent sync can re-import them.
     pub fn forget_tombstones(&self, account_id: &str, folder_path: &str, uids: &[u32]) {
+        let Some(generation) = self.cached_uidvalidity(account_id, folder_path) else {
+            return;
+        };
         let Some(mut tombstones) = self.live_tombstones(Instant::now()) else {
             return;
         };
         for uid in uids {
-            tombstones.remove(&uid_key(account_id, folder_path, *uid));
+            tombstones.remove(&uid_key(account_id, folder_path, generation, *uid));
         }
     }
 
     /// Whether `uid` was dropped from `folder_path` less than `TOMBSTONE_TTL`
     /// ago.
     pub fn is_tombstoned(&self, account_id: &str, folder_path: &str, uid: u32) -> bool {
+        self.cached_uidvalidity(account_id, folder_path)
+            .is_some_and(|generation| {
+                self.is_tombstoned_in(account_id, folder_path, generation, uid)
+            })
+    }
+
+    pub(crate) fn is_tombstoned_in(
+        &self,
+        account: &str,
+        path: &str,
+        generation: u32,
+        uid: u32,
+    ) -> bool {
         self.live_tombstones(Instant::now())
             .is_some_and(|tombstones| {
-                tombstones.contains_key(&uid_key(account_id, folder_path, uid))
+                tombstones.contains_key(&uid_key(account, path, generation, uid))
             })
     }
 
@@ -1017,9 +1066,8 @@ impl Store {
         folder_path: &str,
         uid: u32,
     ) -> Result<(), MailError> {
-        let conn = self.conn()?;
         require_one(
-            delete_messages_on(&conn, account_id, folder_path, &[uid])?,
+            self.delete_messages(account_id, folder_path, &[uid])?,
             "message",
         )
     }
@@ -1033,7 +1081,10 @@ impl Store {
         uids: &[u32],
     ) -> Result<usize, MailError> {
         let conn = self.conn()?;
-        delete_messages_on(&conn, account_id, folder_path, uids)
+        let tx = conn.unchecked_transaction()?;
+        let deleted = delete_messages_on(&tx, account_id, folder_path, uids)?;
+        tx.commit()?;
+        Ok(deleted)
     }
 
     /// Drops every message of a folder, keeping the folder row itself. Used
@@ -1041,8 +1092,18 @@ impl Store {
     pub fn clear_folder(&self, account_id: &str, folder_path: &str) -> Result<usize, MailError> {
         let conn = self.conn()?;
         let tx = conn.unchecked_transaction()?;
+        let deleted = Self::clear_folder_on(&tx, account_id, folder_path)?;
+        tx.commit()?;
+        Ok(deleted)
+    }
+
+    fn clear_folder_on(
+        tx: &rusqlite::Transaction<'_>,
+        account_id: &str,
+        folder_path: &str,
+    ) -> Result<usize, MailError> {
         drop_search_index(
-            &tx,
+            tx,
             "account_id = ?1 AND folder_path = ?2",
             params![account_id, folder_path],
         )?;
@@ -1062,7 +1123,6 @@ impl Store {
             "DELETE FROM mail_decisions WHERE account_id = ?1 AND folder_path = ?2",
             params![account_id, folder_path],
         )?;
-        tx.commit()?;
         Ok(deleted)
     }
 
@@ -2002,7 +2062,7 @@ fn attachments_of_on(
 }
 
 fn delete_messages_on(
-    conn: &Connection,
+    tx: &rusqlite::Transaction<'_>,
     account_id: &str,
     folder_path: &str,
     uids: &[u32],
@@ -2010,14 +2070,13 @@ fn delete_messages_on(
     if uids.is_empty() {
         return Ok(0);
     }
-    let tx = conn.unchecked_transaction()?;
     let mut deleted = 0;
     for batch in uids.chunks(SQL_CHUNK) {
         let placeholders = vec!["?"; batch.len()].join(", ");
         let mut values: Vec<&dyn ToSql> = vec![&account_id, &folder_path];
         values.extend(batch.iter().map(|uid| uid as &dyn ToSql));
         drop_search_index(
-            &tx,
+            tx,
             &format!("account_id = ?1 AND folder_path = ?2 AND uid IN ({placeholders})"),
             values.as_slice(),
         )?;
@@ -2043,7 +2102,6 @@ fn delete_messages_on(
             values.as_slice(),
         )?;
     }
-    tx.commit()?;
     Ok(deleted)
 }
 
@@ -2675,8 +2733,18 @@ fn parse_date(raw: Option<&str>) -> Result<Option<DateTime<Utc>>, MailError> {
     .transpose()
 }
 
-fn uid_key(account_id: &str, folder_path: &str, uid: u32) -> (String, String, u32) {
-    (account_id.to_string(), folder_path.to_string(), uid)
+fn uid_key(
+    account_id: &str,
+    folder_path: &str,
+    generation: u32,
+    uid: u32,
+) -> (String, String, u32, u32) {
+    (
+        account_id.to_string(),
+        folder_path.to_string(),
+        generation,
+        uid,
+    )
 }
 
 fn require_one(changed: usize, what: &str) -> Result<(), MailError> {

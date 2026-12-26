@@ -29,7 +29,7 @@ use crate::mime;
 use crate::model::{Flags, Folder, FolderRole, Message};
 use crate::oauth::{xoauth2_payload, OAuth2Provider, XOAuth2Authenticator};
 use crate::pgp::PgpKeyring;
-use crate::store::Store;
+use crate::store::{Mutation, Store};
 use crate::threading;
 use crate::tls::TlsOptions;
 use crate::utf7;
@@ -814,7 +814,7 @@ fn build_header(
 ) -> Option<(Message, bool)> {
     let account_id = target.account_id;
     let folder_path = target.folder_path;
-    if store.is_tombstoned(account_id, folder_path, uid) {
+    if store.is_tombstoned_in(account_id, folder_path, target.uidvalidity, uid) {
         return None;
     }
     let parsed = match mime::parse_headers(raw) {
@@ -1339,6 +1339,14 @@ pub async fn set_flags_many(
         return Ok(());
     }
     session.select(folder_path).await.map_err(imap_error)?;
+    set_flags_selected(session, uids, flags).await
+}
+
+async fn set_flags_selected(
+    session: &mut ImapSession,
+    uids: &[u32],
+    flags: &Flags,
+) -> Result<(), MailError> {
     let selector = uid_selector(uids);
     let (add, remove) = flag_changes(flags);
     store_flags_selector(session, &selector, "+FLAGS", &add).await?;
@@ -1376,7 +1384,7 @@ pub async fn move_message(
 }
 
 /// Moves `uids` via `UID MOVE` (or `UID COPY` + `\Deleted` + `UID EXPUNGE`, requiring `UIDPLUS`).
-/// Drops local rows before the command (tombstoned) and restores on refusal; reconciles destination.
+/// Reconciles the destination after the server confirms the move.
 pub async fn move_messages(
     session: &mut ImapSession,
     store: &Store,
@@ -1388,76 +1396,15 @@ pub async fn move_messages(
     if uids.is_empty() {
         return Ok(());
     }
-    match move_on_server(session, store, account_id, from_path, uids, to_path).await {
-        Ok(()) => {
-            reconcile(session, store, account_id, to_path, None, None).await?;
-            Ok(())
-        }
-        Err(error) => {
-            undo_drop(store, session, account_id, from_path, uids).await;
-            Err(error)
-        }
-    }
-}
-
-/// Optimistically deletes and tombstones `uids` before a server move/expunge (idempotent).
-pub fn drop_locally(
-    store: &Store,
-    account_id: &str,
-    folder_path: &str,
-    uids: &[u32],
-) -> Result<(), MailError> {
-    for uid in uids {
-        store.tombstone_uid(account_id, folder_path, *uid);
-    }
-    if let Err(error) = store.delete_messages(account_id, folder_path, uids) {
-        store.forget_tombstones(account_id, folder_path, uids);
-        return Err(error);
-    }
-    Ok(())
-}
-
-/// Clears tombstones and best-effort reconciles the source folder after a refused server command.
-async fn undo_drop(
-    store: &Store,
-    session: &mut ImapSession,
-    account_id: &str,
-    folder_path: &str,
-    uids: &[u32],
-) {
-    store.forget_tombstones(account_id, folder_path, uids);
-    let _ = reconcile(session, store, account_id, folder_path, None, None).await;
-}
-
-async fn move_on_server(
-    session: &mut ImapSession,
-    store: &Store,
-    account_id: &str,
-    from_path: &str,
-    uids: &[u32],
-    to_path: &str,
-) -> Result<(), MailError> {
-    let selector = uid_selector(uids);
-    session.select(from_path).await.map_err(imap_error)?;
-    let capabilities = session.capabilities().await.map_err(imap_error)?;
-    let movable = capabilities.has_str("MOVE");
-    if !movable && !capabilities.has_str("UIDPLUS") {
-        return Err(uidplus_required());
-    }
-    drop_locally(store, account_id, from_path, uids)?;
-    if movable {
-        session
-            .uid_mv(selector, to_path)
-            .await
-            .map_err(imap_error)?;
-        return Ok(());
-    }
-    session
-        .uid_copy(selector.clone(), to_path)
-        .await
-        .map_err(imap_error)?;
-    store_flags_selector(session, &selector, "+FLAGS", &["\\Deleted"]).await?;
-    expunge(session, &selector, ExpungeMode::Strict).await?;
+    mutate(
+        session,
+        store,
+        account_id,
+        from_path,
+        Mutation::Move(uids, to_path),
+        None,
+    )
+    .await?;
     Ok(())
 }
 
@@ -1539,32 +1486,15 @@ pub async fn delete_messages_many(
     if uids.is_empty() {
         return Ok(());
     }
-    match delete_on_server(session, store, account_id, folder_path, uids).await {
-        Ok(()) => Ok(()),
-        Err(error) => {
-            undo_drop(store, session, account_id, folder_path, uids).await;
-            Err(error)
-        }
-    }
-}
-
-/// The wire half of a permanent delete, `drop_locally` included: the rows go
-/// once `UIDPLUS` has answered, so a refusal leaves them where they were.
-async fn delete_on_server(
-    session: &mut ImapSession,
-    store: &Store,
-    account_id: &str,
-    folder_path: &str,
-    uids: &[u32],
-) -> Result<(), MailError> {
-    let selector = uid_selector(uids);
-    session.select(folder_path).await.map_err(imap_error)?;
-    if !supports_uidplus(session).await? {
-        return Err(uidplus_required());
-    }
-    drop_locally(store, account_id, folder_path, uids)?;
-    store_flags_selector(session, &selector, "+FLAGS", &["\\Deleted"]).await?;
-    expunge(session, &selector, ExpungeMode::Strict).await?;
+    mutate(
+        session,
+        store,
+        account_id,
+        folder_path,
+        Mutation::Delete(uids),
+        None,
+    )
+    .await?;
     Ok(())
 }
 
@@ -1575,30 +1505,132 @@ pub async fn empty_folder(
     account_id: &str,
     folder_path: &str,
 ) -> Result<usize, MailError> {
-    session.select(folder_path).await.map_err(imap_error)?;
-    let uids = session.uid_search("ALL").await.map_err(imap_error)?;
-    {
-        let stored = session
-            .uid_store("1:*", "+FLAGS (\\Deleted)")
-            .await
-            .map_err(imap_error)?;
-        let mut stored = Box::pin(stored);
-        while stored.try_next().await.map_err(imap_error)?.is_some() {}
-    }
-    for uid in uids {
-        store.tombstone_uid(account_id, folder_path, uid);
-    }
-    let removed = expunge(session, "1:*", ExpungeMode::FolderWide).await?;
-    store.clear_folder(account_id, folder_path)?;
-    Ok(removed)
+    mutate(
+        session,
+        store,
+        account_id,
+        folder_path,
+        Mutation::Purge,
+        None,
+    )
+    .await
 }
 
-/// How far an expunge may reach. Without `UIDPLUS` the only expunge available
-/// takes every `\Deleted` message of the folder, whoever flagged it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ExpungeMode {
-    Strict,
-    FolderWide,
+pub async fn mutate(
+    session: &mut ImapSession,
+    store: &Store,
+    account: &str,
+    path: &str,
+    mutation: Mutation<'_>,
+    expected: Option<u32>,
+) -> Result<usize, MailError> {
+    select_mutation(session, store, account, path, mutation, expected)
+        .await?
+        .execute()
+        .await
+}
+
+/// Keep the session borrowed from SELECT through the last UID command. Learning
+/// can read the selected messages but cannot switch mailboxes under the caller.
+pub struct SelectedMutation<'a> {
+    session: &'a mut ImapSession,
+    store: &'a Store,
+    account: &'a str,
+    path: &'a str,
+    mutation: Mutation<'a>,
+    uidvalidity: u32,
+}
+
+pub async fn select_mutation<'a>(
+    session: &'a mut ImapSession,
+    store: &'a Store,
+    account: &'a str,
+    path: &'a str,
+    mutation: Mutation<'a>,
+    expected: Option<u32>,
+) -> Result<SelectedMutation<'a>, MailError> {
+    let expected = match expected {
+        Some(value) => Some(value),
+        None => store.mutation_uidvalidity(account, path, mutation, None)?,
+    };
+    let mailbox = session.select(path).await.map_err(imap_error)?;
+    let uidvalidity = uidvalidity_of(&mailbox, account)?;
+    if expected.is_some_and(|value| value != uidvalidity) {
+        return Err(MailError::UidValidity);
+    }
+    Ok(SelectedMutation {
+        session,
+        store,
+        account,
+        path,
+        mutation,
+        uidvalidity,
+    })
+}
+
+impl SelectedMutation<'_> {
+    pub async fn fetch_raw(&mut self, uid: u32) -> Result<Vec<u8>, MailError> {
+        fetch_raw_selected(self.session, uid).await
+    }
+
+    /// Returns the expunged count for a purge. No optimistic cache writes: a
+    /// refusal must not trigger a rollback or a source sync on a reused UID.
+    pub async fn execute(self) -> Result<usize, MailError> {
+        let Self {
+            session,
+            store,
+            account,
+            path,
+            mutation,
+            uidvalidity,
+        } = self;
+        let check = || store.mutation_uidvalidity(account, path, mutation, Some(uidvalidity));
+        let mut removed = 0;
+        match mutation {
+            Mutation::Flags(uids, flags) => {
+                check()?;
+                set_flags_selected(session, uids, &flags).await?;
+            }
+            Mutation::Answered(uid) => {
+                check()?;
+                store_flags(session, uid, "+FLAGS", &["\\Answered"]).await?;
+            }
+            Mutation::Move(uids, _) | Mutation::Delete(uids) => {
+                let capabilities = session.capabilities().await.map_err(imap_error)?;
+                let selector = uid_selector(uids);
+                check()?;
+                match mutation {
+                    Mutation::Move(_, to) if capabilities.has_str("MOVE") => {
+                        session.uid_mv(selector, to).await.map_err(imap_error)?;
+                    }
+                    _ => {
+                        if !capabilities.has_str("UIDPLUS") {
+                            return Err(uidplus_required());
+                        }
+                        if let Mutation::Move(_, to) = mutation {
+                            session.uid_copy(&selector, to).await.map_err(imap_error)?;
+                        }
+                        store_flags_selector(session, &selector, "+FLAGS", &["\\Deleted"]).await?;
+                        expunge(session, Some(&selector)).await?;
+                    }
+                }
+                store.tombstone_uids(account, path, uidvalidity, uids.iter().copied());
+            }
+            Mutation::Purge => {
+                let uids = session.uid_search("ALL").await.map_err(imap_error)?;
+                check()?;
+                store_flags_selector(session, "1:*", "+FLAGS", &["\\Deleted"]).await?;
+                let range = supports_uidplus(session).await?.then_some("1:*");
+                removed = expunge(session, range).await?;
+                store.tombstone_uids(account, path, uidvalidity, uids);
+            }
+        }
+        store.apply_mutation(account, path, mutation, uidvalidity)?;
+        if let Mutation::Move(_, to) = mutation {
+            reconcile(session, store, account, to, None, None).await?;
+        }
+        Ok(removed)
+    }
 }
 
 fn uidplus_required() -> MailError {
@@ -1614,13 +1646,9 @@ async fn supports_uidplus(session: &mut ImapSession) -> Result<bool, MailError> 
     Ok(capabilities.has_str("UIDPLUS"))
 }
 
-/// Expunges and returns the server's `EXPUNGE` count (`Strict` requires `UIDPLUS`).
-async fn expunge(
-    session: &mut ImapSession,
-    range: &str,
-    mode: ExpungeMode,
-) -> Result<usize, MailError> {
-    if supports_uidplus(session).await? {
+/// Only a full-folder purge may omit the UID range on a server without UIDPLUS.
+async fn expunge(session: &mut ImapSession, range: Option<&str>) -> Result<usize, MailError> {
+    if let Some(range) = range {
         let expunged = session.uid_expunge(range).await.map_err(imap_error)?;
         let mut expunged = Box::pin(expunged);
         let mut removed = 0;
@@ -1628,8 +1656,6 @@ async fn expunge(
             removed += 1;
         }
         Ok(removed)
-    } else if mode == ExpungeMode::Strict {
-        Err(uidplus_required())
     } else {
         let expunged = session.expunge().await.map_err(imap_error)?;
         let mut expunged = Box::pin(expunged);
@@ -1789,6 +1815,7 @@ fn uidvalidity_of(
 ) -> Result<u32, MailError> {
     mailbox
         .uid_validity
+        .filter(|value| *value != 0)
         .ok_or_else(|| MailError::Imap(format!("{account_id}: server does not expose UIDVALIDITY")))
 }
 
