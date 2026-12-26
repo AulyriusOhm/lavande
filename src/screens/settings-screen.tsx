@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   AlertTriangle,
@@ -35,19 +35,8 @@ import {
   Users,
 } from "lucide-react";
 import { ACCENT_PRESETS, accentContrast, useTheme, type ThemeMode } from "@/lib/theme";
-import {
-  LLM_PROVIDERS,
-  OPENAI_ENDPOINT,
-  VERTEX_LOCATIONS,
-  VERTEX_MODELS,
-  extractVertexProjectFromJson,
-  llmModels,
-  llmProbe,
-  providerOf,
-  useLlmReady,
-  type LlmConfig,
-  type LlmProvider,
-} from "@/lib/llm";
+import { LLM_PROVIDERS, VERTEX_LOCATIONS, VERTEX_MODELS, providerOf } from "@/lib/llm";
+import { useAiUsageSummary, useDecisionSettings, useLlmSettings } from "@/components/ai-settings-controls";
 import {
   DECISION_PROVIDERS,
   NOTIFIABLE_TAGS,
@@ -56,18 +45,12 @@ import {
   RECENT_MAILS_MIN,
   TAG_LABELS,
   THRESHOLD_PRESETS,
-  applyDecisionProvider,
   clampPreloadBodyCount,
   clampRecentMailCount,
-  decisionProbeDirect,
-  decisionProviderPreset,
   decisionReady,
-  detectThresholdPreset,
   tagNotificationDefault,
   type DecisionAuthHeader,
-  type DecisionConfig,
   type DecisionProtocol,
-  type DecisionProvider,
   type NotifFilterMode,
   type ThresholdPresetId,
 } from "@/lib/decision";
@@ -81,11 +64,10 @@ import { EnvironmentsSettings } from "@/components/environments-settings";
 import { OAuthProviderSettings } from "@/components/oauth-provider-settings";
 import { KanbanSettings } from "@/components/kanban-settings";
 import { SignatureEditor } from "@/components/signature-editor";
-import { errorText, isWebmail, mailApi } from "@/lib/api";
-import { DEFAULT_COPILOT_CLIENT_ID, copilotModels, useCopilotSession } from "@/lib/copilot";
+import { isWebmail } from "@/lib/api";
+import { DEFAULT_COPILOT_CLIENT_ID, copilotModels } from "@/lib/copilot";
 import { openExternal } from "@/lib/open-external";
-import { formatTokens, lastDays, resetAiStats, topModels } from "@/lib/ai-stats";
-import { useAiUsage } from "@/lib/ai-sync";
+import { formatTokens, resetAiStats } from "@/lib/ai-stats";
 import { SUMMARY_MODES } from "@/lib/summary";
 import {
   SWIPE_ACTIONS,
@@ -112,15 +94,10 @@ import {
   type CalendarDef,
 } from "@/lib/calendars";
 import { useCalendarSources } from "@/lib/ics";
-import {
-  EMPTY_TEAM_CONTEXT,
-  TEAM_MEMBERS_MAX,
-  teamContextOf,
-  type AccountTeamContext,
-  type TeamMember,
-} from "@/lib/team";
+import { TEAM_MEMBERS_MAX } from "@/lib/team";
+import { useAccountPassword, useTeamSettings } from "@/components/account-settings-controls";
+import { useCalendarDraft } from "@/components/calendar-settings-draft";
 import { ALL_ACCOUNTS } from "@/lib/accounts";
-import type { ApiAccount, GoogleCalendar } from "@/lib/api";
 import { useMailStore } from "@/lib/store";
 import { MCP_SERVERS, mcpCounts } from "@/lib/mcp";
 import type { Mail } from "@/lib/mail";
@@ -159,22 +136,11 @@ import {
 } from "@/lib/background-sync";
 import { useBackLayer } from "@/lib/back";
 
-type LlmField = "endpoint" | "model" | "apiKey" | "copilotClientId" | "vertexProject" | "vertexLocation";
-
 const LLM_FIELDS: { key: "endpoint" | "model" | "apiKey"; label: string; aria: string; placeholder: string; password?: boolean }[] = [
   { key: "endpoint", label: "Endpoint", aria: "Endpoint du modèle", placeholder: "https://api.openai.com/v1" },
   { key: "model", label: "Modèle", aria: "Nom du modèle", placeholder: "gpt-4o-mini" },
   { key: "apiKey", label: "Clé API", aria: "Clé API", placeholder: "sk-…", password: true },
 ];
-
-const LLM_PATCH: Record<LlmField, (value: string) => Partial<LlmConfig>> = {
-  endpoint: (value) => ({ endpoint: value }),
-  model: (value) => ({ model: value }),
-  apiKey: (value) => ({ apiKey: value }),
-  copilotClientId: (value) => ({ copilotClientId: value }),
-  vertexProject: (value) => ({ vertexProject: value }),
-  vertexLocation: (value) => ({ vertexLocation: value }),
-};
 
 type GroupId =
   | "comptes"
@@ -279,32 +245,26 @@ export function SettingsScreen({
   const { llm, decision } = ai;
   const decisionLayerReady = decisionReady(decision);
   const [openGroup, setOpenGroup] = useState<GroupId | null>(null);
-  const [passwordAccount, setPasswordAccount] = useState<string | null>(null);
-  const [passwordValue, setPasswordValue] = useState("");
-  const [passwordVisible, setPasswordVisible] = useState(false);
-  const [savingPassword, setSavingPassword] = useState(false);
-  const [passwordError, setPasswordError] = useState<string | null>(null);
-  const [teamAccount, setTeamAccount] = useState<string | null>(null);
+  const {
+    passwordAccount, passwordValue, passwordVisible, savingPassword, passwordError,
+    togglePasswordEdit, cancelPasswordEdit, changePassword, setPasswordVisible, runUpdatePassword,
+  } = useAccountPassword(updateAccountPassword);
+  const { teamTarget, setTeamAccount, team, updateTeam, patchMember, addMember, removeMember } =
+    useTeamSettings(accounts, teamContext, setTeamContext, account);
   const [signatureAccount, setSignatureAccount] = useState<string | null>(null);
   const signaturesRef = useRef<HTMLDivElement | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const [probing, setProbing] = useState(false);
-  const [probe, setProbe] = useState<{ ok: boolean; text: string } | null>(null);
-  const [decisionProbing, setDecisionProbing] = useState(false);
-  const [decisionProbeState, setDecisionProbeState] = useState<{ ok: boolean; text: string } | null>(null);
+  const {
+    copilot, copilotProvider, vertexProvider, isLlmReady,
+    models, loadingModels, modelsError, loadModels, updateLlm, pickProvider, probing, probe, runProbe,
+  } = useLlmSettings(ai, "mobile");
+  const {
+    updateDecision, pickDecisionProvider, applyThresholdPreset, decisionPreset, activeThresholdPreset,
+    decisionProbing, decisionProbeState, runDecisionProbe,
+  } = useDecisionSettings(ai, mode === "api");
+  const { aiUsage, aiDays, aiPeak, aiModels, decisionAvgLatency } = useAiUsageSummary();
   const [thresholdsOpen, setThresholdsOpen] = useState(false);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
-  const [models, setModels] = useState<string[]>([]);
-  const [loadingModels, setLoadingModels] = useState(false);
-  const [modelsError, setModelsError] = useState<string | null>(null);
-  const copilot = useCopilotSession(llm.copilotClientId);
-  const copilotProvider = providerOf(llm) === "copilot";
-  const vertexProvider = providerOf(llm) === "vertex";
-  const isLlmReady = useLlmReady(llm);
-  const aiUsage = useAiUsage();
-  const aiDays = lastDays(aiUsage.combined);
-  const aiPeak = Math.max(...aiDays.map((day) => day.usage.calls), 1);
-  const aiModels = topModels(aiUsage.combined);
   const [backgroundSync, setBackgroundSync] = useState(false);
   const [backgroundSyncError, setBackgroundSyncError] = useState<string | null>(null);
   const backgroundSyncOn = backgroundSyncSupported();
@@ -312,25 +272,6 @@ export function SettingsScreen({
   const scrollRef = useRef<HTMLDivElement>(null);
   const groups =
     import.meta.env.VITE_PLATFORM === "android" ? GROUPS.filter((entry) => entry.id !== "mcp") : GROUPS;
-  const teamTarget =
-    accounts.find((entry) => entry.id === teamAccount) ??
-    accounts.find((entry) => entry.id === account) ??
-    accounts[0] ??
-    null;
-  const team = teamTarget ? teamContextOf({ teamContext }, teamTarget.id) : EMPTY_TEAM_CONTEXT;
-  const updateTeam = (patch: Partial<AccountTeamContext>) => {
-    if (!teamTarget) return;
-    setTeamContext(teamTarget.id, { ...team, ...patch });
-  };
-  const patchMember = (index: number, patch: Partial<TeamMember>) =>
-    updateTeam({
-      members: team.members.map((member, position) =>
-        position === index ? { ...member, ...patch } : member,
-      ),
-    });
-  const addMember = () => updateTeam({ members: [...team.members, { name: "", scope: "" }] });
-  const removeMember = (index: number) =>
-    updateTeam({ members: team.members.filter((_, position) => position !== index) });
   const group = groups.find((entry) => entry.id === openGroup) ?? null;
   const enabled = mergeFlags(
     Object.fromEntries(MCP_SERVERS.map((server) => [server.id, server.status === "connected"])),
@@ -376,132 +317,6 @@ export function SettingsScreen({
       setBackgroundSyncError(failureText(failure));
     }
   };
-
-  const updateLlm = (key: LlmField, value: string) => {
-    setProbe(null);
-    if (key !== "model") {
-      setModels([]);
-      setModelsError(null);
-    }
-    const patch = LLM_PATCH[key](value);
-    const inferredProject =
-      vertexProvider && key === "apiKey" && !llm.vertexProject?.trim()
-        ? extractVertexProjectFromJson(value)
-        : null;
-    ai.patchLlm(inferredProject ? { ...patch, vertexProject: inferredProject } : patch);
-  };
-
-  const pickProvider = (provider: LlmProvider) => {
-    setProbe(null);
-    setModels([]);
-    setModelsError(null);
-    if (provider === "openai" && !llm.endpoint.trim()) {
-      ai.patchLlm({ provider, endpoint: OPENAI_ENDPOINT });
-      return;
-    }
-    if (provider === "vertex") {
-      ai.patchLlm({
-        provider,
-        ...(llm.endpoint.trim() === OPENAI_ENDPOINT ? { endpoint: "" } : {}),
-        ...(!llm.model.trim() ? { model: VERTEX_MODELS[0] } : {}),
-      });
-      return;
-    }
-    ai.patchLlm({ provider });
-  };
-
-  const loadModels = useCallback(async () => {
-    setLoadingModels(true);
-    setModelsError(null);
-    try {
-      setModels(await llmModels(llm));
-    } catch (failure) {
-      setModels([]);
-      setModelsError(failure instanceof Error ? failure.message : "échec inconnu");
-    } finally {
-      setLoadingModels(false);
-    }
-  }, [llm]);
-
-  useEffect(() => {
-    if (copilotProvider && copilot.connected) void loadModels();
-  }, [copilot.connected, copilotProvider, loadModels]);
-
-  const runProbe = async () => {
-    setProbing(true);
-    setProbe(null);
-    try {
-      setProbe({ ok: true, text: await llmProbe(llm) });
-    } catch (failure) {
-      setProbe({ ok: false, text: failure instanceof Error ? failure.message : "échec inconnu" });
-    } finally {
-      setProbing(false);
-    }
-  };
-
-  const updateDecision = (patch: Partial<DecisionConfig>) => {
-    setDecisionProbeState(null);
-    const inferredProject =
-      decision.provider === "vertex" && patch.apiKey && !decision.vertexProject?.trim()
-        ? extractVertexProjectFromJson(patch.apiKey)
-        : null;
-    ai.patchDecision(inferredProject ? { ...patch, vertexProject: inferredProject } : patch);
-  };
-
-  const pickDecisionProvider = (provider: DecisionProvider) => {
-    setDecisionProbeState(null);
-    ai.patchDecision(applyDecisionProvider(decision, provider));
-  };
-
-  const applyThresholdPreset = (preset: ThresholdPresetId) => {
-    ai.patchDecision({ thresholds: { ...THRESHOLD_PRESETS[preset].values } });
-  };
-
-  const runDecisionProbe = async () => {
-    setDecisionProbing(true);
-    setDecisionProbeState(null);
-    try {
-      const reply =
-        mode === "api"
-          ? await mailApi.decisionProbe({
-              provider: decision.provider,
-              protocol: decision.protocol,
-              endpoint: decision.endpoint,
-              model: decision.model,
-              auth_header: decision.authHeader,
-              ...(decision.vertexProject?.trim() ? { vertex_project: decision.vertexProject.trim() } : {}),
-              ...(decision.vertexLocation?.trim() ? { vertex_location: decision.vertexLocation.trim() } : {}),
-              ...(decision.apiKey.trim() ? { api_key: decision.apiKey.trim() } : {}),
-            })
-          : await decisionProbeDirect(decision);
-      const latency = "latency_ms" in reply ? reply.latency_ms : reply.latencyMs;
-      const energy =
-        "energy" in reply && reply.energy
-          ? "energy_joules" in reply.energy
-            ? reply.energy.energy_joules
-            : reply.energy.energyJoules
-          : undefined;
-      const energySuffix = typeof energy === "number" && energy > 0 ? ` · ${energy.toFixed(1)} J` : "";
-      setDecisionProbeState({
-        ok: true,
-        text: `${reply.model} · ${latency} ms${energySuffix}`,
-      });
-    } catch (failure) {
-      setDecisionProbeState({
-        ok: false,
-        text: failure instanceof Error ? failure.message : "échec inconnu",
-      });
-    } finally {
-      setDecisionProbing(false);
-    }
-  };
-
-  const decisionPreset = decisionProviderPreset(decision.provider);
-  const activeThresholdPreset = detectThresholdPreset(decision.thresholds);
-  const decisionAvgLatency =
-    aiUsage.combined.decision.calls > 0
-      ? Math.round(aiUsage.combined.decision.totalLatencyMs / aiUsage.combined.decision.calls)
-      : 0;
 
   const unreadFor = (id: string) =>
     mails.filter(
@@ -646,19 +461,7 @@ export function SettingsScreen({
                         type="button"
                         aria-label={`Modifier le mot de passe de ${item.label}`}
                         aria-pressed={passwordAccount === item.id}
-                        onClick={() => {
-                          if (passwordAccount === item.id) {
-                            setPasswordAccount(null);
-                            setPasswordValue("");
-                            setPasswordVisible(false);
-                            setPasswordError(null);
-                          } else {
-                            setPasswordAccount(item.id);
-                            setPasswordValue("");
-                            setPasswordVisible(false);
-                            setPasswordError(null);
-                          }
-                        }}
+                        onClick={() => togglePasswordEdit(item.id)}
                         className={cn(
                           "focus-ring grid size-11 shrink-0 place-items-center rounded-full transition-colors",
                           item.needsReauth || passwordAccount === item.id
@@ -683,24 +486,9 @@ export function SettingsScreen({
                   {mode === "api" && !readOnly && !item.oauth && passwordAccount === item.id ? (
                     <form
                       className="space-y-2.5 border-t border-line/60 bg-surface-2/50 px-3.5 py-3"
-                      onSubmit={async (event) => {
+                      onSubmit={(event) => {
                         event.preventDefault();
-                        if (!passwordValue) {
-                          setPasswordError("Saisis le nouveau mot de passe.");
-                          return;
-                        }
-                        setSavingPassword(true);
-                        setPasswordError(null);
-                        try {
-                          await updateAccountPassword(item.id, passwordValue);
-                          setPasswordAccount(null);
-                          setPasswordValue("");
-                          setPasswordVisible(false);
-                        } catch (failure) {
-                          setPasswordError(errorText(failure));
-                        } finally {
-                          setSavingPassword(false);
-                        }
+                        void runUpdatePassword(item.id);
                       }}
                     >
                       <p className="text-[11.5px] font-medium text-ink-muted">
@@ -714,10 +502,7 @@ export function SettingsScreen({
                           placeholder="Nouveau mot de passe"
                           value={passwordValue}
                           disabled={savingPassword}
-                          onChange={(event) => {
-                            setPasswordValue(event.target.value);
-                            if (passwordError) setPasswordError(null);
-                          }}
+                          onChange={(event) => changePassword(event.target.value)}
                           className="focus-ring h-11 w-full rounded-2xl border border-line bg-surface pr-11 pl-3.5 text-[13px] font-medium text-ink placeholder:text-ink-muted"
                         />
                         <button
@@ -743,12 +528,7 @@ export function SettingsScreen({
                         <button
                           type="button"
                           disabled={savingPassword}
-                          onClick={() => {
-                            setPasswordAccount(null);
-                            setPasswordValue("");
-                            setPasswordVisible(false);
-                            setPasswordError(null);
-                          }}
+                          onClick={cancelPasswordEdit}
                           className="focus-ring inline-flex min-h-10 items-center rounded-full px-3 text-[12px] font-bold text-ink-soft hover:bg-surface"
                         >
                           Annuler
@@ -3073,13 +2853,11 @@ function ToneDots({ label, value, onPick }: { label: string; value: number; onPi
 function CalendarsSettings() {
   const { notify, readOnly, openConnect } = useMailStore();
   const sources = useCalendarSources(notify);
-  const [draftName, setDraftName] = useState("");
-  const [draftTone, setDraftTone] = useState(0);
-  const [draftUrl, setDraftUrl] = useState("");
-  const [caldav, setCaldav] = useState({ url: "", username: "", password: "" });
-  const [caldavHref, setCaldavHref] = useState("");
-  const [caldavAccount, setCaldavAccount] = useState("");
-  const [accountHref, setAccountHref] = useState("");
+  const {
+    draftName, setDraftName, draftTone, setDraftTone, draftUrl, setDraftUrl,
+    caldav, setCaldav, caldavHref, setCaldavHref, caldavAccount, setCaldavAccount, accountHref, setAccountHref,
+    addCalendar, addIcsFromUrl, addIcsFromFile, addCaldav, addAccountCalendar, addGoogleCalendar,
+  } = useCalendarDraft(sources);
   const [collectionEditing, setCollectionEditing] = useState<string | null>(null);
   const [tab, setTab] = useState<AddTab>("ics");
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -3087,54 +2865,6 @@ function CalendarsSettings() {
   const [removing, setRemoving] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const count = sources.calendars.length;
-
-  const addLocal = () => {
-    if (sources.addLocal({ name: draftName, tone: draftTone })) setDraftName("");
-  };
-
-  const subscribe = async () => {
-    if (await sources.subscribeIcs({ url: draftUrl, name: draftName, tone: draftTone })) {
-      setDraftName("");
-      setDraftUrl("");
-    }
-  };
-
-  const importFile = async (file: File) => {
-    if (await sources.importIcsFile({ file, name: draftName, tone: draftTone })) setDraftName("");
-  };
-
-  const connectCaldav = async () => {
-    const added = await sources.addCaldav({
-      ...caldav,
-      name: draftName,
-      tone: draftTone,
-      calendarHref: caldavHref,
-    });
-    if (!added) return;
-    setDraftName("");
-    setCaldav({ url: "", username: "", password: "" });
-    setCaldavHref("");
-  };
-
-  const addAccountCalendar = async () => {
-    const account = sources.accounts.find((entry) => entry.id === caldavAccount);
-    if (!account) return;
-    if (
-      await sources.addCaldavFromAccount(account, {
-        name: draftName,
-        tone: draftTone,
-        calendarHref: accountHref,
-      })
-    ) {
-      setDraftName("");
-      setCaldavAccount("");
-      setAccountHref("");
-    }
-  };
-
-  const addGoogle = async (account: ApiAccount, calendar: GoogleCalendar) => {
-    if (await sources.addGoogle(account, calendar, { name: draftName, tone: draftTone })) setDraftName("");
-  };
 
   const commitRename = (id: string) => {
     if (sources.rename(id, renameValue)) setRenaming(null);
@@ -3158,7 +2888,7 @@ function CalendarsSettings() {
                 value={draftName}
                 onChange={(event) => setDraftName(event.target.value)}
                 onKeyDown={(event) => {
-                  if (event.key === "Enter") addLocal();
+                  if (event.key === "Enter") addCalendar();
                 }}
                 className={cn(MOBILE_FIELD, "mt-1.5")}
               />
@@ -3169,7 +2899,7 @@ function CalendarsSettings() {
             </div>
             <button
               type="button"
-              onClick={addLocal}
+              onClick={addCalendar}
               className="focus-ring min-h-11 rounded-full bg-accent px-4 text-[12.5px] font-bold text-accent-contrast"
             >
               Créer un calendrier local
@@ -3204,7 +2934,7 @@ function CalendarsSettings() {
                     value={draftUrl}
                     onChange={(event) => setDraftUrl(event.target.value)}
                     onKeyDown={(event) => {
-                      if (event.key === "Enter") void subscribe();
+                      if (event.key === "Enter") void addIcsFromUrl();
                     }}
                     className={cn(MOBILE_FIELD, "mt-1.5")}
                   />
@@ -3213,7 +2943,7 @@ function CalendarsSettings() {
                   <button
                     type="button"
                     disabled={sources.busy}
-                    onClick={() => void subscribe()}
+                    onClick={() => void addIcsFromUrl()}
                     className="focus-ring inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-full bg-accent text-[12.5px] font-bold text-accent-contrast disabled:opacity-45"
                   >
                     <Link2 className="size-4" />
@@ -3239,7 +2969,7 @@ function CalendarsSettings() {
                   onChange={(event) => {
                     const file = event.target.files?.[0];
                     event.target.value = "";
-                    if (file) void importFile(file);
+                    if (file) void addIcsFromFile(file);
                   }}
                 />
               </div>
@@ -3316,7 +3046,7 @@ function CalendarsSettings() {
                     value={caldav.password}
                     onChange={(event) => setCaldav((current) => ({ ...current, password: event.target.value }))}
                     onKeyDown={(event) => {
-                      if (event.key === "Enter") void connectCaldav();
+                      if (event.key === "Enter") void addCaldav();
                     }}
                     className={cn(MOBILE_FIELD, "mt-1.5")}
                   />
@@ -3324,7 +3054,7 @@ function CalendarsSettings() {
                 <button
                   type="button"
                   disabled={sources.busy}
-                  onClick={() => void connectCaldav()}
+                  onClick={() => void addCaldav()}
                   className="focus-ring inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full bg-accent text-[12.5px] font-bold text-accent-contrast disabled:opacity-45"
                 >
                   <PlugZap className="size-4" />
@@ -3405,7 +3135,7 @@ function CalendarsSettings() {
                               <button
                                 type="button"
                                 aria-label={`Ajouter le calendrier Google ${calendar.summary || calendar.id}`}
-                                onClick={() => void addGoogle(account, calendar)}
+                                onClick={() => void addGoogleCalendar(account, calendar)}
                                 className={SOURCE_ACTION}
                               >
                                 <Plus className="size-3.5" strokeWidth={3} />

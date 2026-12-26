@@ -48,7 +48,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { errorText, isWebmail, mailApi } from "@/lib/api";
-import type { ApiAccount, ApiFolder, GoogleCalendar } from "@/lib/api";
+import type { ApiFolder } from "@/lib/api";
 import type { Account } from "@/lib/accounts";
 import {
   PGP_STATE,
@@ -103,29 +103,15 @@ import {
   usePrefs,
   type MailPreviewStyle,
 } from "@/lib/prefs";
-import {
-  EMPTY_TEAM_CONTEXT,
-  TEAM_MEMBERS_MAX,
-  teamContextOf,
-  type AccountTeamContext,
-  type TeamMember,
-} from "@/lib/team";
+import { TEAM_MEMBERS_MAX } from "@/lib/team";
+import { useAccountPassword, useTeamSettings } from "@/components/account-settings-controls";
+import { useCalendarDraft } from "@/components/calendar-settings-draft";
 import { requestNotifications } from "@/lib/notify";
 import { APP_VERSION, phaseLabel, useUpdater } from "@/lib/updater";
 import { parseStructuredReleaseNotes } from "@/lib/changelog";
 import { ReleaseHistory, ReleaseNotesGroups } from "@/components/release-notes";
-import {
-  LLM_PROVIDERS,
-  OPENAI_ENDPOINT,
-  VERTEX_LOCATIONS,
-  VERTEX_MODELS,
-  extractVertexProjectFromJson,
-  llmModels,
-  llmProbe,
-  providerOf,
-  useLlmReady,
-  type LlmProvider,
-} from "@/lib/llm";
+import { LLM_PROVIDERS, VERTEX_LOCATIONS, VERTEX_MODELS, providerOf } from "@/lib/llm";
+import { useAiUsageSummary, useDecisionSettings, useLlmSettings } from "@/components/ai-settings-controls";
 import {
   DECISION_PROVIDERS,
   NOTIFIABLE_TAGS,
@@ -134,18 +120,12 @@ import {
   RECENT_MAILS_MIN,
   TAG_LABELS,
   THRESHOLD_PRESETS,
-  applyDecisionProvider,
   clampPreloadBodyCount,
   clampRecentMailCount,
-  decisionProbeDirect,
-  decisionProviderPreset,
   decisionReady,
-  detectThresholdPreset,
   tagNotificationDefault,
   type DecisionAuthHeader,
-  type DecisionConfig,
   type DecisionProtocol,
-  type DecisionProvider,
   type NotifFilterMode,
   type ThresholdPresetId,
 } from "@/lib/decision";
@@ -161,10 +141,9 @@ import { ZimbraTagsPanel } from "@/components/zimbra-tags";
 import { hasZimbraAccount } from "@/lib/zimbra";
 import { TrustedWhitelistSection } from "@/components/trusted-whitelist";
 import { ImagesAllowedSection } from "@/components/images-allowed";
-import { DEFAULT_COPILOT_CLIENT_ID, copilotModels, useCopilotSession } from "@/lib/copilot";
+import { DEFAULT_COPILOT_CLIENT_ID, copilotModels } from "@/lib/copilot";
 import { openExternal } from "@/lib/open-external";
-import { formatTokens, lastDays, resetAiStats, topModels } from "@/lib/ai-stats";
-import { useAiUsage } from "@/lib/ai-sync";
+import { formatTokens, resetAiStats } from "@/lib/ai-stats";
 import { SUMMARY_MODES, type SummaryConfig } from "@/lib/summary";
 import { ACCENT_PRESETS, accentContrast, useTheme, type ThemeMode } from "@/lib/theme";
 import { useMailStore } from "@/lib/store";
@@ -599,66 +578,16 @@ function CalendarsSection() {
   const { notify, readOnly, openConnect } = useMailStore();
   const sources = useCalendarSources(notify);
   const { calendars } = sources;
-  const [draftName, setDraftName] = useState("");
-  const [draftTone, setDraftTone] = useState(0);
-  const [draftUrl, setDraftUrl] = useState("");
-  const [caldav, setCaldav] = useState({ url: "", username: "", password: "" });
-  const [caldavHref, setCaldavHref] = useState("");
-  const [caldavAccount, setCaldavAccount] = useState("");
-  const [accountHref, setAccountHref] = useState("");
+  const {
+    draftName, setDraftName, draftTone, setDraftTone, draftUrl, setDraftUrl,
+    caldav, setCaldav, caldavHref, setCaldavHref, caldavAccount, setCaldavAccount, accountHref, setAccountHref,
+    addCalendar, addIcsFromUrl, addIcsFromFile, addCaldav, addAccountCalendar, addGoogleCalendar,
+  } = useCalendarDraft(sources);
   const [collectionEditing, setCollectionEditing] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [removing, setRemoving] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
-
-  const addCalendar = () => {
-    if (sources.addLocal({ name: draftName, tone: draftTone })) setDraftName("");
-  };
-
-  const addIcsFromUrl = async () => {
-    if (await sources.subscribeIcs({ url: draftUrl, name: draftName, tone: draftTone })) {
-      setDraftName("");
-      setDraftUrl("");
-    }
-  };
-
-  const addIcsFromFile = async (file: File) => {
-    if (await sources.importIcsFile({ file, name: draftName, tone: draftTone })) setDraftName("");
-  };
-
-  const addCaldav = async () => {
-    const added = await sources.addCaldav({
-      ...caldav,
-      name: draftName,
-      tone: draftTone,
-      calendarHref: caldavHref,
-    });
-    if (!added) return;
-    setDraftName("");
-    setCaldav({ url: "", username: "", password: "" });
-    setCaldavHref("");
-  };
-
-  const addAccountCalendar = async () => {
-    const account = sources.accounts.find((entry) => entry.id === caldavAccount);
-    if (!account) return;
-    if (
-      await sources.addCaldavFromAccount(account, {
-        name: draftName,
-        tone: draftTone,
-        calendarHref: accountHref,
-      })
-    ) {
-      setDraftName("");
-      setCaldavAccount("");
-      setAccountHref("");
-    }
-  };
-
-  const addGoogleCalendar = async (account: ApiAccount, calendar: GoogleCalendar) => {
-    if (await sources.addGoogle(account, calendar, { name: draftName, tone: draftTone })) setDraftName("");
-  };
 
   const startRename = (id: string, name: string) => {
     setRemoving(null);
@@ -1172,7 +1101,15 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: (options: PgpPanelO
     daemon: mode === "api",
   });
   const { llm, decision } = ai;
-  const isLlmReady = useLlmReady(llm);
+  const {
+    copilot, copilotProvider, vertexProvider, isLlmReady,
+    models, loadingModels, modelsError, loadModels, updateLlm, pickProvider, probing, probe, runProbe,
+  } = useLlmSettings(ai, "desktop");
+  const {
+    updateDecision, pickDecisionProvider, applyThresholdPreset, decisionPreset, activeThresholdPreset,
+    decisionProbing, decisionProbeState, runDecisionProbe,
+  } = useDecisionSettings(ai, mode === "api");
+  const { aiUsage, aiDays, aiPeak, aiModels, decisionAvgLatency } = useAiUsageSummary();
   const smartActive = decisionReady(decision) || Object.keys(decisions).length > 0;
   const [active, setActive] = useState<SectionId>("comptes");
   const [query, setQuery] = useState("");
@@ -1180,7 +1117,8 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: (options: PgpPanelO
   const [hex, setHex] = useState(accent);
   const [openServer, setOpenServer] = useState<string | null>(null);
   const [signatureAccount, setSignatureAccount] = useState<string | null>(null);
-  const [teamAccount, setTeamAccount] = useState<string | null>(null);
+  const { teamTarget, setTeamAccount, team, updateTeam, patchMember, addMember, removeMember } =
+    useTeamSettings(accounts, teamContext, setTeamContext);
   const [pgpAccount, setPgpAccount] = useState(account);
   const [notificationAccount, setNotificationAccount] = useState<string | null>(null);
   const [generateForm, setGenerateForm] = useState(false);
@@ -1190,33 +1128,18 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: (options: PgpPanelO
   const [exporting, setExporting] = useState<string | null>(null);
   const { keys, error: keysError, loading: keysLoading, load: loadKeys } = usePgpKeys();
   const [renaming, setRenaming] = useState<string | null>(null);
-  const [passwordAccount, setPasswordAccount] = useState<string | null>(null);
-  const [passwordValue, setPasswordValue] = useState("");
-  const [passwordVisible, setPasswordVisible] = useState(false);
-  const [savingPassword, setSavingPassword] = useState(false);
-  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const {
+    passwordAccount, passwordValue, passwordVisible, savingPassword, passwordError,
+    togglePasswordEdit, cancelPasswordEdit, changePassword, setPasswordVisible, runUpdatePassword,
+  } = useAccountPassword(updateAccountPassword);
   const [folderPanel, setFolderPanel] = useState<string | null>(null);
   const [aiPanel, setAiPanel] = useState<string | null>(null);
   const [perimeterPanel, setPerimeterPanel] = useState<string | null>(null);
   const [folderSelection, setFolderSelection] = useState<Record<string, string[] | null>>({});
   const [renameValue, setRenameValue] = useState("");
   const [savingRename, setSavingRename] = useState(false);
-  const [probing, setProbing] = useState(false);
-  const [probe, setProbe] = useState<{ ok: boolean; text: string } | null>(null);
-  const [decisionProbing, setDecisionProbing] = useState(false);
-  const [decisionProbeState, setDecisionProbeState] = useState<{ ok: boolean; text: string } | null>(null);
   const [thresholdsOpen, setThresholdsOpen] = useState(false);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
-  const copilot = useCopilotSession(llm.copilotClientId);
-  const copilotProvider = providerOf(llm) === "copilot";
-  const vertexProvider = providerOf(llm) === "vertex";
-  const [models, setModels] = useState<string[]>([]);
-  const [loadingModels, setLoadingModels] = useState(false);
-  const [modelsError, setModelsError] = useState<string | null>(null);
-  const aiUsage = useAiUsage();
-  const aiDays = lastDays(aiUsage.combined);
-  const aiPeak = Math.max(...aiDays.map((day) => day.usage.calls), 1);
-  const aiModels = topModels(aiUsage.combined);
   const mod = detectModKey();
   const shortcutList = shortcutCatalog();
 
@@ -1239,21 +1162,6 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: (options: PgpPanelO
   const notificationTarget = accounts.find((item) => item.id === notificationAccount) ?? accounts[0] ?? null;
   const signatureTarget = accounts.find((item) => item.id === signatureAccount) ?? accounts[0] ?? null;
   const signedAccounts = accounts.filter((item) => activeSignature(signatures, item.id)).length;
-  const teamTarget = accounts.find((item) => item.id === teamAccount) ?? accounts[0] ?? null;
-  const team = teamTarget ? teamContextOf({ teamContext }, teamTarget.id) : EMPTY_TEAM_CONTEXT;
-  const updateTeam = (patch: Partial<AccountTeamContext>) => {
-    if (!teamTarget) return;
-    setTeamContext(teamTarget.id, { ...team, ...patch });
-  };
-  const patchMember = (index: number, patch: Partial<TeamMember>) =>
-    updateTeam({
-      members: team.members.map((member, position) =>
-        position === index ? { ...member, ...patch } : member,
-      ),
-    });
-  const addMember = () => updateTeam({ members: [...team.members, { name: "", scope: "" }] });
-  const removeMember = (index: number) =>
-    updateTeam({ members: team.members.filter((_, position) => position !== index) });
   const pgpSettings = { pgpEncrypt, pgpSign, pgpAccounts };
   const pgpEntry = pgpTarget ? accountPgp(pgpSettings, pgpTarget.id) : null;
   const pgpAccountsOn = accounts.filter((item) => accountPgp(pgpSettings, item.id).enabled).length;
@@ -1306,8 +1214,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: (options: PgpPanelO
   };
 
   const startRename = (id: string, label: string) => {
-    setPasswordAccount(null);
-    setPasswordError(null);
+    cancelPasswordEdit();
     setRenaming(id);
     setRenameValue(label);
   };
@@ -1326,171 +1233,6 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: (options: PgpPanelO
       setSavingRename(false);
     }
   };
-
-  const startPasswordEdit = (id: string) => {
-    setRenaming(null);
-    setPasswordAccount(id);
-    setPasswordValue("");
-    setPasswordVisible(false);
-    setPasswordError(null);
-  };
-
-  const cancelPasswordEdit = () => {
-    setPasswordAccount(null);
-    setPasswordValue("");
-    setPasswordVisible(false);
-    setPasswordError(null);
-  };
-
-  const runUpdatePassword = async (id: string) => {
-    if (!passwordValue) {
-      setPasswordError("Saisis le nouveau mot de passe.");
-      return;
-    }
-    setSavingPassword(true);
-    setPasswordError(null);
-    try {
-      await updateAccountPassword(id, passwordValue);
-      cancelPasswordEdit();
-    } catch (failure) {
-      setPasswordError(errorText(failure));
-    } finally {
-      setSavingPassword(false);
-    }
-  };
-
-  const updateLlm = (patch: {
-    endpoint?: string;
-    model?: string;
-    apiKey?: string;
-    copilotClientId?: string;
-    vertexProject?: string;
-    vertexLocation?: string;
-  }) => {
-    setProbe(null);
-    if (patch.endpoint !== undefined || patch.apiKey !== undefined) {
-      setModels([]);
-      setModelsError(null);
-    }
-    const inferredProject =
-      vertexProvider && patch.apiKey && !llm.vertexProject?.trim()
-        ? extractVertexProjectFromJson(patch.apiKey)
-        : null;
-    ai.patchLlm(inferredProject ? { ...patch, vertexProject: inferredProject } : patch);
-  };
-
-  const pickProvider = (provider: LlmProvider) => {
-    setProbe(null);
-    setModels([]);
-    setModelsError(null);
-    if (provider === "openai" && !llm.endpoint.trim()) {
-      ai.patchLlm({ provider, endpoint: OPENAI_ENDPOINT });
-      return;
-    }
-    if (provider === "vertex") {
-      ai.patchLlm({
-        provider,
-        ...(llm.endpoint.trim() === OPENAI_ENDPOINT ? { endpoint: "" } : {}),
-        ...(!llm.model.trim() ? { model: VERTEX_MODELS[0] } : {}),
-      });
-      return;
-    }
-    ai.patchLlm({ provider });
-  };
-
-  const loadModels = useCallback(async () => {
-    setLoadingModels(true);
-    setModelsError(null);
-    try {
-      setModels(await llmModels(llm));
-    } catch (failure) {
-      setModels([]);
-      setModelsError(failure instanceof Error ? failure.message : "échec inconnu");
-    } finally {
-      setLoadingModels(false);
-    }
-  }, [llm]);
-
-  useEffect(() => {
-    if (copilotProvider && copilot.connected) void loadModels();
-  }, [copilot.connected, copilotProvider, loadModels]);
-
-  const runProbe = async () => {
-    setProbing(true);
-    setProbe(null);
-    try {
-      const answer = await llmProbe(llm);
-      setProbe({ ok: true, text: answer });
-    } catch (failure) {
-      setProbe({ ok: false, text: failure instanceof Error ? failure.message : "échec inconnu" });
-    } finally {
-      setProbing(false);
-    }
-  };
-
-  const updateDecision = (patch: Partial<DecisionConfig>) => {
-    setDecisionProbeState(null);
-    const inferredProject =
-      decision.provider === "vertex" && patch.apiKey && !decision.vertexProject?.trim()
-        ? extractVertexProjectFromJson(patch.apiKey)
-        : null;
-    ai.patchDecision(inferredProject ? { ...patch, vertexProject: inferredProject } : patch);
-  };
-
-  const pickDecisionProvider = (provider: DecisionProvider) => {
-    setDecisionProbeState(null);
-    ai.patchDecision(applyDecisionProvider(decision, provider));
-  };
-
-  const applyThresholdPreset = (preset: ThresholdPresetId) => {
-    ai.patchDecision({ thresholds: { ...THRESHOLD_PRESETS[preset].values } });
-  };
-
-  const runDecisionProbe = async () => {
-    setDecisionProbing(true);
-    setDecisionProbeState(null);
-    try {
-      const reply =
-        mode === "api"
-          ? await mailApi.decisionProbe({
-              provider: decision.provider,
-              protocol: decision.protocol,
-              endpoint: decision.endpoint,
-              model: decision.model,
-              auth_header: decision.authHeader,
-              ...(decision.vertexProject?.trim() ? { vertex_project: decision.vertexProject.trim() } : {}),
-              ...(decision.vertexLocation?.trim() ? { vertex_location: decision.vertexLocation.trim() } : {}),
-              ...(decision.apiKey.trim() ? { api_key: decision.apiKey.trim() } : {}),
-            })
-          : await decisionProbeDirect(decision);
-      const latency = "latency_ms" in reply ? reply.latency_ms : reply.latencyMs;
-      const energy =
-        "energy" in reply && reply.energy
-          ? "energy_joules" in reply.energy
-            ? reply.energy.energy_joules
-            : reply.energy.energyJoules
-          : undefined;
-      const energySuffix = typeof energy === "number" && energy > 0 ? ` · ${energy.toFixed(1)} J` : "";
-      setDecisionProbeState({
-        ok: true,
-        text: `${reply.model} · ${latency} ms${energySuffix}`,
-      });
-    } catch (failure) {
-      setDecisionProbeState({
-        ok: false,
-        text: failure instanceof Error ? failure.message : "échec inconnu",
-      });
-    } finally {
-      setDecisionProbing(false);
-    }
-  };
-
-  const decisionPreset = decisionProviderPreset(decision.provider);
-  const activeThresholdPreset = detectThresholdPreset(decision.thresholds);
-  const decisionAvgLatency =
-    aiUsage.combined.decision.calls > 0
-      ? Math.round(aiUsage.combined.decision.totalLatencyMs / aiUsage.combined.decision.calls)
-      : 0;
 
   const goTo = (id: SectionId) => {
     setActive(id);
@@ -1752,11 +1494,10 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: (options: PgpPanelO
                                   size="sm"
                                   aria-label={`Modifier le mot de passe de ${item.label}`}
                                   aria-pressed={passwordAccount === item.id}
-                                  onClick={() =>
-                                    passwordAccount === item.id
-                                      ? cancelPasswordEdit()
-                                      : startPasswordEdit(item.id)
-                                  }
+                                  onClick={() => {
+                                    setRenaming(null);
+                                    togglePasswordEdit(item.id);
+                                  }}
                                 >
                                   <KeyRound className="size-3.5" />
                                   Mot de passe
@@ -1790,10 +1531,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: (options: PgpPanelO
                                 value={passwordValue}
                                 autoFocus
                                 disabled={savingPassword}
-                                onChange={(event) => {
-                                  setPasswordValue(event.target.value);
-                                  if (passwordError) setPasswordError(null);
-                                }}
+                                onChange={(event) => changePassword(event.target.value)}
                                 onKeyDown={(event) => {
                                   if (event.key === "Escape") cancelPasswordEdit();
                                 }}
@@ -3446,7 +3184,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: (options: PgpPanelO
                           list="copilot-models"
                           placeholder="gpt-4o"
                           value={llm.model}
-                          onChange={(event) => updateLlm({ model: event.target.value })}
+                          onChange={(event) => updateLlm("model", event.target.value)}
                         />
                         <datalist id="copilot-models">
                           {(models.length > 0 ? models : copilotModels()).map((model) => (
@@ -3462,7 +3200,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: (options: PgpPanelO
                           aria-label="Client ID GitHub Copilot"
                           placeholder={DEFAULT_COPILOT_CLIENT_ID}
                           value={llm.copilotClientId ?? ""}
-                          onChange={(event) => updateLlm({ copilotClientId: event.target.value })}
+                          onChange={(event) => updateLlm("copilotClientId", event.target.value)}
                         />
                         <span className="text-[11px] font-medium text-ink-muted">
                           Vide · l'application Copilot par défaut est utilisée.
@@ -3481,7 +3219,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: (options: PgpPanelO
                               aria-label="Projet Google Cloud Vertex"
                               placeholder="Vide = Express Mode"
                               value={llm.vertexProject ?? ""}
-                              onChange={(event) => updateLlm({ vertexProject: event.target.value })}
+                              onChange={(event) => updateLlm("vertexProject", event.target.value)}
                             />
                           </label>
                           <label className="grid gap-1">
@@ -3493,7 +3231,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: (options: PgpPanelO
                               list="vertex-locations"
                               placeholder="global"
                               value={llm.vertexLocation ?? ""}
-                              onChange={(event) => updateLlm({ vertexLocation: event.target.value })}
+                              onChange={(event) => updateLlm("vertexLocation", event.target.value)}
                             />
                           </label>
                         </div>
@@ -3510,7 +3248,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: (options: PgpPanelO
                               : "https://api.openai.com/v1"
                           }
                           value={llm.endpoint}
-                          onChange={(event) => updateLlm({ endpoint: event.target.value })}
+                          onChange={(event) => updateLlm("endpoint", event.target.value)}
                         />
                       </label>
                       <label className="grid gap-1">
@@ -3520,7 +3258,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: (options: PgpPanelO
                           list="llm-models"
                           placeholder={vertexProvider ? VERTEX_MODELS[0] : "gpt-4o-mini"}
                           value={llm.model}
-                          onChange={(event) => updateLlm({ model: event.target.value })}
+                          onChange={(event) => updateLlm("model", event.target.value)}
                         />
                         <datalist id="llm-models">
                           {(vertexProvider && models.length === 0 ? [...VERTEX_MODELS] : models).map((model) => (
@@ -3551,7 +3289,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: (options: PgpPanelO
                                   : "sk-…"
                             }
                             value={llm.apiKey}
-                            onChange={(event) => updateLlm({ apiKey: event.target.value })}
+                            onChange={(event) => updateLlm("apiKey", event.target.value)}
                           />
                           {vertexProvider ? (
                             <label className="focus-ring inline-flex h-9 shrink-0 cursor-pointer items-center rounded-xl border border-line bg-surface px-3 text-[11.5px] font-bold text-ink-soft hover:bg-surface-2">
@@ -3564,7 +3302,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: (options: PgpPanelO
                                   const file = event.target.files?.[0];
                                   event.target.value = "";
                                   if (!file) return;
-                                  void file.text().then((content) => updateLlm({ apiKey: content.trim() }));
+                                  void file.text().then((content) => updateLlm("apiKey", content.trim()));
                                 }}
                               />
                             </label>
