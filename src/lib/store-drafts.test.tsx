@@ -184,6 +184,20 @@ describe("reprise d'un brouillon (api)", () => {
     expect(backend.messageFails).toBe(false);
   });
 
+  it("oublie la source du brouillon repris au retrait du compte", async () => {
+    const backend = mockBackend();
+    const { result } = mount();
+    await waitFor(() => expect(result.current.accounts[0]?.id).toBe("perso"));
+    act(() => result.current.resumeDraft(draftMail(SOURCE)));
+    await waitFor(() => expect(result.current.draftSource).toEqual(SOURCE));
+    act(() => result.current.askRemoveAccount(result.current.accounts[0]));
+    act(() => result.current.confirmRemoveAccount());
+    await waitFor(() => expect(result.current.composeOpen).toBe(false));
+    expect(result.current.composeDraft).toBeNull();
+    expect(result.current.draftSource).toBeNull();
+    expect(backend.deleted).toEqual([]);
+  });
+
   it("sépare l'historique cité du corps éditable", async () => {
     const quoted =
       '<blockquote class="lavande-quote"><p class="lavande-quote-head">Le 9 novembre, Support a écrit :</p><p>Bonjour</p></blockquote>';

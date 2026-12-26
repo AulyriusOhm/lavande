@@ -105,11 +105,16 @@ function mount(list: HTMLDivElement | null = null) {
     </PrefsProvider>
   );
   const container = { current: list };
-  return renderHook(() => {
+  const hook = renderHook(() => {
     const store = useMailStore();
     useInboxPaging(container, store.hasMore && !store.threadsLoading, store.loadMore);
     return store;
   }, { wrapper });
+  const waitForPage = (size: number) => waitFor(() => {
+    expect(hook.result.current.mails).toHaveLength(size);
+    expect(hook.result.current.threadsLoading).toBe(false);
+  });
+  return { result: hook.result, waitForPage };
 }
 
 beforeEach(() => {
@@ -125,15 +130,15 @@ afterEach(() => {
 describe("pagination des fils en mode api", () => {
   it("charge la première page puis la suivante", async () => {
     const offsets = mockBackend();
-    const { result } = mount();
+    const { result, waitForPage } = mount();
 
-    await waitFor(() => expect(result.current.mails).toHaveLength(FIRST_PAGE));
+    await waitForPage(FIRST_PAGE);
     expect(result.current.pages).toBe(1);
     expect(result.current.hasMore).toBe(true);
 
     act(() => result.current.loadMore());
 
-    await waitFor(() => expect(result.current.mails).toHaveLength(FIRST_PAGE + SECOND_PAGE));
+    await waitForPage(FIRST_PAGE + SECOND_PAGE);
     expect(result.current.hasMore).toBe(false);
     expect(offsets).toEqual([0, 0, FIRST_PAGE]);
   });
@@ -143,19 +148,19 @@ describe("pagination des fils en mode api", () => {
     const list = document.createElement("div");
     Object.defineProperties(list, { clientHeight: { value: 500 }, scrollHeight: { value: 4000 } });
     const scroll = (scrollTop: number) => fireEvent.scroll(list, { target: { scrollTop } });
-    const { result } = mount(list);
-    await waitFor(() => expect(result.current.mails).toHaveLength(50));
+    const { result, waitForPage } = mount(list);
+    await waitForPage(50);
     scroll(2999);
     expect(result.current.pages).toBe(1);
     act(() => {
       scroll(3000);
       scroll(3100);
     });
-    await waitFor(() => expect(result.current.mails).toHaveLength(100));
+    await waitForPage(100);
     scroll(3050);
     expect(result.current.pages).toBe(2);
     scroll(3200);
-    await waitFor(() => expect(result.current.mails).toHaveLength(103));
+    await waitForPage(103);
     scroll(3300);
     expect(result.current.hasMore).toBe(false);
     expect(offsets).toEqual([0, 0, 50, 100]);
@@ -163,10 +168,11 @@ describe("pagination des fils en mode api", () => {
 
   it("ne duplique pas un fil à la frontière de deux pages", async () => {
     mockBackend([...THREADS.slice(0, FIRST_PAGE), ...THREADS.slice(FIRST_PAGE - 1)]);
-    const { result } = mount();
-    await waitFor(() => expect(result.current.mails).toHaveLength(FIRST_PAGE));
+    const { result, waitForPage } = mount();
+    await waitForPage(FIRST_PAGE);
     act(() => result.current.loadMore());
-    await waitFor(() => expect(result.current.hasMore).toBe(false));
+    await waitForPage(THREADS.length);
+    expect(result.current.hasMore).toBe(false);
     const ids = result.current.mails.map((mail) => mail.id);
     expect(ids).toHaveLength(THREADS.length);
     expect(new Set(ids).size).toBe(THREADS.length);
@@ -174,9 +180,9 @@ describe("pagination des fils en mode api", () => {
 
   it("ne recharge pas les pages déjà affichées sur 500 fils", async () => {
     const offsets = mockBackend(Array.from({ length: 500 }, (_, i) => apiThread(i + 1)));
-    const { result } = mount();
+    const { result, waitForPage } = mount();
     for (let page = 1; page <= 10; page++) {
-      await waitFor(() => expect(result.current.mails).toHaveLength(page * FIRST_PAGE));
+      await waitForPage(page * FIRST_PAGE);
       if (page < 10) act(() => result.current.loadMore());
     }
     expect(offsets).toEqual([0, 0, 50, 100, 150, 200, 250, 300, 350, 400, 450]);

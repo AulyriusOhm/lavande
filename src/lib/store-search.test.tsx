@@ -80,6 +80,7 @@ function mockBackend() {
     const path = decodeURIComponent(pathname);
     if (path.endsWith("/api/accounts")) return reply([apiAccount(ALPHA), apiAccount(BETA)]);
     if (path.endsWith("/sync")) return reply({ reports: [] });
+    if (path.endsWith("/flags")) return reply(null, 204);
     if (path.endsWith("/folder-counts")) return reply([]);
     if (path.endsWith("/search")) {
       const call = { account: /\/accounts\/([^/]+)\/search$/.exec(path)?.[1] ?? "", params: searchParams };
@@ -249,6 +250,7 @@ describe("recherche · page suivante", () => {
     expect(first).toHaveLength(100);
     expect(result.current.searchHasMore).toBe(true);
 
+    act(() => result.current.toggleStar(first[0]));
     let merged: Mail[] = [];
     await act(async () => {
       merged = await result.current.loadMoreSearch();
@@ -260,6 +262,7 @@ describe("recherche · page suivante", () => {
     expect(page[1].params.get("q")).toBe("facture");
     expect(page[1].params.get("unread")).toBe("true");
     expect(merged).toHaveLength(102);
+    expect(merged.find((mail) => mail.id === first[0].id)?.starred).toBe(true);
     expect(merged[merged.length - 1].timestamp).toBe(new Date("2025-12-01T10:00:00Z").getTime());
     expect(result.current.searchHasMore).toBe(false);
   });
