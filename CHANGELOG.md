@@ -20,6 +20,32 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [1.2.0] — 2026-12-26 — Tes alias Umbra et une boutique d’extensions
+
+Installe Umbra dans Réglages → Extensions pour gérer tes alias sans quitter Lavande. Si tu utilisais Rspamd, installe et active Anti-spam & phishing pour reprendre le filtrage : tes anciens réglages ne sont pas repris.
+
+### Nouveautés
+- **Boutique d’extensions** — Découvre les extensions disponibles, consulte les accès demandés et gère leurs mises à jour dans Réglages → Extensions.
+- **Autres catalogues** — Ajoute une source de confiance ou importe une extension signée depuis ton appareil.
+- **Onglet Umbra facultatif** — Active « Afficher dans la navigation » dans Réglages → Umbra pour retrouver tes alias à côté de Planification. Tu peux masquer cet onglet sur un appareil sans désactiver l’extension.
+- **Gestion des alias** — Crée une adresse, consulte ses statistiques ou suspends son transfert depuis Umbra. Une pastille donne accès aux actions depuis les messages reconnus.
+- **Écrire avec un alias** — Choisis un alias Umbra pour envoyer un message ou répondre en texte simple, sans ajouter ta signature personnelle ni citer le message reçu.
+- **Filtres et quarantaine** — Ajuste le filtre IA de chaque alias, consulte les décisions d’Umbra et libère les messages retenus après vérification.
+- **Outils de rédaction** — Essaie Remerciement pour préparer un court message ou Majuscules ASCII pour convertir du texte en local.
+
+### Améliorations
+- **Réglages des extensions** — Chaque extension active a sa propre rubrique sur ordinateur, mobile et webmail.
+- **Anti-spam au choix** — L’extension Anti-spam & phishing permet de régler le seuil de détection et le déplacement automatique avec Rspamd. Le dossier Spam et le signalement manuel restent disponibles sans extension.
+- **Démarrage du webmail** — Les écrans secondaires se chargent à la première ouverture pour alléger le démarrage.
+
+### Correctifs
+- **Reprise hors ligne** — Si le serveur a réattribué les identifiants des messages pendant la déconnexion, Lavande évite d’appliquer une action en attente au mauvais mail.
+- **Comptes Zimbra** — La détection des fonctions du serveur ne recharge plus les pages de courrier déjà ouvertes.
+
+### Sécurité
+- **Activation explicite** — Les extensions restent désactivées après installation ou mise à jour. Vérifie les accès demandés avant de les autoriser.
+- **Origine vérifiée** — Lavande contrôle la signature des extensions et refuse les mises à jour qui changent de source ou de clé de signature.
+
 ## [1.1.1] — 2026-12-24 — Plus de place pour lire, même en petite fenêtre
 
 Réduis la fenêtre de Lavande pour retrouver la navigation mobile. Rouvre-la en grand pour revenir aux colonnes, sans perdre le message en cours de lecture.
