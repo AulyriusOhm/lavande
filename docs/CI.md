@@ -1,4 +1,4 @@
-# CI — Gitea Actions
+# CI — Gitea Actions et miroir GitHub
 
 Workflow [`.gitea/workflows/ci.yml`](../.gitea/workflows/ci.yml), exécuté par le runner Gitea
 `ohm-runner` (labels `ubuntu-latest` / `ubuntu-24.04` / `ubuntu-22.04`), sur tout `push` vers `main`
@@ -10,16 +10,27 @@ rustfmt + clippy, `cargo-audit`, JDK 21 + SDK + NDK Android) et n'attend de l'im
 | Job | Ce qu'il vérifie | Commandes |
 | --- | --- | --- |
 | `rust` | formatage, lint, tests unitaires du workspace, vulnérabilités des 3 lockfiles | `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo audit` (×3 lockfiles) |
-| `front` | typecheck + build Vite, vitest, vulnérabilités des dépendances livrées | `npm ci`, `npm run build`, `npm test`, `npm audit --omit=dev --audit-level=high` |
+| `front` | typecheck + build Vite, vitest, vulnérabilités des dépendances livrées | `npm ci`, `npm run build`, `npm run typecheck:tests`, `npm test`, `npm audit --omit=dev --audit-level=high` |
 | `vitrine` | typecheck + build du site vitrine, vulnérabilités livrées (pas de tests) | `npm ci`, `npm run build`, `npm audit --omit=dev --audit-level=high` (working-directory `site-vitrine`) |
 | `android` | build debug complet de l'app Android (codegen + Rust `aarch64-linux-android` + Kotlin + APK debug **non signé**) — aucune signature, aucun émulateur, aucune publication | voir « Job `android` — vérification de compilation » ci-dessous |
 
-Le job `rust` ne compile que le workspace racine (`crates/mail-core`, `crates/mail-api`) : `src-tauri`
-et `server` sont dans `exclude` du `Cargo.toml` et gardent chacun leur `Cargo.lock`, d'où les trois
-`cargo audit -f`. Pas de cache pour l'instant : le service de cache du runner est injoignable depuis
+Le job `rust` teste le workspace racine (`crates/mail-core`, `crates/mail-api`, `crates/lavande-server`)
+et la bibliothèque de `server` séparément. `src-tauri` et `server` sont exclus du workspace et gardent
+chacun leur `Cargo.lock`, d'où les trois audits. Pas de cache pour l'instant : le service de cache du runner est injoignable depuis
 les jobs (`getCacheEntry … connect ETIMEDOUT`, ~4 min de timeout par tentative, constaté au premier
 run). À réactiver quand l'infra sera corrigée : `actions/cache@v4` sur `~/.cargo/registry`,
 `~/.cargo/git`, `target` (clé sur `hashFiles('**/Cargo.lock')`) et `cache: npm` pour `setup-node`.
+
+## IMAP et SMTP — GitHub Actions (miroir)
+
+Le [workflow mail-live](../.github/workflows/mail-live.yml) s’exécute sur les pull requests GitHub
+et les push vers `main` du miroir. Il utilise un runner Ubuntu avec Docker, sans exiger d’accès au
+socket Docker sur le runner Gitea. Une pull request ouverte seulement sur Gitea ne le déclenche pas.
+
+Après compilation, le job lance une instance GreenMail jetable, vérifie IMAPS et SMTPS avec un
+certificat temporaire puis exécute les tests `live` du cœur et de l’API **en série** sur la même boîte.
+Le conteneur et les certificats sont supprimés même si les tests échouent. Pour les rejouer en local,
+voir [Tests IMAP et SMTP avec GreenMail](../README.md#tests-imap-et-smtp-avec-greenmail).
 
 ## Build Windows — GitHub Actions (miroir)
 
@@ -150,12 +161,10 @@ version corrigée n'est publiée. Les deux lockfiles embarquent `picomatch` 4.0.
 
 ## Hors CI v1
 
-Ces suites demandent une infrastructure que le runner ne fournit pas (docker, PostgreSQL, GreenMail,
-chromium) : elles restent locales et manuelles.
+Ces suites demandent PostgreSQL ou un navigateur et restent locales et manuelles.
 
 | Suite | Commande | Dépendances |
 | --- | --- | --- |
-| tests live IMAP/SMTP | `npm run mail:test:live` | GreenMail démarré, `--test-threads=1` |
 | e2e synchro Postgres | `npm run e2e` | serveur `server/` démarré, voir [`SYNC.md`](./SYNC.md#10-vérification) |
 | e2e UI | `npm run e2e:ui` | docker, chromium, binaire du démon, voir [`E2E.md`](./E2E.md) |
 | tests du serveur | `cd server && cargo test` | PostgreSQL 16 sur `DATABASE_URL`, voir [`server/README.md`](../server/README.md#tests) |

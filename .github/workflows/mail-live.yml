@@ -1,0 +1,63 @@
+name: IMAP / SMTP live
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mail-live-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  greenmail:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: '0'
+      LAVANDE_MAIL_TEST_CONTAINER: lavande-mail-test-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Cache du registre Cargo
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: mail-live-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: mail-live-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Compiler les tests avant de démarrer GreenMail
+        run: cargo test --locked -j2 --workspace --test live --no-run
+
+      - name: Démarrer GreenMail et vérifier IMAPS et SMTPS
+        id: greenmail
+        timeout-minutes: 3
+        run: |
+          state=$(mktemp -d "$RUNNER_TEMP/greenmail.XXXXXXXX")
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+          export LAVANDE_MAIL_TEST_DIR="$state/tls"
+          install -d -m 755 "$LAVANDE_MAIL_TEST_DIR"
+          scripts/mail-test-server.sh start
+
+      - name: Tests live du cœur et de l’API (boîte partagée)
+        timeout-minutes: 10
+        env:
+          MAIL_TEST_TLS_DIR: ${{ steps.greenmail.outputs.state }}/tls
+          LAVANDE_MAIL_EXTRA_ROOTS: ${{ steps.greenmail.outputs.state }}/tls/cert.pem
+        run: cargo test --offline --locked -j2 --workspace --test live -- --ignored --test-threads=1
+
+      - name: Supprimer le conteneur et les certificats jetables
+        if: always() && steps.greenmail.outputs.state != ''
+        timeout-minutes: 1
+        env:
+          STATE_DIR: ${{ steps.greenmail.outputs.state }}
+        run: |
+          trap 'rm -rf -- "$STATE_DIR"' EXIT
+          scripts/mail-test-server.sh stop

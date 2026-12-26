@@ -2,8 +2,8 @@
 # Throw-away GreenMail server for the live IMAP/SMTP tests.
 set -euo pipefail
 
-readonly CONTAINER="lavande-mail-test"
-readonly IMAGE="greenmail/standalone:latest"
+readonly CONTAINER="${LAVANDE_MAIL_TEST_CONTAINER:-lavande-mail-test}"
+readonly IMAGE="greenmail/standalone@sha256:309ba544ea482e5d4265d09921cdab07c8dad2cc4481d715c9b8ff5d3f0a149f"
 readonly DIR="${LAVANDE_MAIL_TEST_DIR:-$HOME/.cache/lavande/mail-test}"
 
 readonly SMTP_PORT="${LAVANDE_MAIL_TEST_SMTP_PORT:-3025}"
