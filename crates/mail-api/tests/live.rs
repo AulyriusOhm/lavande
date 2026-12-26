@@ -411,12 +411,16 @@ async fn sent_message_is_found_by_a_sync() {
     );
 }
 
-/// La liste affiche un aperçu sans ouvrir le message : la route le relit sur le
-/// serveur pour les UIDs que la base garde vides.
+/// GreenMail omet l’espace entre BODY[TEXT]<0> et le littéral. Un aperçu
+/// illisible ne doit ni charger le corps ni empêcher l’ouverture du message.
 #[tokio::test]
 #[ignore = "requires scripts/mail-test-server.sh start"]
-async fn the_previews_route_fills_the_empty_apercus() {
+async fn a_malformed_partial_fetch_does_not_break_message_loading() {
     let daemon = Daemon::start().await;
+    // Seule la route des aperçus doit pouvoir remplir le champ après la synchronisation.
+    let mut settings = daemon._state.decision_config().unwrap();
+    settings.preload_body_count = 0;
+    daemon._state.save_decision_config(&settings).unwrap();
     let client = daemon.client();
     add_account(&client, &daemon).await;
 
@@ -436,26 +440,23 @@ async fn the_previews_route_fills_the_empty_apercus() {
     let stored = message(&client, &daemon, INBOX, uid).await;
     assert_eq!(stored["preview"], "", "{stored}");
 
-    let entries = previews(&client, &daemon, INBOX, &[uid, 600_000]).await;
-    assert_eq!(entries.len(), 1, "{entries:?}");
-    assert_eq!(entries[0]["uid"], uid);
-    assert!(
-        entries[0]["preview"]
-            .as_str()
-            .unwrap_or_default()
-            .contains(&word),
-        "{entries:?}"
-    );
-
+    let uids = [uid, 600_000];
+    let entries = previews(&client, &daemon, INBOX, &uids).await;
     let stored = message(&client, &daemon, INBOX, uid).await;
-    assert!(
-        stored["preview"]
-            .as_str()
-            .unwrap_or_default()
-            .contains(&word),
-        "{stored}"
-    );
     assert!(stored["body_text"].is_null(), "{stored}");
+    assert!(stored["body_html"].is_null(), "{stored}");
+    if entries.is_empty() {
+        assert_eq!(stored["preview"], "", "{stored}");
+    } else {
+        assert_eq!(entries, [json!({"uid": uid, "preview": stored["preview"]})]);
+        assert!(stored["preview"].as_str().unwrap().contains(&word));
+    }
+
+    let opened = message_fetching_body(&client, &daemon, INBOX, uid).await;
+    assert!(opened["body_text"].as_str().unwrap().contains(&word));
+    assert!(opened["preview"].as_str().unwrap().contains(&word));
+    let entries = previews(&client, &daemon, INBOX, &uids).await;
+    assert_eq!(entries, [json!({"uid": uid, "preview": opened["preview"]})]);
 }
 
 #[tokio::test]
@@ -1081,6 +1082,7 @@ async fn folder_is_purged() {
 #[tokio::test]
 #[ignore = "requires scripts/mail-test-server.sh start"]
 async fn a_composition_saved_as_a_draft_lands_in_the_drafts_folder() {
+    create_folder("Drafts").await;
     let daemon = Daemon::start().await;
     let client = daemon.client();
     add_account(&client, &daemon).await;

@@ -195,6 +195,17 @@ async fn traced_imap(raw: String, uidvalidity: u32, trace: Arc<Mutex<Vec<String>
                             "UID" if line.contains("UID MOVE") && line.contains("Missing") => {
                                 format!("{tag} NO missing folder\r\n")
                             }
+                            "UID" if line.contains("BODY.PEEK[TEXT]<0.1024>") => {
+                                let (headers, text) = raw.split_once("\r\n\r\n").unwrap();
+                                let headers = format!("{headers}\r\n\r\n");
+                                let text = &text[..text.len().min(1024)];
+                                format!(
+                                    "* 1 FETCH (UID 1 BODY[HEADER] {{{}}}\r\n{headers} \
+                                     BODY[TEXT]<0> {{{}}}\r\n{text})\r\n{tag} OK done\r\n",
+                                    headers.len(),
+                                    text.len()
+                                )
+                            }
                             "UID" if !line.contains("BODY.PEEK") => format!("{tag} OK done\r\n"),
                             "UID" => format!(
                                 "* 1 FETCH (BODY[] {{{}}}\r\n{raw})\r\n\
@@ -725,6 +736,37 @@ fn mutation_request(action: &str, payload: &Value) -> Request<Body> {
         .header("content-type", "application/json")
         .body(Body::from(payload.to_string()))
         .unwrap()
+}
+
+#[tokio::test]
+async fn the_previews_route_fills_the_empty_apercus_without_loading_the_body() {
+    if tls_material().is_none() {
+        return;
+    }
+    let (scenario, trace) = mutation_scenario(1).await;
+    let state = &scenario.state;
+    let store = state.store();
+    store.evict_bodies_before("perso", "2027-01-01").unwrap();
+    store.set_preview("perso", "INBOX", 1, "").unwrap();
+    let snapshot = || store.get_message("perso", "INBOX", 1).unwrap().unwrap();
+    assert!(snapshot().preview.is_empty());
+    assert!(snapshot().body_text.is_none());
+
+    let request = mutation_request("folders/INBOX/previews", &json!({"uids": [1, 600_000]}));
+    let (status, body) = call(state, request).await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    let stored = snapshot();
+    assert_eq!(stored.preview, "Tu viens ?");
+    assert_eq!(
+        json_of(&body),
+        json!([{"uid": 1, "preview": stored.preview}])
+    );
+    assert!(stored.body_text.is_none() && stored.body_html.is_none());
+    assert!(trace
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|cmd| cmd.starts_with("UID FETCH 1,600000 ")));
 }
 
 #[tokio::test]
