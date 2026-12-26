@@ -70,6 +70,46 @@ fn catalogue_et_paquet_signes_sur_les_octets_exacts() {
 }
 
 #[test]
+fn main_tab_preserve_absence_et_booleens_dans_le_catalogue_et_le_paquet() {
+    let key = signer();
+    for expected in [None, Some(false), Some(true)] {
+        let mut doc = package();
+        if let Some(value) = expected {
+            doc["manifest"]["mainTab"] = json!(value);
+        }
+        let raw = signed(&key, &doc);
+        let mut store = index();
+        store["packages"][0]["manifest"] = doc["manifest"].clone();
+        store["packages"][0]["sha256"] = json!(sha256(&raw));
+        let (public, catalog) = verify_index(&signed(&key, &store), None).unwrap();
+        let (_, pkg) = verify_package(&raw, Some(&public)).unwrap();
+        assert_eq!(catalog.packages[0].manifest, pkg.manifest);
+        assert_eq!(pkg.manifest.main_tab, expected);
+        assert_eq!(serde_json::to_value(pkg.manifest).unwrap(), doc["manifest"]);
+    }
+}
+
+#[test]
+fn main_tab_refuse_null_et_les_types_non_booleens() {
+    let key = signer();
+    for value in [
+        Value::Null,
+        json!(0),
+        json!(1),
+        json!("true"),
+        json!([]),
+        json!({}),
+    ] {
+        let mut doc = package();
+        doc["manifest"]["mainTab"] = value.clone();
+        let mut store = index();
+        store["packages"][0]["manifest"]["mainTab"] = value;
+        assert!(verify_package(&signed(&key, &doc), None).is_err());
+        assert!(verify_index(&signed(&key, &store), None).is_err());
+    }
+}
+
+#[test]
 fn refuse_enveloppe_alteree_mal_encodee_ou_trop_grande() {
     let key = signer();
     let doc = package().to_string();

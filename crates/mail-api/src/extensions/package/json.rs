@@ -87,6 +87,10 @@ pub(super) fn permissions<'de, D: Deserializer<'de>>(
 }
 
 // L’absence du champ est permise, mais jamais un `null` explicite.
+pub(super) fn main_tab<'de, D: Deserializer<'de>>(decoder: D) -> Result<Option<bool>, D::Error> {
+    bool::deserialize(decoder).map(Some)
+}
+
 pub(super) fn wasm<'de, D: Deserializer<'de>>(decoder: D) -> Result<Option<Vec<u8>>, D::Error> {
     let encoded = String::deserialize(decoder)?;
     if encoded.is_empty() || encoded.len() > MAX_WASM.div_ceil(3) * 4 {

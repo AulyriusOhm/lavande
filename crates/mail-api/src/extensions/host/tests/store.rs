@@ -19,15 +19,23 @@ fn signed(key: &Ed25519KeyPair, doc: Value) -> String {
         "signature":STANDARD.encode(key.sign(bytes.as_bytes()).as_ref())}).to_string()
 }
 
-fn release(key: &Ed25519KeyPair, id: &str, version: &str) -> (String, String) {
-    let manifest = json!({"id":id,"name":"Essai","author":"Éditeur","sdk":2,"version":version,
+fn manifest(id: &str, version: &str) -> Value {
+    json!({"id":id,"name":"Essai","author":"Éditeur","sdk":2,"version":version,
         "category":"Texte","description":"Un modèle","permissions":[],
-        "panel":{"kind":"template","label":"Texte","button":"OK","template":"Salut {input} !"}});
+        "panel":{"kind":"template","label":"Texte","button":"OK","template":"Salut {input} !"}})
+}
+
+fn release(key: &Ed25519KeyPair, id: &str, version: &str) -> (String, String) {
+    let doc = manifest(id, version);
+    signed_release(key, &doc, &doc)
+}
+
+fn signed_release(key: &Ed25519KeyPair, offer: &Value, manifest: &Value) -> (String, String) {
     let file = signed(key, json!({"format":"lavande-ext/2","manifest":manifest}));
     let index = signed(
         key,
         json!({"format":"lavande-store/2","name":"Dépôt","packages":[
-        {"manifest":manifest,"sha256":sha256(file.as_bytes())}]}),
+        {"manifest":offer,"sha256":sha256(file.as_bytes())}]}),
     );
     (index, file)
 }
@@ -143,7 +151,10 @@ async fn repository_pins_origin_and_signer_and_revokes_removed_source() {
         .await;
     }
     let key = signer();
-    let files = Arc::new(RwLock::new(release(&key, "essai", "1.0.0")));
+    let legacy = manifest("essai", "1.0.0");
+    let mut offer = legacy.clone();
+    offer["mainTab"] = json!(false);
+    let files = Arc::new(RwLock::new(signed_release(&key, &offer, &legacy)));
     let index = files.clone();
     let package = files.clone();
     let server = Router::new()
@@ -177,13 +188,28 @@ async fn repository_pins_origin_and_signer_and_revokes_removed_source() {
     change(&app, wrong, S::BAD_REQUEST).await;
     change(&app, add.clone(), S::OK).await;
     change(&app, add, S::CONFLICT).await;
+    let install =
+        |digest: &str| json!({"action":"install","id":"essai","sourceId":id,"sha256":digest});
+    let legacy_digest = sha256(files.read().unwrap().1.as_bytes());
+    change(&app, install(&legacy_digest), S::CONFLICT).await;
+    offer["mainTab"] = json!(true);
+    *files.write().unwrap() = signed_release(&key, &offer, &offer);
+    let state = change(&app, json!({"action":"refresh","sourceId":id}), S::OK).await;
+    let available = state["available"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["sourceId"] == *id)
+        .unwrap();
+    assert_eq!(available["manifest"], offer);
     let digest = sha256(files.read().unwrap().1.as_bytes());
-    let install = json!({"action":"install","id":"essai","sourceId":id,"sha256":digest});
+    let install = install(&digest);
     files.write().unwrap().1.push(' ');
     change(&app, install.clone(), S::BAD_REQUEST).await;
     files.write().unwrap().1.pop();
     change(&app, install, S::OK).await;
-    change(&app, enable(&digest), S::OK).await;
+    let state = change(&app, enable(&digest), S::OK).await;
+    assert_eq!(state["installed"][0]["manifest"], offer);
     run(&app, &digest, S::OK).await;
     *files.write().unwrap() = release(&signer(), "essai", "2.0.0");
     change(

@@ -28,6 +28,13 @@ pub(super) struct Metadata {
     pub description: String,
     pub category: String,
     pub sdk: u32,
+    /// Seul `true` propose un onglet principal au choix de l’utilisateur.
+    #[serde(
+        default,
+        deserialize_with = "json::main_tab",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub main_tab: Option<bool>,
     #[serde(deserialize_with = "json::permissions")]
     pub permissions: Vec<Capability>,
     #[serde(deserialize_with = "json::object")]
