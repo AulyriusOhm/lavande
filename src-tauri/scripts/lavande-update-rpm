@@ -1,0 +1,33 @@
+#!/bin/sh
+# Une seule autorisation Polkit. Aucun chemin, argument RPM ou certificat fourni par le client.
+set -eu
+export PATH=/usr/bin:/usr/sbin LC_ALL=C
+umask 077
+[ "$#" -eq 0 ] && [ "$(id -u)" = 0 ] || exit 10
+[ ! -e /run/ostree-booted ] || exit 11
+key=/usr/share/lavande/lavande-release.asc
+sha=81c38740f2cd8a36bc74c851a19a9607a8a14e597b47b58fc72f9e2e8bce1432
+printf '%s  %s\n' "$sha" "$key" | sha256sum --check --status || exit 12
+
+work=$(mktemp -d /var/tmp/lavande-rpm.XXXXXXXX) || exit 13
+trap 'rm -rf -- "$work"' EXIT
+pkg=$work/lavande.rpm
+# Copier le flux en zone privée avant vérification pour installer exactement les octets contrôlés.
+limit=$((256 * 1024 * 1024))
+head -c "$((limit + 1))" > "$pkg" || exit 13
+[ "$(stat -c %s "$pkg")" -le "$limit" ] || exit 13
+checksig() { rpmkeys "$@" --define '_pkgverify_level all' --checksig "$pkg"; }
+mkdir "$work/db" || exit 13
+rpmkeys --dbpath "$work/db" --define '_keyring rpmdb' --import "$key" || exit 12
+checksig --dbpath "$work/db" --define '_keyring rpmdb' || exit 14
+[ "$(rpm --dbpath "$work/db" -qp --qf '%{NAME}.%{ARCH}' "$pkg")" = "lavande.$(uname -m)" ] || exit 15
+
+# N’ajouter la clé au trousseau système qu’après validation avec la seule clé Lavande.
+if ! result=$(checksig --verbose 2>&1); then
+  case "$result" in
+    *': NOKEY'*) rpmkeys --import "$key" || exit 16 ;;
+    *) exit 17 ;;
+  esac
+  checksig || exit 17
+fi
+rpm -U "$pkg" || exit 18

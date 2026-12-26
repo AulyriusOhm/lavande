@@ -72,11 +72,23 @@ annoncée (README, page de téléchargement). Côté utilisateur :
 gpg --import lavande-release.asc
 ```
 
-Sur un poste RPM, l'import se fait dans la base `rpm`, sinon `rpm -K` répond `NOKEY` :
+### Fedora 45 : première installation ou déblocage de `NOKEY`
+
+L’import dans GnuPG ne suffit pas : RPM a son propre trousseau. Pour les versions déjà distribuées (notamment 1.1.0 et 1.2.0), effectuez **une seule fois** l’import ci-dessous puis relancez la mise à jour dans Lavande. L’ancien installateur ne peut pas se corriger avant d’avoir installé la nouvelle version. L’import accorde la confiance du système à la clé de publication Lavande ; vérifiez son empreinte complète : `AA96 E189 D444 4573 BE20 9658 94AF C143 FFA1 8D0C`.
 
 ```bash
-sudo rpm --import lavande-release.asc
+curl -fsS https://lavande.lanro.eu/updates/lavande-release.asc | sudo sh -eu -c '
+  key=$(mktemp)
+  trap "rm -f -- $key" EXIT
+  cat > "$key"
+  echo "81c38740f2cd8a36bc74c851a19a9607a8a14e597b47b58fc72f9e2e8bce1432  $key" | sha256sum -c -
+  rpmkeys --import "$key"
+'
 ```
+
+Si le contrôle échoue, n’importez rien. Ne désactivez ni la vérification des signatures ni la politique de Fedora. Pour un RPM déjà téléchargé, `rpmkeys --checksig ./Lavande-1.2.0-1.x86_64.rpm` doit indiquer que la signature et les empreintes sont valides.
+
+Le RPM corrigé embarque le certificat public (`src-tauri/keys/lavande-release.asc`) et l’outil `/usr/libexec/lavande-update-rpm`. Pour les mises à jour suivantes, l’outil contrôle le fichier de clé par son SHA-256, valide le RPM dans un trousseau temporaire limité à ce certificat puis ajoute la clé au trousseau système seulement si nécessaire. Une rotation nécessite de revoir ensemble le certificat, son empreinte, le contrôle dans l’outil, les instructions et le signataire de la release. Ne jamais remplacer la clé à partir du manifeste de mise à jour.
 
 ## Signer un RPM
 

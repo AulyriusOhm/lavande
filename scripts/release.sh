@@ -194,11 +194,11 @@ if [ -f "artifacts/updater/Lavande_${VERSION}_x64-setup.exe.asc" ]; then
     "artifacts/updater/Lavande_${VERSION}_x64-setup.exe"
 fi
 # rpm -K de l'hôte n'est pas fiable (wrappers partiels) : vérification dans le conteneur.
-public_key="$(mktemp)"
-gpg --batch --yes --armor --export "$LAVANDE_GPG_KEY_ID" >"$public_key"
+public_key="$PWD/src-tauri/keys/lavande-release.asc"
+gpg --batch --armor --export "$LAVANDE_GPG_KEY_ID" | cmp -s - "$public_key" ||
+  die "la clé publique de signature diffère de celle intégrée au RPM (docs/SIGNING.md)"
 docker run --rm -v "$PWD/$UPDATER_DIR":/up:ro -v "$public_key":/key.asc:ro lavande-rpm-builder:latest \
-  bash -lc 'set -e; rpm --import /key.asc; rpm -K /up/*'"$VERSION"'*.rpm'
-rm -f "$public_key"
+  bash -lc 'set -e; rpm --import /key.asc; rpmkeys --define "_pkgverify_level all" -K /up/*'"$VERSION"'*.rpm'
 
 echo "== étape 8 : staging public ($STAGING_DIR)"
 rm -rf "$STAGING_DIR"
@@ -222,7 +222,7 @@ tar -czf "$STAGING_DIR/vitrine.tar.gz" -C site-vitrine/dist .
 # staging. Le déploiement CT 150 est une étape à part (skill lavande-release).
 npm run build:webmail
 tar -czf "$STAGING_DIR/webmail.tar.gz" -C dist .
-gpg --batch --yes --armor --export "$LAVANDE_GPG_KEY_ID" >"$STAGING_DIR/lavande-release.asc"
+cp "$public_key" "$STAGING_DIR/"
 
 echo "== étape 9 : récapitulatif"
 echo "Lavande $VERSION prête (notes : ${NOTES:-extraites de CHANGELOG.md})"

@@ -2680,6 +2680,9 @@ export function SettingsScreen({
                     ) : null}
                   </div>
 
+                  {updater.phase.kind === "available" && updater.phase.installNotice ? (
+                    <p className="text-[12px] text-ink-soft">{updater.phase.installNotice}</p>
+                  ) : null}
                   {updater.phase.kind === "downloading" ? (
                     <div className="h-1.5 overflow-hidden rounded-full bg-surface-2">
                       <div

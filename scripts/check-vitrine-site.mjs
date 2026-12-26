@@ -103,7 +103,11 @@ try {
     "/updates/Lavande.apk",
   ];
   assert.deepEqual(await hrefs(), recommended);
-  await page.locator(".download summary").click();
+  await page.locator(".rpm-help summary").click();
+  const help = await page.locator(".rpm-help").innerText();
+  assert(help.includes("AA96 E189 D444 4573 BE20 9658 94AF C143 FFA1 8D0C"));
+  assert(help.includes("sudo rpmkeys --import lavande-release.asc"));
+  await page.locator(".download summary").filter({ hasText: "Autres formats" }).click();
   const expected = [...recommended, `/updates/Lavande_${version}_amd64.AppImage`];
   if (process.env.VITE_WINDOWS_AVAILABLE === "1") expected.push(`/updates/Lavande_${version}_x64-setup.exe`);
   assert.deepEqual(await hrefs(), expected);

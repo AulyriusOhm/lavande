@@ -224,13 +224,7 @@ Exemple de manifeste :
 
 ## Limites connues
 
-- **Installation RPM** : l'updater télécharge le `.rpm` et lance `rpm -U` via
-  `pkexec` (fenêtre polkit), puis `zenity`/`kdialog` + `sudo`, puis `sudo` en
-  terminal. Sans polkit ni `sudo` disponible, l'installation échoue (l'app
-  affiche l'erreur, le paquet reste téléchargé en cache temporaire). Le RPM doit
-  être publié avec une version supérieure et une signature RPM valide : elle est
-  posée par `scripts/sign-artifacts.sh` (`docs/SIGNING.md`), et le poste cible doit
-  avoir importé `lavande-release.asc` s'il applique `gpgcheck`.
+- **Installation RPM** : le client transmet l’identifiant de la mise à jour Tauri au code natif, jamais une commande ni un chemin. Le code natif borne le téléchargement HTTPS à 256 Mio puis le plugin vérifie la signature Minisign et la version annoncée. Un seul appel à `pkexec` transmet les octets à l’outil installé par le RPM. Ce dernier contrôle la signature RPM avec la clé Lavande embarquée, ajoute cette clé au trousseau système si nécessaire, puis lance `rpm -U`. Un refus, une annulation ou un échec ne relance pas de demande via `sudo`. Voir [Fedora 45 et NOKEY](./SIGNING.md#fedora-45--première-installation-ou-déblocage-de-nokey) pour les anciennes versions.
 - **AppImage** : mise à jour en place du fichier `.AppImage` ; c'est le format
   le plus fiable pour l'auto-update Linux.
 - **Android** : pas d'auto-update Tauri, mais une chaîne dédiée (voir
@@ -294,9 +288,7 @@ tant que les points ci-dessous ne sont pas faits :
 5. **Tester le flux de bout en bout.** Vérifier avec une vraie mise à jour hébergée :
    détection → téléchargement → vérification de signature → installation →
    redémarrage. Pas encore fait.
-6. **Prérequis d'installation RPM.** Le poste cible doit avoir polkit (`pkexec`) ou
-   `sudo` pour `rpm -U`. À confirmer sur la machine de l'utilisateur ; sinon
-   privilégier l'AppImage.
+6. **Prérequis d'installation RPM.** Le poste cible doit avoir `rpmkeys`, `pkexec` et un agent Polkit graphique. Sur système immuable, privilégier l’AppImage. Pour vérifier le chemin RPM, lancer `scripts/test-rpm-update.sh ancien.rpm nouveau.rpm` avec deux versions officielles successives. Le test construit une image Fedora 45 puis utilise un conteneur jetable sans réseau. Il reproduit `NOKEY`, refuse une clé modifiée et un RPM tronqué, puis vérifie la mise à jour et l’import. `pkexec` est exécuté en root dans le conteneur ; la fenêtre de l’agent KDE reste à tester sur poste.
 7. **(Optionnel) Notification système.** La vérification part désormais au
    lancement puis à la fréquence réglée (voir « Côté application »), mais une
    mise à jour trouvée ne s'annonce que par la popup : on peut ajouter une

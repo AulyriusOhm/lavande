@@ -3949,6 +3949,9 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: (options: PgpPanelO
                     </div>
                   </div>
 
+                  {updater.phase.kind === "available" && updater.phase.installNotice ? (
+                    <p className="mt-2 text-[12px] text-ink-soft">{updater.phase.installNotice}</p>
+                  ) : null}
                   <div className="mt-3 flex flex-wrap items-center gap-2">
                     <Badge tone={updateState.tone}>{updateState.label}</Badge>
                     {updater.phase.kind === "current" ? (

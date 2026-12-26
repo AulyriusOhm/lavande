@@ -43,6 +43,10 @@
         "postInstallScript": "scripts/postinstall.sh"
       },
       "rpm": {
+        "files": {
+          "/usr/libexec/lavande-update-rpm": "scripts/lavande-update-rpm",
+          "/usr/share/lavande/lavande-release.asc": "keys/lavande-release.asc"
+        },
         "postInstallScript": "scripts/postinstall.sh"
       }
     }

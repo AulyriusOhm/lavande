@@ -19,7 +19,7 @@ export type UpdatePhase =
   | { kind: "idle" }
   | { kind: "checking" }
   | { kind: "current" }
-  | { kind: "available"; version: string; notes: string }
+  | { kind: "available"; version: string; notes: string; installNotice?: string }
   | { kind: "downloading"; version: string; percent: number | null }
   | { kind: "installing"; version: string }
   | { kind: "error"; message: string };
@@ -28,6 +28,7 @@ export type UpdatePhase =
 export type PendingUpdate = {
   version: string;
   notes: string;
+  installNotice?: string;
   install: (onProgress: (percent: number | null) => void) => Promise<void>;
   close: () => Promise<void>;
 };
@@ -102,7 +103,7 @@ export async function checkForUpdate(
       report({ kind: "current" });
       return null;
     }
-    report({ kind: "available", version: pending.version, notes: pending.notes });
+    report({ kind: "available", version: pending.version, notes: pending.notes, installNotice: pending.installNotice });
     return pending;
   } catch (error) {
     report(options.silent ? { kind: "idle" } : { kind: "error", message: messageOf(error) });
@@ -137,16 +138,26 @@ export function tauriUpdater(): UpdaterBackend {
       const { check } = await import("@tauri-apps/plugin-updater");
       const update = await check({ timeout: 20_000 });
       if (!update) return null;
-      const { invoke } = await import("@tauri-apps/api/core");
+      const { invoke, Channel } = await import("@tauri-apps/api/core");
       const host = await invoke<{ immutable: boolean; bundle: string | null }>("update_host").catch(
-        () => null,
+        async () => {
+          await update.close();
+          throw new Error("Impossible d’identifier le format installé. Relancez la vérification.");
+        },
       );
-      const blocked = host?.immutable === true && host.bundle === "rpm";
+      const rpm = host.bundle === "rpm";
       return {
         version: update.version,
         notes: update.body?.trim() ?? "",
+        installNotice: rpm && !host.immutable
+          ? "En autorisant l’installation, vous acceptez l’ajout de la clé publique Lavande au trousseau RPM du système si elle manque."
+          : undefined,
         install: (onProgress) => {
-          if (blocked) return Promise.reject(new Error(OSTREE_RPM));
+          if (rpm) {
+            if (host.immutable) return Promise.reject(new Error(OSTREE_RPM));
+            const progress = new Channel<number | null>(onProgress);
+            return invoke<void>("install_rpm_update", { rid: update.rid, progress });
+          }
           let total = 0;
           let received = 0;
           return update.downloadAndInstall((event) => {

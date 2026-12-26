@@ -189,6 +189,8 @@ details p { font-size: .92rem; padding: 0 0 22px; }
 .download details a { background: var(--tint); color: var(--violet); }
 .download details a:hover { background: var(--ink); color: var(--page); }
 .download summary { color: var(--text); font-size: .89rem; }
+.rpm-help { margin-top: 16px; overflow-wrap: anywhere; }
+.rpm-help p, .rpm-help code { font-size: .85rem; }
 .latest { border-top: 1px solid var(--line); padding-block: clamp(55px,6vw,90px); }
 .latest h2 { font-size: clamp(38px,3.4vw,52px); margin-bottom: 14px; }
 time { color: var(--text); font-size: .88rem; }

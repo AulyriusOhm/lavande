@@ -146,6 +146,9 @@ export function UpdatePopup() {
             ) : null}
 
             <div className="mt-4 space-y-2">
+              {available.installNotice ? (
+                <p className="text-[12px] leading-relaxed text-ink-soft">{available.installNotice}</p>
+              ) : null}
               <ShimmerButton autoFocus size="lg" className="w-full" onClick={startInstall}>
                 <Download className="size-4" strokeWidth={2.2} />
                 Installer la mise à jour

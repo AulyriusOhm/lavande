@@ -95,6 +95,19 @@ export function Download() {
             Manifeste de mise à jour <ArrowUpRight />
           </a>
         </div>
+        <details className="rpm-help">
+          <summary>Fedora · première installation ou erreur NOKEY</summary>
+          <p>
+            Téléchargez la clé GPG ci-dessus. Dans le dossier du fichier, vérifiez qu’une seule clé
+            est affichée par <code>gpg --show-keys --fingerprint lavande-release.asc</code> et que son
+            empreinte correspond exactement à celle de Lavande :
+          </p>
+          <code>AA96 E189 D444 4573 BE20 9658 94AF C143 FFA1 8D0C</code>
+          <p>
+            Si elle correspond, ajoutez-la au trousseau du système avec{" "}
+            <code>sudo rpmkeys --import lavande-release.asc</code>, puis relancez l’installation.
+          </p>
+        </details>
       </div>
       <div>
         <h3>Versions recommandées</h3>

@@ -29,7 +29,12 @@ const { invokeMock, fetchMock, getVersionMock, pluginCheckMock, pluginRelaunchMo
   }),
 );
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: invokeMock,
+  Channel: class {
+    constructor(public onmessage: (percent: number | null) => void) {}
+  },
+}));
 vi.mock("@tauri-apps/plugin-http", () => ({ fetch: fetchMock }));
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: getVersionMock }));
 vi.mock("@tauri-apps/plugin-updater", () => ({ check: pluginCheckMock }));
@@ -382,6 +387,7 @@ function pluginUpdate() {
     onEvent({ event: "Finished", data: {} });
   });
   pluginCheckMock.mockResolvedValue({
+    rid: 42,
     version: "0.3.0",
     body: "  Nouveautés  ",
     downloadAndInstall,
@@ -421,24 +427,44 @@ describe("tauriUpdater sur un hôte ostree", () => {
     expect(percents).toEqual([0, 50, 100]);
   });
 
-  it("RPM sur système classique : installation normale", async () => {
-    hostProbe({ immutable: false, bundle: "rpm" });
+  it("RPM classique : annonce l’import et utilise seulement la ressource Tauri vérifiée", async () => {
+    const commands = hostProbe({ immutable: false, bundle: "rpm" });
     const downloadAndInstall = pluginUpdate();
-
-    const pending = await tauriUpdater().check();
-    await pending?.install(() => undefined);
-
-    expect(downloadAndInstall).toHaveBeenCalledTimes(1);
+    const { phases, report } = recorder();
+    const pending = await checkForUpdate(tauriUpdater(), report);
+    expect(phases.at(-1)).toMatchObject({ installNotice: expect.stringContaining("trousseau RPM") });
+    const progress = vi.fn();
+    await pending?.install(progress);
+    expect(commands).toEqual(["update_host", "install_rpm_update"]);
+    const args = invokeMock.mock.calls.at(-1)?.[1];
+    expect(args).toEqual({ rid: 42, progress: expect.anything() });
+    args.progress.onmessage(67);
+    expect(progress).toHaveBeenCalledWith(67);
+    expect(downloadAndInstall).not.toHaveBeenCalled();
   });
 
-  it("sonde indisponible : le flux normal reprend", async () => {
+  it.each(["Signature RPM invalide", "Autorisation annulée", "Clé publique Lavande absente"])(
+    "RPM : %s remonte sans secours ni redémarrage",
+    async (message) => {
+      const downloadAndInstall = pluginUpdate();
+      invokeMock.mockClear().mockResolvedValueOnce({ immutable: false, bundle: "rpm" }).mockRejectedValueOnce(message);
+      pluginRelaunchMock.mockClear();
+      const backend = tauriUpdater();
+      const pending = await backend.check();
+      const { phases, report } = recorder();
+      await installAndRelaunch(backend, pending!, report);
+      expect(phases.at(-1)).toEqual({ kind: "error", message });
+      expect(invokeMock.mock.calls.map(([name]) => name)).toEqual(["update_host", "install_rpm_update"]);
+      expect(downloadAndInstall).not.toHaveBeenCalled();
+      expect(pluginRelaunchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("sonde indisponible : ne lance pas un installateur générique à l’aveugle", async () => {
     hostProbe(new Error("commande inconnue"));
     const downloadAndInstall = pluginUpdate();
-
-    const pending = await tauriUpdater().check();
-    await pending?.install(() => undefined);
-
-    expect(downloadAndInstall).toHaveBeenCalledTimes(1);
+    await expect(tauriUpdater().check()).rejects.toThrow("format installé");
+    expect(downloadAndInstall).not.toHaveBeenCalled();
   });
 
   it("le refus remonte dans l'état d'échec de installAndRelaunch", async () => {
@@ -589,6 +615,7 @@ describe("vérification automatique planifiée", () => {
   });
 
   it("partage une seule vérification et le même état entre deux consommateurs", async () => {
+    hostProbe({ immutable: false, bundle: "deb" });
     pluginCheckMock.mockResolvedValue({
       version: "0.3.0",
       body: "Correctifs",

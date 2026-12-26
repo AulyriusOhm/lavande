@@ -4,6 +4,8 @@ use tauri::Manager;
 pub mod attachment;
 pub mod connection;
 pub mod open_external;
+#[cfg(target_os = "linux")]
+mod rpm_update;
 
 #[cfg(target_os = "android")]
 pub mod sync_bridge;
@@ -431,7 +433,9 @@ pub fn run() {
             device_token,
             verify_android_update,
             android_update_endpoint,
-            update_host
+            update_host,
+            #[cfg(target_os = "linux")]
+            rpm_update::install_rpm_update
         ])
         .setup(|app| {
             let to_boxed = |error: String| -> Box<dyn std::error::Error> { error.into() };

@@ -66,6 +66,13 @@ beforeEach(() => {
 });
 
 describe("UpdatePopup", () => {
+  it("annonce l’import de la clé RPM avant le clic d’installation", () => {
+    state.phase = { ...AVAILABLE, installNotice: "Ajout de la clé au trousseau RPM" };
+    render(popup());
+    expect(screen.getByText("Ajout de la clé au trousseau RPM")).toBeTruthy();
+    expect(state.install).not.toHaveBeenCalled();
+  });
+
   it("annonce la version disponible avec son patchnote groupé", () => {
     render(popup());
 
