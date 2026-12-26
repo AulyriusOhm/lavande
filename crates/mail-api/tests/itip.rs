@@ -584,7 +584,9 @@ fn seed_message(state: &Arc<AppState>) {
             "perso",
             "INBOX",
             1,
+            message.uidvalidity,
             &lavande_mail::ParsedMessage {
+                umbra: None,
                 subject: "Revue de design".to_string(),
                 from: message.from.clone(),
                 to: message.to.clone(),

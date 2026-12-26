@@ -78,6 +78,50 @@ fn message(uid: u32, thread: &str, name: &str, subject: &str, day: u32) -> Messa
 }
 
 #[test]
+fn reused_uid_cannot_inherit_or_restore_an_old_umbra_reply_target() {
+    let store = open();
+    let mut mail = message(1, "t1", "Shop", "Planning", 10);
+    store.upsert_message(&mail).unwrap();
+    let body = |sender: &str| {
+        let raw = format!(
+            "From: shop@mail.fr\r\nX-Umbra-Alias: shop@mail.fr\r\nX-Umbra-Alias-Id: a1\r\n\
+             Reply-To: shop+{sender}=example.org@mail.fr\r\n\r\n{sender}"
+        );
+        mime::parse_message(raw.as_bytes()).unwrap()
+    };
+    let get = || store.get_message_dto("perso", "INBOX", 1).unwrap().unwrap();
+    let old = body("previous");
+    store.set_body("perso", "INBOX", 1, 7, &old).unwrap();
+    assert_eq!(
+        get().umbra.unwrap().reply_to.as_deref(),
+        Some("previous@example.org")
+    );
+
+    // Same sender and UID, different generation, before the folder record advances.
+    mail.uidvalidity = 8;
+    mail.message_id = Some("<replacement@x>".into());
+    store.upsert_message(&mail).unwrap();
+    assert!(get().umbra.is_none());
+    store
+        .set_body("perso", "INBOX", 1, 8, &body("replacement"))
+        .unwrap();
+    let current = get();
+    assert_eq!(
+        current.umbra.as_ref().unwrap().reply_to.as_deref(),
+        Some("replacement@example.org")
+    );
+    assert!(matches!(
+        store.set_body("perso", "INBOX", 1, 7, &old),
+        Err(lavande_mail::MailError::UidValidity)
+    ));
+    assert_eq!(get(), current);
+    assert!(store
+        .search_messages("perso", "previous", 10)
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
 fn upsert_is_idempotent() {
     let store = open();
     let mut mail = message(1, "t1", "Marc", "Planning", 10);
@@ -232,7 +276,9 @@ fn flags_body_and_delete() {
     );
 
     let parsed = mime::parse_message(RAW_BODY).expect("parse");
-    store.set_body("perso", "INBOX", 1, &parsed).expect("body");
+    store
+        .set_body("perso", "INBOX", 1, 7, &parsed)
+        .expect("body");
     let stored = store
         .get_message("perso", "INBOX", 1)
         .expect("get")
@@ -1562,7 +1608,9 @@ fn a_headers_upsert_keeps_the_body_the_preview_and_the_attachments() {
         .upsert_message(&message(1, "t1", "Marc", "Planning", 10))
         .expect("en-têtes");
     let parsed = mime::parse_message(RAW_BODY).expect("parse");
-    store.set_body("perso", "INBOX", 1, &parsed).expect("corps");
+    store
+        .set_body("perso", "INBOX", 1, 7, &parsed)
+        .expect("corps");
 
     let mut headers = message(1, "t1", "Marc", "Planning", 10);
     headers.preview = String::new();
@@ -1619,7 +1667,7 @@ fn eviction_drops_old_bodies_but_keeps_the_preview() {
         mail.flags.starred = starred;
         store.upsert_message(&mail).expect("en-têtes");
         store
-            .set_body("perso", folder_path, uid, &parsed)
+            .set_body("perso", folder_path, uid, mail.uidvalidity, &parsed)
             .expect("corps");
     }
     let mut without_body = message(5, "t5", "Marc", "Sans corps", 1);
@@ -2021,7 +2069,9 @@ fn the_attachment_flag_widens_from_the_headers_then_follows_the_body() {
     assert_eq!(attached(&store), 1, "un en-tête ne dément pas l'index");
 
     let parsed = mime::parse_message(RAW_BODY).expect("parse");
-    store.set_body("perso", "INBOX", 1, &parsed).expect("corps");
+    store
+        .set_body("perso", "INBOX", 1, 7, &parsed)
+        .expect("corps");
     assert_eq!(attached(&store), 1, "la pièce jointe est réelle");
 
     let bodyless = mime::parse_message(
@@ -2029,7 +2079,7 @@ fn the_attachment_flag_widens_from_the_headers_then_follows_the_body() {
     )
     .expect("parse");
     store
-        .set_body("perso", "INBOX", 1, &bodyless)
+        .set_body("perso", "INBOX", 1, 7, &bodyless)
         .expect("corps");
     assert_eq!(attached(&store), 0, "le corps dit la vérité");
 }
@@ -2365,7 +2415,7 @@ fn a_directory_sync_leaves_the_mail_contacts_alone() {
     )
     .expect("corps");
     store
-        .set_body("perso", "INBOX", 1, &parsed)
+        .set_body("perso", "INBOX", 1, 7, &parsed)
         .expect("corps rangé");
     let before = store.contacts("jean@mail.fr", 5).expect("carnet");
     assert_eq!(before.len(), 1);
@@ -2427,7 +2477,7 @@ fn recent_uids_without_body_lists_the_newest_missing_bodies() {
         store.upsert_message(&mail).expect("en-têtes");
         if with_body {
             store
-                .set_body("perso", "INBOX", uid, &parsed)
+                .set_body("perso", "INBOX", uid, mail.uidvalidity, &parsed)
                 .expect("corps");
         }
     }

@@ -13,7 +13,7 @@ use chrono::NaiveDate;
 use lavande_mail::config::AccountConfig;
 use lavande_mail::error::MailError;
 use lavande_mail::imap::{self, SearchCriteria};
-use lavande_mail::model::{Folder, Message};
+use lavande_mail::model::{Folder, MessageDto};
 use lavande_mail::store::{SearchFilter, Store};
 use lavande_mail::tls::TlsOptions;
 use serde::Deserialize;
@@ -59,7 +59,7 @@ async fn search(
     Path(id): Path<String>,
     Query(params): Query<SearchQuery>,
     State(state): State<Arc<AppState>>,
-) -> Result<Json<Vec<Message>>, ApiError> {
+) -> Result<Json<Vec<MessageDto>>, ApiError> {
     state.ensure_account(&id)?;
     let limit = params.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let offset = params.offset.unwrap_or(0);
@@ -168,7 +168,7 @@ async fn server_search(
     criteria: &SearchCriteria<'_>,
     folder: Option<&str>,
     limit: usize,
-) -> Vec<Message> {
+) -> Vec<MessageDto> {
     let store = state.store();
     let config = match state.account(account_id).await {
         Ok(config) => config,
@@ -253,7 +253,7 @@ async fn search_folder(
     folder: &Folder,
     criteria: &SearchCriteria<'_>,
     budget: usize,
-) -> Result<(Vec<Message>, usize), MailError> {
+) -> Result<(Vec<MessageDto>, usize), MailError> {
     let uids: Vec<u32> = imap::select_and_search(session, &folder.path, criteria)
         .await?
         .into_iter()
@@ -282,7 +282,7 @@ async fn search_folder(
     }
     let mut messages = Vec::new();
     for uid in &uids {
-        if let Some(message) = store.get_message(&config.id, &folder.path, *uid)? {
+        if let Some(message) = store.get_message_dto(&config.id, &folder.path, *uid)? {
             messages.push(message);
         }
     }
@@ -293,7 +293,7 @@ async fn search_folder(
 /// when it has one, `(folder_path, uid)` otherwise) and the local row wins, as
 /// it carries the body and the attachments. Newest first, like the store, then
 /// truncated to `limit`.
-fn merge(local: Vec<Message>, found: Vec<Message>, limit: usize) -> Vec<Message> {
+fn merge(local: Vec<MessageDto>, found: Vec<MessageDto>, limit: usize) -> Vec<MessageDto> {
     let mut messages = local;
     let mut seen: HashSet<String> = messages.iter().map(dedup_key).collect();
     for message in found {
@@ -306,7 +306,7 @@ fn merge(local: Vec<Message>, found: Vec<Message>, limit: usize) -> Vec<Message>
     messages
 }
 
-fn dedup_key(message: &Message) -> String {
+fn dedup_key(message: &MessageDto) -> String {
     match message.message_id.as_deref() {
         Some(message_id) if !message_id.is_empty() => message_id.to_string(),
         _ => format!("{}:{}", message.folder_path, message.uid),
@@ -317,10 +317,10 @@ fn dedup_key(message: &Message) -> String {
 mod tests {
     use super::*;
     use chrono::{TimeZone, Utc};
-    use lavande_mail::model::{Address, Flags, PgpState};
+    use lavande_mail::model::{Address, Flags, Message, PgpState};
 
-    fn message(folder_path: &str, uid: u32, day: u32) -> Message {
-        Message {
+    fn message(folder_path: &str, uid: u32, day: u32) -> MessageDto {
+        let message = Message {
             account_id: "perso".to_string(),
             folder_path: folder_path.to_string(),
             uid,
@@ -345,6 +345,10 @@ mod tests {
             spam_action: None,
             spam_symbols: Vec::new(),
             attachments: Vec::new(),
+        };
+        MessageDto {
+            message,
+            umbra: None,
         }
     }
 
@@ -367,7 +371,7 @@ mod tests {
     #[test]
     fn the_local_row_wins_over_the_server_one() {
         let mut local = message("INBOX", 5, 10);
-        local.body_text = Some("corps local".to_string());
+        local.message.body_text = Some("corps local".to_string());
         let merged = merge(vec![local], vec![message("INBOX", 5, 10)], 10);
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].body_text.as_deref(), Some("corps local"));
@@ -378,9 +382,9 @@ mod tests {
     #[test]
     fn a_known_message_id_is_deduplicated() {
         let mut archived = message("Archives", 7, 9);
-        archived.message_id = Some("<m1@x>".to_string());
+        archived.message.message_id = Some("<m1@x>".to_string());
         let mut inbox = message("INBOX", 3, 10);
-        inbox.message_id = Some("<m1@x>".to_string());
+        inbox.message.message_id = Some("<m1@x>".to_string());
         let merged = merge(vec![inbox], vec![archived], 10);
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].folder_path, "INBOX");

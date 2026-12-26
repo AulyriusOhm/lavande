@@ -14,7 +14,7 @@ use cssparser::{
 use mail_parser::{Address as RawAddress, HeaderValue, MessageParser, MimeHeaders, PartType};
 
 use crate::error::MailError;
-use crate::model::{Address, AttachmentMeta, PgpState};
+use crate::model::{Address, AttachmentMeta, ForwardedAlias, PgpState};
 use crate::pgp::{self, PgpDetail, PgpKeyring};
 
 const PREVIEW_LEN: usize = 200;
@@ -38,6 +38,7 @@ const DATA_PREFIX: &str = "data:image/";
 pub struct ParsedMessage {
     pub subject: String,
     pub from: Address,
+    pub umbra: Option<ForwardedAlias>,
     pub to: Vec<Address>,
     pub cc: Vec<Address>,
     pub date: Option<DateTime<Utc>>,
@@ -289,6 +290,7 @@ pub fn parse_message(raw: &[u8]) -> Result<ParsedMessage, MailError> {
             .from()
             .and_then(|from| addresses(from).into_iter().next())
             .unwrap_or_default(),
+        umbra: umbra_alias(&message),
         to: message.to().map(|to| addresses(to)).unwrap_or_default(),
         cc: message.cc().map(|cc| addresses(cc)).unwrap_or_default(),
         date: message.date().and_then(to_utc),
@@ -425,6 +427,86 @@ fn header_texts(value: &HeaderValue<'_>) -> Vec<String> {
         HeaderValue::Text(text) => vec![text.to_string()],
         _ => Vec::new(),
     }
+}
+
+fn single_mailbox<'a>(
+    message: &'a mail_parser::Message<'_>,
+    name: &'static str,
+) -> Option<&'a str> {
+    let mut headers = message.header_values(name);
+    let RawAddress::List(list) = headers.next()?.as_address()? else {
+        return None;
+    };
+    let [mailbox] = list.as_slice() else {
+        return None;
+    };
+    if headers.next().is_some() {
+        return None;
+    }
+    // Do not accept an address reconstructed by the parser from malformed input.
+    let address = mailbox.address()?;
+    let raw = message.header_raw(name)?.trim();
+    let literal = match raw.rsplit_once('<') {
+        Some((_, bracketed)) => bracketed.strip_suffix('>')?,
+        None => raw,
+    };
+    (literal == address).then_some(address)
+}
+
+fn valid_mailbox(email: &str) -> bool {
+    email.len() <= 254
+        && !email.contains(char::is_whitespace)
+        && email
+            .split_once('@')
+            .is_some_and(|(_, domain)| domain.contains('.'))
+        && email.parse::<lettre::Address>().is_ok()
+}
+
+fn umbra_alias(message: &mail_parser::Message<'_>) -> Option<ForwardedAlias> {
+    let header = |name: &'static str| {
+        let raw = message.header_raw(name)?;
+        (message.header_values(name).count() == 1).then(|| raw.trim())
+    };
+    let id = header("X-Umbra-Alias-Id")?;
+    if !(1..=128).contains(&id.len())
+        || matches!(id, "export" | "compose" | "import")
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        return None;
+    }
+    let email = header("X-Umbra-Alias")?;
+    if !email
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'@' | b'.' | b'-' | b'_' | b'+'))
+        || !valid_mailbox(email)
+        || !single_mailbox(message, "From")?.eq_ignore_ascii_case(email)
+    {
+        return None;
+    }
+    let email = email.to_ascii_lowercase();
+    let reply_to =
+        single_mailbox(message, "Reply-To").and_then(|reverse| original_sender(&email, reverse));
+    Some(ForwardedAlias {
+        id: id.to_string(),
+        email,
+        reply_to,
+    })
+}
+
+fn original_sender(alias: &str, reverse: &str) -> Option<String> {
+    let (local, domain) = alias.split_once('@')?;
+    let reverse = reverse.to_ascii_lowercase();
+    let (recipient, host) = reverse.split_once('@')?;
+    if host != domain {
+        return None;
+    }
+    let encoded = recipient.strip_prefix(local)?.strip_prefix('+')?;
+    // Umbra replaces the final @ with =; the sender's local part may itself contain = or +.
+    let (user, domain) = encoded.rsplit_once('=')?;
+    let sender = format!("{user}@{domain}");
+    valid_mailbox(&sender).then_some(sender)
 }
 
 fn addresses(address: &RawAddress<'_>) -> Vec<Address> {
@@ -1800,6 +1882,77 @@ fn truncate_words(text: &str, limit: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const UMBRA: &str = concat!(
+        "From: \"Fake (fake@example.org)\" <Shop@Alias.test>\r\n",
+        "x-umbra-alias-id: al_1\r\n",
+        "X-Umbra-Alias: shop@alias.test\r\n",
+    );
+
+    #[test]
+    fn umbra_requires_a_unique_valid_pair_matching_the_only_from() {
+        for raw in [
+            UMBRA.replace("x-umbra-alias-id: al_1\r\n", ""),
+            UMBRA.replace("X-Umbra-Alias: shop@alias.test\r\n", ""),
+            UMBRA.replace("al_1", ""),
+            UMBRA.replace("al_1", "../id"),
+            UMBRA.replace("al_1", "compose"),
+            UMBRA.replace("al_1", &"x".repeat(129)),
+            UMBRA.replace("shop@alias.test", "other@alias.test"),
+            UMBRA
+                .to_lowercase()
+                .replace("shop@alias.test", "bad..shop@alias.test"),
+            UMBRA.replace("<Shop@Alias.test>", "<Shop@Alias.test>, other@example.org"),
+            format!("{UMBRA}From: shop@alias.test\r\n"),
+            format!("{UMBRA}X-Umbra-Alias-Id: al_1\r\n"),
+            format!("{UMBRA}x-umbra-alias: shop@alias.test\r\n"),
+        ] {
+            assert_eq!(
+                parse_headers(format!("{raw}\r\n").as_bytes())
+                    .unwrap()
+                    .umbra,
+                None,
+                "{raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn umbra_only_decodes_the_matching_reverse_mailbox() {
+        for reply in [
+            "",
+            "user@example.org",
+            "other+user=example.org@alias.test",
+            "shopper+user=example.org@alias.test",
+            "shop+user=example.org@alias.test.evil",
+            "shop+user=localhost@alias.test",
+            "shop+=example.org@alias.test",
+            "shop+bad..user=example.org@alias.test",
+            "shop+user=example.org@alias.test, x@y.org",
+            "shop+user=example.org@alias.test,",
+            "shop+user=example.org@alias.test (ignored)",
+            "shop+user=example.org@alias.test@evil.test",
+            "shop+user=example.org@alias .test",
+            "shop+user=example.org@alias.test\r\nReply-To: x@y.org",
+            "\"shop+user=example.org@alias.test\" <other@example.org>",
+        ] {
+            let raw = format!("{UMBRA}Reply-To: {reply}\r\n\r\n");
+            let hint = parse_headers(raw.as_bytes()).unwrap().umbra.unwrap();
+            assert_eq!(hint.reply_to, None, "{reply}");
+        }
+        let raw =
+            format!("{UMBRA}Reply-To: Person <SHOP+Me+tag=x=Example.org@Alias.test>\r\n\r\nHello");
+        let parsed = parse_message(raw.as_bytes()).unwrap();
+        assert_eq!(parsed.from.email, "Shop@Alias.test");
+        assert_eq!(
+            parsed.umbra,
+            Some(ForwardedAlias {
+                id: "al_1".into(),
+                email: "shop@alias.test".into(),
+                reply_to: Some("me+tag=x@example.org".into()),
+            })
+        );
+    }
 
     const RAW: &str = concat!(
         "From: Camille <camille@studio-lilas.fr>\r\n",

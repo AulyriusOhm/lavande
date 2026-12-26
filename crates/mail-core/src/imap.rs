@@ -26,7 +26,7 @@ use tokio_rustls::TlsConnector;
 use crate::config::{self, AccountConfig, AuthConfig, Encryption, FolderMapping};
 use crate::error::MailError;
 use crate::mime;
-use crate::model::{Flags, Folder, FolderRole, Message};
+use crate::model::{Flags, Folder, FolderRole, Message, MessageDto};
 use crate::oauth::{xoauth2_payload, OAuth2Provider, XOAuth2Authenticator};
 use crate::pgp::PgpKeyring;
 use crate::store::{Mutation, Store};
@@ -811,7 +811,7 @@ fn build_header(
     flags: Flags,
     size: u32,
     raw: &[u8],
-) -> Option<(Message, bool)> {
+) -> Option<(MessageDto, bool)> {
     let account_id = target.account_id;
     let folder_path = target.folder_path;
     if store.is_tombstoned_in(account_id, folder_path, target.uidvalidity, uid) {
@@ -856,7 +856,13 @@ fn build_header(
         spam_symbols: Vec::new(),
         attachments: parsed.attachments,
     };
-    Some((message, mime::announces_attachments(raw)))
+    Some((
+        MessageDto {
+            message,
+            umbra: parsed.umbra,
+        },
+        mime::announces_attachments(raw),
+    ))
 }
 
 /// Imports `BODY.PEEK[HEADER]` metadata for `uids` (skips UIDs missing headers).
@@ -1186,24 +1192,25 @@ pub async fn fetch_body(
     uid: u32,
     keys: &PgpKeyring,
 ) -> Result<(), MailError> {
-    let raw = raw_message(session, folder_path, uid).await?;
-    let parsed = mime::parse_message_with_keys(&raw, keys)?;
-    store.set_body(account_id, folder_path, uid, &parsed)
+    let mailbox = session.select(folder_path).await.map_err(imap_error)?;
+    fetch_body_selected(session, &mailbox, store, account_id, folder_path, uid, keys).await
 }
 
 /// Same as `fetch_body`, assuming `folder_path` is already selected on
 /// `session` so batch preloading avoids a redundant `SELECT` per UID.
 pub async fn fetch_body_selected(
     session: &mut ImapSession,
+    mailbox: &async_imap::types::Mailbox,
     store: &Store,
     account_id: &str,
     folder_path: &str,
     uid: u32,
     keys: &PgpKeyring,
 ) -> Result<(), MailError> {
+    let uidvalidity = uidvalidity_of(mailbox, account_id)?;
     let raw = fetch_raw_selected(session, uid).await?;
     let parsed = mime::parse_message_with_keys(&raw, keys)?;
-    store.set_body(account_id, folder_path, uid, &parsed)
+    store.set_body(account_id, folder_path, uid, uidvalidity, &parsed)
 }
 
 /// Fetches one attachment on demand by its `mime::parse_message` index.
@@ -1864,6 +1871,45 @@ fn imap_error(error: async_imap::error::Error) -> MailError {
 mod tests {
     use super::*;
     use async_imap::Authenticator;
+
+    #[test]
+    fn umbra_headers_survive_batch_sync_and_body_fetch() {
+        let store = Store::open_in_memory().unwrap();
+        store.migrate().unwrap();
+        let target = Target {
+            account_id: "a",
+            folder_path: "INBOX",
+            uidvalidity: 7,
+        };
+        let headers = concat!(
+            "From: Shop <shop@alias.test>\r\n",
+            "X-Umbra-Alias-Id: al_1\r\n",
+            "X-Umbra-Alias: shop@alias.test\r\n",
+            "Reply-To: shop+user=example.org@alias.test\r\n\r\n",
+        );
+        let batch = [build_header(
+            &store,
+            &target,
+            1,
+            Flags::default(),
+            100,
+            headers.as_bytes(),
+        )
+        .unwrap()];
+        store.upsert_headers_batch(&batch).unwrap();
+        let threads = store.threads_in_folder("a", "INBOX", 10, 0).unwrap();
+        let hint = threads[0].primary.umbra.as_ref().unwrap();
+        assert_eq!(hint.reply_to.as_deref(), Some("user@example.org"));
+        assert_eq!(threads[0].messages[0].umbra.as_ref(), Some(hint));
+        let body = mime::parse_message(format!("{headers}Hello").as_bytes()).unwrap();
+        store
+            .set_body("a", "INBOX", 1, target.uidvalidity, &body)
+            .unwrap();
+        store.upsert_headers_batch(&batch).unwrap();
+        let stored = store.get_message_dto("a", "INBOX", 1).unwrap().unwrap();
+        assert_eq!(stored.umbra.as_ref(), Some(hint));
+        assert_eq!(stored.body_text.as_deref(), Some("Hello"));
+    }
 
     #[test]
     fn le_throttle_microsoft_est_transient_pas_le_refus_d_identifiants() {

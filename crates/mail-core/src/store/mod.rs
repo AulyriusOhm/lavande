@@ -13,11 +13,12 @@ use serde::{Deserialize, Serialize};
 use crate::error::MailError;
 use crate::mime::ParsedMessage;
 use crate::model::{
-    Address, AttachmentMeta, Flags, Folder, FolderLabel, FolderRole, Message, PgpState, Thread,
+    Address, AttachmentMeta, Flags, Folder, FolderLabel, FolderRole, Message, MessageDto, PgpState,
+    Thread,
 };
 
 const SCHEMA: &str = include_str!("schema.sql");
-const SCHEMA_VERSION: i64 = 15;
+const SCHEMA_VERSION: i64 = 16;
 
 const REINDEX_BATCH: i64 = 5000;
 
@@ -33,13 +34,13 @@ const EVICTABLE: &str = "account_id = ?1 AND date < ?2 AND starred = 0 \
 const MESSAGE_COLUMNS: &str = "account_id, folder_path, uid, uidvalidity, thread_id, message_id, \
      in_reply_to, references_json, from_json, to_json, cc_json, subject, date, unread, starred, \
      answered, size, pgp, preview, body_text, body_html, pgp_detail, spam_score, spam_action, \
-     spam_symbols";
+     spam_symbols, forwarded_alias";
 /// Like `MESSAGE_COLUMNS` without `body_text`/`body_html` (avoids SQLite overflow pages in lists/search).
 const MESSAGE_SUMMARY_COLUMNS: &str =
     "account_id, folder_path, uid, uidvalidity, thread_id, message_id, \
      in_reply_to, references_json, from_json, to_json, cc_json, subject, date, unread, starred, \
      answered, size, pgp, preview, NULL AS body_text, NULL AS body_html, pgp_detail, spam_score, \
-     spam_action, spam_symbols";
+     spam_action, spam_symbols, forwarded_alias";
 
 /// Tombstone TTL for dropped UIDs: covers Exchange async `MOVE` convergence delay.
 const TOMBSTONE_TTL: Duration = Duration::from_secs(600);
@@ -191,9 +192,13 @@ impl Store {
         if version < SCHEMA_VERSION {
             conn.execute_batch(SCHEMA)?;
             add_missing_columns(&conn)?;
-            backfill_attachment_flags(&conn)?;
-            backfill_search_index(&conn)?;
-            backfill_contacts(&conn)?;
+            if version < 7 {
+                backfill_attachment_flags(&conn)?;
+                backfill_search_index(&conn)?;
+            }
+            if version < 8 {
+                backfill_contacts(&conn)?;
+            }
             if version < 14 {
                 backfill_message_references(&conn)?;
             }
@@ -440,6 +445,7 @@ impl Store {
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, \
              ?17, ?18, ?19, ?20, ?21, ?22, ?23) \
              ON CONFLICT(account_id, folder_path, uid) DO UPDATE SET \
+             forwarded_alias = NULL, \
              uidvalidity = excluded.uidvalidity, thread_id = excluded.thread_id, \
              message_id = excluded.message_id, in_reply_to = excluded.in_reply_to, \
              references_json = excluded.references_json, from_json = excluded.from_json, \
@@ -512,7 +518,7 @@ impl Store {
     }
 
     /// Batch header upsert + thread alignment + FTS/contacts in a single SQLite transaction.
-    pub fn upsert_headers_batch(&self, items: &[(Message, bool)]) -> Result<usize, MailError> {
+    pub fn upsert_headers_batch(&self, items: &[(MessageDto, bool)]) -> Result<usize, MailError> {
         if items.is_empty() {
             return Ok(0);
         }
@@ -523,10 +529,11 @@ impl Store {
                 "INSERT INTO messages (account_id, folder_path, uid, uidvalidity, \
                  thread_id, message_id, in_reply_to, references_json, from_json, to_json, cc_json, \
                  subject, date, unread, starred, answered, size, pgp, preview, body_text, body_html, \
-                 pgp_detail, has_attachment) \
+                 pgp_detail, has_attachment, forwarded_alias) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, \
-                 ?17, ?18, ?19, ?20, ?21, ?22, ?23) \
+                 ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24) \
                  ON CONFLICT(account_id, folder_path, uid) DO UPDATE SET \
+                 forwarded_alias = excluded.forwarded_alias, \
                  uidvalidity = excluded.uidvalidity, thread_id = excluded.thread_id, \
                  message_id = excluded.message_id, in_reply_to = excluded.in_reply_to, \
                  references_json = excluded.references_json, from_json = excluded.from_json, \
@@ -561,6 +568,7 @@ impl Store {
                     message.body_html,
                     to_json_option(&message.pgp_detail)?,
                     has_attachment,
+                    to_json_option(&message.umbra)?,
                 ])?;
                 if !message.attachments.is_empty() {
                     tx.execute(
@@ -706,6 +714,17 @@ impl Store {
         folder_path: &str,
         uid: u32,
     ) -> Result<Option<Message>, MailError> {
+        Ok(self
+            .get_message_dto(account_id, folder_path, uid)?
+            .map(|dto| dto.message))
+    }
+
+    pub fn get_message_dto(
+        &self,
+        account_id: &str,
+        folder_path: &str,
+        uid: u32,
+    ) -> Result<Option<MessageDto>, MailError> {
         let conn = self.read_conn()?;
         let sql = format!(
             "SELECT {MESSAGE_COLUMNS} FROM messages \
@@ -719,10 +738,10 @@ impl Store {
             )
             .optional()?;
         let Some(row) = row else { return Ok(None) };
-        let mut message = row.into_message()?;
+        let mut dto = row.into_dto()?;
         let mut attachments = attachments_of_on(&conn, account_id, folder_path, Some(&[uid]))?;
-        message.attachments = attachments.remove(&uid).unwrap_or_default();
-        Ok(Some(message))
+        dto.message.attachments = attachments.remove(&uid).unwrap_or_default();
+        Ok(Some(dto))
     }
 
     /// Flags of every message of a folder, in one query.
@@ -949,20 +968,22 @@ impl Store {
         Ok(updated)
     }
 
-    /// Persists parsed body, preview, attachments, and PGP state in one write.
+    /// A sync can reuse the UID while FETCH is in flight. Match the generation
+    /// returned by SELECT before replacing any body, hint, attachment or FTS row.
     pub fn set_body(
         &self,
         account_id: &str,
         folder_path: &str,
         uid: u32,
+        uidvalidity: u32,
         parsed: &ParsedMessage,
     ) -> Result<(), MailError> {
         let conn = self.conn()?;
         let tx = conn.unchecked_transaction()?;
         let updated = tx.execute(
             "UPDATE messages SET body_text = ?4, body_html = ?5, preview = ?6, pgp = ?7, \
-             pgp_detail = ?8, has_attachment = ?9 \
-             WHERE account_id = ?1 AND folder_path = ?2 AND uid = ?3",
+             pgp_detail = ?8, has_attachment = ?9, forwarded_alias = ?10 \
+             WHERE account_id = ?1 AND folder_path = ?2 AND uid = ?3 AND uidvalidity = ?11",
             params![
                 account_id,
                 folder_path,
@@ -973,9 +994,13 @@ impl Store {
                 parsed.pgp.as_str(),
                 to_json_option(&parsed.pgp_detail)?,
                 !parsed.attachments.is_empty(),
+                to_json_option(&parsed.umbra)?,
+                uidvalidity,
             ],
         )?;
-        require_one(updated, "message")?;
+        if updated == 0 {
+            return Err(MailError::UidValidity);
+        }
         tx.execute(
             "DELETE FROM attachments WHERE account_id = ?1 AND folder_path = ?2 AND uid = ?3",
             params![account_id, folder_path, uid],
@@ -1275,7 +1300,7 @@ impl Store {
         account_id: &str,
         query: &str,
         limit: i64,
-    ) -> Result<Vec<Message>, MailError> {
+    ) -> Result<Vec<MessageDto>, MailError> {
         self.search(
             account_id,
             &SearchFilter {
@@ -1291,7 +1316,7 @@ impl Store {
         &self,
         account_id: &str,
         filter: &SearchFilter<'_>,
-    ) -> Result<Vec<Message>, MailError> {
+    ) -> Result<Vec<MessageDto>, MailError> {
         let conn = self.read_conn()?;
         let matched = fts_query(filter);
         if matched.is_none() && !filter.q.trim().is_empty() {
@@ -1342,7 +1367,7 @@ impl Store {
         let rows = statement.query_map(values.as_slice(), MessageRow::read)?;
         let mut messages = Vec::new();
         for row in rows {
-            messages.push(row?.into_message()?);
+            messages.push(row?.into_dto()?);
         }
         let folders: HashSet<String> = messages
             .iter()
@@ -1356,7 +1381,7 @@ impl Store {
                 .collect();
             let mut attachments = attachments_of_on(&conn, account_id, &folder, Some(&uids))?;
             for message in messages.iter_mut().filter(|m| m.folder_path == folder) {
-                message.attachments = attachments.remove(&message.uid).unwrap_or_default();
+                message.message.attachments = attachments.remove(&message.uid).unwrap_or_default();
             }
         }
         Ok(messages)
@@ -1402,9 +1427,9 @@ impl Store {
         }
         let mut statement = conn.prepare(&sql)?;
         let rows = statement.query_map(values.as_slice(), MessageRow::read)?;
-        let mut groups: HashMap<String, Vec<Message>> = HashMap::new();
+        let mut groups: HashMap<String, Vec<MessageDto>> = HashMap::new();
         for row in rows {
-            let message = row?.into_message()?;
+            let message = row?.into_dto()?;
             groups
                 .entry(message.thread_id.clone())
                 .or_default()
@@ -1414,11 +1439,11 @@ impl Store {
         let mut attachments = attachments_of_on(&conn, account_id, folder_path, Some(&uids))?;
         for messages in groups.values_mut() {
             for message in messages {
-                message.attachments = attachments.remove(&message.uid).unwrap_or_default();
+                message.message.attachments = attachments.remove(&message.uid).unwrap_or_default();
             }
         }
 
-        let mut sent_replies: HashMap<String, Message> = HashMap::new();
+        let mut sent_replies: HashMap<String, MessageDto> = HashMap::new();
         if include_sent_replies {
             let mut sent_stmt =
                 conn.prepare("SELECT path FROM folders WHERE account_id = ?1 AND role = 'sent'")?;
@@ -1443,7 +1468,7 @@ impl Store {
                 let mut reply_stmt = conn.prepare(&reply_sql)?;
                 let reply_rows = reply_stmt.query_map(reply_values.as_slice(), MessageRow::read)?;
                 for row in reply_rows {
-                    let message = row?.into_message()?;
+                    let message = row?.into_dto()?;
                     sent_replies
                         .entry(message.thread_id.clone())
                         .or_insert(message);
@@ -1459,7 +1484,7 @@ impl Store {
                             attachments_of_on(&conn, account_id, sent_folder, Some(&uids))?;
                         for reply in sent_replies.values_mut() {
                             if reply.folder_path == *sent_folder {
-                                reply.attachments =
+                                reply.message.attachments =
                                     sent_attachments.remove(&reply.uid).unwrap_or_default();
                             }
                         }
@@ -1505,7 +1530,7 @@ impl Store {
         let rows = statement.query_map(params![account_id, thread_id], MessageRow::read)?;
         let mut messages = Vec::new();
         for row in rows {
-            messages.push(row?.into_message()?);
+            messages.push(row?.into_dto()?);
         }
         if messages.is_empty() {
             return Ok(None);
@@ -1522,7 +1547,7 @@ impl Store {
                 .collect();
             let mut attachments = attachments_of_on(&conn, account_id, &folder, Some(&uids))?;
             for message in messages.iter_mut().filter(|m| m.folder_path == folder) {
-                message.attachments = attachments.remove(&message.uid).unwrap_or_default();
+                message.message.attachments = attachments.remove(&message.uid).unwrap_or_default();
             }
         }
         let labels = folder_labels_for_thread_full_on(&conn, account_id, thread_id)?;
@@ -1598,6 +1623,7 @@ impl Store {
                 drop(backup);
                 drop(src);
             } else {
+                add_missing_columns(&src)?;
                 drop(src);
                 let path_str = temp.to_string_lossy().replace('\'', "''");
                 conn.execute_batch(&format!("ATTACH DATABASE '{path_str}' AS imported;"))?;
@@ -1614,11 +1640,11 @@ impl Store {
                            (account_id, folder_path, uid, uidvalidity, thread_id, message_id, in_reply_to,
                             references_json, from_json, to_json, cc_json, subject, date, unread, starred,
                             answered, size, pgp, preview, body_text, body_html, pgp_detail, has_attachment,
-                            spam_score, spam_action, spam_symbols)
+                            spam_score, spam_action, spam_symbols, forwarded_alias)
                            SELECT account_id, folder_path, uid, uidvalidity, thread_id, message_id, in_reply_to,
                             references_json, from_json, to_json, cc_json, subject, date, unread, starred,
                             answered, size, pgp, preview, body_text, body_html, pgp_detail, has_attachment,
-                            spam_score, spam_action, spam_symbols
+                            spam_score, spam_action, spam_symbols, forwarded_alias
                            FROM imported.messages;
                          INSERT OR IGNORE INTO contacts
                            (account_id, email, name, received, sent, first_seen, last_seen, source)
@@ -1689,7 +1715,7 @@ fn create_private_file(path: &Path, bytes: &[u8]) -> Result<(), MailError> {
 fn build_thread(
     account_id: &str,
     id: String,
-    mut messages: Vec<Message>,
+    mut messages: Vec<MessageDto>,
     sent: bool,
 ) -> Option<Thread> {
     messages.sort_by(|a, b| b.date.cmp(&a.date).then(b.uid.cmp(&a.uid)));
@@ -2179,6 +2205,7 @@ struct MessageRow {
     spam_score: Option<f64>,
     spam_action: Option<String>,
     spam_symbols: Option<String>,
+    forwarded_alias: Option<String>,
 }
 
 impl MessageRow {
@@ -2209,7 +2236,18 @@ impl MessageRow {
             spam_score: row.get(22)?,
             spam_action: row.get(23)?,
             spam_symbols: row.get(24)?,
+            forwarded_alias: row.get(25)?,
         })
+    }
+
+    fn into_dto(self) -> Result<MessageDto, MailError> {
+        let umbra = self
+            .forwarded_alias
+            .as_deref()
+            .and_then(|json| serde_json::from_str::<crate::model::ForwardedAlias>(json).ok());
+        let message = self.into_message()?;
+        let umbra = umbra.filter(|hint| hint.email.eq_ignore_ascii_case(&message.from.email));
+        Ok(MessageDto { message, umbra })
     }
 
     fn into_message(self) -> Result<Message, MailError> {
@@ -2679,6 +2717,9 @@ fn add_missing_columns(conn: &Connection) -> Result<(), MailError> {
     if !column_exists(conn, "messages", "spam_symbols")? {
         conn.execute("ALTER TABLE messages ADD COLUMN spam_symbols TEXT", [])?;
     }
+    if !column_exists(conn, "messages", "forwarded_alias")? {
+        conn.execute("ALTER TABLE messages ADD COLUMN forwarded_alias TEXT", [])?;
+    }
     if !column_exists(conn, "accounts", "pgp")? {
         conn.execute(
             "ALTER TABLE accounts ADD COLUMN pgp INTEGER NOT NULL DEFAULT 1",
@@ -3105,6 +3146,46 @@ mod tests {
                 .expect("attachments")
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn umbra_v15_cache_migrates_and_merges_without_inventing_hints() {
+        let store = Store::open_in_memory().unwrap();
+        store.migrate().unwrap();
+        store.conn().unwrap().execute_batch(
+            "ALTER TABLE messages DROP COLUMN forwarded_alias;
+             PRAGMA user_version = 15;
+             INSERT INTO messages (account_id, folder_path, uid, uidvalidity, thread_id, references_json,
+                 from_json, to_json, cc_json, subject, unread, starred, answered, size, pgp, preview)
+             VALUES ('a', 'INBOX', 1, 7, 't1', '[]', '{\"email\":\"shop@alias.test\"}', '[]', '[]',
+                 'Shop', 1, 0, 0, 10, 'none', '');
+             INSERT INTO attachments (account_id, folder_path, uid, idx, filename, mime, size, inline)
+             VALUES ('a', 'INBOX', 1, 0, 'file.txt', 'text/plain', 5, 0);
+             INSERT INTO contacts (account_id, email, received) VALUES ('a', 'shop@alias.test', 4);"
+        ).unwrap();
+        let old = store.snapshot_bytes().unwrap();
+        let changes = store.conn().unwrap().total_changes();
+        store.migrate().unwrap();
+        store.migrate().unwrap();
+        assert_eq!(
+            store.conn().unwrap().total_changes(),
+            changes,
+            "v15 must not rewrite mailbox data"
+        );
+        let get = |db: &Store| db.get_message_dto("a", "INBOX", 1).unwrap().unwrap();
+        assert!(get(&store).umbra.is_none());
+        let parsed = crate::parse_message(b"From: shop@alias.test\r\nX-Umbra-Alias: shop@alias.test\r\nX-Umbra-Alias-Id: a1\r\n\r\nHello").unwrap();
+        store.set_body("a", "INBOX", 1, 7, &parsed).unwrap();
+        let current = store.snapshot_bytes().unwrap();
+        for (snapshot, expected) in [(old, None), (current, Some("a1"))] {
+            let dest = Store::open_in_memory().unwrap();
+            dest.migrate().unwrap();
+            dest.restore_from_bytes(&snapshot, false).unwrap();
+            assert_eq!(
+                get(&dest).umbra.as_ref().map(|hint| hint.id.as_str()),
+                expected
+            );
+        }
     }
 
     #[test]

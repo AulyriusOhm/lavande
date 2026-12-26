@@ -319,7 +319,9 @@ fn seed_mail_contact(state: &Arc<AppState>) {
             "perso",
             "INBOX",
             1,
+            message.uidvalidity,
             &lavande_mail::ParsedMessage {
+                umbra: None,
                 subject: "Planning".to_string(),
                 from: message.from.clone(),
                 to: message.to.clone(),

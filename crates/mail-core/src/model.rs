@@ -161,12 +161,38 @@ pub struct Message {
     pub attachments: Vec<AttachmentMeta>,
 }
 
+/// Untrusted forwarding hint, never a recipient or an authenticated identity.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForwardedAlias {
+    pub id: String,
+    pub email: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<String>,
+}
+
+/// The API exposes hints alongside the message, not to send/notification code.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MessageDto {
+    #[serde(flatten)]
+    pub message: Message,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub umbra: Option<ForwardedAlias>,
+}
+
+impl std::ops::Deref for MessageDto {
+    type Target = Message;
+
+    fn deref(&self) -> &Message {
+        &self.message
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Thread {
     pub id: String,
     pub account_id: String,
-    pub messages: Vec<Message>,
-    pub primary: Message,
+    pub messages: Vec<MessageDto>,
+    pub primary: MessageDto,
     pub count: usize,
     pub unread: usize,
     pub starred: bool,
@@ -178,7 +204,7 @@ pub struct Thread {
     /// Dernière réponse envoyée dans le même fil (dossier Envoyés), jointe aux
     /// fils d'un autre dossier pour afficher immédiatement « Répondu » et la réponse.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sent_reply: Option<Message>,
+    pub sent_reply: Option<MessageDto>,
     /// Libellés colorés (ex. libellés Gmail) portés par ce fil dans d'autres dossiers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<FolderLabel>,

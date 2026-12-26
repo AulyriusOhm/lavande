@@ -15,7 +15,7 @@ use lavande_mail::config::{AccountConfig, FolderMapping};
 use lavande_mail::error::MailError;
 use lavande_mail::imap::{self, ImapSession, SyncReport};
 use lavande_mail::itip::{self, Invitation};
-use lavande_mail::model::{Address, Flags, FolderRole, Message, Thread};
+use lavande_mail::model::{Address, Flags, FolderRole, MessageDto, Thread};
 use lavande_mail::pgp;
 use lavande_mail::smtp::{self, OutgoingMessage};
 use lavande_mail::store::Mutation;
@@ -297,13 +297,17 @@ async fn preload_account_bodies(state: &AppState, config: &AccountConfig, folder
     };
     let mut fetched = 0usize;
     'folders: for (folder_path, uids) in work {
-        if let Err(error) = session.select(folder_path).await {
-            tracing::debug!(%error, folder = folder_path, "préchargement : dossier inaccessible");
-            continue;
-        }
+        let mailbox = match session.select(folder_path).await {
+            Ok(mailbox) => mailbox,
+            Err(error) => {
+                tracing::debug!(%error, folder = folder_path, "préchargement : dossier inaccessible");
+                continue;
+            }
+        };
         for uid in uids {
             if let Err(error) = imap::fetch_body_selected(
                 &mut session,
+                &mailbox,
                 state.store(),
                 &config.id,
                 folder_path,
@@ -406,11 +410,11 @@ async fn message(
     Path((id, folder_path, uid)): Path<(String, String, u32)>,
     Query(query): Query<MessageQuery>,
     State(state): State<Arc<AppState>>,
-) -> Result<Json<Message>, ApiError> {
+) -> Result<Json<MessageDto>, ApiError> {
     let config = state.account(&id).await?;
     let stored = state
         .store()
-        .get_message(&id, &folder_path, uid)?
+        .get_message_dto(&id, &folder_path, uid)?
         .ok_or_else(|| unknown(&id, &folder_path, uid))?;
     let body_missing = stored.body_text.is_none() && stored.body_html.is_none();
     // Un corps stocké sans marqueur a été assaini par une politique antérieure :
@@ -442,7 +446,7 @@ async fn message(
     }
     let message = state
         .store()
-        .get_message(&id, &folder_path, uid)?
+        .get_message_dto(&id, &folder_path, uid)?
         .ok_or_else(|| unknown(&id, &folder_path, uid))?;
     Ok(Json(message))
 }

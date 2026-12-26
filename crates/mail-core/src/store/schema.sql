@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS messages (
     spam_score REAL,
     spam_action TEXT,
     spam_symbols TEXT,
+    forwarded_alias TEXT,
     PRIMARY KEY (account_id, folder_path, uid)
 );
 

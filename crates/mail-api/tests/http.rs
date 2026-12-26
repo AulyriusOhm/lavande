@@ -1212,6 +1212,48 @@ async fn html_images_of_a_text_only_message_is_a_404() {
     );
 }
 
+#[tokio::test]
+async fn umbra_hint_on_body_list_thread_and_search() {
+    let (_directory, state) = state().await;
+    let config = serde_json::from_value(account("perso")).unwrap();
+    state.add_account(&config, &[]).await.unwrap();
+    state.store().upsert_message(&text_message()).unwrap();
+    let path = "/api/accounts/perso/folders/INBOX/messages/7?fetch_body=true";
+    let (status, body) = call(&state, get(path)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(json(&body).get("umbra").is_none());
+
+    let parsed = lavande_mail::parse_message(
+        concat!(
+            "From: Camille <camille@studio-lilas.fr>\r\n",
+            "X-Umbra-Alias-Id: al_1\r\n",
+            "X-Umbra-Alias: camille@studio-lilas.fr\r\n",
+            "Reply-To: camille+client=example.org@studio-lilas.fr\r\n\r\nBonjour",
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    state
+        .store()
+        .set_body("perso", "INBOX", 7, 1, &parsed)
+        .unwrap();
+    let expected =
+        json!({"id":"al_1", "email":"camille@studio-lilas.fr", "reply_to":"client@example.org"});
+    for (uri, pointer) in [
+        (path, ""),
+        ("/api/accounts/perso/folders/INBOX/threads", "/0/messages/0"),
+        ("/api/accounts/perso/threads/t-soldes", "/primary"),
+        ("/api/accounts/perso/search", "/0"),
+    ] {
+        let (status, body) = call(&state, get(uri)).await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+        let payload = json(&body);
+        let message = payload.pointer(pointer).unwrap();
+        assert_eq!(message["umbra"], expected, "{uri}");
+        assert_eq!(message["from"]["email"], "camille@studio-lilas.fr");
+    }
+}
+
 fn text_message() -> lavande_mail::model::Message {
     let address = lavande_mail::model::Address {
         name: None,
