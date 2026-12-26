@@ -20,6 +20,17 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [1.2.1] — 2026-12-26 — Mises à jour RPM sous Fedora 45
+
+Si Fedora refuse d’installer cette version faute de clé, suis les instructions de la page de téléchargement de Lavande. Une fois la 1.2.1 installée, Lavande prend en charge la clé pour les mises à jour suivantes.
+
+### Correctifs
+- **Une seule demande d’autorisation** — Si une mise à jour RPM échoue ou si tu l’annules, Lavande ne redemande plus ton mot de passe dans une autre fenêtre.
+- **Erreurs d’installation plus précises** — Lavande indique si le problème vient de l’autorisation, de la clé de confiance ou de la signature du paquet.
+
+### Sécurité
+- **Clé de confiance pour Fedora** — Avec ton autorisation, Lavande vérifie le paquet avec sa clé publique intégrée et ajoute cette clé au trousseau du système uniquement si elle manque.
+
 ## [1.2.0] — 2026-12-26 — Tes alias Umbra et une boutique d’extensions
 
 Installe Umbra dans Réglages → Extensions pour gérer tes alias sans quitter Lavande. Si tu utilisais Rspamd, installe et active Anti-spam & phishing pour reprendre le filtrage : tes anciens réglages ne sont pas repris.
