@@ -48,7 +48,8 @@ export type Inspection = { kind: "source"; url: string; source: Source } | { kin
 
 export const storePath = "/extensions/store";
 const publicKey = /^[A-Za-z0-9+/]{43}=$/;
-const version = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const version = /^(?:0|[1-9]\d{0,19})(?:\.(?:0|[1-9]\d{0,19})){2}$/;
+const manifestFields = new Set(["id", "name", "author", "description", "category", "version", "sdk", "mainTab", "permissions", "panel"]);
 
 function text(value: unknown, limit?: number): value is string {
   return typeof value === "string" && value.trim().length > 0 && !/\p{Cc}/u.test(value)
@@ -64,17 +65,19 @@ function validSource(source: Source) {
     && (source.url === null || text(source.url)) && text(source.publicKey) && publicKey.test(source.publicKey);
 }
 
-function validPath(path: unknown) {
+function validPath(path: unknown, suffix: string) {
   return text(path) && path.length <= 128 && /^\/api\/[a-zA-Z0-9_/-]+$/.test(path)
-    && !path.includes("//") && !path.endsWith("/");
+    && !path.includes("//") && path.endsWith(suffix);
 }
 
 // Rust valide les paquets signés. Côté UI, refuser tout panneau ou consentement inconnu.
 function validPackage(item: Offer | Installed) {
   const m = item?.manifest;
-  if (m?.sdk !== 2 || (m.mainTab !== undefined && typeof m.mainTab !== "boolean")
+  if (m?.sdk !== 2 || Object.keys(m).some((key) => !manifestFields.has(key))
+    || (m.mainTab !== undefined && typeof m.mainTab !== "boolean")
     || !text(m.id) || !/^[a-z][a-z0-9-]{0,47}$/.test(m.id)
     || m.id === "greeting" || m.id.startsWith("lavande-") || !text(m.version) || !version.test(m.version)
+    || m.version.split(".").some((part) => BigInt(part) > 18446744073709551615n)
     || !text(m.name, 80) || !text(m.author, 80) || !text(m.description, 300) || !text(m.category, 40)
     || !text(item.sha256) || !/^[a-f0-9]{64}$/.test(item.sha256) || !Array.isArray(m.permissions)) return false;
   const panel = m.panel;
@@ -86,12 +89,14 @@ function validPackage(item: Offer | Installed) {
   }
   switch (panel?.kind) {
     case "aliases":
-      return [panel.infoPath, panel.aliasesPath, panel.activePath].every(validPath)
+      return Object.keys(panel).length === 4 && validPath(panel.infoPath, "/info")
+        && validPath(panel.aliasesPath, "/aliases") && validPath(panel.activePath, "/active-aliases")
         && m.permissions.length === 3 && m.permissions[0] === "credentials"
         && m.permissions[1] === "network" && m.permissions[2] === "remote_write";
     case "template":
     case "wasm":
-      return !m.permissions.length && panelText(panel.label, 80) && panelText(panel.button, 80)
+      return Object.keys(panel).length === (panel.kind === "wasm" ? 3 : 4)
+        && !m.permissions.length && panelText(panel.label, 80) && panelText(panel.button, 80)
         && (panel.kind === "wasm" || (panelText(panel.template, 500) && panel.template.split("{input}").length === 2));
     default:
       return false;

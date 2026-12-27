@@ -40,6 +40,32 @@ fn index() -> Value {
 }
 
 #[test]
+fn contrat_public_sdk_v2() {
+    let corpus: Value =
+        serde_json::from_str(include_str!("../../../../../docs/sdk-v2.json")).unwrap();
+    let key = signer();
+    for (group, accepted) in [("accepted", true), ("rejected", false)] {
+        for patch in corpus[group].as_array().unwrap() {
+            let mut manifest = corpus["base"].clone();
+            manifest
+                .as_object_mut()
+                .unwrap()
+                .extend(patch.as_object().unwrap().clone());
+            let mut store = index();
+            store["packages"][0]["manifest"] = manifest.clone();
+            let verified = verify_index(&signed(&key, &store), None);
+            assert_eq!(verified.is_ok(), accepted, "{manifest}");
+            if let Ok((_, catalog)) = verified {
+                assert_eq!(
+                    serde_json::to_value(&catalog.packages[0].manifest).unwrap(),
+                    manifest
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn catalogue_et_paquet_signes_sur_les_octets_exacts() {
     let key = signer();
     let raw = signed(&key, &package());

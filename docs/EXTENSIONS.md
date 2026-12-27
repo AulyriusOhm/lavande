@@ -47,6 +47,14 @@ Importer `sortie/packages/salutation-1.0.0.lavande-ext` et comparer avec la clé
 - `lavande-store.json` et les paquets `packages/<id>-<version>.lavande-ext` sont des enveloppes JSON `{publicKey,payload,signature}` en base64 standard avec padding. Ed25519 signe les octets UTF-8 décodés du `payload`, sans normalisation. Index : `{format:"lavande-store/2",name,packages:[{manifest,sha256}]}`. Paquet : `{format:"lavande-ext/2",manifest,wasm?}`. Le SHA-256 hexadécimal minuscule couvre l’enveloppe exacte du paquet. Clé commune à l’index et aux paquets, manifeste identique exigé. Pas d’archive, de script distant ni de chemin de téléchargement libre.
 - Limites : huit sources externes, cent offres par source, trente-deux installations. État privé `extension-store-v2.json`, écrit par remplacement atomique ; secrets dans le coffre de l’instance. Les fichiers locaux de l’instance et le processus hôte doivent rester de confiance.
 
+### Contrat vérifiable du SDK 2
+
+Le [corpus de compatibilité](sdk-v2.json) contient un manifeste `base` et deux listes de substitutions **de premier niveau** (`accepted` et `rejected`). Remplacer `panel` en entier, ne pas fusionner ses champs. Ces cas concernent la structure d’une offre, pas l’autorisation d’installer un paquet réservé. Le même corpus passe dans le validateur de l’éditeur, dans un index signé vérifié en Rust et dans la réponse de boutique consommée par le client. Le test Rust exige aussi que la sérialisation préserve exactement les champs, notamment l’absence de `mainTab`.
+
+Pour produire un paquet portable : JSON UTF-8 sans doublon ni champ inconnu, `sdk` entier littéral `2`, versions sans zéro initial, chaque composante entre `0` et `18446744073709551615`. Textes non blancs sans caractères de contrôle ; maxima en points de code : nom, auteur, libellé et bouton 80, catégorie 40, description 300, modèle 500. Éviter `<` et `>` dans les libellés, boutons et modèles (le SDK refuse les deux, l’hôte historique tolère `>`). Chemins d’alias : 128 caractères au plus, `^/api/[a-zA-Z0-9_/-]+$`, sans `//`, avec le suffixe correspondant. Pour Wasm, déclarer explicitement le maximum de mémoire ; le limiteur de l’hôte protège aussi les anciens modules sans maximum. La validation de l’éditeur ne garantit pas l’exécution dans Wasmi.
+
+Ne pas étendre silencieusement le format : toute évolution ajoute des cas partagés et une recette avec les anciens paquets. Si un ancien lecteur ne comprend plus l’index, conserver un catalogue compatible séparé ou mettre à jour les hôtes avant diffusion. Un nouveau panneau ou droit ne peut pas être activé par le seul SDK. Les API natives de développement et les actions privilégiées des deux paquets réservés ne constituent pas une API tierce.
+
 ### Quatre panneaux pris en charge
 
 | `panel.kind` | Contrat |
@@ -110,12 +118,43 @@ L’authentification habituelle s’applique : jeton de démon ou d’appareil, 
 
 Pour renouveler l’instantané, générer `snapshot` depuis le catalogue vérifié avec la clé publique attendue, puis remplacer `crates/mail-api/src/extensions/store/official.json` après revue. Depuis la version 1.2.0, la clé publique du catalogue intégré est `AzQHpVbAqUKq17yBS6CACyEjwz7vMBzoC3oWuckUGbc=` (Ed25519). Ne pas utiliser la clé de développement pour une publication. Sauvegarder la clé privée hors ligne et ne jamais la commiter.
 
+### Recette avant publication
+
+Depuis Lavande, avec Node 22+, les dépendances du projet, Rust et un checkout **de confiance** de `lavande-ext` (ses outils sont exécutés). Aucun secret de publication requis. Ajuster les deux chemins si nécessaire.
+
 ```sh
-cargo test -p lavande-mail-api --lib extensions::
-cargo test -p lavande-server --test extensions
+export LAVANDE_EXT_DIR=../lavande-ext
+export LAVANDE_MAILD="${CARGO_TARGET_DIR:-./target}/debug/lavande-maild"
+npm run check:extensions
+cargo test --locked -p lavande-server --test extensions
 npm test -- src/extensions settings-navigation
-cargo build -p lavande-mail-api --bin lavande-maild
-LAVANDE_MAILD=./target/debug/lavande-maild LAVANDE_EXT_DIR=../lavande-ext node scripts/e2e/extensions.mjs
+npm run typecheck:tests
+cargo build --locked -p lavande-mail-api --bin lavande-maild
+node scripts/e2e/extensions.mjs --api-only
+node scripts/e2e/extensions.mjs
 ```
 
-Le dernier test utilise Chromium (`CHROMIUM_BIN` si nécessaire), un démon jetable et des clés temporaires. Il vérifie l’import et la mise à jour d’un paquet fabriqué dans l’autre dépôt, l’épinglage de l’onglet Umbra et d’une extension tierce, la persistance et le masquage de l’onglet, ainsi que l’activation d’Umbra, la connexion, l’ouverture du compositeur, le filtre IA, la quarantaine, la suspension, l’actualisation et la déconnexion avec des réponses d’alias simulées, les préférences de l’extension Rspamd et un calcul Wasm sur les interfaces PC et mobile.
+`check:extensions` vérifie le corpus, reconstitue le catalogue intégré octet pour octet et le fait relire par `snapshot` avec la clé épinglée dans `scripts/check-extensions.mjs`. Il reconstruit ensuite les quatre exemples dans un dossier temporaire avec une clé jetable, vérifie le catalogue et compare les contenus décodés (y compris le binaire Wasm), pas les signatures ni les empreintes qui changent avec la clé. Références : `majuscules`, `remerciement`, `rspamd` 1.0.0 et `umbra` 1.1.0. Une divergence bloque la recette : examiner les deux révisions avant de modifier la liste ou la clé. Les tests Rust et Vitest restent exécutables séparément sans le dépôt voisin.
+
+`--api-only` utilise le démon jetable sur `127.0.0.1:18873`, sans navigateur ni fournisseur externe. Pour chaque exemple : installation, refus avant consentement (403), activation, résultat local attendu, désactivation, nouveau refus et suppression. Il importe aussi deux versions signées d’un modèle tiers et exige un nouveau consentement après mise à jour. Le test serveur couvre le partage appareil/webmail, l’authentification et le contrôle d’origine.
+
+Le dernier test utilise Chromium (`CHROMIUM_BIN` si nécessaire), un démon jetable et des clés temporaires. Il vérifie la substitution littérale dans Remerciement, l’import et la mise à jour d’un paquet fabriqué dans l’autre dépôt, l’épinglage de l’onglet Umbra et d’une extension tierce, la persistance et le masquage de l’onglet, ainsi que l’activation d’Umbra, la connexion, l’ouverture du compositeur, le filtre IA, la quarantaine, la suspension, l’actualisation et la déconnexion avec des réponses d’alias simulées, les préférences de l’extension Rspamd et un calcul Wasm sur les interfaces PC et mobile.
+
+#### Chromium sur un poste Linux sans bibliothèques ni polices système
+
+Avec les ressources locales de Maquette Editor et Playwright Chromium 1254, cette commande a validé les deux parcours **desktop 1366 × 880** et **app 360 × 800**. Conserver `LAVANDE_EXT_DIR` et `LAVANDE_MAILD` définis plus haut. Adapter la révision du navigateur à celle installée.
+
+```sh
+PLAYWRIGHT_LD_PATH="$HOME/.local/share/maquette-editor/chromium/lib" \
+FONTCONFIG_FILE="$HOME/.local/share/maquette-editor/chromium/fonts.conf" \
+CHROMIUM_BIN="$HOME/.cache/ms-playwright/chromium_headless_shell-1254/chrome-headless-shell-linux64/chrome-headless-shell" \
+node scripts/e2e/extensions.mjs
+```
+
+`PLAYWRIGHT_LD_PATH` fournit notamment `libatk-1.0.so.0`. Sans configuration Fontconfig, Skia peut interrompre le rendu. Le binaire Headless Shell évite l’erreur `Socket path too long` du navigateur complet quand `TMPDIR` pointe dans un worktree profond.
+
+### Décision de diffusion
+
+**GO pour les essais locaux ; NO-GO pour une publication publique tant que la recette complète n’est pas attestée.** Consigner les deux révisions, les résultats et les cas ignorés. Rejouer les tests du dépôt éditeur (`node --test` depuis ce dépôt), les parcours Chromium et la recette Umbra isolée ci-dessus. Vérifier aussi sur un appareil Android et une session webmail réelle l’import, le retrait du consentement et la disparition de l’onglet. Les vues Chromium ne valident pas le WebView natif.
+
+Avant autorisation manuelle, faire relire la provenance et les permissions, vérifier la sauvegarde de la clé hors ligne et son annonce indépendante, puis contrôler sur une préproduction HTTPS publique l’ajout de source, l’actualisation, la mise à jour avec réactivation explicite et le retrait. Conserver l’index précédent et les paquets immuables ; en cas d’incident retirer l’offre, désactiver les installations concernées et distribuer un correctif de version supérieure (restaurer l’index ne rétrograde pas les installations). Aucun de ces tests ne publie de catalogue.

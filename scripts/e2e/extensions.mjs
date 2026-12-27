@@ -5,12 +5,12 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createServer } from "vite";
-import { launchBrowser, startDaemon } from "./lib.mjs";
+import { apiClient, launchBrowser, startDaemon } from "./lib.mjs";
 
 const sdk = resolve(process.env.LAVANDE_EXT_DIR ?? "../lavande-ext", "scripts/sdk.mjs");
 const dir = mkdtempSync(join(tmpdir(), "lavande-ext-e2e-"));
 function cli(...args) {
-  return execFileSync(process.execPath, [sdk, ...args], { cwd: dir, encoding: "utf8" }).trim();
+  return execFileSync(process.execPath, [sdk, ...args], { cwd: dir, encoding: "utf8", env: {} }).trim();
 }
 function createPackages() {
   cli("keygen", "--key", "test.pem");
@@ -23,6 +23,45 @@ function createPackages() {
     writeFileSync(path, JSON.stringify(manifest));
     return join(dir, cli("pack", "extensions/salutation", "--key", "test.pem"));
   });
+}
+
+async function exerciseApi(daemon, files) {
+  const api = apiClient(daemon.base, daemon.token);
+  const store = "/api/extensions/store";
+  async function post(body, status = 200, path = store) {
+    const response = await api(path, { method: "POST", body });
+    assert.equal(response.status, status, `${path} : ${response.raw.slice(0, 200)}`);
+    return response.json;
+  }
+  const checks = {
+    remerciement: [{ action: "run", input: "Léa {input}" }, { output: "Merci pour votre retour, Léa {input} !" }],
+    majuscules: [{ action: "run", input: "café" }, { output: "CAFé" }],
+    umbra: [{ action: "status" }, null],
+    rspamd: [{ action: "settings" }, { threshold: 6, moveToSpam: false, phishingAlerts: true, learnOnMove: false }],
+  };
+  const { available } = (await api(store)).json;
+  assert.deepEqual(available.map(({ manifest }) => manifest.id).sort(), Object.keys(checks).sort());
+  for (const { manifest: { id, permissions }, sha256 } of available) {
+    const [request, expected] = checks[id];
+    const run = (status) => post({ sha256, request }, status, `${store}/${id}/actions`);
+    await post({ action: "install", sourceId: "official", id, sha256 });
+    await run(403);
+    await post({ action: "enable", id, sha256, enabled: true, permissions });
+    assert.deepEqual(await run(200), expected, id);
+    await post({ action: "enable", id, sha256, enabled: false, permissions });
+    await run(403);
+    await post({ action: "uninstall", id, sha256 });
+  }
+  for (const path of files) {
+    const file = readFileSync(path, "utf8");
+    const { manifest, sha256, publicKey } = await post({ action: "inspect_file", file });
+    const { installed } = await post({ action: "install_file", file, sha256, publicKey });
+    assert.equal(installed[0].enabled, false);
+    await post({ action: "enable", id: manifest.id, sha256, enabled: true, permissions: [] });
+    const result = await post({ sha256, request: { action: "run", input: "Léa" } }, 200, `${store}/salutation/actions`);
+    assert.deepEqual(result, { output: `Bonjour Léa ! (${manifest.version})` });
+  }
+  console.log("API : quatre panneaux officiels, consentement, import SDK et mise à jour OK");
 }
 
 async function exercise(page, mode, files) {
@@ -282,6 +321,13 @@ async function exercise(page, mode, files) {
   await remove(spam);
   await button("Installées").click();
   await remove("Umbra");
+  await card("Remerciement").getByText("Installer", { exact: true }).click();
+  await enable("Remerciement");
+  await input.fill("Léa {input}");
+  await button("Rédiger").click();
+  await page.getByText("Merci pour votre retour, Léa {input} !", { exact: true }).waitFor();
+  await checkMenu("Remerciement");
+  await remove("Remerciement");
   await card("Majuscules ASCII").getByText("Installer", { exact: true }).click();
   await enable("Majuscules ASCII");
   await input.fill("café");
@@ -306,13 +352,26 @@ async function exercise(page, mode, files) {
   }
   await remove("salutation");
   await tab("salutation").waitFor({ state: "detached" });
-  console.log(`${mode} : onglets Umbra et SDK, Rspamd, Wasm, import, mise à jour et suppression OK`);
+  console.log(`${mode} : onglets Umbra et SDK, Rspamd, Remerciement, Wasm, import, mise à jour et suppression OK`);
 }
 
 let daemon, server, browser, page;
 try {
   const files = createPackages();
   daemon = await startDaemon({ port: 18873, bin: process.env.LAVANDE_MAILD });
+  if (process.argv.includes("--api-only")) await exerciseApi(daemon, files);
+  else await exerciseBrowser(files);
+} catch (error) {
+  if (page && !page.isClosed()) console.error((await page.locator("body").innerText()).slice(-1400));
+  throw error;
+} finally {
+  await browser?.close();
+  await server?.close();
+  await daemon?.stop();
+  rmSync(dir, { recursive: true, force: true });
+}
+
+async function exerciseBrowser(files) {
   process.env.MAIL_API = daemon.base;
   process.env.LAVANDE_MAIL_DATA_DIR = daemon.dataDir;
   process.env.VITE_MAIL_BACKEND = "demo";
@@ -328,12 +387,4 @@ try {
     await exercise(page, mode, files);
     await page.close();
   }
-} catch (error) {
-  if (page && !page.isClosed()) console.error((await page.locator("body").innerText()).slice(-1400));
-  throw error;
-} finally {
-  await browser?.close();
-  await server?.close();
-  await daemon?.stop();
-  rmSync(dir, { recursive: true, force: true });
 }

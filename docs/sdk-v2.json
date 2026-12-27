@@ -1,0 +1,26 @@
+{
+  "base": {
+    "id": "salutation", "name": "Salutation", "version": "1.0.0", "sdk": 2,
+    "author": "Camille", "description": "Saluer en texte brut.", "category": "Rédaction",
+    "permissions": [], "panel": {"kind":"template", "label":"Prénom", "button":"Saluer", "template":"Bonjour {input} !"}
+  },
+  "accepted": [
+    {},
+    {"mainTab":false, "version":"0.18446744073709551615.0"},
+    {"mainTab":true, "panel":{"kind":"wasm", "label":"Texte", "button":"Convertir"}},
+    {"permissions":["credentials","network","remote_write"], "panel":{"kind":"aliases", "infoPath":"/api/info", "aliasesPath":"/api/aliases", "activePath":"/api/active-aliases"}},
+    {"id":"rspamd", "name":"Anti-spam & phishing", "permissions":["mail_scan","spam_move","spam_learn"], "panel":{"kind":"rspamd"}}
+  ],
+  "rejected": [
+    {"sdk":1}, {"sdk":3}, {"sdk":"2"}, {"mainTab":null}, {"mainTab":1}, {"script":"app.js"},
+    {"version":"01.0.0"}, {"version":"1.0.18446744073709551616"}, {"version":"1.0.0-beta"},
+    {"id":"greeting"}, {"id":"lavande-test"}, {"id":"A"}, {"name":" \t"},
+    {"permissions":["network"]}, {"panel":{"kind":"html"}},
+    {"panel":{"kind":"template", "label":"Nom", "button":"OK", "template":"{input}{input}"}},
+    {"panel":{"kind":"wasm", "label":"Nom", "button":"OK", "url":"module.wasm"}},
+    {"permissions":["credentials","network","remote_write"], "panel":{"kind":"aliases", "infoPath":"/api/other", "aliasesPath":"/api/aliases", "activePath":"/api/active-aliases"}},
+    {"permissions":["network","credentials","remote_write"], "panel":{"kind":"aliases", "infoPath":"/api/info", "aliasesPath":"/api/aliases", "activePath":"/api/active-aliases"}},
+    {"permissions":["mail_scan","spam_move","spam_learn"], "panel":{"kind":"rspamd"}},
+    {"id":"rspamd", "name":"Anti-spam & phishing", "permissions":["mail_scan","spam_learn","spam_move"], "panel":{"kind":"rspamd"}}
+  ]
+}
