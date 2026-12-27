@@ -278,6 +278,17 @@ describe("PlanningProvider", () => {
     expect(second.result.current.tasks.find((task) => task.id === "t10")?.assignee).toBeUndefined();
   });
 
+  it("recrée une tâche de rendez-vous sans récupérer les champs supprimés", () => {
+    const { result } = mount(createMemoryStorage());
+    const task: Task = { id: "event-task:test", title: "Suivi", state: "todo", meta: "agenda", due: "", dueTone: "none" };
+    act(() => {
+      result.current.setTasks((current) => [...current, { ...task, assignee: "Camille", mailId: "ancien", progress: 90 }]);
+      result.current.setTasks((current) => current.filter((entry) => entry.id !== task.id));
+      result.current.setTasks((current) => [...current, task]);
+    });
+    expect(result.current.tasks.find((entry) => entry.id === task.id)).toEqual(task);
+  });
+
   it("pose un tombstone quand setTasks supprime une tâche", () => {
     const storage = createMemoryStorage();
     const first = mount(storage);

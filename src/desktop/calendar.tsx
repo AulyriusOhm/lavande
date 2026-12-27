@@ -42,7 +42,7 @@ import {
   updateCaldavEvent,
   useExternalCalendarRefresh,
 } from "@/lib/ics";
-import { mailApi, type CaldavCollection } from "@/lib/api";
+import { errorText, mailApi, type CaldavCollection } from "@/lib/api";
 import { Switch } from "@/components/ui/primitives";
 import { useFocusTrap } from "@/components/ui/modal-dialog";
 
@@ -69,6 +69,7 @@ import { draftFromSuggestion, type EventDraft, type MailSuggestion } from "@/lib
 import { sourceAccountLabel } from "@/lib/accounts";
 import { guestEmails } from "@/lib/mail";
 import { EventSuggestionCard } from "@/components/event-suggestion-card";
+import { EventTasks, FollowUpOption, useEventFollowUp } from "@/components/event-tasks";
 import { GuestFreeBusy } from "@/components/guest-free-busy";
 import { DesktopEnvironmentBar } from "@/components/environment-bar";
 import { zimbraAccountOf } from "@/components/zimbra-account";
@@ -1123,6 +1124,8 @@ function DayPanel({
               end={detail.end}
             />
 
+            <EventTasks event={detail} />
+
             {overlaps.length > 0 ? (
               <div
                 role="alert"
@@ -1892,7 +1895,7 @@ function NewEventForm({
   initialDate,
   draft,
   onCreated,
-  onClose,
+  onClose: closeDialog,
 }: {
   event: CalendarEvent | null;
   initialDate?: string;
@@ -1903,6 +1906,13 @@ function NewEventForm({
   const { events, selectedDate, setEvents, setSelectedDate, notify } = useMailStore();
   const [calendars] = useCalendars();
   const editing = event !== null;
+  const followUp = useEventFollowUp(notify);
+  const [withFollowUp, setWithFollowUp] = useState(false);
+  const saveWithFollowUp = !editing && draft?.mailId ? followUp.save : undefined;
+  const onClose = () => {
+    followUp.cancel();
+    closeDialog();
+  };
 
   const [initDate, initStart] = (initialDate ?? "").split("T");
   const [allDay, setAllDay] = useState<boolean>(() => Boolean(event && !event.start));
@@ -1980,14 +1990,24 @@ function NewEventForm({
       const target = event;
       const chosenHref = editing ? "" : caldavHref;
       const sourceId = caldavSourceIdOf(def);
-      if (sourceId && chosenHref) {
-        await mailApi.updateCaldavSource(sourceId, { calendar_href: chosenHref });
+      const create = async () => {
+        if (sourceId && chosenHref) {
+          await mailApi.updateCaldavSource(sourceId, { calendar_href: chosenHref });
+        }
+        const written = await createCaldavEvent(def, caldavInput());
+        commitIcsState(written.state);
+        if (chosenHref) void reloadCaldavSource(def).then(commitIcsState).catch(() => {});
+        return { ...written.event, mailId: draft?.mailId };
+      };
+      if (target) {
+        commitIcsState(await updateCaldavEvent(def, target, caldavInput()));
+        notify("Rendez-vous mis à jour");
+      } else if (withFollowUp && saveWithFollowUp) {
+        if (!(await saveWithFollowUp(create))) return;
+      } else {
+        await create();
+        notify("Rendez-vous créé");
       }
-      commitIcsState(
-        target ? await updateCaldavEvent(def, target, caldavInput()) : await createCaldavEvent(def, caldavInput()),
-      );
-      if (chosenHref) void reloadCaldavSource(def).then(commitIcsState).catch(() => {});
-      notify(target ? "Rendez-vous mis à jour" : "Rendez-vous créé");
       setSelectedDate(date);
       if (!target) onCreated?.();
       onClose();
@@ -2012,7 +2032,7 @@ function NewEventForm({
     }
   };
 
-  const submit = () => {
+  const submit = async () => {
     if (invalid || saving) return;
     if (caldavDef) {
       void saveCaldav(caldavDef);
@@ -2041,8 +2061,21 @@ function NewEventForm({
       setEvents((current) => current.map((entry) => (entry.id === event.id ? next : entry)));
       notify("Rendez-vous mis à jour");
     } else {
-      setEvents((current) => [...current, next]);
-      notify("Rendez-vous créé");
+      if (withFollowUp && saveWithFollowUp) {
+        setSaving(true);
+        setFailure(null);
+        try {
+          if (!(await saveWithFollowUp(next))) return;
+        } catch (error) {
+          setFailure(errorText(error));
+          return;
+        } finally {
+          setSaving(false);
+        }
+      } else {
+        setEvents((current) => [...current, next]);
+        notify("Rendez-vous créé");
+      }
       onCreated?.();
     }
     setSelectedDate(date);
@@ -2117,6 +2150,9 @@ function NewEventForm({
               </div>
             </div>
           ) : null}
+          {saveWithFollowUp && (
+            <FollowUpOption checked={withFollowUp} disabled={saving} onChange={setWithFollowUp} />
+          )}
           <Field label="Titre">
             <TextInput
               data-initial-focus

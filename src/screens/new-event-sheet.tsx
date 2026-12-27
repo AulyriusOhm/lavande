@@ -7,6 +7,8 @@ import { useCalendars } from "@/lib/calendars";
 import type { EventDraft } from "@/lib/tasks";
 import { cn } from "@/lib/utils";
 import { Switch } from "@/components/ui/primitives";
+import { FollowUpOption } from "@/components/event-tasks";
+import { errorText } from "@/lib/api";
 import { ShimmerButton } from "@/components/ui/shimmer-button";
 
 const DAYS = [
@@ -47,6 +49,7 @@ function dateLabel(iso: string) {
 export function NewEventSheet({
   onClose,
   onCreate,
+  onCreateWithFollowUp,
   onUpdate,
   initialDate = TODAY_ISO,
   events = [],
@@ -55,6 +58,7 @@ export function NewEventSheet({
 }: {
   onClose: () => void;
   onCreate: (event: CalendarEvent) => void;
+  onCreateWithFollowUp?: (event: CalendarEvent) => Promise<boolean>;
   onUpdate?: (event: CalendarEvent) => Promise<string | null>;
   initialDate?: string;
   events?: CalendarEvent[];
@@ -63,6 +67,8 @@ export function NewEventSheet({
 }) {
   const [calendars] = useCalendars();
   const editing = Boolean(event);
+  const [withFollowUp, setWithFollowUp] = useState(false);
+  const saveWithFollowUp = !editing && draft?.mailId ? onCreateWithFollowUp : undefined;
   const [allDay, setAllDay] = useState<boolean>(() => Boolean(event && !event.start));
   const locked = Boolean(event?.caldav);
   const draftDate = draft?.date && ISO_DAY.test(draft.date) ? draft.date : null;
@@ -154,7 +160,20 @@ export function NewEventSheet({
       onClose();
       return;
     }
-    onCreate(next);
+    if (withFollowUp && saveWithFollowUp) {
+      setSaving(true);
+      setFailure(null);
+      try {
+        if (!(await saveWithFollowUp(next))) return;
+      } catch (error) {
+        setFailure(errorText(error));
+        return;
+      } finally {
+        setSaving(false);
+      }
+    } else {
+      onCreate(next);
+    }
     onClose();
   };
 
@@ -190,6 +209,9 @@ export function NewEventSheet({
             </div>
           </div>
         ) : null}
+        {saveWithFollowUp && (
+          <FollowUpOption checked={withFollowUp} disabled={saving} onChange={setWithFollowUp} />
+        )}
         <label className="block text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase" htmlFor="event-title">
           Titre
         </label>

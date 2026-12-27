@@ -29,6 +29,7 @@ import type { EntityKind } from "@/lib/sync/crypto";
 import { createSyncEngine, type SyncEngine, type SyncStatus } from "@/lib/sync/engine";
 import {
   applyOp,
+  docKey,
   LOCAL_SCHEMA_VERSION,
   promotedTaskId,
   suggestionId,
@@ -65,6 +66,7 @@ export type PlanningValue = {
   events: CalendarEvent[];
   setTasks: Dispatch<SetStateAction<Task[]>>;
   setEvents: Dispatch<SetStateAction<CalendarEvent[]>>;
+  createEventConfirmed: (event: CalendarEvent) => Promise<void>;
   addSuggestion: (suggestion: MailSuggestion, environment?: string) => void;
   proposeSuggestion: (suggestion: MailSuggestion, restamp?: boolean) => boolean;
   dismissSuggestion: (suggestion: MailSuggestion) => void;
@@ -462,8 +464,8 @@ export function ClassicPlanningProvider({
 
   const readOnlyIds = useMemo(() => readOnlyIdsOf(state), [state]);
 
-  const latest = useRef({ tasks, readOnlyIds });
-  latest.current = { tasks, readOnlyIds };
+  const latest = useRef({ tasks, readOnlyIds, docs: state.docs });
+  latest.current = { tasks, readOnlyIds, docs: state.docs };
 
   const setTasks = useCallback<Dispatch<SetStateAction<Task[]>>>(
     (action) => {
@@ -476,6 +478,13 @@ export function ClassicPlanningProvider({
       for (const task of next) {
         if (readOnly.has(task.id)) continue;
         const patch = taskPatch(previousById.get(task.id), task);
+        // Un identifiant déterministe peut ressusciter une tâche supprimée : ne pas restaurer ses anciens champs.
+        const deleted = latest.current.docs[docKey("task", task.id)];
+        if (deleted?.deletedAt) {
+          for (const field of TASK_FIELDS) {
+            if (task[field] === undefined && field in deleted.raw) patch[field] = null;
+          }
+        }
         if (Object.keys(patch).length === 0) continue;
         emit("task", task.id, patch);
       }
@@ -484,7 +493,7 @@ export function ClassicPlanningProvider({
         emit("task", task.id, {}, "delete");
       }
       const fresh = syncStorage.read();
-      latest.current = { tasks: projectTasks(fresh), readOnlyIds: readOnlyIdsOf(fresh) };
+      latest.current = { tasks: projectTasks(fresh), readOnlyIds: readOnlyIdsOf(fresh), docs: fresh.docs };
     },
     [emit, syncStorage],
   );
@@ -513,6 +522,16 @@ export function ClassicPlanningProvider({
     },
     [emit, engine, syncStorage],
   );
+
+  const createEventConfirmed = useCallback(async (event: CalendarEvent) => {
+    if (demoReadOnly || latestEvents.current.some((entry) => entry.id === event.id)) {
+      throw new Error("Création du rendez-vous impossible");
+    }
+    setEvents((current) => [...current, event]);
+    if (!latestEvents.current.some((entry) => entry.id === event.id)) {
+      throw new Error("Rendez-vous non enregistré");
+    }
+  }, [setEvents]);
 
   const addSuggestion = useCallback(
     (suggestion: MailSuggestion, environment?: string) => {
@@ -568,6 +587,7 @@ export function ClassicPlanningProvider({
       events,
       setTasks,
       setEvents,
+      createEventConfirmed,
       addSuggestion,
       proposeSuggestion,
       dismissSuggestion,
@@ -577,7 +597,7 @@ export function ClassicPlanningProvider({
       unpromote,
       engine,
     }),
-    [addSuggestion, proposeSuggestion, dismissSuggestion, engine, events, readOnlyIds, setEvents, setTasks, suggestions, syncNow, tasks, unpromote, state],
+    [addSuggestion, createEventConfirmed, proposeSuggestion, dismissSuggestion, engine, events, readOnlyIds, setEvents, setTasks, suggestions, syncNow, tasks, unpromote, state],
   );
 
   return <PlanningContext.Provider value={value}>{children}</PlanningContext.Provider>;

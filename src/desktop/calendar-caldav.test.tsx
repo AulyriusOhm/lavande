@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { DesktopCalendar, NewEventDialog } from "@/desktop/calendar";
 import { MailStoreProvider } from "@/lib/store";
-import { PlanningProvider } from "@/lib/planning-store";
+import { PlanningProvider, usePlanning } from "@/lib/planning-store";
+import { EventTasks } from "@/components/event-tasks";
 import { PrefsProvider } from "@/lib/prefs";
 import { ThemeProvider } from "@/lib/theme";
 import { createMemoryStorage } from "@/lib/sync/storage";
@@ -429,7 +430,48 @@ const writeCallOf = (fetchMock: ReturnType<typeof stubRoutes>) =>
 const eventPosts = (fetchMock: ReturnType<typeof stubRoutes>) =>
   fetchMock.mock.calls.filter(([url]) => String(url).includes("/events"));
 
+function CaldavFollowUpProbe() {
+  const { tasks } = usePlanning();
+  const linked = tasks.filter((task) => task.mailId === "mail-caldav");
+  return (
+    <>
+      <output data-testid="linked-tasks">{linked.map((task) => task.title).join(", ")}</output>
+      <EventTasks event={caldavEvent()} />
+    </>
+  );
+}
+
 describe("Agenda · écriture d'une source CalDAV", () => {
+  it("ne crée le suivi qu’après succès et réutilise l’identifiant CalDAV du serveur", async () => {
+    seedCalendars();
+    let rejected = true;
+    stubRoutes((url) => {
+      if (url === "/api/calendars/caldav/sources") return jsonResponse([CALDAV_SOURCE_BOUND]);
+      if (rejected) return jsonResponse({ error: "écriture refusée", kind: "caldav" }, 403);
+      return jsonResponse(writtenPayload, 201);
+    });
+    const close = vi.fn();
+    render(
+      <>
+        <CaldavFollowUpProbe />
+        <NewEventDialog open event={null} draft={{ title: "Revue", mailId: "mail-caldav" }} onClose={close} />
+      </>,
+      { wrapper: Providers },
+    );
+    fireEvent.change(screen.getByTestId("event-calendar-input"), { target: { value: "Travail" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /tâche de suivi/ }));
+    const submit = screen.getByRole("button", { name: "Créer le rendez-vous" });
+    fireEvent.click(submit);
+    await screen.findByTestId("event-error");
+    expect(close).not.toHaveBeenCalled();
+    expect(screen.getByTestId("linked-tasks").textContent).toBe("");
+    rejected = false;
+    fireEvent.click(submit);
+    await waitFor(() => expect(close).toHaveBeenCalledOnce());
+    expect(screen.getByTestId("linked-tasks").textContent).toBe("Faire le suivi : Revue serveur");
+    expect(screen.getByRole("button", { name: "Faire le suivi · déjà ajouté" })).toHaveProperty("disabled", true);
+  });
+
   it("crée l'événement par le démon quand la cible est CalDAV", async () => {
     seedCalendars();
     const fetchMock = stubRoutes((url) =>

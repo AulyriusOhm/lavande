@@ -144,11 +144,11 @@ export function ServerPlanningProvider({ children }: { children: ReactNode }) {
   /** Écriture serveur optimiste suivie d'une relecture. */
   const writeChain = useRef<Promise<unknown>>(Promise.resolve());
   const write = useCallback(
-    (action: () => Promise<unknown>) => {
+    <T,>(action: () => Promise<T>) => {
       generation.current += 1;
       writes.current += 1;
-      writeChain.current = writeChain.current
-        .then(() => action())
+      const pending = writeChain.current.then(() => action());
+      writeChain.current = pending
         .catch((error: unknown) => {
           console.warn(`planification non enregistrée : ${errorText(error)}`);
           setStatus((current) => ({ ...current, error: errorText(error) }));
@@ -157,6 +157,7 @@ export function ServerPlanningProvider({ children }: { children: ReactNode }) {
           writes.current -= 1;
           void reload(true);
         });
+      return pending;
     },
     [reload],
   );
@@ -225,6 +226,14 @@ export function ServerPlanningProvider({ children }: { children: ReactNode }) {
     },
     [write],
   );
+
+  const createEventConfirmed = useCallback(async (event: CalendarEvent) => {
+    if (demoReadOnly || eventsRef.current.some((entry) => entry.id === event.id)) {
+      throw new Error("Création du rendez-vous impossible");
+    }
+    const response = await write(() => mailApi.planningPutEvent(event));
+    if (response?.event?.id !== event.id) throw new Error("Enregistrement du rendez-vous non confirmé");
+  }, [write]);
 
   /** Crée la tâche et accepte la suggestion (propose d'abord si l'id `sg:` n'existe pas côté serveur). */
   const addSuggestion = useCallback(
@@ -297,6 +306,7 @@ export function ServerPlanningProvider({ children }: { children: ReactNode }) {
       events,
       setTasks,
       setEvents,
+      createEventConfirmed,
       addSuggestion,
       proposeSuggestion,
       dismissSuggestion,
@@ -308,6 +318,7 @@ export function ServerPlanningProvider({ children }: { children: ReactNode }) {
     }),
     [
       addSuggestion,
+      createEventConfirmed,
       dismissSuggestion,
       engine,
       events,

@@ -35,6 +35,7 @@ import { Deferred } from "@/components/ui/deferred";
 import { CleanupScreen, ConnectScreen, ExtensionScreen, PgpScreen, ShortcutsOverlay } from "@/screens/lazy-screens";
 import { McpApprovalHost, McpScreen } from "@/screens/mcp-screen";
 import { NewTaskSheet, createTask, type NewTaskDraft } from "@/screens/new-task-sheet";
+import { useEventFollowUp } from "@/components/event-tasks";
 import { NewEventSheet, type NewEventDraft } from "@/screens/new-event-sheet";
 import { EventDetailSheet } from "@/screens/event-detail-sheet";
 import { copyConversation } from "@/lib/copy-conversation";
@@ -380,11 +381,13 @@ export function PhoneLayout({ native, desktopView, onDesktopViewChange, onDialog
     setTaskDraft(null);
   }, []);
 
+  const { save: createWithFollowUp, cancel: cancelFollowUp } = useEventFollowUp(notify);
   const closeEventDraft = useCallback(() => {
+    cancelFollowUp();
     setEventDraftOpen(false);
     setEventDraft(null);
     setEventEdit(null);
-  }, []);
+  }, [cancelFollowUp]);
   const openEventEdit = useCallback((target: CalendarEvent) => {
     setEventDetail(null);
     setEventEdit(target);
@@ -1241,6 +1244,7 @@ export function PhoneLayout({ native, desktopView, onDesktopViewChange, onDialog
                 draft={eventDraft ?? undefined}
                 onClose={closeEventDraft}
                 onUpdate={updateEvent}
+                onCreateWithFollowUp={createWithFollowUp}
                 onCreate={(event) => {
                   setEvents((current) => [...current, event]);
                   notify("Rendez-vous créé");

@@ -2,6 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { EventDetailSheet } from "@/screens/event-detail-sheet";
 import type { CalendarEvent } from "@/lib/calendar";
+import { PlanningProvider, usePlanning } from "@/lib/planning-store";
+import { PrefsProvider } from "@/lib/prefs";
+import { createMemoryStorage } from "@/lib/sync/storage";
+import { isoToday } from "@/lib/tasks";
 
 const LOCAL: CalendarEvent = {
   id: "e1",
@@ -32,8 +36,14 @@ const CALDAV: CalendarEvent = {
   caldav: { sourceId: "src-1", uid: "b1", etag: "etag-1" },
 };
 
-const mount = (props: Partial<React.ComponentProps<typeof EventDetailSheet>> = {}) =>
-  render(
+function TaskProbe() {
+  const { tasks } = usePlanning();
+  return <output data-testid="tasks">{JSON.stringify(tasks.filter((task) => task.id.startsWith("event-task:")))}</output>;
+}
+
+const mount = (props: Partial<React.ComponentProps<typeof EventDetailSheet>> = {}) => {
+  const storage = createMemoryStorage();
+  return render(
     <EventDetailSheet
       event={LOCAL}
       conflict={false}
@@ -42,7 +52,16 @@ const mount = (props: Partial<React.ComponentProps<typeof EventDetailSheet>> = {
       onDelete={async () => {}}
       {...props}
     />,
+    { wrapper: ({ children }) => (
+      <PrefsProvider>
+        <PlanningProvider storage={storage}>
+          {children}
+          <TaskProbe />
+        </PlanningProvider>
+      </PrefsProvider>
+    ) },
   );
+};
 
 const deleteDialog = () => screen.getByRole("alertdialog", { name: "Supprimer ce rendez-vous ?" });
 
@@ -66,6 +85,31 @@ describe("Feuille de détail d'un rendez-vous", () => {
     mount({ event: { ...LOCAL, start: "", end: "" } });
 
     expect(screen.getByText("Journée entière")).toBeTruthy();
+  });
+
+  it("crée sur demande deux tâches liées au mail, sans doubler une action après déplacement", () => {
+    const event = { ...LOCAL, date: "2099-01-05", mailId: "mail-1" };
+    const view = mount({ event });
+    const tasks = () => JSON.parse(screen.getByTestId("tasks").textContent!);
+    expect(tasks()).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: /^Préparer ·/ }));
+    expect(tasks()).toEqual([expect.objectContaining({ title: "Préparer : Standup", mailId: "mail-1", dueDate: "2099-01-02", state: "todo" })]);
+    view.rerender(<EventDetailSheet event={{ ...event, date: "2099-01-09", title: "Bilan" }} conflict={false} onClose={() => {}} />);
+    const already = screen.getByRole("button", { name: "Préparer · déjà ajouté" });
+    expect(already).toHaveProperty("disabled", true);
+    fireEvent.click(already);
+    fireEvent.click(screen.getByRole("button", { name: /^Faire le suivi ·/ }));
+    expect(tasks()).toHaveLength(2);
+    expect(tasks()).toContainEqual(expect.objectContaining({ title: "Faire le suivi : Bilan", dueDate: "2099-01-12", mailId: "mail-1" }));
+  });
+
+  it("ne propose que le suivi pour un ancien rendez-vous et évite une échéance passée", () => {
+    mount({ event: { ...ICS, date: "2000-01-01" } });
+    expect(screen.queryByRole("button", { name: /^Préparer ·/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Faire le suivi ·/ }));
+    const [task] = JSON.parse(screen.getByTestId("tasks").textContent!);
+    expect(task.dueDate).toBe(isoToday());
+    expect(task.mailId).toBeUndefined();
   });
 
   it("propose Modifier et Supprimer pour un événement local", () => {

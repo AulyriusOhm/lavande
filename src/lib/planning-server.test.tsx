@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { useEventFollowUp } from "@/components/event-tasks";
+import { NewEventSheet } from "@/screens/new-event-sheet";
 import type { ReactNode } from "react";
 import type { CalendarEvent } from "@/lib/calendar";
 import type { MailSuggestion, Task } from "@/lib/tasks";
@@ -175,7 +177,72 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+function mountMobileMailEvent() {
+  const close = vi.fn();
+  const create = vi.fn();
+  const notify = vi.fn();
+  function Form() {
+    const followUp = useEventFollowUp(notify);
+    return (
+      <NewEventSheet
+        draft={{ title: "Revue mobile", mailId: "mail-mobile", date: "2099-01-09" }}
+        onCreate={create}
+        onCreateWithFollowUp={followUp.save}
+        onClose={() => { followUp.cancel(); close(); }}
+      />
+    );
+  }
+  render(<PrefsProvider><PlanningProvider><Form /></PlanningProvider></PrefsProvider>);
+  return { close, create, notify };
+}
+
 describe("planification · webmail", () => {
+  it("attend la confirmation du rendez-vous mobile et ne crée pas de suivi sur échec", async () => {
+    server.putEvent.mockRejectedValueOnce(new Error("Écriture refusée"));
+    const { close, create, notify } = mountMobileMailEvent();
+    await loaded();
+    const option = screen.getByRole("checkbox", { name: /tâche de suivi/ });
+    expect(option).toHaveProperty("checked", false);
+    fireEvent.click(option);
+    const submit = screen.getByRole("button", { name: "Créer le rendez-vous" });
+    fireEvent.click(submit);
+    expect(await screen.findByText("Écriture refusée")).toBeTruthy();
+    expect(close).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+    expect(server.putTask).not.toHaveBeenCalled();
+    let confirmTask!: () => void;
+    server.putTask.mockImplementationOnce((task) => new Promise((resolve) => {
+      confirmTask = () => resolve({ task });
+    }));
+    fireEvent.click(submit);
+    await waitFor(() => expect(server.putTask).toHaveBeenCalledOnce());
+    expect(server.putTask).toHaveBeenCalledWith(expect.objectContaining({
+      title: "Faire le suivi : Revue mobile", mailId: "mail-mobile", dueDate: "2099-01-12",
+    }));
+    expect(close).toHaveBeenCalledOnce();
+    expect(notify).toHaveBeenCalledExactlyOnceWith("Rendez-vous créé · suivi demandé");
+    await act(async () => confirmTask());
+  });
+
+  it("annule le suivi mobile même si la confirmation arrive après fermeture", async () => {
+    let confirm!: () => void;
+    server.putEvent.mockImplementationOnce((event) => new Promise((resolve) => {
+      confirm = () => resolve({ event });
+    }));
+    const { close, notify } = mountMobileMailEvent();
+    await loaded();
+    fireEvent.click(screen.getByRole("checkbox", { name: /tâche de suivi/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Créer le rendez-vous" }));
+    await waitFor(() => expect(server.putEvent).toHaveBeenCalledOnce());
+    expect(server.putTask).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
+    await act(async () => confirm());
+    expect(notify).not.toHaveBeenCalled();
+    expect(server.putTask).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledOnce();
+  });
+
   it("ignore la réponse ancienne arrivée après une relecture", async () => {
     let resolve!: (value: { tasks: Task[] }) => void;
     server.tasks.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));

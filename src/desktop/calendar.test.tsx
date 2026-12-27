@@ -2,6 +2,7 @@ import { StrictMode, useState, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { DesktopCalendar, NewEventDialog } from "@/desktop/calendar";
+import { EventTasks } from "@/components/event-tasks";
 import { MailStoreProvider, useMailStore } from "@/lib/store";
 import { PlanningProvider } from "@/lib/planning-store";
 import { PrefsProvider } from "@/lib/prefs";
@@ -241,6 +242,16 @@ describe("Agenda PC · layout responsive", () => {
       expect(monthGrid().children, `largeur ${width}px`).toHaveLength(42);
       expect(screen.getByTestId("grid-viewport").className, `largeur ${width}px`).toContain("overflow-auto");
     }
+  });
+
+  it("mémorise la préparation du rendez-vous en rouvrant le détail", () => {
+    mount(1440);
+    const open = () => fireEvent.click(within(dayPanel()).getByText("Point maquettes v3"));
+    open();
+    fireEvent.click(screen.getByRole("button", { name: /^Préparer · aujourd'hui$/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Retour à la journée" }));
+    open();
+    expect(screen.getByRole("button", { name: "Préparer · déjà ajouté" })).toHaveProperty("disabled", true);
   });
 
   it("garde la journée lisible en étroit", () => {
@@ -579,7 +590,61 @@ describe("Agenda PC · groupes de filtres repliables", () => {
   });
 });
 
+function FollowUpProbe() {
+  const { events, tasks } = useMailStore();
+  const saved = events.find((event) => event.mailId === "mail-test");
+  return (
+    <>
+      <output data-testid="follow-up">{JSON.stringify(tasks.filter((task) => task.mailId === "mail-test"))}</output>
+      {saved && <EventTasks event={saved} />}
+    </>
+  );
+}
+
+function mountMailDialog() {
+  installViewport(1440);
+  const onClose = vi.fn();
+  render(
+    <>
+      <FollowUpProbe />
+      <NewEventDialog open event={null} draft={{ mailId: "mail-test", title: "Revue", date: "2099-01-09" }} onClose={onClose} />
+    </>,
+    { wrapper: Providers },
+  );
+  return onClose;
+}
+
 describe("Agenda PC · dialogue de rendez-vous", () => {
+  it("ajoute le suivi uniquement sur choix explicite et déduplique avec le détail", async () => {
+    const close = mountMailDialog();
+    const option = screen.getByRole("checkbox", { name: /tâche de suivi/ });
+    expect(option).toHaveProperty("checked", false);
+    fireEvent.click(option);
+    expect(screen.getByTestId("follow-up").textContent).toBe("[]");
+    fireEvent.click(screen.getByRole("button", { name: "Créer le rendez-vous" }));
+    await waitFor(() => expect(close).toHaveBeenCalledOnce());
+    expect(JSON.parse(screen.getByTestId("follow-up").textContent!)).toEqual([
+      expect.objectContaining({ title: "Faire le suivi : Revue", dueDate: "2099-01-12", mailId: "mail-test" }),
+    ]);
+    expect(screen.getByRole("button", { name: "Faire le suivi · déjà ajouté" })).toHaveProperty("disabled", true);
+  });
+
+  it("ne crée aucune tâche si l’option reste décochée", () => {
+    mountMailDialog();
+    fireEvent.click(screen.getByRole("button", { name: "Créer le rendez-vous" }));
+    expect(screen.getByTestId("follow-up").textContent).toBe("[]");
+    expect(screen.getByRole("button", { name: /^Faire le suivi ·/ })).toHaveProperty("disabled", false);
+  });
+
+  it("masque le suivi du formulaire et les actions du détail si Planification est désactivée", () => {
+    window.localStorage.setItem("lavande.prefs", JSON.stringify({ planningEnabled: false }));
+    mountMailDialog();
+    expect(screen.queryByRole("checkbox", { name: /tâche de suivi/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Créer le rendez-vous" }));
+    expect(screen.queryByRole("region", { name: "Tâches du rendez-vous" })).toBeNull();
+    expect(screen.getByTestId("follow-up").textContent).toBe("[]");
+  });
+
   it("confine Tab et Maj+Tab selon l'état de Créer et restaure le déclencheur sur Échap", () => {
     function Launcher() {
       const [open, setOpen] = useState(false);

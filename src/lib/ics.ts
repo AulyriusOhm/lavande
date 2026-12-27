@@ -298,12 +298,13 @@ function writtenCaldavEvent(def: CalendarDef, written: WrittenExternalEvent): Ca
 export async function createCaldavEvent(
   def: CalendarDef,
   input: CaldavEventInput,
-): Promise<IcsState> {
+): Promise<{ state: IcsState; event: CalendarEvent }> {
   if (demoReadOnly) throw new Error(READ_ONLY_NOTICE);
   const sourceId = caldavSourceIdOf(def);
   if (!sourceId) throw new Error("source CalDAV sans identifiant");
   const written = await mailApi.caldavCreateEvent(sourceId, input);
-  return upsertIcsCalendarEvent(loadIcsState(), def.id, writtenCaldavEvent(def, written));
+  const event = writtenCaldavEvent(def, written);
+  return { state: upsertIcsCalendarEvent(loadIcsState(), def.id, event), event };
 }
 
 /** Met à jour la ressource avec l'etag détenu : un serveur qui a bougé répond 409 ou 412. */

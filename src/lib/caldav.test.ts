@@ -312,7 +312,7 @@ describe("caldav · écriture des événements", () => {
   it("crée l'événement par la route dédiée et garde l'etag renvoyé", async () => {
     const mock = fetchMock(written, 201);
 
-    const state = await createCaldavEvent(travail, {
+    const { state, event } = await createCaldavEvent(travail, {
       title: "Réunion écrite",
       date: "2026-03-15",
       start: "09:00",
@@ -320,6 +320,7 @@ describe("caldav · écriture des événements", () => {
     });
 
     const [url, init] = mock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(event.id).toBe("caldav:travail:abc-123");
     expect(url).toBe("/api/calendars/caldav/sources/travail/events/create");
     expect(init.method).toBe("POST");
     expect(init.body).toBe(

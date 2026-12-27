@@ -9,6 +9,7 @@ import { useBackLayer } from "@/lib/back";
 import { useFocusTrap } from "@/components/ui/modal-dialog";
 import { cn } from "@/lib/utils";
 import { Avatar } from "@/components/ui/primitives";
+import { EventTasks } from "@/components/event-tasks";
 import { GuestFreeBusy } from "@/components/guest-free-busy";
 
 export function EventDetailSheet({
@@ -143,6 +144,8 @@ export function EventDetailSheet({
           start={event.start}
           end={event.end}
         />
+
+        <EventTasks event={event} />
 
         {event.attendees?.length ? (
           <div className="mt-4">
