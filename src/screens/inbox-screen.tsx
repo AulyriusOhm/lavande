@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Archive, Check, ChevronDown, ChevronRight, ChevronUp, Copy, CornerUpLeft, ExternalLink, Folder, FolderInput, Inbox, KeyRound, Layers, Loader2, Menu, PenLine, Plus, RefreshCw, RotateCcw, Search, Send, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, Tag, Trash2, WandSparkles, X, type LucideIcon } from "lucide-react";
+import { OutboxBadge } from "@/components/outbox-badge";
 import type { FolderId, Mail } from "@/lib/mail";
 import { folderLabel } from "@/lib/mail";
 import { ISO_DAY } from "@/lib/summary";
@@ -910,6 +911,7 @@ export function InboxScreen({
                   <span className="truncate">{current?.label ?? "Tous les comptes"}</span>
                   <ChevronDown className="size-3.5 shrink-0" strokeWidth={1.7} />
                 </button>
+                {mode === "api" && <OutboxBadge className="mb-0 ml-auto shrink-0" />}
               </div>
             </div>
           </div>

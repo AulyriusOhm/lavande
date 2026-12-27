@@ -1,6 +1,8 @@
-import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from "react";
+import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Check, Copy, KeyRound, Loader2, Lock, ShieldCheck } from "lucide-react";
 import { isWebmail } from "@/lib/api";
+import { clearListCache, setWebmailIdentity } from "@/lib/offline-cache";
+import { discardOutbox } from "@/lib/outbox";
 import {
   type AuthStatus,
   LocalAuthError,
@@ -14,21 +16,33 @@ import {
 
 export const AUTH_REQUIRED_EVENT = "lavande:auth-required";
 
+function clearMailSession(): void {
+  setWebmailIdentity(null);
+  clearListCache();
+  discardOutbox();
+}
+
 /** Porte d'entrée auth webmail (`VITE_WEBMAIL=1`) : OIDC, premier démarrage ou login local+TOTP. Transparent hors webmail. */
 export function WebmailAuthGate({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [postSetupTotp, setPostSetupTotp] = useState(false);
 
+  const authRun = useRef(0);
   const refresh = useCallback(async () => {
+    const run = ++authRun.current;
     setLoadError(null);
     try {
       const next = await fetchAuthStatus();
+      if (run !== authRun.current) return;
+      if (next.authenticated && next.email) setWebmailIdentity(next.email);
+      else clearMailSession();
       setStatus(next);
       if (!next.authenticated && next.oidc_enabled && !next.local_enabled) {
         window.location.assign(`${import.meta.env.BASE_URL}auth/login`);
       }
     } catch (error) {
+      if (run !== authRun.current) return;
       setLoadError(
         error instanceof Error ? error.message : "Impossible de joindre le serveur Lavande",
       );
@@ -39,11 +53,16 @@ export function WebmailAuthGate({ children }: { children: ReactNode }) {
     if (!isWebmail) return;
     void refresh();
     const onAuthRequired = () => {
+      clearMailSession();
+      setStatus(null);
       setPostSetupTotp(false);
       void refresh();
     };
     window.addEventListener(AUTH_REQUIRED_EVENT, onAuthRequired);
-    return () => window.removeEventListener(AUTH_REQUIRED_EVENT, onAuthRequired);
+    return () => {
+      authRun.current += 1;
+      window.removeEventListener(AUTH_REQUIRED_EVENT, onAuthRequired);
+    };
   }, [refresh]);
 
   if (!isWebmail) return <>{children}</>;

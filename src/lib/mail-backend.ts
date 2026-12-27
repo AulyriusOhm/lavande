@@ -378,11 +378,11 @@ export async function htmlImagesOf(source: MailSource, encrypted: boolean): Prom
   return html;
 }
 
-export async function loadMailbox(): Promise<{
+export async function loadMailbox(knownAccounts?: ApiAccount[]): Promise<{
   accounts: Account[];
   folders: FolderRecord[];
 }> {
-  const summaries = await mailApi.accounts();
+  const summaries = knownAccounts ?? await mailApi.accounts();
   const folders = await Promise.all(summaries.map((summary) => mailApi.folders(summary.id)));
   const accounts = summaries.map(toAccount);
   return {

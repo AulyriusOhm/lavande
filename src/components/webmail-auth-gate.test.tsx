@@ -14,7 +14,8 @@ vi.mock("qrcode", () => ({
   toDataURL: vi.fn(async () => "data:image/png;base64,TOTPQR"),
 }));
 
-import { WebmailAuthGate } from "./webmail-auth-gate";
+import { AUTH_REQUIRED_EVENT, WebmailAuthGate } from "./webmail-auth-gate";
+import { enqueue, pendingCount } from "@/lib/outbox";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -30,6 +31,22 @@ afterEach(() => {
 });
 
 describe("WebmailAuthGate", () => {
+  it("masque immédiatement la boîte et purge cache et actions à la déconnexion ou au 401", async () => {
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse({ authenticated: true, email: "alice@example.org" }))
+      .mockImplementationOnce(() => new Promise<Response>(() => {}));
+    render(<WebmailAuthGate><div>Privé</div></WebmailAuthGate>);
+    expect(await screen.findByText("Privé")).toBeTruthy();
+    localStorage.setItem("lavande.mailbox.v1", "privé");
+    localStorage.setItem("lavande.bodies.v1", "corps");
+    enqueue({ kind: "delete", accountId: "alpha", payload: { uid: 1, uidvalidity: 1, folder_path: "INBOX" } });
+    fireEvent(window, new Event(AUTH_REQUIRED_EVENT));
+    expect(screen.queryByText("Privé")).toBeNull();
+    expect(localStorage.getItem("lavande.mailbox.v1")).toBeNull();
+    expect(localStorage.getItem("lavande.bodies.v1")).toBeNull();
+    expect(pendingCount()).toBe(0);
+  });
+
   it("est totalement transparent hors Webmail", () => {
     state.webmail = false;
     render(

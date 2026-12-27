@@ -10,6 +10,7 @@ import {
   type MoveInput,
 } from "@/lib/api";
 import { subscribeConnection } from "@/lib/connection";
+import { isTransientBackendFailure } from "@/lib/use-mailbox-recovery";
 
 /** File de rejeu en backoff exponentiel des mutations mail refusées par le réseau. */
 
@@ -33,6 +34,7 @@ export type OutboxJob = {
 /** L'opération rangée dans la file : identité, tentatives et prochain essai. */
 type OutboxEntry = OutboxJob & {
   id: string;
+  owner?: string;
   attempts: number;
   nextRetryAt: number;
 };
@@ -81,6 +83,7 @@ function normalizeEntry(value: unknown): OutboxEntry | null {
   if (!isRecord(value.payload) || !validGeneration(value.payload.uidvalidity)) return null;
   return {
     id: value.id,
+    owner: typeof value.owner === "string" ? value.owner : undefined,
     kind,
     accountId: value.accountId,
     payload: value.payload,
@@ -124,6 +127,13 @@ let queue: OutboxEntry[] = readEntries();
 let timer: number | null = null;
 let running = false;
 let generation = 0;
+let replayed = 0;
+
+export function replayRevision(): number {
+  return replayed;
+}
+
+let activeOwners: ReadonlyMap<string, string> | null = null;
 
 export function outboxGeneration(): number {
   return generation;
@@ -142,14 +152,22 @@ function notifyCount(): void {
   for (const cb of countListeners) cb();
 }
 
+let persisted = true;
+
+export function outboxPersisted(): boolean {
+  return persisted;
+}
+
 function persist(): void {
   const store = storage();
+  persisted = false;
   if (!store) return;
   try {
     if (queue.length === 0) store.removeItem(OUTBOX_STORAGE_KEY);
     else store.setItem(OUTBOX_STORAGE_KEY, JSON.stringify(queue));
+    persisted = true;
   } catch {
-    /* quota plein : la file reste en mémoire et continue d'être rejouée */
+    /* La file reste en mémoire ; le store avertit avant toute fermeture. */
   }
 }
 
@@ -216,6 +234,7 @@ async function attempt(entry: OutboxEntry): Promise<void> {
       return;
     }
     entry.attempts += 1;
+    if (isTransientBackendFailure(error)) entry.attempts = Math.min(MAX_ATTEMPTS - 1, entry.attempts);
     if (entry.attempts >= MAX_ATTEMPTS) {
       drop(entry, error);
       return;
@@ -225,6 +244,7 @@ async function attempt(entry: OutboxEntry): Promise<void> {
     return;
   }
   if (!queue.includes(entry)) return;
+  replayed += 1;
   queue = queue.filter((item) => item !== entry);
   persist();
   notifyCount();
@@ -232,11 +252,12 @@ async function attempt(entry: OutboxEntry): Promise<void> {
 }
 
 async function drain(): Promise<void> {
-  if (running) return;
+  if (running || !listener || !navigator.onLine) return;
   running = true;
   try {
     const now = Date.now();
     for (const entry of queue.filter((item) => item.nextRetryAt <= now)) {
+      if (!listener || !navigator.onLine) break;
       if (!queue.includes(entry)) continue;
       if (entry.kind === "move" || entry.kind === "bulkMove") {
         const flags = pendingFlagWrite(entry);
@@ -258,7 +279,7 @@ function program(): void {
     window.clearTimeout(timer);
     timer = null;
   }
-  if (queue.length === 0 || listener === null) return;
+  if (queue.length === 0 || listener === null || !navigator.onLine) return;
   const next = Math.min(...queue.map((entry) => entry.nextRetryAt));
   timer = window.setTimeout(() => {
     timer = null;
@@ -294,25 +315,26 @@ function pendingFlagWrite(job: OutboxJob): OutboxEntry | undefined {
 }
 
 /** L'échec est rangé avant de libérer la prochaine écriture du dossier. */
-export async function sendOrQueue(job: OutboxJob, epoch: number): Promise<"sent" | "queued" | "stale" | "cancelled"> {
-  if (epoch !== generation) return "cancelled";
+export async function sendOrQueue(job: OutboxJob, epoch: number, owner?: string, offline = false): Promise<"sent" | "queued" | "stale" | "cancelled"> {
+  const cancelled = () => epoch !== generation || (owner !== undefined && activeOwners?.get(job.accountId) !== owner);
+  if (cancelled()) return "cancelled";
   if (!validGeneration(job.payload.uidvalidity)) return "stale";
-  if (pendingFlagWrite(job)) {
-    enqueue(job);
+  if (offline || !navigator.onLine || pendingFlagWrite(job)) {
+    enqueue(job, owner);
     return "queued";
   }
   try {
     await dispatch(job);
     return "sent";
   } catch (error) {
-    if (epoch !== generation) return "cancelled";
+    if (cancelled()) return "cancelled";
     if (error instanceof ApiError && error.status === 409) return "stale";
-    enqueue(job);
+    enqueue(job, owner);
     return "queued";
   }
 }
 
-export function enqueue(job: OutboxJob): void {
+export function enqueue(job: OutboxJob, owner?: string): void {
   if (isFlagJob(job)) {
     const replaced = jobUids(job);
     queue = queue.filter((item) => {
@@ -332,16 +354,34 @@ export function enqueue(job: OutboxJob): void {
   }
   queue = [
     ...queue,
-    { ...job, id: nextId(), attempts: 0, nextRetryAt: Date.now() + FIRST_DELAY } as OutboxEntry,
+    { ...job, owner, id: nextId(), attempts: 0, nextRetryAt: Date.now() + FIRST_DELAY } as OutboxEntry,
   ];
   persist();
   program();
   notifyCount();
 }
 
+/** Ne jamais adresser une opération à un compte recréé avec le même identifiant. */
+export function reconcileOutbox(owners: ReadonlyMap<string, string>): void {
+  activeOwners = owners;
+  const retained = queue.filter((entry) => entry.owner && entry.owner === owners.get(entry.accountId));
+  if (retained.length === queue.length) return;
+  queue = retained;
+  discardedLegacy = true;
+  persist();
+  notifyCount();
+}
+
+export function retryOutbox(): void {
+  for (const entry of queue) entry.nextRetryAt = 0;
+  program();
+}
+
 /** Démarre le processeur unique ; le retour arrête le rejeu (démontage du store). */
 export function startOutbox(next: OutboxListener, onDiscardLegacy?: () => void): () => void {
   listener = next;
+  window.addEventListener("online", retryOutbox);
+  window.addEventListener("lavande:app-resume", retryOutbox);
   if (discardedLegacy) {
     discardedLegacy = false;
     persist();
@@ -351,6 +391,8 @@ export function startOutbox(next: OutboxListener, onDiscardLegacy?: () => void):
   return () => {
     if (listener !== next) return;
     listener = null;
+    window.removeEventListener("online", retryOutbox);
+    window.removeEventListener("lavande:app-resume", retryOutbox);
     stopOutbox();
   };
 }
@@ -425,6 +467,7 @@ export function pendingFlagsOf(
 /** Vide la file sans rien envoyer. */
 export function discardOutbox(): void {
   generation += 1;
+  activeOwners = null;
   queue = [];
   persist();
   stopOutbox();

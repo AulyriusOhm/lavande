@@ -12,6 +12,10 @@ l'interface et l'API du démon.
 | `scripts/e2e/desktop.mjs` | scénarios de la coquille PC (`/?desktop`, 1440×900) |
 | `scripts/e2e/mobile.mjs` | scénarios de la coquille mobile (`/?app`, 390×844 tactile) |
 
+## Lecture hors ligne (scénario autonome)
+
+`node scripts/e2e/offline.mjs` lance Vite sur la boucle locale, port 1443, et Chromium dans deux profils isolés (PC et téléphone). Contrairement à la suite GreenMail, l’API mail est simulée : le test coupe ses réponses, recharge l’application, ouvre le corps conservé et vérifie que le passage en lu est transmis une seule fois après reconnexion, avec la bonne génération de dossier. Il ne valide ni le stockage du WebView Android ni le transport IMAP réel.
+
 ## Architecture du harnais
 
 ```

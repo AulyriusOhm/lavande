@@ -3,7 +3,9 @@ import { ALL_ACCOUNTS } from "@/lib/accounts";
 import type { Mail } from "@/lib/mail";
 import { activeMergedFolder, isFolderHidden, usePrefs } from "@/lib/prefs";
 import { ApiError, mailApi, errorText } from "@/lib/api";
-import { listCacheKey, readListCache, scheduleWriteListCache } from "@/lib/offline-cache";
+import { hydrateBodies, listCacheKey, readListCache, scheduleWriteListCache } from "@/lib/offline-cache";
+import { isTransientBackendFailure } from "@/lib/use-mailbox-recovery";
+import { outboxGeneration, replayRevision } from "@/lib/outbox";
 import { folderTargets, PREVIEW_PENDING, RECEPTION_ROLES, threadToMails } from "@/lib/mail-backend";
 import type { FolderRecord } from "@/lib/mail-backend";
 import { isComposeWindow } from "@/lib/compose-bus";
@@ -44,11 +46,6 @@ function pendingPreviews(mails: Mail[], attempted: Set<string>): PreviewGroup[] 
   return [...groups.values()];
 }
 
-/** Heure lisible de la dernière synchro servie depuis le cache hors-ligne. */
-function clockOf(at: number): string {
-  return new Date(at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
-}
-
 type Options = Pick<MailStoreValue,
   "mode" | "phase" | "account" | "mailAccounts" | "folder" | "folderPath" | "folderStructure" | "folderRecords"
 > & {
@@ -85,8 +82,9 @@ export function useMailList({
 
   // Une sonde de compte (Zimbra, par exemple) ne doit pas relancer la pagination du dossier ouvert.
   const unifiedAccounts = account === ALL_ACCOUNTS ? mailAccounts : null;
+  const accountAllowed = unifiedAccounts !== null || mailAccounts.some((entry) => entry.id === account);
   const targets = useMemo(() => {
-    if (mode !== "api" || !account) return [];
+    if (mode !== "api" || !account || !accountAllowed) return [];
     const loaded = folderTargets(
       folderRecords,
       unifiedAccounts ? unifiedAccounts.map((entry) => entry.id) : [account],
@@ -97,7 +95,7 @@ export function useMailList({
     return folder === "unified"
       ? loaded.filter((target) => !isFolderHidden(prefs.hiddenFolders, target.accountId, target.path))
       : loaded;
-  }, [mode, folderRecords, account, unifiedAccounts, folder, folderPath, prefs.hiddenFolders, prefs.mergedFolders]);
+  }, [mode, folderRecords, account, accountAllowed, unifiedAccounts, folder, folderPath, prefs.hiddenFolders, prefs.mergedFolders]);
 
   /** Priorité : `aiFolders` explicite, sinon dossier fusionné activé, sinon réception par défaut. */
   const aiTargets = useMemo(() => {
@@ -152,11 +150,13 @@ export function useMailList({
   }, [mode, phase, aiTargets, folderStructure, folderRecordIndex, revision]);
 
   useEffect(() => {
-    if (mode !== "api" || phase !== "ready" || isComposeWindow()) {
+    if (mode !== "api" || (phase !== "ready" && phase !== "offline") || isComposeWindow()) {
       finishListRefresh(false);
       return;
     }
     if (targets.length === 0) {
+      setOfflineAt(null);
+      setThreadsLoading(false);
       setMails([]);
       setHasMore(false);
       finishListRefresh(true);
@@ -165,33 +165,44 @@ export function useMailList({
     let cancelled = false;
     let succeeded = false;
     const fetchEpoch = mutationEpochRef.current;
+    const generation = outboxGeneration();
+    const replay = replayRevision();
     const previewRuns: { keys: string[]; done: boolean }[] = [];
     setThreadsLoading(true);
-    const cacheKey = listCacheKey(
-      prefs.environments.enabled ? `${activeEnvId}:${account}` : account,
-      folder,
-      folderPath,
-    );
+    const scopeFor = (id: string) => JSON.stringify([prefs.environments.enabled ? activeEnvId : null, id]);
+    const cacheKey = listCacheKey(scopeFor(account), folder, folderPath);
     // La clé « tous les comptes » reste la même quand un compte est désactivé.
     const readScopedCache = () => {
-      const cached = readListCache(cacheKey);
+      const cached = readListCache(cacheKey) ?? (folder === "inbox" && account !== ALL_ACCOUNTS
+        ? readListCache(listCacheKey(scopeFor(ALL_ACCOUNTS), "unified", null)) : null);
       if (!cached) return null;
       const allowed = new Set(targets.map(({ accountId, path }) => `${accountId}\u0000${path}`));
-      const mails = cached.mails.filter(({ source }) => {
-        if (!source) return false;
+      const mails = cached.mails.filter(({ account, source }) => {
+        if (!source || account !== source.accountId) return false;
         const path = `${source.accountId}\u0000${source.folderPath}`;
         const generation = folderRecordIndex.get(path)?.uidValidity;
         return allowed.has(path) && (!generation || source.uidValidity === generation);
       });
       if (mails.length === 0) return null;
-      return { at: cached.at, mails: filterPendingRemovals(mails, fetchEpoch) };
+      return { at: cached.at, mails: hydrateBodies(filterPendingRemovals(mails, fetchEpoch)) };
     };
     const listKey = JSON.stringify([cacheKey, targets]);
+    if (phase === "offline") {
+      lastCacheKeyRef.current = listKey;
+      const cached = readScopedCache();
+      setMails(cached?.mails ?? []);
+      setOfflineAt(cached?.at ?? null);
+      setHasMore(false);
+      setThreadsLoading(false);
+      finishListRefresh(false);
+      return;
+    }
     const key = `${revision}:${listKey}`;
     const previous = loadedPage.current;
     const append = previous?.key === key && previous.pages + 1 === pages;
     if (!append && lastCacheKeyRef.current !== listKey) {
       lastCacheKeyRef.current = listKey;
+      setOfflineAt(null);
       setMails(readScopedCache()?.mails ?? []);
     }
     const start = append ? pages - 1 : 0;
@@ -203,7 +214,8 @@ export function useMailList({
     );
     Promise.allSettled(requests)
       .then((results) => {
-        if (cancelled) return;
+        // Une écriture rejouée a retiré ses drapeaux optimistes et déclenché une nouvelle lecture.
+        if (cancelled || generation !== outboxGeneration() || replay !== replayRevision()) return;
         const loaded = results.flatMap((result) =>
           result.status === "fulfilled" ? [result.value] : [],
         );
@@ -216,11 +228,12 @@ export function useMailList({
           return;
         }
         if (loaded.length === 0 && failed) {
-          const cached = readScopedCache();
+          const cached = results.every((r) => r.status === "rejected" && isTransientBackendFailure(r.reason))
+            ? readScopedCache() : null;
           setMails(cached?.mails ?? []);
           setHasMore(false);
           setOfflineAt(cached?.at ?? null);
-          notify(cached ? `Hors-ligne · dernière synchro ${clockOf(cached.at)}` : errorText(failed.reason));
+          if (!cached) notify(errorText(failed.reason));
           return;
         }
         loadedPage.current = failed ? null : { key, pages };

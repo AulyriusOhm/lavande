@@ -186,12 +186,42 @@ describe("outbox · rejeu", () => {
     expect(onDone).toHaveBeenCalledWith(expect.objectContaining({ kind: "move" }), "sent");
   });
 
-  it("abandonne après le plafond de tentatives", async () => {
+  it("conserve les pannes réseau prolongées et court-circuite le délai au retour réseau", async () => {
+    const outbox = await fresh();
+    const move = vi.spyOn(outbox.mailApi, "move").mockRejectedValue(new outbox.ApiError("muet", "network", 0));
+    const stop = outbox.startOutbox(vi.fn());
+    outbox.enqueue(MOVE);
+    await vi.advanceTimersByTimeAsync(2 * 60 * 60_000);
+    expect(move.mock.calls.length).toBeGreaterThan(20);
+    expect(stored()).toHaveLength(1);
+    move.mockResolvedValue(undefined);
+    window.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(stored()).toHaveLength(0);
+    stop();
+  });
+
+  it("filtre par propriétaire au redémarrage avant tout envoi", async () => {
+    const initial = await fresh();
+    initial.enqueue(MOVE, "ancien");
+    initial.enqueue({ ...MOVE, accountId: "beta" }, "inchangé");
+    vi.resetModules();
+    const api = await import("@/lib/api");
+    const box = await import("@/lib/outbox");
+    const move = vi.spyOn(api.mailApi, "move").mockResolvedValue(undefined);
+    box.reconcileOutbox(new Map([["alpha", "nouveau"], ["beta", "inchangé"]]));
+    const stop = box.startOutbox(vi.fn());
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(move.mock.calls).toEqual([["beta", MOVE.payload]]);
+    stop();
+  });
+
+  it("abandonne après le plafond de tentatives hors panne réseau", async () => {
     const outbox = await fresh();
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const move = vi
       .spyOn(outbox.mailApi, "move")
-      .mockRejectedValue(new outbox.ApiError("muet", "network", 0));
+      .mockRejectedValue(new outbox.ApiError("erreur interne", "config", 500));
     const onDone = vi.fn();
 
     outbox.startOutbox(onDone);

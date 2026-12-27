@@ -5,7 +5,7 @@ import type { BackendPhase } from "@/lib/store";
 const BASE_DELAY_MS = 1_000;
 const MAX_DELAY_MS = 30_000;
 
-function isTransientBackendFailure(error: unknown): boolean {
+export function isTransientBackendFailure(error: unknown): boolean {
   if (!(error instanceof ApiError)) return false;
   return (
     error.kind === "network" ||

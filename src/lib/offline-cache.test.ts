@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Mail } from "@/lib/mail";
-import { listCacheKey, readListCache, scheduleWriteListCache } from "@/lib/offline-cache";
+import { hydrateBodies, listCacheKey, readListCache, rememberBodies, scheduleWriteListCache, setOfflineBodiesEnabled } from "@/lib/offline-cache";
 
 const mail = (uid: number): Mail => ({
   id: `alpha:INBOX:${uid}`,
@@ -42,6 +42,42 @@ describe("cache de lecture", () => {
     expect(cached?.mails[0].html).toBeUndefined();
     expect(cached?.mails[0].bodyFetched).toBe(false);
     expect(typeof cached?.at).toBe("number");
+  });
+
+  it("ne restitue le corps qu’après accord, pour le même compte, dossier et UIDVALIDITY", () => {
+    const source = { accountId: "alpha", folderPath: "INBOX", uid: 1, uidValidity: 7 };
+    const original = { ...mail(1), source };
+    const light = { ...original, body: [], html: undefined, bodyFetched: false };
+    rememberBodies([original]);
+    expect(localStorage.getItem("lavande.bodies.v1")).toBeNull();
+    setOfflineBodiesEnabled(true);
+    rememberBodies([original]);
+    expect(hydrateBodies([light])[0]).toEqual(original);
+    const others: Mail[] = [
+      { ...light, account: "beta", source: { ...source, accountId: "beta" } },
+      { ...light, source: { ...source, folderPath: "Sent" } },
+      { ...light, source: { ...source, uidValidity: 8 } },
+      { ...light, pgp: "encrypted" },
+    ];
+    expect(hydrateBodies(others)).toEqual(others);
+    setOfflineBodiesEnabled(false);
+    expect(localStorage.getItem("lavande.bodies.v1")).toBeNull();
+    setOfflineBodiesEnabled(true);
+    rememberBodies([{ ...original, pgp: "encrypted" }, { ...original, folder: "drafts" }, mail(2)]);
+    expect(localStorage.getItem("lavande.bodies.v1")).toBeNull();
+  });
+
+  it("borne les corps et ignore les messages trop volumineux sans évincer les petits", () => {
+    setOfflineBodiesEnabled(true);
+    const mails = Array.from({ length: 62 }, (_, uid) => ({
+      ...mail(uid), source: { ...mail(uid).source!, uidValidity: 3 },
+    }));
+    mails[0].body = ["a".repeat(260_000)];
+    rememberBodies(mails);
+    const saved = hydrateBodies(mails.map((m) => ({ ...m, body: [], bodyFetched: false })));
+    expect(saved.filter((m) => m.bodyFetched)).toHaveLength(60);
+    expect(saved[0].bodyFetched).toBe(false);
+    expect(saved[61].bodyFetched).toBe(false);
   });
 
   it("ignore une liste jamais vue", () => {

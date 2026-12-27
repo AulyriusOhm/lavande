@@ -58,6 +58,7 @@ import { useAiSettingsSource } from "@/components/ai-settings-source";
 import { CategoryManagerSheet, categoryColorStyle } from "@/components/category-manager-sheet";
 import { ContactsSyncRow } from "@/components/contacts-sync-row";
 import { TrustedWhitelistSection } from "@/components/trusted-whitelist";
+import { OfflineReadingSettings } from "@/components/offline-reading-settings";
 import { ImagesAllowedSection } from "@/components/images-allowed";
 import { EnvironmentsSettings } from "@/components/environments-settings";
 import { OAuthProviderSettings } from "@/components/oauth-provider-settings";
@@ -1324,6 +1325,7 @@ export function SettingsScreen({
                   ? "Préchargement coupé : le corps est relu à l'ouverture."
                   : `Le corps des ${decision.preloadBodyCount} mails les plus récents est chargé après la synchro : ouverture instantanée (0–${PRELOAD_BODY_MAX}).`}
               </p>
+              {!readOnly && <OfflineReadingSettings />}
             </Card>
           </BlurFade>
 

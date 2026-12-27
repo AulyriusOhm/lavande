@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { AlertTriangle, Loader2, Lock, RefreshCw, Trash2 } from "lucide-react";
+import { AlertTriangle, Loader2, Lock, RefreshCw, Trash2, WifiOff } from "lucide-react";
 import { motion } from "motion/react";
 import { useMailStore } from "@/lib/store";
 import { connectionMode } from "@/lib/connection";
@@ -11,8 +11,27 @@ import { cn } from "@/lib/utils";
 const SPRING = { type: "spring", stiffness: 320, damping: 32 } as const;
 
 export function BackendBanner({ variant = "mobile" }: { variant?: "mobile" | "desktop" }) {
-  const { phase, backendError, retryBackend, useDemo, mode } = useMailStore();
-  if (mode !== "api" || phase !== "offline") return null;
+  const { phase, backendError, retryBackend, useDemo, mode, offlineAt, refreshInbox, threadsLoading } = useMailStore();
+  if (mode !== "api") return null;
+  if ((phase === "ready" || phase === "offline") && offlineAt != null) {
+    const synced = new Date(offlineAt).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
+    return (
+      <div className="flex shrink-0 items-center justify-center gap-2 border-b border-line bg-surface-2 px-3 text-xs font-semibold text-ink-soft">
+        <WifiOff aria-hidden className="size-4 shrink-0" />
+        <p role="status">Courrier hors ligne · dernière synchro le {synced}</p>
+        <button
+          type="button"
+          disabled={threadsLoading}
+          onClick={phase === "offline" ? retryBackend : refreshInbox}
+          className="focus-ring inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-2 font-bold text-accent-ink disabled:opacity-60"
+        >
+          <RefreshCw aria-hidden className={cn("size-3.5", threadsLoading && "animate-spin")} />
+          Réessayer
+        </button>
+      </div>
+    );
+  }
+  if (phase !== "offline") return null;
 
   return (
     <div

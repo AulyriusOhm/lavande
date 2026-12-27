@@ -139,6 +139,7 @@ import { ZimbraFiltersPanel } from "@/components/zimbra-filters";
 import { ZimbraTagsPanel } from "@/components/zimbra-tags";
 import { hasZimbraAccount } from "@/lib/zimbra";
 import { TrustedWhitelistSection } from "@/components/trusted-whitelist";
+import { OfflineReadingSettings } from "@/components/offline-reading-settings";
 import { ImagesAllowedSection } from "@/components/images-allowed";
 import { DEFAULT_COPILOT_CLIENT_ID, copilotModels } from "@/lib/copilot";
 import { openExternal } from "@/lib/open-external";
@@ -2155,6 +2156,7 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: (options: PgpPanelO
                       ? "Préchargement coupé : le corps est relu à l'ouverture."
                       : `Le corps des ${decision.preloadBodyCount} mails les plus récents est chargé après la synchro : ouverture instantanée (0–${PRELOAD_BODY_MAX}).`}
                   </p>
+                  {!readOnly && <OfflineReadingSettings />}
                 </Surface>
               </Block>
 

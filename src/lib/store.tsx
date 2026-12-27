@@ -38,10 +38,11 @@ import { decisionDb } from "@/lib/decision-db";
 import { DEMO_DECISIONS_ON, DEMO_EXTRA_MAILS, DEMO_TOTP_ALERT } from "@/lib/demo-decisions";
 import { fromApiDecision } from "@/lib/triage";
 import { mailApi, errorText, waitForOAuthSession } from "@/lib/api";
-import type { ApiMessage, LiveEvent, NewAccount } from "@/lib/api";
+import type { ApiAccount, ApiMessage, LiveEvent, NewAccount } from "@/lib/api";
 import { outboxGeneration, type OutboxJob } from "@/lib/outbox";
 import { createRefreshGate } from "@/lib/mailbox-refresh";
-import { useMailboxRecovery } from "@/lib/use-mailbox-recovery";
+import { isTransientBackendFailure, useMailboxRecovery } from "@/lib/use-mailbox-recovery";
+import { clearListCache, hydrateBodies, mailboxOwnersMatch, readMailboxCache, rememberBodies, writeMailboxCache } from "@/lib/offline-cache";
 import {
   findNotificationMail,
   notificationLocator,
@@ -160,8 +161,16 @@ function bulkSummary(kind: BulkKind, count: number, definitive: number): string 
   return `${messages} déplacé${plural} vers la corbeille`;
 }
 
+function accessDenied(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const { status, kind } = error as { status?: unknown; kind?: unknown };
+  return status === 401 || status === 403 || kind === "auth" || kind === "oauth" || kind === "oauth_revoked";
+}
+
 function sameMessage(a: Mail, b: Mail): boolean {
-  return a.id === b.id && a.source?.uidValidity === b.source?.uidValidity;
+  return a.id === b.id && a.account === b.account && a.source?.accountId === b.source?.accountId &&
+    a.source?.folderPath === b.source?.folderPath && a.source?.uid === b.source?.uid &&
+    a.source?.uidValidity === b.source?.uidValidity;
 }
 
 function withBody(entry: Mail, fetched: Mail): Mail {
@@ -464,11 +473,18 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   const accountRef = useRef(account);
   accountRef.current = account;
 
+  const bootstrapRun = useRef(0);
   const bootstrap = useCallback(async () => {
-    setPhase("loading");
-    setBackendError(null);
+    const run = ++bootstrapRun.current;
+    const generation = outboxGeneration();
+    if (!accountRef.current) setPhase("loading");
+    let summaries: ApiAccount[] | undefined;
     try {
-      const { accounts: loaded, folders: records } = await loadMailbox();
+      summaries = await mailApi.accounts();
+      const mailbox = await loadMailbox(summaries);
+      if (run !== bootstrapRun.current || generation !== outboxGeneration()) return;
+      const { accounts: loaded, folders: records } = mailbox;
+      setBackendError(null);
       setAccounts(loaded);
       setFolderRecords(records);
       const expiring = loaded.find((entry) => entry.needsReauth);
@@ -495,10 +511,41 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       if (nextAccount === ALL_ACCOUNTS && current !== ALL_ACCOUNTS) setFolderState("unified");
       setPhase("ready");
     } catch (error) {
+      if (run !== bootstrapRun.current || generation !== outboxGeneration()) return;
+      if (accessDenied(error)) clearListCache();
+      let cached = isTransientBackendFailure(error) ? readMailboxCache() : null;
+      if (cached && summaries && !mailboxOwnersMatch(cached, summaries.map(toAccount))) {
+        clearListCache();
+        cached = null;
+      }
+      if (cached && !accountRef.current) {
+        setAccounts(cached.accounts);
+        setFolderRecords(cached.folders);
+        const unified = cached.accounts.length > 1;
+        setAccountState(unified ? ALL_ACCOUNTS : cached.accounts[0].id);
+        setFolderState(unified ? "unified" : "inbox");
+      } else if (!cached) {
+        setAccounts([]);
+        setFolderRecords([]);
+        setAccountState("");
+        setMails([]);
+        setOpenMail(null);
+        bodyCacheRef.current.clear();
+      }
       setBackendError(error);
       setPhase("offline");
     }
-  }, []);
+  }, [setFolderRecords]);
+
+  useEffect(() => {
+    if (mode !== "api" || (phase !== "ready" && phase !== "empty")) return;
+    const folders = folderStructure.filter((f) => accountMap.has(f.accountId));
+    if (writeMailboxCache(accounts, folders)) {
+      bodyCacheRef.current.clear();
+      setOpenMail(null);
+      setMails([]);
+    }
+  }, [accountMap, accounts, folderStructure, mode, phase]);
 
   useMailboxRecovery(mode === "api" ? phase : null, backendFailure, bootstrap);
 
@@ -563,7 +610,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
       if (requestListRefresh()) void refreshAccounts();
     };
     const onOnline = () => {
-      if (requestListRefresh()) void refreshAccounts();
+      if (requestListRefresh(true)) void refreshAccounts();
     };
     document.addEventListener("visibilitychange", onReturn);
     window.addEventListener("focus", onReturn);
@@ -829,6 +876,8 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   const retryBackend = useCallback(() => {
     if (mode === "api") void bootstrap();
   }, [bootstrap, mode]);
+
+  const { commit, commitAll } = useMailWrites({ mode, phase, accounts, notify, setOpenMail, setRevision });
 
   const {
     resetPaging, threadsLoading, offlineAt, pages, hasMore, loadMore, targets,
@@ -1118,11 +1167,9 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     [account, prefs.mergedFolders],
   );
 
-  const { commit, commitAll } = useMailWrites({ mode, notify, setOpenMail, setRevision });
-
   const {
     mapSearchResults, searchResults, searchMails, loadMoreSearch, searchHasMore,
-  } = useMailSearch({ mode, mailAccounts, folderRecords, notify });
+  } = useMailSearch({ mode, mailAccounts, folderRecords, notify, liveMails, offline: phase === "offline" || offlineAt !== null });
 
   const flagsFor = useCallback(
     (mail: Mail, next: { unread: boolean; starred: boolean }) => {
@@ -1427,16 +1474,30 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       const source = mail.source;
+      const generation = outboxGeneration();
+      const owner = accountById(source.accountId);
+      const fallback = () => {
+        const [saved] = hydrateBodies([mail]);
+        if (saved.bodyFetched) applyBody(saved);
+        else notify("Ce message n’est pas disponible hors ligne. Reconnecte-toi pour le charger.");
+      };
+      if (phase === "offline" || offlineAt !== null || !navigator.onLine) {
+        fallback();
+        return;
+      }
       setBodyFetching(mail.id);
       mailApi
         .message(source.accountId, source.folderPath, source.uid)
         .then((message) => {
+          if (generation !== outboxGeneration() || !mailAccountsLive.current.some((a) =>
+            a.id === source.accountId && a.email === owner?.email && a.provider === owner?.provider)) return;
           const fetched = messageToMail(message, folderRecords, folderRecordIndex);
           if (!sameMessage(mail, fetched)) {
             notify("Le dossier a changé. Actualise-le avant de rouvrir le message.");
             return;
           }
-          if (fetched.bodyFetched && fetched.pgp !== "encrypted") {
+          if (fetched.bodyFetched && fetched.pgp !== "encrypted" && mail.pgp !== "encrypted") {
+            rememberBodies([fetched]);
             const cache = bodyCacheRef.current;
             cache.delete(fetched.id);
             cache.set(fetched.id, fetched);
@@ -1447,10 +1508,14 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
           }
           applyBody(fetched);
         })
-        .catch((error: unknown) => notify(`Corps du message indisponible · ${errorText(error)}`))
+        .catch((error: unknown) => {
+          if (generation !== outboxGeneration()) return;
+          if (isTransientBackendFailure(error)) fallback();
+          else notify(`Corps du message indisponible · ${errorText(error)}`);
+        })
         .finally(() => setBodyFetching((current) => (current === mail.id ? null : current)));
     },
-    [folderRecordIndex, folderRecords, mode, notify, pgpPrefs],
+    [accountById, folderRecordIndex, folderRecords, mode, notify, offlineAt, pgpPrefs, phase],
   );
 
   const openMessage = useCallback(
@@ -1503,24 +1568,13 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
         folderRecordsLive.current.find(
           (record) => record.accountId === accountId && record.role === "inbox",
         )?.path ?? "INBOX";
-      const rejected = (error: unknown): boolean => {
-        if (!error || typeof error !== "object") return false;
-        const { status, kind } = error as { status?: unknown; kind?: unknown };
-        return (
-          status === 401 ||
-          status === 403 ||
-          kind === "auth" ||
-          kind === "oauth" ||
-          kind === "oauth_revoked"
-        );
-      };
       const attempt = async <T,>(load: () => Promise<T>): Promise<T | undefined> => {
         if (!allowed()) return;
         try {
           const value = await load();
           if (allowed()) return value;
         } catch (error) {
-          denied = rejected(error);
+          denied = accessDenied(error);
         }
       };
       const convert = (message: ApiMessage | null) =>
@@ -2131,6 +2185,9 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     mailApi
       .deleteAccount(target.id)
       .then(async () => {
+        clearListCache();
+        bodyCacheRef.current.clear();
+        setAccounts((current) => current.filter((entry) => entry.id !== target.id));
         notify(`Compte « ${target.label} » retiré`);
         setOpenMail(null);
         closeCompose();
@@ -2318,7 +2375,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
   const openMailGeneration = openMail?.source?.uidValidity;
   useEffect(() => {
     setFullThread(null);
-    if (mode !== "api" || !openMailId || !openMailThreadId || !openMailAccount) return;
+    if (mode !== "api" || phase !== "ready" || offlineAt !== null || !openMailId || !openMailThreadId || !openMailAccount) return;
     let cancelled = false;
     threadMails(openMailAccount, openMailThreadId, folderRecords)
       .then((mails) => {
@@ -2350,7 +2407,7 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [dispatchUnreadChange, folderRecords, mode, openMailAccount, openMailFolderPath, openMailGeneration, openMailId, openMailThreadId, revision]);
+  }, [dispatchUnreadChange, folderRecords, mode, offlineAt, phase, openMailAccount, openMailFolderPath, openMailGeneration, openMailId, openMailThreadId, revision]);
 
   const visibleMails = useMemo(() => {
     if (mode !== "demo") return mails;

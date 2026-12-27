@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { MAILS, mailMatches } from "@/lib/mail";
 import type { Mail } from "@/lib/mail";
 import { hasCriteria, mergeCriteria, parseSearchQuery } from "@/lib/search-query";
@@ -26,9 +26,11 @@ function orderSearchResults(mails: Mail[]): Mail[] {
 
 type Options = Pick<MailStoreValue, "mode" | "mailAccounts" | "folderRecords"> & {
   notify: Notify;
+  offline: boolean;
+  liveMails: React.RefObject<Mail[]>;
 };
 
-export function useMailSearch({ mode, mailAccounts, folderRecords, notify }: Options) {
+export function useMailSearch({ mode, mailAccounts, folderRecords, notify, offline, liveMails }: Options) {
   const [searchResults, setSearchResults] = useState<Mail[]>([]);
   const [searchHasMore, setSearchHasMore] = useState(false);
   const searchResultsRef = useRef<Mail[]>([]);
@@ -41,6 +43,14 @@ export function useMailSearch({ mode, mailAccounts, folderRecords, notify }: Opt
     searchResultsRef.current = next;
     setSearchResults(next);
   }, []);
+
+  const scope = JSON.stringify(mailAccounts.map(({ id, email }) => [id, email]));
+  useEffect(() => {
+    searchSeq.current += 1;
+    searchCriteria.current = null;
+    setSearchHasMore(false);
+    applySearchResults([]);
+  }, [scope, mode, offline, applySearchResults]);
 
   const mapSearchResults = useCallback((update: (mail: Mail) => Mail) => {
     if (searchResultsRef.current.length) applySearchResults(searchResultsRef.current.map(update));
@@ -89,9 +99,11 @@ export function useMailSearch({ mode, mailAccounts, folderRecords, notify }: Opt
         return [];
       }
 
-      if (mode !== "api") {
+      if (mode !== "api" || offline) {
         const visible = new Set(mailAccounts.map((entry) => entry.id));
-        const found = MAILS.filter(
+        const pool = mode === "api" ? liveMails.current : MAILS;
+        if (mode === "api") notify("Hors ligne · recherche limitée aux messages du dossier affiché");
+        const found = pool.filter(
           (mail) => visible.has(mail.account) && mailMatches(mail, criteria),
         );
         setSearchHasMore(false);
@@ -106,12 +118,12 @@ export function useMailSearch({ mode, mailAccounts, folderRecords, notify }: Opt
       applySearchResults(orderSearchResults(page.mails));
       return searchResultsRef.current;
     },
-    [applySearchResults, mailAccounts, mode, searchPage],
+    [applySearchResults, liveMails, mailAccounts, mode, notify, offline, searchPage],
   );
 
   const loadMoreSearch = useCallback(async (): Promise<Mail[]> => {
     const criteria = searchCriteria.current;
-    if (!criteria || mode !== "api") return searchResultsRef.current;
+    if (!criteria || mode !== "api" || offline) return searchResultsRef.current;
     const seq = searchSeq.current;
     const page = await searchPage(criteria, searchOffset.current);
     if (seq !== searchSeq.current) return searchResultsRef.current;
@@ -119,7 +131,7 @@ export function useMailSearch({ mode, mailAccounts, folderRecords, notify }: Opt
     setSearchHasMore(page.full);
     applySearchResults(orderSearchResults([...searchResultsRef.current, ...page.mails]));
     return searchResultsRef.current;
-  }, [applySearchResults, mode, searchPage]);
+  }, [applySearchResults, mode, offline, searchPage]);
 
   return {
     mapSearchResults, searchResults, searchMails, loadMoreSearch, searchHasMore,

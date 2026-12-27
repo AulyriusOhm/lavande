@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, fireEvent, renderHook, screen, waitFor } from "@testing-library/react";
+import { BackendBanner } from "@/components/backend-status";
 
 import type { ApiAccount, ApiFolder, ApiFolderRole, ApiMessage, ApiThread } from "@/lib/api";
 import { ApiError, mailApi } from "@/lib/api";
@@ -107,11 +108,14 @@ function mockBackend(options: Options = {}) {
   });
 }
 
-function mount() {
+function mount(banner?: "desktop" | "mobile") {
   const wrapper = ({ children }: { children: ReactNode }) => (
     <PrefsProvider>
       <PlanningProvider storage={createMemoryStorage()}>
-        <MailStoreProvider>{children}</MailStoreProvider>
+        <MailStoreProvider>
+          {banner && <BackendBanner variant={banner} />}
+          {children}
+        </MailStoreProvider>
       </PlanningProvider>
     </PrefsProvider>
   );
@@ -272,7 +276,7 @@ describe("mutation optimiste · outbox", () => {
 });
 
 describe("cache de lecture hors-ligne", () => {
-  it("sert la dernière liste vue quand le réseau manque au chargement", async () => {
+  it.each(["desktop", "mobile"] as const)("indique la copie locale et réessaie depuis le bandeau %s", async (variant) => {
     mockBackend();
     const online = mount();
     await waitFor(() => expect(online.result.current.mails).toHaveLength(2));
@@ -280,14 +284,35 @@ describe("cache de lecture hors-ligne", () => {
     online.unmount();
 
     mockBackend({ failThreads: true });
-    const { result } = mount();
+    const { result } = mount(variant);
 
     await waitFor(() => {
       expect(result.current.mails).toHaveLength(2);
       expect(typeof result.current.offlineAt).toBe("number");
     });
     expect(result.current.mails[0].subject).toBe("Sujet 1");
-    expect(result.current.notices.at(-1)?.message).toMatch(/^Hors-ligne · dernière synchro /);
+    expect(screen.getByRole("status").textContent).toContain("Courrier hors ligne");
+    mockBackend();
+    fireEvent.click(screen.getByRole("button", { name: "Réessayer" }));
+    await waitFor(() => expect(result.current.offlineAt).toBeNull());
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(result.current.mails).toHaveLength(2);
+  });
+
+  it("réessaie aussi la connexion aux comptes après un démarrage sans serveur", async () => {
+    mockBackend();
+    const online = mount();
+    await waitFor(() => expect(online.result.current.mails).toHaveLength(2));
+    online.unmount();
+    vi.stubGlobal("fetch", async () => { throw new TypeError("Failed to fetch"); });
+    const { result } = mount("mobile");
+    await screen.findByText(/Courrier hors ligne/);
+    expect(result.current.phase).toBe("offline");
+    mockBackend();
+    fireEvent.click(screen.getByRole("button", { name: "Réessayer" }));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+    expect(result.current.mails).toHaveLength(2);
   });
 
   it("prévient sans rien inventer quand aucune liste n'est en cache", async () => {

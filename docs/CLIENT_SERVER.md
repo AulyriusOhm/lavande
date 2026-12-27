@@ -200,7 +200,9 @@ Dans `LAVANDE_SERVER_DATA_DIR` (ex. `/var/lib/lavande-server`) :
 4. **Phase 4 — Déportation complète de l'IA** : clé LLM serveur, `/api/ai/chat` multi-providers, portage Rust de `summary`/`analyse`/`description-llm`, `ai_pipeline` + `summary_scheduler`.
 5. **Phase 5 — Adaptation Clients & Webmail** : `connection.ts`, adaptateurs front, Tauri conditionnel, Android UnifiedPush + `sync_bridge` remote, build Webmail + PWA.
 6. **Phase 6 — Déploiement sur CT 150 & Transition** : systemd, nginx `lavande.int.lanro.eu`, DNS, Authentik OIDC, tests prod, puis arrêt `lavande-sync` + PostgreSQL.
-7. **Phase 7 — Cache local optimiste & mode hors-ligne (v2)** : cache léger IndexedDB/SQLite + outbox optimiste avec retry exponentiel (sans rollback UI).
+7. **Phase 7 — Lecture hors ligne et actions différées (1.5.0)** : les applications PC et mobile retrouvent les dernières listes visitées après une panne réseau, y compris au redémarrage. La recherche hors ligne porte sur le dossier affiché. Les actions de lecture, étoile, déplacement et suppression restent en attente jusqu’à la reconnexion ; vérifiez la file avant de changer de serveur ou de déconnecter l’appareil, ce qui l’efface. Il ne s’agit pas d’une file d’envoi SMTP.
+
+   **Réglages → Synchronisation → Lire les mails hors ligne** conserve sur cet appareil les contenus chargés après activation. Limites : six listes de 200 messages maximum, jusqu’à 60 contenus selon leur taille et l’espace disponible. Pas de pièces jointes, de brouillons ni de corps PGP chiffrés ou déchiffrés. Le stockage de la vue applicative (`localStorage`) n’ajoute pas de chiffrement. Sur un appareil partagé, laissez cette option coupée. La désactivation efface les contenus de cette copie hors ligne, pas les aperçus des listes ni la base du démon. Le webmail ne propose pas cette option et exige une session valide.
 
 ---
 
