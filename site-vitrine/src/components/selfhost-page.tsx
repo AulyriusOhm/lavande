@@ -20,32 +20,41 @@ export function SelfhostPage() {
         </aside>
         <h2>Préparer la machine</h2>
         <p>
-          Prévoyez une machine Linux avec Docker Compose, un nom de domaine et un accès HTTPS. Un mini-PC chez
-          vous ou un VPS convient. SQLite, le cache et le coffre de secrets partagent le volume{" "}
+          Prévoyez une machine Linux avec Python 3.9 ou plus récent, Docker Engine 28+, Compose 2.24+ et Buildx.
+          Un nom de domaine n’est nécessaire que pour la mise en ligne. SQLite, le cache et le coffre de secrets partagent le volume{" "}
           <code>/data</code>. Sauvegardez ce volume avec sa clé et protégez l’accès à vos copies.
         </p>
-        <h2>Lancer le webmail</h2>
+        <h2>Démarrer en privé</h2>
         <p>
-          Depuis la racine des sources, copiez <code>docker/.env.example</code> dans <code>.env</code> et
-          remplacez le domaine de cet exemple par le vôtre :
+          Depuis la racine des sources, lancez ces commandes. Le premier visiteur peut créer le compte propriétaire :
+          ne rendez pas encore le serveur accessible sur Internet.
         </p>
+        <pre>{`python3 scripts/selfhost.py init
+python3 scripts/selfhost.py check
+python3 scripts/selfhost.py up`}</pre>
+        <p>
+          Sur la machine qui héberge Lavande, ouvrez <code>http://localhost:8795</code>. Pour un VPS, utilisez
+          le tunnel SSH décrit dans <code>docs/SELFHOST.md</code>. Créez votre compte propriétaire, activez la double
+          authentification, puis vérifiez la configuration avec <code>python3 scripts/selfhost.py doctor</code>.
+        </p>
+        <h2>Publier en HTTPS</h2>
+        <p>Dans <code>.env</code>, remplacez les deux valeurs suivantes en indiquant votre domaine :</p>
         <pre>{`LAVANDE_DOMAIN=mail.exemple.fr
 LAVANDE_MAIL_PUBLIC_URL=https://mail.exemple.fr`}</pre>
         <p>
           Pour laisser Caddy gérer les certificats, ouvrez les ports 80 et 443 sur votre machine et lancez :
         </p>
-        <pre>{`docker compose --profile caddy up -d
-docker compose ps`}</pre>
+        <pre>{`python3 scripts/selfhost.py up
+python3 scripts/selfhost.py caddy`}</pre>
         <p>
-          Si vous avez déjà un reverse proxy, utilisez <code>docker compose up -d</code>. Faites suivre le
+          Si vous avez déjà un reverse proxy, exécutez seulement la première commande. Bloquez l’accès public à <code>/auth/setup</code>. Faites suivre le
           trafic HTTPS vers <code>127.0.0.1:8795</code> et désactivez la mise en tampon pour le flux
           d’événements <code>/api/events</code>.
         </p>
         <h2>Connecter ses appareils</h2>
         <ol>
           <li>
-            Ouvrez votre webmail en HTTPS. Définissez le mot de passe maître, activez la double
-            authentification TOTP et ajoutez vos comptes mail.
+            Ouvrez votre webmail en HTTPS, vérifiez le certificat, reconnectez-vous et ajoutez vos comptes mail.
           </li>
           <li>
             Dans le webmail, ouvrez{" "}
