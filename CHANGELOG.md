@@ -20,6 +20,24 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [1.5.0] — 2026-12-27 — Ton courrier hors ligne et le suivi de tes rendez-vous
+
+Retrouve tes messages quand la connexion coupe et transforme tes rendez-vous en tâches de préparation ou de suivi.
+
+### Nouveautés
+- **Lecture hors ligne** — Dans Réglages → Synchronisation, active la conservation de tes messages sur ordinateur ou téléphone pour relire jusqu’à 60 mails sans réseau, hors pièces jointes et messages chiffrés.
+- **Recherche sans réseau** — Retrouve un message parmi ceux du dossier affiché, y compris dans les textes conservés sur l’appareil.
+- **Suivi depuis un mail** — Lorsque tu transformes un mail en rendez-vous, coche l’option de suivi pour demander aussi la création d’une tâche dans Planification.
+- **Tâches de rendez-vous** — Depuis l’agenda, prépare une réunion ou planifie son suivi en un geste. Lavande propose une échéance en évitant le week-end et garde le lien vers le mail d’origine.
+
+### Améliorations
+- **Reprise de la synchronisation** — Retrouve les dernières listes consultées au démarrage et le nombre d’actions en attente sur mobile. Les modifications en attente sont renvoyées au retour de la connexion.
+- **Installation sur ton serveur** — Un assistant vérifie la configuration du serveur et du webmail et t’aide à créer ton compte en privé avant la mise en ligne.
+- **Compatibilité des extensions** — La boutique et le serveur appliquent les mêmes contrôles aux informations et aux autorisations déclarées par les extensions.
+
+### Sécurité
+- **Copies locales** — La conservation du contenu des mails est désactivée par défaut. La désactiver efface les copies hors ligne de ces contenus sur l’appareil.
+
 ## [1.2.1] — 2026-12-26 — Mises à jour RPM sous Fedora 45
 
 Si Fedora refuse d’installer cette version faute de clé, suis les instructions de la page de téléchargement de Lavande. Une fois la 1.2.1 installée, Lavande prend en charge la clé pour les mises à jour suivantes.
