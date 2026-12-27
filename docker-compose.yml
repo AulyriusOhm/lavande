@@ -1,9 +1,9 @@
 # Lavande Server — déploiement auto-hébergé prêt à l'emploi.
 #
 # Démarrage rapide :
-#   cp docker/.env.example .env
-#   # Éditer .env (LAVANDE_DOMAIN / LAVANDE_MAIL_PUBLIC_URL)
-#   docker compose --profile caddy up -d
+#   python3 scripts/selfhost.py init
+#   python3 scripts/selfhost.py up
+#   Créer le propriétaire en privé AVANT toute publication (docs/SELFHOST.md).
 #
 # Profils optionnels cumulables :
 #   --profile caddy   Reverse proxy Caddy avec certificat HTTPS Let's Encrypt automatique
@@ -15,7 +15,6 @@ services:
     build: .
     # En production sans compilation locale, remplacez `build: .` par votre image publiée :
     # image: ghcr.io/votre-org/lavande-server:latest
-    container_name: lavande-server
     restart: unless-stopped
     env_file:
       - path: .env
@@ -53,7 +52,6 @@ services:
   # Reverse proxy HTTPS automatique (Let's Encrypt)
   caddy:
     image: caddy:2-alpine
-    container_name: lavande-caddy
     profiles: ["caddy"]
     restart: unless-stopped
     ports:
@@ -73,7 +71,6 @@ services:
   # Anti-spam multi-couches Rspamd + Valkey (optionnel)
   valkey:
     image: valkey/valkey:8-alpine
-    container_name: lavande-valkey
     profiles: ["rspamd"]
     restart: unless-stopped
     command: ["valkey-server", "--save", "60", "1", "--appendonly", "yes"]
@@ -82,7 +79,6 @@ services:
 
   rspamd:
     image: rspamd/rspamd:latest
-    container_name: lavande-rspamd
     profiles: ["rspamd"]
     restart: unless-stopped
     # L’adaptateur officiel ne contacte que 127.0.0.1. Ne publier aucun port Rspamd.
@@ -96,7 +92,6 @@ services:
   # Notifications push instantanées Android via UnifiedPush / ntfy (optionnel)
   ntfy:
     image: binwiederhier/ntfy:latest
-    container_name: lavande-ntfy
     profiles: ["ntfy"]
     restart: unless-stopped
     command: ["serve"]

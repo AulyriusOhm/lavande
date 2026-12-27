@@ -16,9 +16,6 @@ FROM rust:1-bookworm AS server-builder
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
-# src-tauri fait partie du workspace Cargo : on ne compile que lavande-server.
-COPY src-tauri/Cargo.toml ./src-tauri/Cargo.toml
-RUN mkdir -p src-tauri/src && echo 'fn main() {}' > src-tauri/src/main.rs
 RUN cargo build --release --locked -p lavande-server
 
 FROM debian:bookworm-slim AS runtime
@@ -27,7 +24,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 1000 --home-dir /data --shell /usr/sbin/nologin lavande \
     && mkdir -p /data /opt/lavande/webmail \
-    && chown -R lavande:lavande /data /opt/lavande
+    && chown lavande:lavande /data && chmod 700 /data
 
 COPY --from=server-builder /src/target/release/lavande-server /usr/local/bin/lavande-server
 COPY --from=webmail-builder /src/dist /opt/lavande/webmail

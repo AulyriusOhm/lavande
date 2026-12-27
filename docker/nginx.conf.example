@@ -18,6 +18,9 @@ server {
     add_header Referrer-Policy "strict-origin-when-cross-origin" always;
     add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http: https:; font-src 'self' data:; connect-src 'self'; frame-src 'self' about:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'" always;
 
+    # Réserver la création du propriétaire à la boucle locale.
+    location ^~ /auth/setup { return 403; }
+
     # Appairage sans session : limitation de débit contre la force brute sur le code court.
     location = /auth/pairing/redeem {
         limit_req zone=lavande_pairing burst=5 nodelay;

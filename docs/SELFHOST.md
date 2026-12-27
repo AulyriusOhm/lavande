@@ -2,58 +2,67 @@
 
 Lavande fonctionne en **mode autonome** (l'application PC ou Android parle directement à vos boîtes IMAP/SMTP), mais peut aussi tourner en **mode Client–Serveur** sur une machine à vous (NAS, mini-PC, Raspberry Pi, VPS).
 
-En mode serveur, une seule instance `lavande-server` veille 24h/24 sur vos boîtes, calcule vos résumés et suggestions IA une seule fois, peut filtrer le spam avec l’extension Anti-spam & phishing, met en cache vos calendriers et sert un **Webmail complet** auquel vos apps PC et Android s'appairent en un scan de QR code.
+Une instance `lavande-server` sert le webmail et l’API de vos appareils pour **un propriétaire** et plusieurs boîtes. Elle accède aux messages, mots de passe et clés privées. Choisissez un hôte de confiance, à jour, avec stockage local persistant. Ce n’est ni un serveur SMTP entrant, ni le projet historique `server/`.
 
 ---
 
 ## Prérequis
 
-- Une machine Linux avec **Docker** et **Docker Compose** (`docker compose version`).
-- Un **nom de domaine** pointant vers votre serveur (ex. `mail.exemple.fr`) pour obtenir automatiquement un certificat HTTPS Let's Encrypt avec Caddy — ou un accès LAN/VPN (WireGuard, Tailscale) avec votre propre reverse proxy.
-- **Aucune base externe requise** : tout vit dans un seul volume `/data` (SQLite WAL + coffre chiffré XChaCha20-Poly1305 dont la clé `secrets.key` est générée automatiquement au premier démarrage).
+- Linux, Git, Python 3.9+ (bibliothèque standard), curl, **Docker Engine local à jour** (28+ pour l’isolation des ports loopback), plugins **Compose ≥ 2.24** et Buildx. Les droits Docker donnent des privilèges élevés. N’utilisez pas de contexte distant.
+- La machine compile depuis les sources : accès sortant aux registres Docker, npm, crates.io et miroirs Debian, plusieurs Go libres et de la mémoire pour Rust. La première compilation peut être longue. Pas besoin de Node, Rust ou PostgreSQL sur l’hôte Docker.
+- Pour l’essai privé : port TCP 8795 libre sur `127.0.0.1`, aucun domaine nécessaire. Pour publier avec Caddy : DNS A/AAAA pointant vers cet hôte, TCP 80/443 libres et joignables (UDP 443 facultatif pour HTTP/3). Sinon, utilisez un proxy HTTPS existant, éventuellement sur VPN.
+
+```bash
+python3 --version
+docker version
+docker compose version
+docker buildx version
+df -h .
+```
 
 ---
 
-## 1. Démarrage rapide (5 minutes)
+## 1. Démarrage privé
 
 ```bash
 git clone https://git.lanro.eu/Roman/lavande.git
 cd lavande
 
-cp docker/.env.example .env
+python3 scripts/selfhost.py init    # crée .env en 0600, jamais d’écrasement
+python3 scripts/selfhost.py check   # contrôle la configuration résolue, sans démarrer
+python3 scripts/selfhost.py up      # construit et attend uniquement lavande
 ```
 
-Éditez `.env` et renseignez au minimum votre domaine :
+`Initialisation requise` est normal au premier démarrage. **Le premier visiteur peut créer le propriétaire.** N’activez pas encore de proxy, redirection de port ou tunnel public. Sur une machine partagée, limitez aussi l’accès des autres utilisateurs locaux. `up` ne coupe pas un proxy déjà actif. Pour un SSO exclusif, configurez le §6 et l’URL HTTPS du §2 **avant** `up`, sans créer de compte local.
+
+L’assistant utilise le fichier Compose fourni, sans surcharge, depuis la racine du dépôt. Gardez le même dossier et nom de projet Compose pour retrouver votre volume. Les variables exportées dans le shell priment sur `.env` : vérifiez l’URL annoncée par `check`. Ne faites pas `source .env` et ne partagez ni `.env`, ni `docker compose config` sans `-q` (secrets).
+
+---
+
+## 2. Premier lancement : mot de passe maître & TOTP 2FA
+
+1. Ouvrez `http://localhost:8795` sur l’hôte. Pour un VPS, lancez `ssh -N -L 127.0.0.1:8795:127.0.0.1:8795 utilisateur@serveur` sur votre PC et ouvrez cette même URL sur le PC.
+2. L'assistant de premier démarrage s'affiche automatiquement :
+   - Saisissez votre adresse e-mail et un **mot de passe maître** (10 caractères minimum, haché en Argon2id).
+   - Juste après la création, Lavande vous propose d'activer la **double authentification (TOTP)** : scannez le QR code avec Aegis, Ente Auth, Bitwarden, 1Password ou Google Authenticator, puis saisissez le code à 6 chiffres.
+3. Exécutez `python3 scripts/selfhost.py doctor` : il doit confirmer l’API, le webmail et la configuration de connexion. Il échoue si le propriétaire reste à créer. Pour un essai local, arrêtez-vous ici ; `docker compose stop lavande` conserve les données.
+
+### Publier en HTTPS
+
+Dans `.env`, remplacez ces deux valeurs ensemble, sans chemin ni barre finale :
 
 ```env
 LAVANDE_DOMAIN=mail.exemple.fr
 LAVANDE_MAIL_PUBLIC_URL=https://mail.exemple.fr
 ```
 
-Lancez Lavande avec Caddy (certificat HTTPS automatique sur les ports 80/443) :
-
 ```bash
-docker compose --profile caddy up -d
+python3 scripts/selfhost.py up      # applique l’URL HTTPS, réutilise le volume
+python3 scripts/selfhost.py caddy   # seulement pour le proxy fourni, après contrôle du propriétaire ou d’OIDC
+curl -fsS https://mail.exemple.fr/api/health
 ```
 
-> **Sans Caddy (reverse proxy existant ou test local)** : lancez simplement `docker compose up -d`. Le serveur écoute alors sur `127.0.0.1:8795` (modifiable via `LAVANDE_HOST_BIND` dans `.env`).
-
-Vérifiez que tout tourne :
-
-```bash
-docker compose ps
-curl -fsS http://127.0.0.1:8795/api/health
-```
-
----
-
-## 2. Premier lancement : mot de passe maître & TOTP 2FA
-
-1. Ouvrez `https://mail.exemple.fr` dans votre navigateur.
-2. L'assistant de premier démarrage s'affiche automatiquement :
-   - Saisissez votre adresse e-mail et un **mot de passe maître** (10 caractères minimum, haché en Argon2id).
-   - Juste après la création, Lavande vous propose d'activer la **double authentification (TOTP)** : scannez le QR code avec Aegis, Ente Auth, Bitwarden, 1Password ou Google Authenticator, puis saisissez le code à 6 chiffres.
-3. Ajoutez ensuite votre première boîte mail (IMAP/SMTP, Zimbra, ou OAuth2 Google/Microsoft).
+Avec un proxy existant, sautez `caddy` et appliquez le §5. Gardez `LAVANDE_HOST_BIND=127.0.0.1:8795` : jamais de HTTP brut sur le LAN. Les modèles Caddy et Nginx bloquent `/auth/setup` en façade. Reconnectez-vous via HTTPS (cookies `Secure`), vérifiez la connexion puis ajoutez vos boîtes. Ne contournez pas les erreurs de certificat.
 
 > Vous pouvez modifier votre mot de passe maître ou activer/désactiver la 2FA TOTP à tout moment dans **Réglages → Sécurité → Appareils connectés**.
 
@@ -63,12 +72,9 @@ curl -fsS http://127.0.0.1:8795/api/health
 
 Une fois connecté au Webmail :
 
-1. Ouvrez **Réglages → Sécurité → Appareils connectés** et cliquez sur **Ajouter un appareil**.
-2. Un **QR code** et un **code à 6 caractères** (valable 3 minutes, usage unique) s'affichent.
-3. Sur votre **application PC ou Android**, ouvrez **Réglages → Connexion serveur → Se connecter à un serveur Lavande** :
-   - Sur Android, scannez directement le QR code.
-   - Sur PC, renseignez `https://mail.exemple.fr` et saisissez le code à 6 caractères.
-4. L'appareil reçoit un jeton `lvd_…` stocké dans le trousseau système (ou Android Keystore) et bascule instantanément en mode serveur (0 connexion IMAP directe sur le téléphone, batterie préservée).
+1. Ouvrez **Réglages → Sécurité → Appareils connectés → Appairer un appareil**.
+2. Dans l’application PC ou Android, choisissez **Serveur Lavande** au premier lancement ou **Réglages → Application → Serveur**.
+3. Renseignez l’URL HTTPS et le code à six caractères du webmail (usage unique, trois minutes). Suivez l’assistant de migration s’il apparaît.
 
 Vous pouvez révoquer n'importe quel appareil en un clic depuis le Webmail : ses flux SSE temps réel sont coupés immédiatement.
 
@@ -76,7 +82,7 @@ Vous pouvez révoquer n'importe quel appareil en un clic depuis le Webmail : ses
 
 ## 4. Options recommandées (profils Docker Compose)
 
-Les profils sont cumulables librement :
+Après l’initialisation, les profils sont cumulables (omettez `--profile caddy` si vous avez votre propre proxy) :
 
 ```bash
 docker compose --profile caddy --profile rspamd --profile ntfy up -d
@@ -98,7 +104,7 @@ Pour des alertes instantanées (< 2 s, idéal pour les codes TOTP et mails urgen
    ```env
    LAVANDE_NTFY_URL=https://ntfy.exemple.fr
    ```
-3. Redémarrez `docker compose up -d`. Lavande n'envoie qu'un ping `wake` **sans aucun contenu** (ni sujet, ni expéditeur) ; l'application Android se réveille et va lire le résumé directement sur votre serveur Lavande.
+3. Réappliquez la commande Compose avec vos profils. Lavande n'envoie qu'un ping `wake` **sans aucun contenu** (ni sujet, ni expéditeur) ; l'application Android se réveille et va lire le résumé directement sur votre serveur Lavande.
 
 ---
 
@@ -133,11 +139,9 @@ Lorsque OIDC est actif, l'assistant de premier démarrage local est désactivé 
 
 ## 7. Comptes Gmail et Microsoft (OAuth2) en mode serveur
 
-En mode serveur, le retour OAuth2 pointe sur `https://mail.exemple.fr/api/oauth/callback`.
-Pour connecter un compte Gmail ou Outlook/Microsoft 365 depuis votre serveur privé :
-
-1. Créez un client OAuth2 dans la console Google Cloud (ou Entra ID / Azure pour Microsoft) en ajoutant `https://mail.exemple.fr/api/oauth/callback` dans les **Redirect URIs**.
-2. Ajoutez vos identifiants dans `.env` (`LAVANDE_MAIL_GOOGLE_CLIENT_ID` / `LAVANDE_MAIL_GOOGLE_CLIENT_SECRET` ou `LAVANDE_MAIL_MICROSOFT_CLIENT_ID`).
+- Google : créez un client **Application Web** avec l’URI exacte `https://mail.exemple.fr/api/oauth/callback`. Renseignez `LAVANDE_MAIL_GOOGLE_CLIENT_ID` et `LAVANDE_MAIL_GOOGLE_CLIENT_SECRET` dans `.env`, jamais dans des variables `VITE_*`.
+- Microsoft : validation par code d’appareil, sans URI de retour. Pour votre propre client public Entra, activez les flux de clients publics et indiquez `LAVANDE_MAIL_MICROSOFT_CLIENT_ID`.
+- Relancez `python3 scripts/selfhost.py up` après modification.
 
 ---
 
@@ -149,13 +153,17 @@ Toutes les données vivent dans le volume Docker `lavande_data` (`/data`) :
 - `mail.db` (index et cache des messages)
 - `secrets.enc` et `secrets.key` (coffre chiffré des mots de passe IMAP/OAuth/PGP)
 
+Le coffre et sa clé résident ensemble. Protégez **tout** le volume, y compris les bases SQLite non chiffrées et `daemon-token`. Avant une mise à jour, arrêtez la pile (`docker compose --profile '*' stop`), prenez un instantané cohérent du volume et conservez une copie chiffrée hors hôte avec `.env` protégé séparément. Testez la restauration hors ligne. **`docker compose down -v` détruit les volumes.**
+
 Vous pouvez également déclencher ou planifier des **sauvegardes chiffrées téléchargeables** directement depuis **Réglages → Sauvegarde & migration** dans le Webmail.
 
 ### Mises à jour
 
 ```bash
-git pull
-docker compose --profile caddy up -d --build
+git pull --ff-only
+python3 scripts/selfhost.py up
+python3 scripts/selfhost.py doctor
+python3 scripts/selfhost.py caddy  # si utilisé ; réactivez aussi vos profils du §4
 ```
 
 Les migrations SQLite de `mail.db` et `server.db` s'appliquent automatiquement au démarrage.
@@ -178,20 +186,43 @@ npm run build:webmail
 cargo build --release --locked -p lavande-server
 
 # 3. Démarrer le serveur (exemple local)
-mkdir -p /var/lib/lavande-server
+install -d -m 700 "$HOME/.local/share/lavande-server"
 LAVANDE_SERVER_BIND=127.0.0.1:8795 \
-LAVANDE_SERVER_DATA_DIR=/var/lib/lavande-server \
+LAVANDE_SERVER_DATA_DIR="$HOME/.local/share/lavande-server" \
 LAVANDE_SERVER_WEBMAIL_DIR="$PWD/dist" \
-LAVANDE_MAIL_PUBLIC_URL=https://mail.exemple.fr \
+LAVANDE_MAIL_PUBLIC_URL=http://localhost:8795 \
 LAVANDE_MAIL_SECRETS=file \
   ./target/release/lavande-server
 ```
 
-Placez ensuite un reverse proxy HTTPS (Caddy, Nginx via [`docker/nginx.conf.example`](../docker/nginx.conf.example) ou Traefik) devant `127.0.0.1:8795`.
+Utilisez un compte système dédié non privilégié. Créez le propriétaire en privé (§2), contrôlez `curl -fsS http://127.0.0.1:8795/auth/status` (`setup_required: false`, `local_enabled: true`), puis relancez avec `LAVANDE_MAIL_PUBLIC_URL=https://mail.exemple.fr` avant de placer le proxy HTTPS devant `127.0.0.1:8795`. En natif, exportez les variables dans le service : le binaire ne lit pas le `.env` Compose.
 
 ---
 
-## 10. `lavande-server` vs `lavande-sync` (`server/`)
+## 10. Diagnostic et essai jetable
+
+| Symptôme | Vérification |
+| --- | --- |
+| Compose refuse le fichier | `docker compose version`, `docker compose config -q`, puis `python3 scripts/selfhost.py check`. Utilisez le plugin, pas `docker-compose` v1. |
+| Compilation interrompue | Contrôlez Buildx, les accès réseau, `docker system df` et la mémoire. En cas de manque de RAM, réduisez le parallélisme de `cargo build` dans le Dockerfile (`-j 1`). |
+| Port occupé | `ss -ltn` ; adaptez le port de `LAVANDE_HOST_BIND` **et**, en local, celui de `LAVANDE_MAIL_PUBLIC_URL`, du navigateur et du tunnel. |
+| Service arrêté, 502 ou page vide | `docker compose ps -a`, `docker compose logs --tail=50 lavande`, `python3 scripts/selfhost.py doctor`. Vérifiez que `/api/health` annonce `mode: server` et `capabilities.webmail: true`. Pour un montage personnalisé, `/data` doit être inscriptible par l’UID 1000. |
+| Assistant inattendu après mise à jour | Coupez le proxy. Vérifiez le projet Compose, le volume et les paramètres OIDC avant toute création de compte. |
+| Boucle de connexion ou certificat absent | Comparez `public_url` à l’adresse HTTPS réelle, contrôlez DNS IPv4 **et** IPv6, ports et `docker compose --profile caddy logs --tail=50 caddy`. Testez depuis un autre réseau. Ne publiez pas de journaux non expurgés. |
+
+Depuis le dépôt, sans toucher à votre `.env`, aux volumes ou à une instance existante :
+
+```bash
+python3 -B scripts/test-selfhost.py  # Compose config uniquement, aucun conteneur
+# Facultatif : avec les prérequis natifs, dont npm ci déjà effectué
+npm run build:webmail -- --outDir target/selfhost/webmail
+cargo build --locked -p lavande-server
+python3 -B scripts/test-selfhost.py --native --webmail target/selfhost/webmail
+```
+
+L’essai natif lance un processus sur un port local libre, crée un propriétaire fictif, vérifie le cookie HTTPS et la persistance après redémarrage, puis supprime les données temporaires. Il ne valide ni DNS/TLS, ni fournisseur OIDC, ni messagerie réelle.
+
+## 11. `lavande-server` vs `lavande-sync` (`server/`)
 
 Le dépôt contient deux serveurs Rust distincts :
 

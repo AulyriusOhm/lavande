@@ -12,6 +12,11 @@
         -Server
     }
 
+    # Création du propriétaire uniquement via la boucle locale, jamais sur Internet.
+    handle /auth/setup* {
+        respond 403
+    }
+
     # Flux temps réel SSE : aucun buffering
     handle /api/events {
         reverse_proxy lavande:8795 {
