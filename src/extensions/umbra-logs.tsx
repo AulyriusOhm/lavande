@@ -61,7 +61,7 @@ export function AliasLogs({ session: { binding, invoke }, capabilities, children
   const selected = view?.section ?? "aliases";
   return (
     <>
-      <nav aria-label="Activité des alias" className="flex gap-1 rounded-2xl bg-surface-2 p-1">
+      <nav aria-label="Activité des alias" className="flex gap-1 border-b border-line @min-[32rem]:gap-5">
         {sections.map(({ id, label, Icon }) => (id !== "quarantine" || capabilities.quarantine) && (
           <button type="button" key={id} aria-pressed={id === selected} onClick={() => {
             if (id === selected) return;
@@ -69,8 +69,8 @@ export function AliasLogs({ session: { binding, invoke }, capabilities, children
             clear();
             setView(undefined);
             setConfirm(undefined);
-          }} className={cn("focus-ring flex min-h-11 min-w-0 flex-auto items-center justify-center gap-1.5 rounded-xl px-1 text-xs font-semibold",
-            selected === id ? "bg-surface text-accent shadow-sm" : "text-ink-soft hover:text-ink")}>
+          }} className={cn("focus-ring -mb-px flex min-h-11 min-w-0 flex-auto items-center justify-center gap-1.5 border-b-2 px-1 text-xs font-semibold @min-[32rem]:flex-none @min-[32rem]:px-3 @min-[32rem]:text-sm",
+            selected === id ? "border-accent text-accent" : "border-transparent text-ink-soft hover:text-ink")}>
             <Icon aria-hidden size={16} className="hidden shrink-0 @min-[21rem]:block" />{label}
           </button>
         ))}

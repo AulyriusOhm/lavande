@@ -83,6 +83,20 @@ async function open(result = fullPage) {
   return invoke;
 }
 
+it("copie uniquement l’adresse choisie sans contacter Umbra", async () => {
+  const invoke = await open();
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  try {
+    click(`Copier ${alias.email}`);
+    await screen.findByText("Adresse copiée.");
+    expect(writeText.mock.calls).toEqual([[alias.email]]);
+    expect(invoke).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("attend la confirmation distante de la suspension et conserve les actions du pilote en v2", async () => {
   const invoke = await open();
   let done!: () => void;

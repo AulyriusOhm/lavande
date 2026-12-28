@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AtSign, ChevronDown, MailPlus, Plus, RefreshCw, Search, Unplug, X } from "lucide-react";
+import { AtSign, ChevronDown, Copy, MailPlus, Plus, RefreshCw, Search, Unplug, X } from "lucide-react";
 import { Switch } from "@/components/ui/primitives";
 import { cn } from "@/lib/utils";
 import { danger, field, primary, secondary, subtle } from "./styles";
@@ -9,6 +9,8 @@ import { UmbraComposer } from "./umbra-compose";
 import { AliasDetails, CreateAlias } from "./umbra-editor";
 import { AliasLogs } from "./umbra-logs";
 import { useUmbraAction } from "./umbra-manager-action";
+
+const tones = ["bg-accent-soft text-accent-ink", "bg-teal-500/10 text-teal-800 dark:text-teal-300", "bg-amber-500/15 text-amber-800 dark:text-amber-300", "bg-sky-500/10 text-sky-800 dark:text-sky-300"];
 
 export function AliasManager({ session, advanced, initialPage, disconnect }: {
   session: UmbraSession;
@@ -58,27 +60,45 @@ export function AliasManager({ session, advanced, initialPage, disconnect }: {
 
   function row(alias: Alias) {
     const open = expanded === alias.id;
+    const initial = alias.email.slice(0, 1).toUpperCase();
     return (
-      <li key={alias.id} className="min-w-0 py-1">
-        <div className="flex items-center justify-between gap-2">
+      <li key={alias.id} className={cn("min-w-0", advanced ? "px-2 py-2 @min-[32rem]:px-4" : "py-1", open && "bg-accent-soft/30")}>
+        <div className="flex items-center justify-between gap-1 @min-[32rem]:gap-3">
           {advanced ? (
             <button type="button" aria-expanded={open} aria-label={`Détails de ${alias.email}`}
               className="focus-ring flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg py-1 text-left hover:text-accent"
               onClick={() => setExpanded(open ? undefined : alias.id)}>
-              <ChevronDown aria-hidden size={16} className={cn("shrink-0 text-accent transition-transform", open && "rotate-180")} />
-              <span className="min-w-0">
+              <span aria-hidden className={cn("mr-1 hidden size-10 shrink-0 place-items-center rounded-2xl font-brand text-lg @min-[26rem]:grid", alias.active ? tones[alias.email.charCodeAt(0) % tones.length] : "bg-surface-2 text-ink-muted")}>{initial}</span>
+              <span className="min-w-0 flex-1">
                 <bdi dir="ltr" className={cn("block font-semibold break-all", alias.active ? "text-ink" : "text-ink-muted")}>{alias.email}</bdi>
-                {!open && alias.description && <bdi className="block truncate text-xs text-ink-muted">{alias.description}</bdi>}
+                {!open && alias.description && <bdi className="mt-0.5 block truncate text-xs text-ink-muted">{alias.description}</bdi>}
+                {!alias.active && <span className="text-xs text-ink-muted @min-[36rem]:hidden">Suspendu</span>}
                 {!open && alias.active && advice(alias) && (
                   <span className="inline-block rounded-full bg-amber-500/10 px-2 text-xs font-semibold text-amber-800 dark:text-amber-300">À vérifier</span>
                 )}
               </span>
+              <ChevronDown aria-hidden size={15} className={cn("shrink-0 text-ink-muted transition-transform", open && "rotate-180")} />
             </button>
           ) : <span className="min-w-0 break-all text-ink">{alias.email}</span>}
+          {advanced && (
+            <>
+              <span className="hidden w-24 items-center justify-center gap-1.5 text-xs font-semibold text-ink-soft @min-[36rem]:flex">
+                <span className={cn("size-2 rounded-full", alias.active ? "bg-emerald-500" : "bg-ink-muted/60")} />
+                {alias.active ? "Actif" : "Suspendu"}
+              </span>
+              <button type="button" className={cn(subtle, "size-11 shrink-0 px-0 text-ink-soft")} title="Copier l’adresse"
+                aria-label={`Copier ${alias.email}`} onClick={() => run(async () => {
+                  if (!navigator.clipboard) throw new Error("Copie indisponible. Sélectionnez l’adresse pour la copier.");
+                  await navigator.clipboard.writeText(alias.email);
+                  return "Adresse copiée.";
+                })}><Copy aria-hidden size={16} /></button>
+            </>
+          )}
           {alias.active && capabilities?.compose && (
-            <button type="button" aria-label={`Écrire avec ${alias.email}`} title="Écrire avec cet alias" className={cn(subtle, "shrink-0")}
+            <button type="button" aria-label={`Écrire avec ${alias.email}`} title="Écrire avec cet alias" className={cn(subtle, "size-11 shrink-0 px-0")}
               onClick={() => setWriting(alias.id)}><MailPlus aria-hidden size={17} /></button>
           )}
+          {!alias.active && capabilities?.compose && <span aria-hidden className="hidden size-11 shrink-0 @min-[36rem]:block" />}
           <Switch checked={alias.active} disabled={busy || writing === alias.id} label={alias.email} onChange={(active) => toggle(alias, active)} />
         </div>
         {writing === alias.id && <UmbraComposer session={session} alias={alias} onClose={() => setWriting(undefined)} />}
@@ -93,15 +113,13 @@ export function AliasManager({ session, advanced, initialPage, disconnect }: {
 
   return (
     <div className="@container min-w-0 space-y-3">
-      <div className="flex items-center gap-2">
+      {disconnect && <div className="flex items-center gap-2">
         <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent"><AtSign aria-hidden size={18} /></span>
         <p className="min-w-0 flex-1 font-semibold break-all text-ink">{page && `${page.provider} · `}{destination}</p>
-        {disconnect && (
-          <button type="button" className={cn(danger, "shrink-0")} onClick={disconnect} title="Déconnecter et effacer le jeton">
-            <Unplug aria-hidden size={16} /><span className="sr-only @min-[32rem]:not-sr-only">Déconnecter et effacer le jeton</span>
-          </button>
-        )}
-      </div>
+        <button type="button" className={cn(danger, "shrink-0")} onClick={disconnect} title="Déconnecter et effacer le jeton">
+          <Unplug aria-hidden size={16} /><span className="sr-only @min-[32rem]:not-sr-only">Déconnecter et effacer le jeton</span>
+        </button>
+      </div>}
       {feedback}
       {!page && <button type="button" className={primary} onClick={() => load(1)}>Afficher les alias</button>}
       {creating && (
@@ -115,7 +133,7 @@ export function AliasManager({ session, advanced, initialPage, disconnect }: {
         <AliasLogs session={session} capabilities={capabilities}>
           <div className="flex flex-wrap gap-2">
             {advanced && (
-              <form role="search" className="flex min-w-0 flex-[1_1_13rem] gap-1" onSubmit={(event) => {
+              <form role="search" className="flex min-w-0 basis-full gap-1 @min-[28rem]:flex-1" onSubmit={(event) => {
                 event.preventDefault();
                 load(1, query.trim());
               }}>
@@ -128,7 +146,7 @@ export function AliasManager({ session, advanced, initialPage, disconnect }: {
               <RefreshCw aria-hidden size={16} /><span className={advanced ? "sr-only" : undefined}>Actualiser les alias</span>
             </button>
             {advanced && (
-              <button type="button" className={primary} onClick={() => { clear(); setCreating(true); setWriting(undefined); }}>
+              <button type="button" className={cn(primary, "flex-1 @min-[28rem]:flex-none")} onClick={() => { clear(); setCreating(true); setWriting(undefined); }}>
                 <Plus aria-hidden size={16} />Nouvel alias
               </button>
             )}
@@ -144,10 +162,10 @@ export function AliasManager({ session, advanced, initialPage, disconnect }: {
               <ul>{row(created)}</ul>
             </div>
           )}
+          {page.aliases.length > 0 && <ul className={cn("divide-y divide-line", advanced && "rounded-2xl border border-line bg-surface")}>{page.aliases.map(row)}</ul>}
           {page.aliases.length > 0 || created ? (
             <p className="text-xs text-ink-muted">Désactiver un alias interrompt le transfert de ses messages.</p>
-          ) : <p>{search ? "Aucun alias ne correspond à cette recherche." : "Aucun alias sur cette page."}</p>}
-          <ul className="divide-y divide-line">{page.aliases.map(row)}</ul>
+          ) : <p className="rounded-2xl border border-dashed border-line p-6 text-center">{search ? "Aucun alias ne correspond à cette recherche." : "Aucun alias sur cette page."}</p>}
           {(page.page > 1 || page.more) && (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <button type="button" className={secondary} disabled={page.page === 1} onClick={() => load(page.page - 1)}>Précédente</button>
@@ -157,6 +175,7 @@ export function AliasManager({ session, advanced, initialPage, disconnect }: {
           )}
         </AliasLogs>
       )}
+      {!disconnect && <p className="flex items-center gap-1.5 text-xs text-ink-muted"><AtSign aria-hidden size={14} />{destination}</p>}
     </div>
   );
 }
