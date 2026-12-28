@@ -20,6 +20,17 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [1.5.2] — 2026-12-28 — Un onglet Umbra plus sobre
+
+La liste des alias laisse plus de place à tes adresses et retrouve les arrondis de Lavande sur Android.
+
+### Améliorations
+- **Navigation Umbra** — Le bouton pour masquer l’onglet quitte la bannière. Tu peux toujours choisir de l’afficher dans les réglages de l’extension.
+- **Liste des alias** — Le rappel sur le transfert et l’adresse du serveur ne s’affichent plus sous la liste.
+
+### Correctifs
+- **Arrondis sur Android** — Le haut de l’onglet Umbra reprend les mêmes coins arrondis que les autres onglets sous la barre d’état.
+
 ## [1.5.1] — 2026-12-28 — L’activité de tes alias Umbra
 
 Retrouve tes alias et compare leur activité sans ouvrir chaque adresse.
