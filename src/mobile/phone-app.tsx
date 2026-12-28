@@ -778,7 +778,11 @@ export function PhoneLayout({ native, desktopView, onDesktopViewChange, onDialog
               )}
               {id === "extension" && extension && tab !== "settings" && (
                 <Deferred key={extension.sha256} when={tab === id}>
-                  <ExtensionScreen item={extension} />
+                  <div className="h-full bg-topbar-bg pt-2.5">
+                    <div className="mobile-app-sheet h-full overflow-hidden">
+                      <ExtensionScreen item={extension} />
+                    </div>
+                  </div>
                 </Deferred>
               )}
               {id === "settings" && (
