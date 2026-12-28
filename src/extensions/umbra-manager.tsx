@@ -169,9 +169,9 @@ export function AliasManager({ session, advanced, initialPage, disconnect }: {
             </div>
           )}
           {page.aliases.length > 0 && <ul className={cn("divide-y divide-line", advanced && "rounded-2xl border border-line bg-surface")}>{page.aliases.map(row)}</ul>}
-          {page.aliases.length > 0 || created ? (
-            <p className="text-xs text-ink-muted">Désactiver un alias interrompt le transfert de ses messages.</p>
-          ) : <p className="rounded-2xl border border-dashed border-line p-6 text-center">{search ? "Aucun alias ne correspond à cette recherche." : "Aucun alias sur cette page."}</p>}
+          {!visible.length && (
+            <p className="rounded-2xl border border-dashed border-line p-6 text-center">{search ? "Aucun alias ne correspond à cette recherche." : "Aucun alias sur cette page."}</p>
+          )}
           {(page.page > 1 || page.more) && (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <button type="button" className={secondary} disabled={page.page === 1} onClick={() => load(page.page - 1)}>Précédente</button>
@@ -181,7 +181,6 @@ export function AliasManager({ session, advanced, initialPage, disconnect }: {
           )}
         </AliasLogs>
       )}
-      {!disconnect && <p className="flex items-center gap-1.5 text-xs text-ink-muted"><AtSign aria-hidden size={14} />{destination}</p>}
     </div>
   );
 }

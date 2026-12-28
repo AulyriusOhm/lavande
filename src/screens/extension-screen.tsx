@@ -39,11 +39,11 @@ export default function ExtensionScreen({ item }: { item: Installed }) {
                 <h1 className="text-[22px] leading-tight font-extrabold tracking-[-0.035em] text-ink"><bdi>{name}</bdi></h1>
                 <p className="text-xs text-ink-muted">Extension · <bdi>{author}</bdi></p>
               </div>
+              <button type="button" className={subtle} title="Masquer l’onglet sans désactiver l’extension" onClick={() => setExtensionTab(null)}>
+                <PinOff aria-hidden size={17} /><span className="sr-only sm:not-sr-only">Masquer l’onglet</span>
+              </button>
             </>
           )}
-          <button type="button" className={umbra ? "focus-ring inline-flex size-11 items-center justify-center rounded-full bg-black/20 hover:bg-black/40" : subtle} title="Masquer l’onglet sans désactiver l’extension" onClick={() => setExtensionTab(null)}>
-            <PinOff aria-hidden size={17} /><span className={umbra ? "sr-only" : "sr-only sm:not-sr-only"}>Masquer l’onglet</span>
-          </button>
         </header>
         <div className={umbra ? "min-w-0" : card}>
           <PanelBoundary><NativePanel item={item} standalone /></PanelBoundary>
