@@ -20,6 +20,18 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [1.5.1] — 2026-12-28 — L’activité de tes alias Umbra
+
+Retrouve tes alias et compare leur activité sans ouvrir chaque adresse.
+
+### Nouveautés
+- **Statistiques Umbra** — Consulte les totaux des transferts, envois, réponses et blocages pour les alias affichés, selon les compteurs disponibles.
+- **Comparaison par alias** — Repère les adresses les plus utilisées grâce aux compteurs de transferts et d’envois, accompagnés de barres sur grand écran.
+- **Copie rapide** — Copie une adresse alias directement depuis la liste.
+
+### Améliorations
+- **Onglet Umbra** — Une nouvelle présentation distingue les alias actifs et suspendus sur ordinateur et téléphone.
+
 ## [1.5.0] — 2026-12-27 — Ton courrier hors ligne et le suivi de tes rendez-vous
 
 Retrouve tes messages quand la connexion coupe et transforme tes rendez-vous en tâches de préparation ou de suivi.
