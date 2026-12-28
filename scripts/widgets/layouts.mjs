@@ -29,13 +29,34 @@ function header(agenda, wide, title) {
   </LinearLayout>`;
 }
 
+function dateBadge(id) {
+  return text(id, 12, 'accent_ink', '', `${natural} ${pill} android:visibility="gone" android:layout_marginEnd="8dp"`);
+}
+
+function freeDay(wide) {
+  return `${root} android:paddingHorizontal="14dp" android:paddingTop="${wide ? 5 : 12}dp" android:paddingBottom="10dp">
+  ${header(true, wide, 'Agenda')}
+  <LinearLayout ${fill} ${flexibleHeight} ${center}>
+    ${text('day_number', 54, 'ink', '', `${natural} android:autoSizeTextType="uniform" android:autoSizeMinTextSize="20sp" android:autoSizeMaxTextSize="54sp"`)}
+    ${text('month', wide ? 25 : 21, 'accent_ink', '', `${flex} android:layout_marginStart="6dp" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="12sp" android:autoSizeMaxTextSize="${wide ? 25 : 21}sp"`)}
+  </LinearLayout>
+  ${wide ? `<ImageView ${fill} android:layout_height="1dp" android:background="@color/lavande_widget_line" />` : ''}
+  <LinearLayout android:id="@+id/free_footer" ${fill} ${wrap} ${center} android:paddingTop="${wide ? 7 : 2}dp">
+    <LinearLayout ${flex} ${wrap} ${column}>
+      ${text('title', 15)}${text('subtitle', 12, 'ink_soft', '', `${fill} android:layout_marginTop="2dp"`)}
+    </LinearLayout>
+    ${wide ? dateBadge('next_date') : ''}
+  </LinearLayout>
+</LinearLayout>`;
+}
+
 function compact(agenda, preview = false) {
   const sample = (mail, event) => preview ? (agenda ? event : mail) : '';
   return `${root} android:padding="12dp">
   ${header(agenda, false, agenda ? sample('', 'Mar. 12 mai') || 'Agenda' : 'Réception')}
   <LinearLayout ${fill} ${flexibleHeight} ${center}>
-    ${text('hero', agenda ? 38 : 46, 'ink', sample('7', '10:30'), `${natural} android:autoSizeTextType="uniform" android:autoSizeMinTextSize="14sp" android:autoSizeMaxTextSize="${agenda ? 38 : 46}sp" android:autoSizeStepGranularity="2sp"`)}
-    ${text('unit', 13, 'ink_soft', sample('non lus', ''), `${natural} android:layout_marginStart="6dp"`)}
+    ${text('hero', agenda ? 38 : 46, 'ink', sample('7', '10:30'), `${agenda ? flex : natural} android:autoSizeTextType="uniform" android:autoSizeMinTextSize="14sp" android:autoSizeMaxTextSize="${agenda ? 38 : 46}sp" android:autoSizeStepGranularity="2sp"`)}
+    ${agenda ? dateBadge('unit') : text('unit', 13, 'ink_soft', sample('non lus', ''), `${natural} android:layout_marginStart="6dp"`)}
   </LinearLayout>
   ${text('title', 15, 'ink', sample('Camille Roy', 'Point équipe'))}
   ${text('subtitle', 13, agenda ? 'accent_ink' : 'ink_soft', sample('Maquettes du site', 'Dans 20 min'), `${fill} android:layout_marginTop="2dp"`)}
@@ -43,7 +64,7 @@ function compact(agenda, preview = false) {
 }
 
 function row(n, agenda) {
-  const left = agenda ? `<LinearLayout android:layout_width="46dp" ${wrap} ${column}>
+  const left = agenda ? `${dateBadge(`date${n}`)}<LinearLayout android:layout_width="46dp" ${wrap} ${column}>
       ${text(`start${n}`, 15, 'accent_ink')}${text(`end${n}`, 12, 'ink_soft')}
     </LinearLayout>
     <ImageView android:id="@+id/tone${n}" android:layout_width="3dp" android:layout_height="34dp" android:layout_marginEnd="10dp" />`
@@ -109,6 +130,8 @@ export const widgetResources = {
   'layout/lavande_agenda_widget.xml': compact(true),
   'layout/lavande_mail_wide.xml': wide(false),
   'layout/lavande_agenda_wide.xml': wide(true),
+  'layout/lavande_agenda_free.xml': freeDay(false),
+  'layout/lavande_agenda_free_wide.xml': freeDay(true),
   'drawable/lavande_mail.xml': icon('M5,5H19Q22,5 22,8V16Q22,19 19,19H5Q2,19 2,16V8Q2,5 5,5ZM3,7L12,13L21,7'),
   'drawable/lavande_calendar.xml': icon('M6,5H18Q21,5 21,8V18Q21,21 18,21H6Q3,21 3,18V8Q3,5 6,5ZM7,3V7M17,3V7M3,10H21M8,15L10,17L15,13'),
   'drawable/lavande_pen.xml': icon('M4,16L16,4A2.83,2.83 0,0 1,20 8L8,20L3,21ZM14,6L18,10', 'surface'),

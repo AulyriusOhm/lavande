@@ -33,34 +33,7 @@ class LavandeAgendaWidgetProvider : LavandeHomeWidget() {
       val now = System.currentTimeMillis() / 1000
       val day = AgendaDay(summary, now)
       val active = updateWidgets(context, LavandeAgendaWidgetProvider::class.java) { wide ->
-        val layout = if (wide) R.layout.lavande_agenda_wide else R.layout.lavande_agenda_widget
-        RemoteViews(context.packageName, layout).apply {
-          setOnClickPendingIntent(R.id.widget_root, WidgetActions.open(context, "agenda", time = day.date))
-          setTextViewText(R.id.heading, day.heading(wide))
-          if (wide) {
-            setOnClickPendingIntent(R.id.create, WidgetActions.open(context, "create", time = day.date))
-            rows(day.events.size, day.badge)
-          }
-          val first = day.events.firstOrNull()
-          when {
-            summary == null -> message(wide, "Aucun calendrier", "Ouvrir Lavande")
-            day.next == null -> message(wide, "Rien de prévu", "Ouvrir l’agenda", format(day.date, "d"))
-            first == null -> {
-              val date = format(day.next.optLong("start"), "EEE d MMM · HH:mm")
-              message(wide, "Journée libre", if (wide) "$date · ${day.next.optString("title")}" else date, format(day.date, "d"))
-            }
-            wide -> day.events.forEachIndexed { index, event -> bindEvent(context, event, index == 0) }
-            else -> {
-              val start = first.optLong("start")
-              val status = when {
-                start <= now -> "Jusqu’à " + format(first.optLong("end"))
-                day.tomorrow -> first.optString("calendar").ifBlank { "Demain" }
-                else -> day.badge
-              }
-              message(false, first.optString("title"), status, if (start <= now) "En cours" else format(start))
-            }
-          }
-        }
+        render(context, day, wide)
       }
       if (active) {
         // Une alarme non réveillante pour toutes les instances, sans permission d'alarme exacte.
@@ -68,27 +41,89 @@ class LavandeAgendaWidgetProvider : LavandeHomeWidget() {
       }
     }
 
-    private fun RemoteViews.bindEvent(context: Context, event: JSONObject, first: Boolean) {
+    internal fun render(context: Context, day: AgendaDay, wide: Boolean): RemoteViews {
+      val layout = when {
+        day.free && wide -> R.layout.lavande_agenda_free_wide
+        day.free -> R.layout.lavande_agenda_free
+        wide -> R.layout.lavande_agenda_wide
+        else -> R.layout.lavande_agenda_widget
+      }
+      return RemoteViews(context.packageName, layout).apply {
+        setOnClickPendingIntent(R.id.widget_root, WidgetActions.open(context, "agenda", time = day.date))
+        setTextViewText(R.id.heading, day.heading(wide))
+        if (wide) {
+          setOnClickPendingIntent(R.id.create, WidgetActions.open(context, "create", time = day.date))
+          if (day.free) visible(R.id.badge, false) else rows(day.events.size, day.badge)
+        }
+        val first = day.events.firstOrNull()
+        when {
+          day.free -> bindFreeDay(context, day, wide)
+          first == null -> message(wide, "Aucun calendrier", "Ouvrir Lavande")
+          wide -> day.events.forEachIndexed { index, event -> bindEvent(context, event, index == 0, day.eventDate) }
+          else -> {
+            val start = first.optLong("start")
+            val ongoing = start <= day.now
+            val status = when {
+              ongoing -> "Jusqu’à " + format(first.optLong("end"))
+              day.tomorrow -> details(first)
+              else -> day.badge
+            }
+            message(false, first.optString("title"), status, if (ongoing) "En cours" else format(start))
+            visible(R.id.unit, day.tomorrow)
+            setTextViewText(R.id.unit, day.eventDate)
+          }
+        }
+      }
+    }
+
+    private fun RemoteViews.bindFreeDay(context: Context, day: AgendaDay, wide: Boolean) {
+      setTextViewText(R.id.day_number, format(day.now, "d"))
+      setTextViewText(R.id.month, format(day.now, if (wide) "MMMM" else "MMM"))
+      val next = day.next
+      if (wide) visible(R.id.next_date, next != null)
+      if (next == null) {
+        setTextViewText(R.id.title, "Rien de prévu")
+        setTextViewText(R.id.subtitle, "Profite de ta journée")
+        setOnClickPendingIntent(R.id.free_footer, WidgetActions.open(context, "agenda", time = day.date))
+        return
+      }
+      val start = next.optLong("start")
+      if (wide) {
+        setTextViewText(R.id.title, next.optString("title"))
+        setTextViewText(R.id.subtitle, details(next))
+        setTextViewText(R.id.next_date, format(start, "d MMM · HH:mm"))
+      } else {
+        setTextViewText(R.id.title, "Journée libre")
+        setTextViewText(R.id.subtitle, "Prochain RDV · " + format(start, "d MMM"))
+      }
+      setOnClickPendingIntent(R.id.free_footer, WidgetActions.open(context, "event", next.optString("id"), time = start))
+    }
+
+    private fun details(event: JSONObject) = listOf("calendar", "location").filterNot { event.isNull(it) }
+      .map { event.optString(it) }.filter { it.isNotBlank() }.joinToString(" · ")
+
+    private fun RemoteViews.bindEvent(context: Context, event: JSONObject, first: Boolean, date: String) {
       val start = event.optLong("start")
       val color = when (event.optInt("tone") % 5) {
         2 -> R.color.lavande_widget_cal_perso
         3 -> R.color.lavande_widget_cal_clients
         else -> R.color.lavande_widget_accent
       }
-      val meta = listOf("calendar", "location").filterNot { event.isNull(it) }
-        .map { event.optString(it) }.filter { it.isNotBlank() }.joinToString(" · ")
+      val dateId = if (first) R.id.date1 else R.id.date2
+      visible(dateId, date.isNotEmpty())
+      setTextViewText(dateId, date)
       setInt(if (first) R.id.tone1 else R.id.tone2, "setBackgroundColor", context.getColor(color))
       setTextViewText(if (first) R.id.start1 else R.id.start2, format(start))
       setTextViewText(if (first) R.id.end1 else R.id.end2, format(event.optLong("end")))
       setTextViewText(if (first) R.id.title1 else R.id.title2, event.optString("title"))
-      setTextViewText(if (first) R.id.subtitle1 else R.id.subtitle2, meta)
+      setTextViewText(if (first) R.id.subtitle1 else R.id.subtitle2, details(event))
       setOnClickPendingIntent(if (first) R.id.row1 else R.id.row2,
         WidgetActions.open(context, "event", event.optString("id"), time = start))
     }
   }
 }
 
-internal class AgendaDay(summary: JSONObject?, now: Long) {
+internal class AgendaDay(summary: JSONObject?, val now: Long) {
   private val calendar = Calendar.getInstance().apply {
     timeInMillis = now * 1000
     set(Calendar.HOUR_OF_DAY, 0)
@@ -106,25 +141,32 @@ internal class AgendaDay(summary: JSONObject?, now: Long) {
       .distinctBy { it.optString("id") to it.optLong("start") }
   }.filter { it.optLong("end") > now }.sortedBy { it.optLong("start") }
   val next = upcoming.firstOrNull()
-  val tomorrow = next != null && next.optLong("start") >= midnight
+  private val start = next?.optLong("start") ?: following
+  val tomorrow = start in midnight until following
+  val free = summary != null && start >= following
   val date = if (tomorrow) midnight else now
+  val eventDate = if (tomorrow) format(start, "d MMM") else ""
   val events = upcoming.takeWhile { it.optLong("start") < (if (tomorrow) following else midnight) }.take(2)
-  private val start = next?.optLong("start") ?: midnight
   private val minutes = (start - now + 59) / 60
   val badge = when {
-    tomorrow || next == null -> ""
+    start >= midnight -> ""
     start <= now -> "En cours"
     minutes < 60 -> "Dans $minutes min"
     else -> "Dans ${minutes / 60} h " + (minutes % 60).toString().padStart(2, '0')
   }
   val refreshAt = when {
-    next == null || tomorrow -> midnight
+    next == null || start >= midnight -> midnight
     start <= now -> minOf(midnight, next.optLong("end"))
     else -> minOf(start, now + 300)
   }
 
   fun heading(wide: Boolean): String {
-    if (tomorrow) return if (wide) "Demain · " + format(date, "d MMM") else "Demain"
-    return format(date, if (wide) "EEEE d MMM" else "EEE d MMM").replaceFirstChar { it.titlecase(Locale.FRANCE) }
+    val pattern = when {
+      free -> "EEEE"
+      wide && tomorrow -> "EEEE d MMMM"
+      wide -> "EEEE d MMM"
+      else -> "EEE d MMM"
+    }
+    return format(now, pattern).replaceFirstChar { it.titlecase(Locale.FRANCE) }
   }
 }

@@ -92,6 +92,24 @@ describe("glue Android des notifications (générateur sur un projet temporaire)
     }
   });
 
+  it("réserve la grande date aux jours libres et une date distincte à chaque rendez-vous du lendemain", () => {
+    const layout = (name: string) => readFileSync(
+      path.join(root, "src-tauri/gen/android/app/src/main/res/layout", `lavande_agenda_${name}.xml`), "utf8",
+    );
+    for (const name of ["free", "free_wide"]) {
+      const xml = layout(name);
+      for (const id of ["day_number", "month", "free_footer", "title", "subtitle"]) {
+        expect(xml).toContain(`@+id/${id}`);
+      }
+      expect(xml).not.toContain("@+id/row1");
+    }
+    expect(layout("free_wide")).toContain("@+id/next_date");
+    expect(layout("free_wide")).toContain("@+id/create");
+    expect(layout("wide")).toContain("@+id/date1");
+    expect(layout("wide")).toContain("@+id/date2");
+    expect(layout("widget")).toContain("@+id/unit");
+  });
+
   it("donne à chaque mail son contentIntent avec l'identité compte + message", () => {
     const worker = read("LavandeSyncWorker.kt");
     expect(worker).not.toContain("val open = contentIntent(context)");
