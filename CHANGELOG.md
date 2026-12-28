@@ -20,6 +20,17 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [1.5.4] — 2026-12-28 — La date du jour en grand dans le widget Agenda
+
+Sur Android, le widget Agenda garde la date du jour bien visible, même quand ton prochain rendez-vous est dans plusieurs semaines.
+
+### Améliorations
+- **Deux jours libres** — Si rien n’est prévu aujourd’hui ni demain, la date du jour s’affiche en grand. Le prochain rendez-vous reste indiqué en bas, ou le widget affiche « Rien de prévu » si l’agenda est vide.
+- **Rendez-vous du lendemain** — Après le dernier rendez-vous du jour, la date de demain apparaît à côté de chaque horaire sans remplacer celle d’aujourd’hui en haut du widget.
+
+### Correctifs
+- **Ouverture du bon jour** — Quand le prochain rendez-vous est lointain, touche la grande date pour ouvrir l’agenda d’aujourd’hui ou le rendez-vous en bas pour afficher sa fiche.
+
 ## [1.5.3] — 2026-12-28 — Le courrier et l’agenda sur ton écran d’accueil
 
 Les widgets Android s’adaptent à la place disponible et préparent ta journée du lendemain dès la fin du dernier rendez-vous.
