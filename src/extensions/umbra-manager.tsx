@@ -7,6 +7,7 @@ import { useAliasAdvice } from "./umbra-advice";
 import type { Alias, Page, UmbraSession } from "./umbra-api";
 import { UmbraComposer } from "./umbra-compose";
 import { AliasDetails, CreateAlias } from "./umbra-editor";
+import { AliasOverview, AliasTraffic } from "./umbra-stats";
 import { AliasLogs } from "./umbra-logs";
 import { useUmbraAction } from "./umbra-manager-action";
 
@@ -29,6 +30,9 @@ export function AliasManager({ session, advanced, initialPage, disconnect }: {
   const [writing, setWriting] = useState<string>();
   const { busy, run, clear, feedback } = useUmbraAction();
   const capabilities = advanced ? page?.capabilities : undefined;
+
+  const visible = page ? (created ? [created, ...page.aliases] : page.aliases) : [];
+  const maximum = visible.reduce((max, alias) => Math.max(max, alias.emails_forwarded ?? 0, alias.emails_sent ?? 0), 1);
 
   function load(number: number, term = search) {
     void run(async () => {
@@ -72,6 +76,7 @@ export function AliasManager({ session, advanced, initialPage, disconnect }: {
               <span className="min-w-0 flex-1">
                 <bdi dir="ltr" className={cn("block font-semibold break-all", alias.active ? "text-ink" : "text-ink-muted")}>{alias.email}</bdi>
                 {!open && alias.description && <bdi className="mt-0.5 block truncate text-xs text-ink-muted">{alias.description}</bdi>}
+                {!open && <AliasTraffic alias={alias} maximum={maximum} />}
                 {!alias.active && <span className="text-xs text-ink-muted @min-[36rem]:hidden">Suspendu</span>}
                 {!open && alias.active && advice(alias) && (
                   <span className="inline-block rounded-full bg-amber-500/10 px-2 text-xs font-semibold text-amber-800 dark:text-amber-300">À vérifier</span>
@@ -131,6 +136,7 @@ export function AliasManager({ session, advanced, initialPage, disconnect }: {
       )}
       {page && !creating && (
         <AliasLogs session={session} capabilities={capabilities}>
+          {advanced && <AliasOverview aliases={visible} filtered={!!search && !created} paginated={!!created || page.page > 1 || page.more} />}
           <div className="flex flex-wrap gap-2">
             {advanced && (
               <form role="search" className="flex min-w-0 basis-full gap-1 @min-[28rem]:flex-1" onSubmit={(event) => {

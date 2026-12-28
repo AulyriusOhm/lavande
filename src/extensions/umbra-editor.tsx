@@ -3,6 +3,7 @@ import { AtSign, Dices, Globe2, Plus, Save, Sparkles } from "lucide-react";
 import { Switch } from "@/components/ui/primitives";
 import { cn } from "@/lib/utils";
 import { field, primary, secondary, subtle } from "./styles";
+import { counters } from "./umbra-stats";
 import { AliasAdvice } from "./umbra-advice";
 import type { Alias, AliasFilter, Capabilities, UmbraSession } from "./umbra-api";
 import { useUmbraAction } from "./umbra-manager-action";
@@ -82,11 +83,6 @@ export function CreateAlias({ session: { binding, invoke }, onCreated, onCancel 
   );
 }
 
-const counters = [
-  ["emails_forwarded", "Transférés"], ["emails_blocked", "Bloqués"],
-  ["emails_replied", "Réponses"], ["emails_sent", "Envoyés"],
-] as const;
-
 type DetailsProps = {
   session: UmbraSession;
   alias: Alias;
@@ -109,7 +105,7 @@ function Details({ session, alias, capabilities, onChange, llmConfigured, action
   const { busy, run, clear, feedback } = action ?? localAction;
   const description = draft ?? alias.description ?? "";
   const changed = description.trim() !== (alias.description ?? "");
-  const stats = counters.filter(([key]) => alias[key] != null);
+  const stats = counters.filter(({ key }) => alias[key] != null);
   const target = { binding, id: alias.id };
 
   return (
@@ -117,7 +113,7 @@ function Details({ session, alias, capabilities, onChange, llmConfigured, action
       {!!stats.length && (
         <dl aria-label="Statistiques" className={cn("gap-2",
           stats.length === 4 ? "grid grid-cols-2 @min-[23rem]:grid-cols-4" : "flex flex-wrap")}>
-          {stats.map(([key, title]) => (
+          {stats.map(({ key, label: title }) => (
             <div key={key} className="flex min-w-0 flex-[1_1_5rem] flex-col-reverse rounded-xl bg-surface px-2 py-1.5 text-center">
               <dt className="text-xs text-ink-muted">{title}</dt>
               <dd className="text-base font-bold text-ink tabular-nums">{alias[key]?.toLocaleString("fr-FR")}</dd>

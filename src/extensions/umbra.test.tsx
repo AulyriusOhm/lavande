@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { ExtensionsSettings } from "./test-settings";
 import { AliasesPanel } from "./umbra";
@@ -82,6 +82,26 @@ async function open(result = fullPage) {
   expect(invoke.mock.calls).toEqual([["status", {}], ["list", { binding, page: 1 }]]);
   return invoke;
 }
+
+it("distingue les totaux de page, les valeurs absentes et les zéros", async () => {
+  const invoke = await open({ ...fullPage, more: true, aliases: [
+    { ...alias, emails_forwarded: 32, emails_sent: 5, emails_blocked: 0 },
+    { ...alias, id: "second", email: "second@example.org", active: false, emails_forwarded: 10, emails_blocked: 0 },
+  ] });
+  const overview = within(screen.getByRole("region", { name: "Vue d’ensemble" }));
+  expect(overview.getByText(/Alias de cette page/)).toBeTruthy();
+  expect(overview.getByText("42")).toBeTruthy();
+  expect(overview.getByText("0")).toBeTruthy();
+  expect(overview.getByText("Incomplet")).toBeTruthy();
+  expect(overview.queryByText("Réponses")).toBeNull();
+  expect(screen.getByTitle("Envoyés").textContent).toContain("5");
+  invoke.mockResolvedValueOnce(fullPage);
+  change("Rechercher un alias", "shop");
+  click("Rechercher");
+  await screen.findByText(/Résultats affichés/);
+  expect(overview.getByText("32")).toBeTruthy();
+  expect(overview.queryByText("Envoyés")).toBeNull();
+});
 
 it("copie uniquement l’adresse choisie sans contacter Umbra", async () => {
   const invoke = await open();
@@ -179,8 +199,9 @@ it("affiche les compteurs disponibles et modifie uniquement la description puis 
   invoke.mockResolvedValueOnce({ ...alias, description: "Services" }).mockResolvedValueOnce({ ...filter, rules: [{ id: 1 }] })
     .mockRejectedValueOnce(new Error("Filtre refusé")).mockResolvedValueOnce(next);
   click(`Détails de ${alias.email}`);
-  expect(screen.getByText("32")).toBeTruthy();
-  expect(screen.getByText("0")).toBeTruthy();
+  const details = within(screen.getByLabelText("Statistiques"));
+  expect(details.getByText("32")).toBeTruthy();
+  expect(details.getByText("0")).toBeTruthy();
   expect(screen.queryByText("Envoyés")).toBeNull();
   change("Description", " Services ");
   expect(invoke).toHaveBeenCalledTimes(2);
