@@ -68,6 +68,30 @@ describe("glue Android des notifications (générateur sur un projet temporaire)
     }
   });
 
+  it("fournit deux aperçus anonymes et une image de repli aux lanceurs Android", () => {
+    const main = path.join(root, "src-tauri/gen/android/app/src/main");
+    const res = (name: string) => readFileSync(path.join(main, "res", name), "utf8");
+    const manifest = readFileSync(path.join(main, "AndroidManifest.xml"), "utf8");
+    for (const [kind, widget, example] of [
+      ["mail", "lavande_widget", "Camille Roy"],
+      ["agenda", "lavande_agenda_widget", "Point équipe"],
+    ]) {
+      const info = res(`xml/${widget}_info.xml`);
+      const preview = `lavande_${kind}_preview`;
+      expect(info).toContain(`android:previewLayout="@layout/${preview}"`);
+      expect(info).toContain(`android:previewImage="@drawable/${preview}"`);
+      expect(manifest).toContain(`android:label="@string/lavande_${kind}_label"`);
+      expect(res(`layout/${preview}.xml`)).toContain(example);
+      expect(res(`layout/${widget}.xml`)).not.toContain(example);
+      expect(res(`layout/lavande_${kind}_wide.xml`)).toContain("@+id/row2");
+      const png = readFileSync(path.join(main, "res/drawable-nodpi", `${preview}.png`));
+      expect(png.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+    }
+    for (const variant of ["values-v31", "values-night-v31"]) {
+      expect(res(`${variant}/lavande_widget_colors.xml`)).toContain("@android:color/system_accent1_");
+    }
+  });
+
   it("donne à chaque mail son contentIntent avec l'identité compte + message", () => {
     const worker = read("LavandeSyncWorker.kt");
     expect(worker).not.toContain("val open = contentIntent(context)");

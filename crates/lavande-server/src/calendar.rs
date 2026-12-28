@@ -728,7 +728,7 @@ pub fn widget_event(source: &str, event: &ExternalEvent) -> Option<WidgetEvent> 
                 Some(end_time) => {
                     let end = instant(date, end_time, utc);
                     if end <= start {
-                        end + 86_400
+                        instant(date.succ_opt()?, end_time, utc)
                     } else {
                         end
                     }
@@ -741,10 +741,10 @@ pub fn widget_event(source: &str, event: &ExternalEvent) -> Option<WidgetEvent> 
         // Journée entière : de minuit local à minuit local.
         None => {
             let start = instant(date, NaiveTime::MIN, utc);
-            (start, start + 86_400)
+            (start, instant(date.succ_opt()?, NaiveTime::MIN, utc))
         }
     };
-    let id = match event
+    let mut id = match event
         .uid
         .as_deref()
         .map(str::trim)
@@ -759,6 +759,10 @@ pub fn widget_event(source: &str, event: &ExternalEvent) -> Option<WidgetEvent> 
             event.start.as_deref().unwrap_or("all-day")
         ),
     };
+    if let Some(occurrence) = event.recurrence_id.as_deref().filter(|id| !id.is_empty()) {
+        id.push('@');
+        id.push_str(occurrence);
+    }
     Some(WidgetEvent {
         id,
         title: event.title.clone(),

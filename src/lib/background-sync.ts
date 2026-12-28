@@ -73,21 +73,29 @@ export async function syncWidgetAgenda(
   calendars: CalendarDef[],
 ): Promise<void> {
   if (!backgroundSyncSupported()) return;
-  const widgetEvents = events.map((event) => ({
-    id: event.id,
-    title: event.title,
-    start: Math.floor(new Date(`${event.date}T${event.start}`).getTime() / 1000),
-    end: Math.floor(new Date(`${event.date}T${event.end}`).getTime() / 1000),
-    calendar: event.calendar ?? "",
-    tone: toneOfEvent(event, calendars),
-    location: event.location ?? null,
-  }));
+  const widgetEvents = events.flatMap((event) => {
+    // Comme le serveur : journée entière, durée implicite d'une heure ou fin le lendemain.
+    const start = new Date(`${event.date}T${event.start || "00:00"}`);
+    const end = event.start && event.end
+      ? new Date(`${event.date}T${event.end}`)
+      : new Date(start.getTime() + (event.start ? 3_600_000 : 0));
+    if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime())) return [];
+    if (end <= start) end.setDate(end.getDate() + 1);
+    return [{
+      id: event.id,
+      title: event.title,
+      start: Math.floor(start.getTime() / 1000),
+      end: Math.floor(end.getTime() / 1000),
+      calendar: event.calendar ?? "",
+      tone: toneOfEvent(event, calendars),
+      location: event.location ?? null,
+    }];
+  });
   const nowDate = new Date();
   const now = Math.floor(nowDate.getTime() / 1000);
-  const dayStart = Math.floor(
-    new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate()).getTime() / 1000,
-  );
-  const dayEnd = dayStart + 86400;
+  const midnight = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate());
+  const dayStart = midnight.getTime() / 1000;
+  const dayEnd = midnight.setDate(midnight.getDate() + 1) / 1000;
   const key = JSON.stringify(widgetEvents) + ":" + dayStart + ":" + Math.floor(now / 300);
   if (key === pushedAgenda) return;
   await call("set_widget_agenda_summary", { events: widgetEvents, now, dayStart, dayEnd });

@@ -89,6 +89,36 @@ describe("synchronisation de fond Android", () => {
     });
   });
 
+  it("transmet les créneaux de nuit et de demain, même au changement d'heure", async () => {
+    const { syncWidgetAgenda } = await load();
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-03-29T00:15:00"));
+      const seconds = (local: string) => new Date(local).getTime() / 1000;
+      const date = "2026-03-30";
+      await syncWidgetAgenda([
+        { id: "night", date: "2026-03-28", start: "23:00", end: "04:00", title: "Nuit" },
+        { id: "ics:pro:x@20260330", date, start: "", end: "", title: "Salon", location: "Lyon" },
+        { id: "late", date, start: "23:30", end: "", title: "Appel" },
+      ], []);
+      expect(invokeMock).toHaveBeenCalledWith("plugin:lavandebgsync|set_widget_agenda_summary", {
+        now: seconds("2026-03-29T00:15"),
+        dayStart: seconds("2026-03-29T00:00"),
+        dayEnd: seconds("2026-03-30T00:00"),
+        events: [
+          expect.objectContaining({ id: "night", end: seconds("2026-03-29T04:00") }),
+          expect.objectContaining({
+            id: "ics:pro:x@20260330", location: "Lyon",
+            start: seconds("2026-03-30T00:00"), end: seconds("2026-03-31T00:00"),
+          }),
+          expect.objectContaining({ id: "late", end: seconds("2026-03-31T00:30") }),
+        ],
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("repousse l'agenda du widget à chaque tranche de 5 minutes", async () => {
     const { useWidgetAgendaSync } = await load();
     const { renderHook, act } = await import("@testing-library/react");

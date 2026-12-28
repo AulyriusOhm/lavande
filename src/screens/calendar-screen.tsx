@@ -12,8 +12,6 @@ import {
 } from "lucide-react";
 import { longDate, type CalendarEvent } from "@/lib/calendar";
 import {
-  CURRENT_MONTH,
-  CURRENT_YEAR,
   TODAY_ISO,
   WEEKDAYS,
   capitalizeFirst,
@@ -111,6 +109,7 @@ export function CalendarScreen({
   onDismissSuggestion,
   onOpenEvent,
   initialDate = TODAY_ISO,
+  selectedDate,
   onSelectedDateChange,
   suggestions = [],
 }: {
@@ -121,17 +120,17 @@ export function CalendarScreen({
   onDismissSuggestion?: (suggestion: MailSuggestion) => void;
   onOpenEvent?: (event: CalendarEvent) => void;
   initialDate?: string;
+  selectedDate?: string;
   onSelectedDateChange?: (date: string) => void;
   suggestions?: MailSuggestion[];
 }) {
   const [calendars] = useCalendars();
-  const [view, setView] = useState(() => ({
-    year: Number(initialDate.slice(0, 4)), month: Number(initialDate.slice(5, 7)) - 1,
-  }));
-  const [selected, setSelected] = useState(initialDate);
+  const [localDate, setSelected] = useState(initialDate);
+  const selected = selectedDate ?? localDate;
+  const view = { year: Number(selected.slice(0, 4)), month: Number(selected.slice(5, 7)) - 1 };
 
   const pick = (date: string) => {
-    setSelected(date);
+    if (selectedDate === undefined) setSelected(date);
     onSelectedDateChange?.(date);
   };
 
@@ -158,12 +157,10 @@ export function CalendarScreen({
     const year = next.getFullYear();
     const month = next.getMonth();
     const day = Math.min(Number(selected.slice(8)), daysInMonth(year, month));
-    setView({ year, month });
     pick(isoDay(year, month, day));
   };
 
   const goToday = () => {
-    setView({ year: CURRENT_YEAR, month: CURRENT_MONTH });
     pick(TODAY_ISO);
   };
 

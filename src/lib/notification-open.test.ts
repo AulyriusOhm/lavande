@@ -4,6 +4,7 @@ import type { Mail } from "@/lib/mail";
 import {
   consumePendingNotificationOpen,
   findNotificationMail,
+  findWidgetEvent,
   notificationTargetFromLiveMail,
   parseNotificationOpen,
   pickNotificationMessage,
@@ -172,6 +173,35 @@ describe("validation de la cible d'ouverture", () => {
     ).toBeNull();
   });
 
+
+  it("rapproche une occurrence serveur seulement si le nom, l’UID et le créneau sont uniques", () => {
+    const event = {
+      id: "caldav:work:urn:uid@20310317", external: true, calendar: "Pro: Paris",
+      date: "2031-03-17", start: "14:35", end: "15:35", title: "Atelier",
+    };
+    const time = new Date(2031, 2, 17, 14, 35).getTime() / 1000;
+    const target = { kind: "event", id: "Pro: Paris:urn:uid@20310317", time } as const;
+    expect(findWidgetEvent([event], target)).toBe(event);
+    expect(findWidgetEvent([event], { ...target, time: time + 60 })).toBeUndefined();
+    expect(findWidgetEvent([event], { ...target, id: "Pro: Paris:urn:uid" })).toBeUndefined();
+    expect(findWidgetEvent([{ ...event, calendar: "Autre" }], target)).toBeUndefined();
+    expect(findWidgetEvent([event, { ...event, id: "ics:other:urn:uid@20310317" }], target)).toBeUndefined();
+    const indexed = { ...event, id: "ics:work:#3" };
+    expect(findWidgetEvent([indexed], { ...target, id: "Pro: Paris:2031-03-17:14:35" })).toBe(indexed);
+    const day = { ...indexed, start: "", end: "" };
+    expect(findWidgetEvent([day], {
+      kind: "event", id: "Pro: Paris:2031-03-17:all-day", time: new Date(2031, 2, 17).getTime() / 1000,
+    })).toBe(day);
+  });
+
+  it("valide les identifiants et les secondes Unix du widget", () => {
+    expect(parseNotificationOpen({ kind: "agenda" })).toEqual({ kind: "agenda", time: 0 });
+    expect(parseNotificationOpen({ kind: "event", id: " " })).toBeNull();
+    expect(parseNotificationOpen({ kind: "event", id: "x".repeat(513) })).toBeNull();
+    for (const time of [-1, 0.1, "123", null, 1_800_000_000_000]) {
+      expect(parseNotificationOpen({ kind: "create", time })).toBeNull();
+    }
+  });
 
   it("refuse les charges incomplètes, forgées ou hors bornes", () => {
     expect(parseNotificationOpen(null)).toBeNull();

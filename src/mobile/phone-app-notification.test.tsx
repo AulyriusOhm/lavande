@@ -3,10 +3,11 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { mailApi, type ApiAccount, type ApiFolder, type ApiMessage, type ApiThread } from "@/lib/api";
 import { PhoneApp } from "@/mobile/phone-app";
 import { MailStoreProvider } from "@/lib/store";
-import { PlanningProvider } from "@/lib/planning-store";
+import { PlanningProvider, usePlanning } from "@/lib/planning-store";
 import { PrefsProvider } from "@/lib/prefs";
 import { ThemeProvider } from "@/lib/theme";
 import { createMemoryStorage } from "@/lib/sync/storage";
+import { isoDate } from "@/lib/tasks";
 import { NOTIFICATION_OPEN_EVENT } from "@/lib/notification-open";
 
 const invokeMock = vi.hoisted(() => vi.fn());
@@ -135,11 +136,21 @@ function mockBackend() {
 
 let pendingPayloads: unknown[] = [];
 
-function mount() {
+const widgetTime = new Date(2031, 2, 17, 14, 35).getTime() / 1000;
+
+function CalendarSync() {
+  const { setEvents } = usePlanning();
+  return <button onClick={() => setEvents([{
+    id: "rdv-1", title: "Atelier widget", date: "2031-03-17", start: "14:35", end: "15:35",
+  }])}>Synchroniser le rendez-vous</button>;
+}
+
+function mount(syncCalendar = false) {
   return render(
     <PrefsProvider>
       <ThemeProvider>
         <PlanningProvider storage={createMemoryStorage()}>
+          {syncCalendar && <CalendarSync />}
           <MailStoreProvider>
             <PhoneApp />
           </MailStoreProvider>
@@ -176,6 +187,66 @@ afterEach(() => {
 });
 
 describe("ouverture depuis une notification Android dans PhoneApp", () => {
+  it("ouvre un fil du widget sans Message-ID", async () => {
+    pendingPayloads = [{ kind: "mail", account: ALPHA, threadId: "t9" }];
+    mount();
+    await waitFor(() => expect(document.body.textContent).toContain("Corps du message ciblé"));
+  });
+
+  it("ouvre la rédaction puis le jour local de l’agenda à chaud", async () => {
+    pendingPayloads = [{ kind: "compose" }];
+    mount();
+    await screen.findByPlaceholderText("Objet du message");
+    pendingPayloads = [{ kind: "agenda", time: widgetTime }];
+    window.dispatchEvent(new Event(NOTIFICATION_OPEN_EVENT));
+    await waitFor(() => expect(document.querySelector('[aria-current="page"]')?.getAttribute("aria-label")).toBe("Agenda"));
+    expect(document.querySelector('button[aria-pressed="true"][aria-label*="mars"]')?.textContent).toContain("17");
+    expect(document.body.textContent).toContain("2031");
+  });
+
+  it("interprète minuit local demain comme un jour pour l’agenda et la création", async () => {
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    tomorrow.setHours(0, 0, 0, 0);
+    const time = tomorrow.getTime() / 1000;
+    pendingPayloads = [{ kind: "agenda", time }];
+    mount();
+    await waitFor(() => expect(document.querySelector('[aria-current="page"]')?.getAttribute("aria-label")).toBe("Agenda"));
+    expect(document.querySelector('button[aria-pressed="true"][aria-label]')?.textContent).toBe(String(tomorrow.getDate()));
+    pendingPayloads = [{ kind: "create", time }];
+    window.dispatchEvent(new Event(NOTIFICATION_OPEN_EVENT));
+    await screen.findByPlaceholderText("Titre du rendez-vous");
+    expect(document.querySelector("#event-date")).toHaveProperty("value", isoDate(tomorrow));
+    expect(screen.getByLabelText("Heure de début")).toHaveProperty("value", "10:00");
+  });
+
+  it("ouvre la création à l’heure locale du widget", async () => {
+    pendingPayloads = [{ kind: "create", time: widgetTime }];
+    mount();
+    await screen.findByPlaceholderText("Titre du rendez-vous");
+    expect(screen.getByLabelText("Heure de début")).toHaveProperty("value", "14:35");
+  });
+
+  it("attend le rendez-vous synchronisé avant d’ouvrir son détail", async () => {
+    pendingPayloads = [{ kind: "event", id: "rdv-1", time: widgetTime }];
+    mount(true);
+    await waitFor(() => expect(document.body.textContent).toContain("2031"));
+    fireEvent.click(screen.getByText("Synchroniser le rendez-vous"));
+    expect((await screen.findByLabelText("Détail du rendez-vous")).textContent).toContain("Atelier widget");
+  });
+
+  it("un second toucher change le mois déjà monté et annule le détail en attente", async () => {
+    pendingPayloads = [{ kind: "event", id: "rdv-1", time: widgetTime }];
+    mount(true);
+    await waitFor(() => expect(document.body.textContent).toContain("2031"));
+    pendingPayloads = [{ kind: "agenda", time: new Date(2032, 4, 12).getTime() / 1000 }];
+    window.dispatchEvent(new Event(NOTIFICATION_OPEN_EVENT));
+    await waitFor(() => expect(document.body.textContent).toContain("2032"));
+    fireEvent.click(screen.getByText("Synchroniser le rendez-vous"));
+    expect(screen.queryByLabelText("Détail du rendez-vous")).toBeNull();
+    expect(document.querySelector('button[aria-pressed="true"][aria-label*="mai"]')?.textContent).toBe("12");
+  });
+
   it("ouvre le bon message au lancement à froid, même absent de la liste en cache", async () => {
     pendingPayloads = [
       { kind: "mail", account: ALPHA, messageId: "<m9@x>", threadId: "t9" },

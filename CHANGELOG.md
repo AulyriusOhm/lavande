@@ -20,6 +20,20 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [1.5.3] — 2026-12-28 — Le courrier et l’agenda sur ton écran d’accueil
+
+Les widgets Android s’adaptent à la place disponible et préparent ta journée du lendemain dès la fin du dernier rendez-vous.
+
+### Nouveautés
+- **Raccourcis sur l’écran d’accueil** — Agrandis tes widgets pour ouvrir un message ou un rendez-vous, écrire un mail ou créer un événement sans passer par les menus.
+- **Le programme de demain** — L’agenda garde les rendez-vous en cours et ceux de ce soir, puis affiche ceux de demain quand ta journée est terminée.
+
+### Améliorations
+- **Widgets plus lisibles** — Le nombre de mails non lus et l’heure du prochain rendez-vous ressortent dans les deux formats, avec les couleurs du système dès Android 12.
+
+### Correctifs
+- **Aperçus des widgets Android** — Lavande fournit désormais un aperçu distinct pour la réception et l’agenda aux lanceurs qui affichaient seulement le logo.
+
 ## [1.5.2] — 2026-12-28 — Un onglet Umbra plus sobre
 
 La liste des alias laisse plus de place à tes adresses et retrouve les arrondis de Lavande sur Android.

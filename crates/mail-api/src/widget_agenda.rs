@@ -25,6 +25,9 @@ pub struct WidgetAgendaSummary {
     pub today: Vec<WidgetEvent>,
     /// Rendez-vous en cours ou à venir le plus proche (`end > now`).
     pub next: Option<WidgetEvent>,
+    /// En cours et à venir, avec des places réservées au lendemain et au-delà.
+    #[serde(default)]
+    pub upcoming: Vec<WidgetEvent>,
     /// Aucun événement aujourd'hui : le widget affiche la date + le prochain.
     pub free_today: bool,
     pub updated_at: i64,
@@ -47,12 +50,22 @@ pub fn summarize_agenda(
 
     let mut upcoming: Vec<&WidgetEvent> = events.iter().filter(|event| event.end > now).collect();
     upcoming.sort_by(|left, right| left.start.cmp(&right.start).then(left.id.cmp(&right.id)));
-    let next = upcoming.first().map(|event| (*event).clone());
+    // Une journée chargée ne doit pas évincer tous les rendez-vous de demain.
+    const LIMIT: usize = 32;
+    let (current, future) = upcoming.split_at(upcoming.partition_point(|e| e.start < day_end));
+    let upcoming: Vec<_> = current
+        .iter()
+        .take(LIMIT)
+        .chain(future.iter().take(LIMIT))
+        .map(|&event| event.clone())
+        .collect();
+    let next = upcoming.first().cloned();
 
     WidgetAgendaSummary {
         free_today: today.is_empty(),
         today,
         next,
+        upcoming,
         updated_at: Utc::now().timestamp(),
     }
 }
@@ -161,11 +174,32 @@ mod tests {
     }
 
     #[test]
+    fn upcoming_keeps_ongoing_and_tomorrow_even_on_busy_days() {
+        let mut events = vec![
+            event("finished", "", DAY, NOW, "", 0),
+            event("overnight", "", DAY - 1, NOW + 1, "", 0),
+        ];
+        for start in [DAY_END, NOW] {
+            for i in (0..100).rev() {
+                let id = format!("{start}-{i:02}");
+                events.push(event(&id, "", start, start + 60, "", 0));
+            }
+        }
+        let summary = summarize_agenda(&events, NOW, DAY, DAY_END);
+        assert_eq!(summary.upcoming.len(), 64);
+        assert_eq!(summary.upcoming[0].id, "overnight");
+        assert_eq!(summary.upcoming[1].id, format!("{NOW}-00"));
+        assert_eq!(summary.upcoming[32].id, format!("{DAY_END}-00"));
+        assert_eq!(summary.upcoming.first(), summary.next.as_ref());
+    }
+
+    #[test]
     fn empty_agenda_is_free_with_no_next() {
         let summary = summarize_agenda(&[], NOW, DAY, DAY_END);
         assert!(summary.free_today);
         assert!(summary.today.is_empty());
         assert!(summary.next.is_none());
+        assert!(summary.upcoming.is_empty());
     }
 
     #[test]
@@ -176,6 +210,7 @@ mod tests {
         assert_eq!(value["today"].as_array().expect("today").len(), 3);
         assert_eq!(value["next"]["id"], "e3");
         assert_eq!(value["next"]["tone"], 0);
+        assert_eq!(value["upcoming"], serde_json::json!([value["next"]]));
         assert!(value["updated_at"].as_i64().expect("horodatage") > 0);
     }
 }

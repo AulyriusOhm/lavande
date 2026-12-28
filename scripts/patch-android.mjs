@@ -1,6 +1,8 @@
 import { existsSync, readdirSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { widgetResources } from "./widgets/layouts.mjs";
 
 const genDir = path.join("src-tauri", "gen", "android");
 const appDir = path.join(genDir, "app", "src", "main");
@@ -343,6 +345,12 @@ const WIDGET_RECEIVERS = `<receiver android:name=".LavandeWidgetProvider" androi
         </receiver>`;
 
 function patchWidgetReceivers(source) {
+  return addWidgetReceivers(source)
+    .replace(/(<receiver android:name="\.LavandeWidgetProvider")(?! android:label)/, '$1 android:label="@string/lavande_mail_label"')
+    .replace(/(<receiver android:name="\.LavandeAgendaWidgetProvider")(?! android:label)/, '$1 android:label="@string/lavande_agenda_label"');
+}
+
+function addWidgetReceivers(source) {
   if (source.includes('android:name=".LavandeWidgetProvider"') && source.includes('android:name=".LavandeAgendaWidgetProvider"')) return source;
   const pattern = /([ \t]*)<\/application>/;
   if (!pattern.test(source)) throw new Error("balise </application> introuvable dans AndroidManifest.xml");
@@ -549,6 +557,9 @@ import java.security.SecureRandom
 object LavandeNotificationOpen {
   const val ACTION_OPEN_MAIL = "mail.lavande.app.action.OPEN_MAIL"
   const val ACTION_OPEN_INBOX = "mail.lavande.app.action.OPEN_INBOX"
+  private const val ACTION_OPEN_WIDGET = "mail.lavande.app.action.OPEN_WIDGET"
+  private const val EXTRA_EVENT_ID = "mail.lavande.app.open.EVENT_ID"
+  private const val EXTRA_TIME = "mail.lavande.app.open.TIME"
   const val KIND_MAIL = "mail"
   const val KIND_INBOX = "inbox"
   const val KIND_NONE = "none"
@@ -623,6 +634,22 @@ object LavandeNotificationOpen {
       .putExtra(EXTRA_TOKEN, token(context))
       .putExtra(EXTRA_KIND, KIND_INBOX)
 
+  fun widgetIntent(context: Context, kind: String, id: String, time: Long): Intent =
+    inboxIntent(context)
+      .setAction(ACTION_OPEN_WIDGET)
+      .putExtra(EXTRA_KIND, kind)
+      .putExtra(EXTRA_EVENT_ID, id)
+      .putExtra(EXTRA_TIME, time)
+
+  private fun widgetTarget(kind: String?, id: String?, time: Long): JSONObject? {
+    if (kind == "compose") return JSONObject().put("kind", kind)
+    if (kind != "agenda" && kind != "event" && kind != "create") return null
+    if (time !in 0L..253402300799L) return null
+    val target = JSONObject().put("kind", kind).put("time", time)
+    if (kind == "event") target.put("id", clean(id ?: "", MAX_ID) ?: return null)
+    return target
+  }
+
   private fun uidLocator(folderPath: String, uid: Long): Boolean =
     uid > 0L && uid <= MAX_UID && folderPath.equals("INBOX", ignoreCase = true)
 
@@ -635,14 +662,16 @@ object LavandeNotificationOpen {
   fun capture(context: Context, intent: Intent?): Boolean {
     if (intent == null) return false
     val action = intent.action
-    if (action != ACTION_OPEN_MAIL && action != ACTION_OPEN_INBOX) return false
+    if (action != ACTION_OPEN_MAIL && action != ACTION_OPEN_INBOX && action != ACTION_OPEN_WIDGET) return false
     if (!sameToken(token(context), intent.getStringExtra(EXTRA_TOKEN) ?: "")) return false
     val kind = intent.getStringExtra(EXTRA_KIND)
-    val payload = JSONObject()
+    val payload = if (action == ACTION_OPEN_WIDGET) {
+      widgetTarget(kind, intent.getStringExtra(EXTRA_EVENT_ID), intent.getLongExtra(EXTRA_TIME, 0L)) ?: return false
+    } else JSONObject()
     if (action == ACTION_OPEN_INBOX) {
       if (kind != KIND_INBOX) return false
       payload.put("kind", KIND_INBOX)
-    } else {
+    } else if (action == ACTION_OPEN_MAIL) {
       if (kind != KIND_MAIL) return false
       val account = clean(intent.getStringExtra(EXTRA_ACCOUNT) ?: "", MAX_ACCOUNT) ?: return false
       if (LavandeBgPrefs.muted(context).contains(account)) return false
@@ -685,7 +714,7 @@ object LavandeNotificationOpen {
     }
     if (kind != KIND_MAIL) {
       preferences.edit().remove(KEY_PENDING).commit()
-      return null
+      return widgetTarget(kind, parsed.optString("id"), parsed.optLong("time"))
     }
     val account = clean(parsed.optString("account", ""), MAX_ACCOUNT)
     val messageId = clean(parsed.optString("messageId", ""), MAX_ID) ?: ""
@@ -1553,6 +1582,8 @@ class BackgroundSyncPlugin(private val activity: Activity) : Plugin(activity) {
       if (pending.has("threadId")) result.put("threadId", pending.optString("threadId"))
       if (pending.has("folderPath")) result.put("folderPath", pending.optString("folderPath"))
       if (pending.has("uid")) result.put("uid", pending.optLong("uid"))
+      if (pending.has("id")) result.put("id", pending.optString("id"))
+      if (pending.has("time")) result.put("time", pending.optLong("time"))
     }
     invoke.resolve(result)
   }
@@ -1695,119 +1726,6 @@ object BackgroundSyncLib {
 }
 `;
 
-const BG_WIDGET_KT = `package mail.lavande.app
-
-import android.app.PendingIntent
-import android.appwidget.AppWidgetManager
-import android.appwidget.AppWidgetProvider
-import android.content.ComponentName
-import android.content.Context
-import android.content.Intent
-import android.view.View
-import android.widget.RemoteViews
-import org.json.JSONArray
-import org.json.JSONException
-import org.json.JSONObject
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-
-/**
- * Widget mails 2×2 « A·Total » : total en grand, non-lus par compte, dernier
- * expéditeur. Ne lit que le résumé stocké par le worker (widget_summary), donc
- * affichage instantané même app fermée. Couleurs sémantiques (clair/sombre/Material You).
- */
-class LavandeWidgetProvider : AppWidgetProvider() {
-  override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-    refresh(context)
-  }
-
-  companion object {
-    fun refresh(context: Context) {
-      val manager = AppWidgetManager.getInstance(context)
-      val ids = manager.getAppWidgetIds(ComponentName(context, LavandeWidgetProvider::class.java))
-      if (ids.isEmpty()) return
-      val views = render(context)
-      for (id in ids) manager.updateAppWidget(id, views)
-    }
-
-    private fun render(context: Context): RemoteViews {
-      val views = RemoteViews(context.packageName, R.layout.lavande_widget)
-      val open = PendingIntent.getActivity(
-        context,
-        0,
-        Intent(context, MainActivity::class.java)
-          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-      )
-      views.setOnClickPendingIntent(R.id.lavande_widget_root, open)
-      views.setViewVisibility(R.id.lavande_widget_normal, View.GONE)
-      views.setViewVisibility(R.id.lavande_widget_free, View.GONE)
-      views.setViewVisibility(R.id.lavande_widget_none, View.GONE)
-      views.setViewVisibility(R.id.lavande_widget_warn, View.GONE)
-
-      val summary = stored(context)
-      if (summary == null || (summary.optJSONArray("accounts")?.length() ?: 0) == 0) {
-        views.setViewVisibility(R.id.lavande_widget_none, View.VISIBLE)
-        return views
-      }
-
-      val unread = summary.optInt("unread", 0)
-      if (unread == 0) {
-        views.setViewVisibility(R.id.lavande_widget_free, View.VISIBLE)
-        views.setTextViewText(R.id.lavande_widget_free_sub, "Synchro à " + clock(summary.optLong("updated_at", 0)))
-        return views
-      }
-
-      views.setViewVisibility(R.id.lavande_widget_normal, View.VISIBLE)
-      views.setTextViewText(R.id.lavande_widget_number, unread.toString())
-      views.setTextViewText(R.id.lavande_widget_unit, if (unread == 1) "non lu" else "non lus")
-      views.setTextViewText(R.id.lavande_widget_accounts, accountsLine(summary.optJSONArray("accounts") ?: JSONArray()))
-
-      val mails = summary.optJSONArray("mails") ?: JSONArray()
-      val first = mails.optJSONObject(0)
-      if (first != null) {
-        views.setViewVisibility(R.id.lavande_widget_last, View.VISIBLE)
-        views.setTextViewText(R.id.lavande_widget_sender, first.optString("from"))
-        views.setTextViewText(R.id.lavande_widget_time, clock(first.optLong("date", 0)))
-        views.setImageViewResource(
-          R.id.lavande_widget_dot,
-          if (first.optBoolean("unread", true)) R.drawable.lavande_widget_dot else R.drawable.lavande_widget_dot_read,
-        )
-      } else {
-        views.setViewVisibility(R.id.lavande_widget_last, View.GONE)
-      }
-      return views
-    }
-
-    private fun accountsLine(accounts: JSONArray): String {
-      val parts = mutableListOf<String>()
-      for (index in 0 until accounts.length()) {
-        val account = accounts.optJSONObject(index) ?: continue
-        parts.add(account.optString("label") + " " + account.optInt("unread", 0))
-      }
-      return parts.joinToString(" · ")
-    }
-
-    private fun clock(seconds: Long): String {
-      if (seconds <= 0) return ""
-      return SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(seconds * 1000))
-    }
-
-    private fun stored(context: Context): JSONObject? {
-      val raw = LavandeBgPrefs.summary(context)
-      if (raw.isEmpty()) return null
-      return try {
-        JSONObject(raw)
-      } catch (e: JSONException) {
-        android.util.Log.e("LavandeSync", "résumé du widget illisible : \${e.message}")
-        null
-      }
-    }
-  }
-}
-`;
-
 const BG_BOOT_KT = `package mail.lavande.app
 
 import android.content.BroadcastReceiver
@@ -1825,180 +1743,6 @@ class BootReceiver : BroadcastReceiver() {
 }
 `;
 
-const BG_WIDGET_LAYOUT_XML = `<?xml version="1.0" encoding="utf-8"?>
-<!-- RemoteViews : LinearLayout uniquement. Couleurs sémantiques (values / values-night / values-v31). -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/lavande_widget_root"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="@drawable/lavande_widget_bg"
-    android:orientation="vertical"
-    android:padding="14dp">
-
-    <TextView
-        android:id="@+id/lavande_widget_brand"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="@string/lavande_widget_brand"
-        android:textColor="@color/lavande_widget_ink_soft"
-        android:textSize="11sp"
-        android:textStyle="bold" />
-
-    <LinearLayout
-        android:id="@+id/lavande_widget_normal"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:orientation="vertical">
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:gravity="bottom"
-            android:orientation="horizontal">
-
-            <TextView
-                android:id="@+id/lavande_widget_number"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:textColor="@color/lavande_widget_accent_ink"
-                android:textSize="28sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/lavande_widget_unit"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:layout_marginBottom="3dp"
-                android:textColor="@color/lavande_widget_ink_soft"
-                android:textSize="12sp" />
-        </LinearLayout>
-
-        <TextView
-            android:id="@+id/lavande_widget_accounts"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:textColor="@color/lavande_widget_ink_soft"
-            android:textSize="11sp" />
-
-        <LinearLayout
-            android:id="@+id/lavande_widget_last"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <ImageView
-                android:id="@+id/lavande_widget_dot"
-                android:layout_width="7dp"
-                android:layout_height="7dp"
-                android:contentDescription="@null"
-                android:src="@drawable/lavande_widget_dot" />
-
-            <TextView
-                android:id="@+id/lavande_widget_sender"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:layout_weight="1"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:textColor="@color/lavande_widget_ink"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/lavande_widget_time"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:textColor="@color/lavande_widget_ink_muted"
-                android:textSize="10sp" />
-        </LinearLayout>
-    </LinearLayout>
-
-    <LinearLayout
-        android:id="@+id/lavande_widget_free"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:gravity="center"
-        android:orientation="vertical"
-        android:visibility="gone">
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Boîte calme"
-            android:textColor="@color/lavande_widget_ink"
-            android:textSize="13sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/lavande_widget_free_sub"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:textColor="@color/lavande_widget_ink_muted"
-            android:textSize="11sp" />
-    </LinearLayout>
-
-    <LinearLayout
-        android:id="@+id/lavande_widget_none"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:gravity="center"
-        android:orientation="vertical"
-        android:visibility="gone">
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Aucun compte mail"
-            android:textColor="@color/lavande_widget_ink"
-            android:textSize="13sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:text="Ouvrir Lavande"
-            android:textColor="@color/lavande_widget_ink_muted"
-            android:textSize="11sp" />
-    </LinearLayout>
-
-    <TextView
-        android:id="@+id/lavande_widget_warn"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:textColor="@color/lavande_widget_warn"
-        android:textSize="10sp"
-        android:visibility="gone" />
-</LinearLayout>
-`;
-
-const BG_WIDGET_INFO_XML = `<?xml version="1.0" encoding="utf-8"?>
-<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-    android:initialLayout="@layout/lavande_widget"
-    android:minHeight="110dp"
-    android:minWidth="110dp"
-    android:resizeMode="horizontal|vertical"
-    android:targetCellHeight="2"
-    android:targetCellWidth="2"
-    android:updatePeriodMillis="0"
-    android:widgetCategory="home_screen" />
-`;
-
 const BG_WIDGET_BG_XML = `<?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
@@ -2007,340 +1751,6 @@ const BG_WIDGET_BG_XML = `<?xml version="1.0" encoding="utf-8"?>
     <stroke
         android:width="1dp"
         android:color="@color/lavande_widget_line" />
-</shape>
-`;
-
-const BG_AGENDA_WIDGET_KT = `package mail.lavande.app
-
-import android.app.PendingIntent
-import android.appwidget.AppWidgetManager
-import android.appwidget.AppWidgetProvider
-import android.content.ComponentName
-import android.content.Context
-import android.content.Intent
-import android.view.View
-import android.widget.RemoteViews
-import androidx.core.content.ContextCompat
-import org.json.JSONException
-import org.json.JSONObject
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
-import java.util.Locale
-
-/**
- * Widget agenda 2×2 « A·Prochain » : prochain rendez-vous (heure, titre,
- * calendrier, compte à rebours) ou, jour libre (cas fréquent), la date en grand
- * + le prochain événement même lointain. Lit le résumé poussé par le front
- * (widget_agenda_summary). Couleurs sémantiques + tons calendriers fixes.
- */
-class LavandeAgendaWidgetProvider : AppWidgetProvider() {
-  override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-    refresh(context)
-  }
-
-  companion object {
-    fun refresh(context: Context) {
-      val manager = AppWidgetManager.getInstance(context)
-      val ids = manager.getAppWidgetIds(ComponentName(context, LavandeAgendaWidgetProvider::class.java))
-      if (ids.isEmpty()) return
-      val views = render(context)
-      for (id in ids) manager.updateAppWidget(id, views)
-    }
-
-    private fun render(context: Context): RemoteViews {
-      val views = RemoteViews(context.packageName, R.layout.lavande_agenda_widget)
-      val open = PendingIntent.getActivity(
-        context,
-        1,
-        Intent(context, MainActivity::class.java)
-          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-      )
-      views.setOnClickPendingIntent(R.id.lavande_agenda_root, open)
-      views.setViewVisibility(R.id.lavande_agenda_date, View.GONE)
-      views.setViewVisibility(R.id.lavande_agenda_normal, View.GONE)
-      views.setViewVisibility(R.id.lavande_agenda_free, View.GONE)
-      views.setViewVisibility(R.id.lavande_agenda_none, View.GONE)
-
-      val summary = stored(context)
-      if (summary == null) {
-        views.setViewVisibility(R.id.lavande_agenda_none, View.VISIBLE)
-        return views
-      }
-
-      val now = System.currentTimeMillis() / 1000
-      val next = summary.optJSONObject("next")
-      if (summary.optBoolean("free_today", false)) {
-        views.setViewVisibility(R.id.lavande_agenda_free, View.VISIBLE)
-        val cal = Calendar.getInstance()
-        views.setTextViewText(R.id.lavande_agenda_fd_num, cal.get(Calendar.DAY_OF_MONTH).toString())
-        views.setTextViewText(R.id.lavande_agenda_fd_wd, capitalize(SimpleDateFormat("EEEE", Locale.FRANCE).format(Date())))
-        views.setTextViewText(R.id.lavande_agenda_fd_month, SimpleDateFormat("MMMM yyyy", Locale.FRANCE).format(Date()))
-        if (next != null) {
-          views.setViewVisibility(R.id.lavande_agenda_fd_next, View.VISIBLE)
-          views.setTextViewText(R.id.lavande_agenda_fd_next, "Prochain · " + SimpleDateFormat("EEE d MMM · HH:mm", Locale.FRANCE).format(Date(next.optLong("start", 0) * 1000)))
-          views.setTextViewText(R.id.lavande_agenda_fd_nexttitle, next.optString("title"))
-          views.setTextColor(R.id.lavande_agenda_fd_next, toneColor(context, next.optInt("tone", 0)))
-        } else {
-          views.setViewVisibility(R.id.lavande_agenda_fd_next, View.GONE)
-          views.setTextViewText(R.id.lavande_agenda_fd_nexttitle, "")
-        }
-        return views
-      }
-
-      views.setViewVisibility(R.id.lavande_agenda_date, View.VISIBLE)
-      views.setTextViewText(R.id.lavande_agenda_date, SimpleDateFormat("EEE d MMM", Locale.FRANCE).format(Date()))
-      views.setViewVisibility(R.id.lavande_agenda_normal, View.VISIBLE)
-      if (next != null) {
-        val start = next.optLong("start", 0)
-        views.setTextViewText(R.id.lavande_agenda_next_time, SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(start * 1000)))
-        views.setTextViewText(R.id.lavande_agenda_next_title, next.optString("title"))
-        val location = next.optString("location", "")
-        val meta = next.optString("calendar", "") + (if (location.isNotEmpty()) " · " + location else "")
-        views.setTextViewText(R.id.lavande_agenda_next_meta, meta)
-        views.setTextColor(R.id.lavande_agenda_next_meta, toneColor(context, next.optInt("tone", 0)))
-        views.setTextViewText(R.id.lavande_agenda_countdown, countdown(start, now))
-      }
-      return views
-    }
-
-    private fun countdown(start: Long, now: Long): String {
-      val delta = start - now
-      if (delta <= 0) return "en cours"
-      val minutes = delta / 60
-      val hours = minutes / 60
-      val rest = minutes % 60
-      return when {
-        hours > 0 -> "dans " + hours + " h " + rest.toString().padStart(2, '0')
-        minutes > 0 -> "dans " + minutes + " min"
-        else -> " imminent"
-      }
-    }
-
-    private fun toneColor(context: Context, tone: Int): Int {
-      val res = when (tone % 5) {
-        2 -> R.color.lavande_widget_cal_perso
-        3 -> R.color.lavande_widget_cal_clients
-        else -> R.color.lavande_widget_accent
-      }
-      return ContextCompat.getColor(context, res)
-    }
-
-    private fun capitalize(text: String): String =
-      text.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.FRANCE) else it.toString() }
-
-    private fun stored(context: Context): JSONObject? {
-      val raw = LavandeBgPrefs.agendaSummary(context)
-      if (raw.isEmpty()) return null
-      return try {
-        JSONObject(raw)
-      } catch (e: JSONException) {
-        android.util.Log.e("LavandeSync", "résumé agenda illisible : \${e.message}")
-        null
-      }
-    }
-  }
-}
-`;
-
-const BG_AGENDA_LAYOUT_XML = `<?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/lavande_agenda_root"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="@drawable/lavande_widget_bg"
-    android:orientation="vertical"
-    android:padding="14dp">
-
-    <TextView
-        android:id="@+id/lavande_agenda_date"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:textColor="@color/lavande_widget_ink_muted"
-        android:textSize="10sp"
-        android:textStyle="bold"
-        android:visibility="gone" />
-
-    <LinearLayout
-        android:id="@+id/lavande_agenda_normal"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:gravity="center_vertical"
-        android:orientation="vertical"
-        android:visibility="gone">
-
-        <TextView
-            android:id="@+id/lavande_agenda_next_time"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:textColor="@color/lavande_widget_accent_ink"
-            android:textSize="24sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/lavande_agenda_next_title"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="3dp"
-            android:ellipsize="end"
-            android:maxLines="2"
-            android:textColor="@color/lavande_widget_ink"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/lavande_agenda_next_meta"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="3dp"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:textColor="@color/lavande_widget_ink_soft"
-            android:textSize="10sp" />
-
-        <TextView
-            android:id="@+id/lavande_agenda_countdown"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:gravity="center"
-            android:textColor="@color/lavande_widget_accent_ink"
-            android:textSize="11sp"
-            android:textStyle="bold" />
-    </LinearLayout>
-
-    <LinearLayout
-        android:id="@+id/lavande_agenda_free"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:gravity="center_vertical"
-        android:orientation="vertical"
-        android:visibility="gone">
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <TextView
-                android:id="@+id/lavande_agenda_fd_num"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:textColor="@color/lavande_widget_accent_ink"
-                android:textSize="30sp"
-                android:textStyle="bold" />
-
-            <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:orientation="vertical">
-
-                <TextView
-                    android:id="@+id/lavande_agenda_fd_wd"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:textColor="@color/lavande_widget_ink"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/lavande_agenda_fd_month"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:textColor="@color/lavande_widget_ink_muted"
-                    android:textSize="10sp" />
-            </LinearLayout>
-        </LinearLayout>
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="5dp"
-            android:text="Journée libre"
-            android:textColor="@color/lavande_widget_ink_soft"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/lavande_agenda_fd_next"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:textColor="@color/lavande_widget_ink_soft"
-            android:textSize="10sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/lavande_agenda_fd_nexttitle"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="1dp"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:textColor="@color/lavande_widget_ink"
-            android:textSize="11sp"
-            android:textStyle="bold" />
-    </LinearLayout>
-
-    <LinearLayout
-        android:id="@+id/lavande_agenda_none"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:gravity="center"
-        android:orientation="vertical"
-        android:visibility="gone">
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Aucun calendrier"
-            android:textColor="@color/lavande_widget_ink"
-            android:textSize="13sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:text="Ouvrir Lavande"
-            android:textColor="@color/lavande_widget_ink_muted"
-            android:textSize="11sp" />
-    </LinearLayout>
-</LinearLayout>
-`;
-
-const BG_AGENDA_INFO_XML = `<?xml version="1.0" encoding="utf-8"?>
-<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-    android:initialLayout="@layout/lavande_agenda_widget"
-    android:minHeight="110dp"
-    android:minWidth="110dp"
-    android:resizeMode="horizontal|vertical"
-    android:targetCellHeight="2"
-    android:targetCellWidth="2"
-    android:updatePeriodMillis="0"
-    android:widgetCategory="home_screen" />
-`;
-
-const WIDGET_DOT_XML = `<?xml version="1.0" encoding="utf-8"?>
-<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
-    <solid android:color="@color/lavande_widget_accent" />
-    <size android:width="7dp" android:height="7dp" />
-</shape>
-`;
-
-const WIDGET_DOT_READ_XML = `<?xml version="1.0" encoding="utf-8"?>
-<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
-    <solid android:color="@android:color/transparent" />
-    <stroke android:width="1.5dp" android:color="@color/lavande_widget_ink_muted" />
-    <size android:width="7dp" android:height="7dp" />
 </shape>
 `;
 
@@ -2638,11 +2048,6 @@ await writeStatic(
   "java/mail/lavande/app/LavandeSyncWorker.kt",
 );
 await writeStatic(
-  path.join(kotlinDir, "LavandeWidgetProvider.kt"),
-  BG_WIDGET_KT,
-  "java/mail/lavande/app/LavandeWidgetProvider.kt",
-);
-await writeStatic(
   path.join(kotlinDir, "BootReceiver.kt"),
   BG_BOOT_KT,
   "java/mail/lavande/app/BootReceiver.kt",
@@ -2658,45 +2063,21 @@ await writeStatic(
   "java/mail/lavande/app/LavandePushReceiver.kt",
 );
 await writeStatic(
-  path.join(appDir, "res", "layout", "lavande_widget.xml"),
-  BG_WIDGET_LAYOUT_XML,
-  "res/layout/lavande_widget.xml",
-);
-await writeStatic(
-  path.join(resXmlDir, "lavande_widget_info.xml"),
-  BG_WIDGET_INFO_XML,
-  "res/xml/lavande_widget_info.xml",
-);
-await writeStatic(
   path.join(appDir, "res", "drawable", "lavande_widget_bg.xml"),
   BG_WIDGET_BG_XML,
   "res/drawable/lavande_widget_bg.xml",
 );
-await writeStatic(
-  path.join(kotlinDir, "LavandeAgendaWidgetProvider.kt"),
-  BG_AGENDA_WIDGET_KT,
-  "java/mail/lavande/app/LavandeAgendaWidgetProvider.kt",
-);
-await writeStatic(
-  path.join(appDir, "res", "layout", "lavande_agenda_widget.xml"),
-  BG_AGENDA_LAYOUT_XML,
-  "res/layout/lavande_agenda_widget.xml",
-);
-await writeStatic(
-  path.join(resXmlDir, "lavande_agenda_widget_info.xml"),
-  BG_AGENDA_INFO_XML,
-  "res/xml/lavande_agenda_widget_info.xml",
-);
-await writeStatic(
-  path.join(appDir, "res", "drawable", "lavande_widget_dot.xml"),
-  WIDGET_DOT_XML,
-  "res/drawable/lavande_widget_dot.xml",
-);
-await writeStatic(
-  path.join(appDir, "res", "drawable", "lavande_widget_dot_read.xml"),
-  WIDGET_DOT_READ_XML,
-  "res/drawable/lavande_widget_dot_read.xml",
-);
+const widgetsDir = fileURLToPath(new URL("./widgets/", import.meta.url));
+for (const name of ["LavandeWidgetProvider.kt", "LavandeAgendaWidgetProvider.kt", "WidgetActions.kt"]) {
+  await writeStatic(path.join(kotlinDir, name), await readFile(path.join(widgetsDir, name)), name);
+}
+for (const [name, xml] of Object.entries(widgetResources)) {
+  await writeStatic(path.join(appDir, "res", name), xml, `res/${name}`);
+}
+for (const name of ["lavande_mail_preview.png", "lavande_agenda_preview.png"]) {
+  const relative = path.join("res", "drawable-nodpi", name);
+  await writeStatic(path.join(appDir, relative), await readFile(path.join(widgetsDir, relative)), relative);
+}
 for (const [qualifier, colors] of [
   ["values", WIDGET_COLORS_LIGHT],
   ["values-night", WIDGET_COLORS_DARK],

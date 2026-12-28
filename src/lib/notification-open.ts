@@ -1,4 +1,5 @@
 import type { ApiMessage, ApiThread } from "@/lib/api";
+import type { CalendarEvent } from "@/lib/calendar";
 import type { Mail } from "@/lib/mail";
 import { isTauriShell } from "@/lib/open-external";
 
@@ -13,7 +14,33 @@ export type MailNotificationTarget = {
   uid?: number;
 };
 
-export type NotificationOpenTarget = MailNotificationTarget | { kind: "inbox" };
+export type WidgetEventTarget = { kind: "event"; id: string; time: number };
+
+export type NotificationOpenTarget =
+  | MailNotificationTarget
+  | { kind: "inbox" }
+  | { kind: "compose" }
+  | { kind: "agenda" | "create"; time: number }
+  | WidgetEventTarget;
+
+/** Le serveur préfixe l’UID par le nom, le mobile par le type et l’id du calendrier. */
+export function findWidgetEvent(events: CalendarEvent[], target: WidgetEventTarget): CalendarEvent | undefined {
+  const exact = events.filter((event) => event.id === target.id);
+  if (exact.length === 1) return exact[0];
+  if (!target.time) return undefined;
+  const matches = (exact.length ? exact : events).filter((event) => {
+    const start = new Date(`${event.date}T${event.start || "00:00"}`).getTime() / 1000;
+    if (start !== target.time) return false;
+    if (exact.length) return true;
+    if (!event.external || !event.calendar) return false;
+    const uid = /^(?:ics|caldav|google):[^:]+:(.+)$/.exec(event.id)?.[1];
+    if (!uid) return false;
+    const indexed = /^#\d+(@.*)?$/.exec(uid);
+    const suffix = indexed ? `${event.date}:${event.start || "all-day"}${indexed[1] ?? ""}` : uid;
+    return target.id === `${event.calendar}:${suffix}`;
+  });
+  return matches.length === 1 ? matches[0] : undefined;
+}
 
 const MAX_ACCOUNT = 128;
 const MAX_ID = 512;
@@ -65,6 +92,14 @@ export function parseNotificationOpen(payload: unknown): NotificationOpenTarget 
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
   const record = payload as Record<string, unknown>;
   if (record.kind === "inbox") return { kind: "inbox" };
+  if (record.kind === "compose") return { kind: "compose" };
+  if (record.kind === "agenda" || record.kind === "create" || record.kind === "event") {
+    const time = record.time === undefined ? 0 : record.time;
+    if (typeof time !== "number" || !Number.isInteger(time) || time < 0 || time > 253_402_300_799) return null;
+    if (record.kind !== "event") return { kind: record.kind, time };
+    const id = cleanText(record.id, MAX_ID);
+    return id ? { kind: "event", id, time } : null;
+  }
   if (record.kind !== "mail") return null;
   const account = cleanText(record.account, MAX_ACCOUNT);
   if (!account) return null;

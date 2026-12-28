@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { PenLine, X } from "lucide-react";
 import { isFolderHidden, usePrefs } from "@/lib/prefs";
 import type { MailSuggestion, Task } from "@/lib/tasks";
-import { sortTasks, taskFromSuggestion } from "@/lib/tasks";
+import { isoDate, sortTasks, taskFromSuggestion } from "@/lib/tasks";
 import { cn } from "@/lib/utils";
 import { insertAt } from "@/lib/draft";
 import { useMailStore } from "@/lib/store";
@@ -71,7 +71,9 @@ import {
   NOTIFICATION_OPEN_EVENT,
   consumePendingNotificationOpen,
   findNotificationMail,
+  findWidgetEvent,
   type MailNotificationTarget,
+  type WidgetEventTarget,
 } from "@/lib/notification-open";
 import { buildThreads } from "@/lib/threads";
 import { useShortcuts } from "@/lib/shortcuts";
@@ -238,8 +240,24 @@ export function PhoneLayout({ native, desktopView, onDesktopViewChange, onDialog
     if (findNotificationMail([openMail], notificationTarget)) return buildThreads([openMail])[0];
   }, [desktop, loadedThread, openMail, notificationTarget]);
 
-  const notificationRef = useRef({ openNotificationTarget, refreshInbox, account, setFolder });
-  notificationRef.current = { openNotificationTarget, refreshInbox, account, setFolder };
+  const [pendingEvent, setPendingEvent] = useState<WidgetEventTarget | null>(null);
+  const pickCalendarDay = useCallback((date: string) => {
+    setPendingEvent(null);
+    setSelectedDate(date);
+  }, [setSelectedDate]);
+  const { keepDraft, minimize, closePillSafely } = useDraftPill(desktop);
+  const { save: createWithFollowUp, cancel: cancelFollowUp } = useEventFollowUp(notify);
+  const closeEventDraft = useCallback(() => {
+    cancelFollowUp();
+    setEventDraftOpen(false);
+    setEventDraft(null);
+    setEventEdit(null);
+  }, [cancelFollowUp]);
+  const navigation = {
+    openNotificationTarget, refreshInbox, account, setFolder, openComposer, minimize, calendarEnabled, readOnly,
+  };
+  const notificationRef = useRef(navigation);
+  notificationRef.current = navigation;
 
   useEffect(() => {
     if (desktop || mode !== "api" || phase !== "ready") return;
@@ -265,19 +283,42 @@ export function PhoneLayout({ native, desktopView, onDesktopViewChange, onDialog
           const { signal } = controller;
           setAccountsOpen(false);
           setFoldersOpen(false);
+          setPendingEvent(null);
+          setContextMail(null);
+          setDetail(null);
+          setMovingTask(null);
           setEventDetail(null);
-          setEventDraftOpen(false);
+          closeEventDraft();
           setTaskDraftOpen(false);
           setPgpOpen(false);
           setMcpOpen(false);
           setCleanupOpen(false);
           setSearchOpen(false);
           setHelpOpen(false);
-          setTab("inbox");
           closeMessage();
-          const current = notificationRef.current;
           setNotificationTarget(null);
-          if (target.kind === "mail") {
+          const current = notificationRef.current;
+          if (target.kind !== "compose") current.minimize();
+          if (target.kind === "agenda" || target.kind === "event" || target.kind === "create") {
+            if (!current.calendarEnabled) {
+              notify("Active l’agenda dans les réglages pour l’ouvrir.");
+              continue;
+            }
+            const date = target.time ? new Date(target.time * 1000) : new Date();
+            setTab("calendar");
+            setSelectedDate(isoDate(date));
+            if (target.kind === "event") setPendingEvent(target);
+            if (target.kind === "create" && !current.readOnly) {
+              const start = date.toTimeString().slice(0, 5);
+              if (target.time && start !== "00:00") setEventDraft({ start });
+              setEventDraftOpen(true);
+            }
+            continue;
+          }
+          setTab("inbox");
+          if (target.kind === "compose") {
+            current.openComposer();
+          } else if (target.kind === "mail") {
             void current.openNotificationTarget(target, signal).then((opened) => {
               if (opened && !signal.aborted) setNotificationTarget(target);
             });
@@ -290,7 +331,8 @@ export function PhoneLayout({ native, desktopView, onDesktopViewChange, onDialog
         running = false;
       }
     };
-    void drain();
+    // Ne pas consommer la cible dans le montage provisoire de StrictMode.
+    queueMicrotask(() => void drain());
     const onSignal = () => void drain();
     const onVisible = () => {
       if (document.visibilityState !== "hidden") void drain();
@@ -304,7 +346,7 @@ export function PhoneLayout({ native, desktopView, onDesktopViewChange, onDialog
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
     };
-  }, [desktop, mode, phase, closeMessage, setTab]);
+  }, [desktop, mode, phase, closeMessage, setTab, closeEventDraft, notify, setSelectedDate]);
 
   const decisionIndex = useMemo(() => indexDecisions(decisions), [decisions]);
   const openMailDecision = useMemo(() => {
@@ -381,13 +423,6 @@ export function PhoneLayout({ native, desktopView, onDesktopViewChange, onDialog
     setTaskDraft(null);
   }, []);
 
-  const { save: createWithFollowUp, cancel: cancelFollowUp } = useEventFollowUp(notify);
-  const closeEventDraft = useCallback(() => {
-    cancelFollowUp();
-    setEventDraftOpen(false);
-    setEventDraft(null);
-    setEventEdit(null);
-  }, [cancelFollowUp]);
   const openEventEdit = useCallback((target: CalendarEvent) => {
     setEventDetail(null);
     setEventEdit(target);
@@ -397,7 +432,6 @@ export function PhoneLayout({ native, desktopView, onDesktopViewChange, onDialog
     setInboxActive(tab === "inbox" && !pgpOpen && !mcpOpen && !cleanupOpen);
   }, [cleanupOpen, mcpOpen, pgpOpen, setInboxActive, tab]);
 
-  const { keepDraft, minimize, closePillSafely } = useDraftPill(desktop);
   const layers: [boolean, () => void][] = [
     [helpOpen, () => setHelpOpen(false)],
     [Boolean(removeTarget), cancelRemoveAccount],
@@ -637,6 +671,24 @@ export function PhoneLayout({ native, desktopView, onDesktopViewChange, onDialog
   const widgetEvents = useMemo(() => [...events, ...externalEvents], [events, externalEvents]);
   useMutedAccountsSync(accounts, prefs.perimeters);
   useWidgetAgendaSync(widgetEvents, calendars);
+  // À froid, la planification et les calendriers externes peuvent arriver après l’intent.
+  useEffect(() => {
+    if (!pendingEvent) return;
+    if (tab !== "calendar" || eventDetail || eventDraftOpen || eventEdit) {
+      setPendingEvent(null);
+      return;
+    }
+    const event = findWidgetEvent(widgetEvents, pendingEvent);
+    if (!event) return;
+    setSelectedDate(event.date);
+    setEventDetail(event);
+    setPendingEvent(null);
+  }, [pendingEvent, widgetEvents, tab, eventDetail, eventDraftOpen, eventEdit, setSelectedDate]);
+  useEffect(() => {
+    if (!pendingEvent) return;
+    const timeout = window.setTimeout(() => setPendingEvent(null), 10_000);
+    return () => window.clearTimeout(timeout);
+  }, [pendingEvent]);
 
   const shortcutActions = useMemo(
     () => ({
@@ -758,8 +810,8 @@ export function PhoneLayout({ native, desktopView, onDesktopViewChange, onDialog
                   onAcceptSuggestion={openEventDraft}
                   onDismissSuggestion={dismissSuggestion}
                   onOpenEvent={openEvent}
-                  initialDate={selectedDate}
-                  onSelectedDateChange={setSelectedDate}
+                  selectedDate={selectedDate}
+                  onSelectedDateChange={pickCalendarDay}
                 />
               )}
               {id === "planning" && (
@@ -1242,6 +1294,7 @@ export function PhoneLayout({ native, desktopView, onDesktopViewChange, onDialog
               transition={SLIDE_TRANSITION}
             >
               <NewEventSheet
+                key={eventEdit?.id ?? `${selectedDate}:${eventDraft?.start ?? ""}`}
                 event={eventEdit ?? undefined}
                 initialDate={selectedDate}
                 events={widgetEvents}

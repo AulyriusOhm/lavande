@@ -149,6 +149,7 @@ mod tests {
                 "Travail",
                 json!([{
                     "uid": "b",
+                    "recurrence_id": "20261202",
                     "title": "Point équipe",
                     "date": "2026-12-02",
                     "start": null,
@@ -169,6 +170,13 @@ mod tests {
         assert_eq!(events[1].calendar, "Travail");
         assert_eq!(events[1].location.as_deref(), Some("Bureau"));
         assert_eq!(events[1].end - events[1].start, 86_400);
+
+        let (start, end) = today_bounds(chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap());
+        let summary = json!(widget_agenda::summarize_agenda(&events, start, start, end));
+        let tomorrow = summary["upcoming"].as_array().unwrap().last().unwrap();
+        assert_eq!(tomorrow["start"], end);
+        assert_eq!(tomorrow["id"], "Travail:b@20261202");
+        assert_eq!(tomorrow["location"], "Bureau");
     }
 
     #[test]
