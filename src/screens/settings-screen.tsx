@@ -15,7 +15,6 @@ import {
   FolderTree,
   KeyRound,
   Keyboard,
-  Link2,
   ListChecks,
   Loader2,
   Lock,
@@ -23,51 +22,30 @@ import {
   Moon,
   Palette,
   PenLine,
-  PlugZap,
   Plus,
   RefreshCw,
   Sparkles,
   Sun,
   SunMoon,
   Trash2,
-  Upload,
   Users,
 } from "lucide-react";
 import { ACCENT_PRESETS, accentContrast, useTheme, type ThemeMode } from "@/lib/theme";
-import { LLM_PROVIDERS, VERTEX_LOCATIONS, VERTEX_MODELS, providerOf } from "@/lib/llm";
-import { useAiUsageSummary, useDecisionSettings, useLlmSettings } from "@/components/ai-settings-controls";
-import {
-  DECISION_PROVIDERS,
-  NOTIFIABLE_TAGS,
-  PRELOAD_BODY_MAX,
-  RECENT_MAILS_MAX,
-  RECENT_MAILS_MIN,
-  TAG_LABELS,
-  THRESHOLD_PRESETS,
-  clampPreloadBodyCount,
-  clampRecentMailCount,
-  decisionReady,
-  tagNotificationDefault,
-  type DecisionAuthHeader,
-  type DecisionProtocol,
-  type NotifFilterMode,
-  type ThresholdPresetId,
-} from "@/lib/decision";
-import { INBOX_VIEWS } from "@/lib/triage";
+import { useLlmSettings } from "@/components/ai-settings-controls";
+import { PRELOAD_BODY_MAX, clampPreloadBodyCount, decisionReady } from "@/lib/decision";
 import { useAiSettingsSource } from "@/components/ai-settings-source";
-import { CategoryManagerSheet, categoryColorStyle } from "@/components/category-manager-sheet";
+import { CategoryManagerSheet } from "@/components/category-manager-sheet";
 import { ContactsSyncRow } from "@/components/contacts-sync-row";
-import { TrustedWhitelistSection } from "@/components/trusted-whitelist";
 import { OfflineReadingSettings } from "@/components/offline-reading-settings";
-import { ImagesAllowedSection } from "@/components/images-allowed";
 import { EnvironmentsSettings } from "@/components/environments-settings";
 import { OAuthProviderSettings } from "@/components/oauth-provider-settings";
 import { KanbanSettings } from "@/components/kanban-settings";
 import { SignatureEditor } from "@/components/signature-editor";
+import { CalendarSettings } from "@/components/calendar-settings";
+import { DecisionSettingsCard } from "@/components/decision-settings";
+import { AiUsageCard, LlmSettingsCard } from "@/components/llm-settings";
+import { OptionChoiceCard } from "@/components/option-choice-card";
 import { isWebmail } from "@/lib/api";
-import { DEFAULT_COPILOT_CLIENT_ID, copilotModels } from "@/lib/copilot";
-import { openExternal } from "@/lib/open-external";
-import { formatTokens, resetAiStats } from "@/lib/ai-stats";
 import { SUMMARY_MODES } from "@/lib/summary";
 import {
   SWIPE_ACTIONS,
@@ -84,19 +62,8 @@ import {
   perimeterOf,
   usePrefs,
 } from "@/lib/prefs";
-import {
-  TONE_DOT,
-  calendarSourceKind,
-  icsUrlOf,
-  isCaldavCalendar,
-  isExternalCalendar,
-  isIcsCalendar,
-  type CalendarDef,
-} from "@/lib/calendars";
-import { useCalendarSources } from "@/lib/ics";
 import { TEAM_MEMBERS_MAX } from "@/lib/team";
 import { useAccountPassword, useTeamSettings } from "@/components/account-settings-controls";
-import { useCalendarDraft } from "@/components/calendar-settings-draft";
 import { ALL_ACCOUNTS } from "@/lib/accounts";
 import { useMailStore } from "@/lib/store";
 import { MCP_SERVERS, mcpCounts } from "@/lib/mcp";
@@ -104,7 +71,6 @@ import type { Mail } from "@/lib/mail";
 import { cn } from "@/lib/utils";
 import { AccentPreview } from "@/components/accent-preview";
 import { Avatar, Card, SectionTitle, ToggleRow } from "@/components/ui/primitives";
-import { CaldavCollectionPicker } from "@/components/caldav-collection-picker";
 import { FolderRow } from "@/components/folder-row";
 import { SyncSettings } from "@/components/sync-settings";
 import { DevicesSettings } from "@/components/devices-settings";
@@ -135,12 +101,6 @@ import {
   writeBackgroundSync,
 } from "@/lib/background-sync";
 import { useBackLayer } from "@/lib/back";
-
-const LLM_FIELDS: { key: "endpoint" | "model" | "apiKey"; label: string; aria: string; placeholder: string; password?: boolean }[] = [
-  { key: "endpoint", label: "Endpoint", aria: "Endpoint du modèle", placeholder: "https://api.openai.com/v1" },
-  { key: "model", label: "Modèle", aria: "Nom du modèle", placeholder: "gpt-4o-mini" },
-  { key: "apiKey", label: "Clé API", aria: "Clé API", placeholder: "sk-…", password: true },
-];
 
 type GroupId =
   | ExtensionSectionId
@@ -245,7 +205,7 @@ export function SettingsScreen({
     setDecision: setLocalDecision,
     daemon: mode === "api",
   });
-  const { llm, decision } = ai;
+  const { decision } = ai;
   const decisionLayerReady = decisionReady(decision);
   const [openGroup, setOpenGroup] = useState<GroupId | null>(null);
   const {
@@ -257,16 +217,8 @@ export function SettingsScreen({
   const [signatureAccount, setSignatureAccount] = useState<string | null>(null);
   const signaturesRef = useRef<HTMLDivElement | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const {
-    copilot, copilotProvider, vertexProvider, isLlmReady,
-    models, loadingModels, modelsError, loadModels, updateLlm, pickProvider, probing, probe, runProbe,
-  } = useLlmSettings(ai, "mobile");
-  const {
-    updateDecision, pickDecisionProvider, applyThresholdPreset, decisionPreset, activeThresholdPreset,
-    decisionProbing, decisionProbeState, runDecisionProbe,
-  } = useDecisionSettings(ai, mode === "api");
-  const { aiUsage, aiDays, aiPeak, aiModels, decisionAvgLatency } = useAiUsageSummary();
-  const [thresholdsOpen, setThresholdsOpen] = useState(false);
+  const llmCtrl = useLlmSettings(ai, "mobile");
+  const { isLlmReady } = llmCtrl;
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const [backgroundSync, setBackgroundSync] = useState(false);
   const [backgroundSyncError, setBackgroundSyncError] = useState<string | null>(null);
@@ -1105,184 +1057,92 @@ export function SettingsScreen({
             </div>
           </BlurFade>
 
-          <BlurFade delay={0.18}>
-            <Card className="mx-5 mt-3 p-3.5">
-              <p className="text-[12.5px] font-bold text-ink">Affichage des conversations</p>
-              <p className="text-[10.5px] font-medium text-ink-muted">
-                Dans la rédaction d'un brouillon ou d'une réponse
-              </p>
-              <div className="mt-2.5 flex gap-1.5">
-                {THREAD_VIEWS.map((option) => {
-                  const selected = threadView === option.id;
-                  return (
-                    <button
-                      key={option.id}
-                      type="button"
-                      aria-pressed={selected}
-                      onClick={() => setThreadView(option.id)}
-                      className={cn(
-                        "focus-ring min-h-11 flex-1 rounded-xl px-1 text-[11.5px] font-bold transition-colors",
-                        selected
-                          ? "bg-accent text-accent-contrast"
-                          : "border border-line bg-surface text-ink-soft hover:border-accent-ring",
-                      )}
-                    >
-                      {option.label}
-                    </button>
-                  );
-                })}
-              </div>
-              <p className="mt-2 text-[12px] leading-relaxed font-medium text-ink-muted">
-                {THREAD_VIEWS.find((option) => option.id === threadView)?.hint}
-              </p>
-            </Card>
-          </BlurFade>
+          <OptionChoiceCard
+            variant="mobile"
+            delay={0.18}
+            title="Affichage des conversations"
+            subtitle="Dans la rédaction d'un brouillon ou d'une réponse"
+            options={THREAD_VIEWS}
+            value={threadView}
+            onChange={setThreadView}
+          />
 
-          <BlurFade delay={0.2}>
-            <Card className="mx-5 mt-3 p-3.5">
-              <p className="text-[12.5px] font-bold text-ink">Affichage des mails</p>
-              <p className="text-[10.5px] font-medium text-ink-muted">
-                Dans la boîte de réception et la recherche
-              </p>
-              <div className="mt-2.5 flex gap-1.5">
-                {MAIL_DENSITIES.map((option) => {
-                  const selected = mailDensity === option.id;
-                  return (
-                    <button
-                      key={option.id}
-                      type="button"
-                      aria-pressed={selected}
-                      onClick={() => setMailDensity(option.id)}
-                      className={cn(
-                        "focus-ring min-h-11 flex-1 rounded-xl px-1 text-[11.5px] font-bold transition-colors",
-                        selected
-                          ? "bg-accent text-accent-contrast"
-                          : "border border-line bg-surface text-ink-soft hover:border-accent-ring",
-                      )}
-                    >
-                      {option.label}
-                    </button>
-                  );
-                })}
-              </div>
-              <p className="mt-2 text-[12px] leading-relaxed font-medium text-ink-muted">
-                {MAIL_DENSITIES.find((option) => option.id === mailDensity)?.hint}
-              </p>
-            </Card>
-          </BlurFade>
+          <OptionChoiceCard
+            variant="mobile"
+            delay={0.2}
+            title="Affichage des mails"
+            subtitle="Dans la boîte de réception et la recherche"
+            options={MAIL_DENSITIES}
+            value={mailDensity}
+            onChange={setMailDensity}
+          />
 
-          <BlurFade delay={0.22}>
-            <Card className="mx-5 mt-3 p-3.5">
-              <p className="text-[12.5px] font-bold text-ink">Aperçu de la liste</p>
-              <p className="text-[10.5px] font-medium text-ink-muted">Contenu de la troisième ligne</p>
-              <div className="mt-2.5 flex gap-1.5">
-                {MAIL_PREVIEWS.map((option) => {
-                  const selected = mailPreview === option.id;
-                  const unavailable = option.id === "ai" && !decisionLayerReady;
-                  return (
-                    <button
-                      key={option.id}
-                      type="button"
-                      aria-pressed={selected}
-                      aria-disabled={unavailable}
-                      disabled={unavailable}
-                      onClick={() => setMailPreview(option.id)}
-                      className={cn(
-                        "focus-ring min-h-11 flex-1 rounded-xl px-1 text-[11.5px] font-bold transition-colors disabled:opacity-40",
-                        selected
-                          ? "bg-accent text-accent-contrast"
-                          : "border border-line bg-surface text-ink-soft hover:border-accent-ring",
-                      )}
-                    >
-                      {option.label}
-                    </button>
-                  );
-                })}
-              </div>
-              <p className="mt-2 text-[12px] leading-relaxed font-medium text-ink-muted">
-                {mailPreview === "ai" && !decisionLayerReady
-                  ? "Modèle de décision non configuré : l'aperçu reste l'extrait du message."
-                  : MAIL_PREVIEWS.find((option) => option.id === mailPreview)?.hint}
-              </p>
-            </Card>
-          </BlurFade>
+          <OptionChoiceCard
+            variant="mobile"
+            delay={0.22}
+            title="Aperçu de la liste"
+            subtitle="Contenu de la troisième ligne"
+            options={MAIL_PREVIEWS}
+            value={mailPreview}
+            onChange={setMailPreview}
+            isDisabled={(id) => id === "ai" && !decisionLayerReady}
+            hint={
+              mailPreview === "ai" && !decisionLayerReady
+                ? "Modèle de décision non configuré : l'aperçu reste l'extrait du message."
+                : undefined
+            }
+          />
 
           {mailPreview === "ai" && decisionLayerReady ? (
-            <BlurFade delay={0.24}>
-              <Card className="mx-5 mt-3 p-3.5">
-                <p className="text-[12.5px] font-bold text-ink">Style de description</p>
-                <p className="text-[10.5px] font-medium text-ink-muted">
-                  Forme de la description du modèle
+            <OptionChoiceCard
+              variant="mobile"
+              delay={0.24}
+              title="Style de description"
+              subtitle="Forme de la description du modèle"
+              options={MAIL_PREVIEW_STYLES}
+              value={mailPreviewStyle}
+              onChange={setMailPreviewStyle}
+            >
+              <div className="mt-3 rounded-2xl border border-line bg-surface-2/60 p-2.5">
+                <p className="text-[10px] font-bold tracking-[0.12em] text-ink-muted uppercase">
+                  Exemple — mail de Marc Delaunay
                 </p>
-                <div className="mt-2.5 flex gap-1.5">
-                  {MAIL_PREVIEW_STYLES.map((option) => {
-                    const selected = mailPreviewStyle === option.id;
-                    return (
-                      <button
-                        key={option.id}
-                        type="button"
-                        aria-pressed={selected}
-                        onClick={() => setMailPreviewStyle(option.id)}
-                        className={cn(
-                          "focus-ring min-h-11 flex-1 rounded-xl px-1 text-[11.5px] font-bold transition-colors",
-                          selected
-                            ? "bg-accent text-accent-contrast"
-                            : "border border-line bg-surface text-ink-soft hover:border-accent-ring",
-                        )}
-                      >
-                        {option.label}
-                      </button>
-                    );
-                  })}
-                </div>
-                <p className="mt-2 text-[12px] leading-relaxed font-medium text-ink-muted">
-                  {MAIL_PREVIEW_STYLES.find((option) => option.id === mailPreviewStyle)?.hint}
-                </p>
-                <div className="mt-3 rounded-2xl border border-line bg-surface-2/60 p-2.5">
-                  <p className="text-[10px] font-bold tracking-[0.12em] text-ink-muted uppercase">
-                    Exemple — mail de Marc Delaunay
-                  </p>
-                  <p className="mt-1 text-[12px] font-bold text-ink">Devis signé — retour de ma part</p>
-                  {[
-                    {
-                      id: "signaux" as const,
-                      label: "Signaux",
-                      text: "Réponse attendue · Tâche détectée",
-                    },
-                    {
-                      id: "phrase" as const,
-                      label: "Description rapide",
-                      text: "Avenant signé : confirmer le lancement de la phase 2 lundi.",
-                    },
-                  ].map((sample) => {
-                    const selected = mailPreviewStyle === sample.id;
-                    return (
-                      <button
-                        key={sample.id}
-                        type="button"
-                        aria-pressed={selected}
-                        aria-label={`${sample.label} — ${sample.text}`}
-                        onClick={() => setMailPreviewStyle(sample.id)}
-                        className={cn(
-                          "focus-ring mt-1.5 flex w-full items-baseline gap-1.5 rounded-xl border px-2.5 py-2 text-left transition-colors",
-                          selected
-                            ? "border-transparent bg-accent-soft ring-1 ring-accent-ring/60"
-                            : "border-line bg-surface",
-                        )}
-                      >
-                        <span className="shrink-0 rounded-full bg-surface-2 px-1.5 py-0.5 text-[10px] font-bold text-ink-soft">
-                          {sample.label}
-                        </span>
-                        <Sparkles className="size-3 shrink-0 text-accent-ink" strokeWidth={2.4} />
-                        <span className="min-w-0 text-[12.5px] leading-snug font-medium text-accent-ink">
-                          {sample.text}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </Card>
-            </BlurFade>
+                <p className="mt-1 text-[12px] font-bold text-ink">Devis signé — retour de ma part</p>
+                {[
+                  { id: "signaux" as const, label: "Signaux", text: "Réponse attendue · Tâche détectée" },
+                  {
+                    id: "phrase" as const,
+                    label: "Description rapide",
+                    text: "Avenant signé : confirmer le lancement de la phase 2 lundi.",
+                  },
+                ].map((sample) => {
+                  const selected = mailPreviewStyle === sample.id;
+                  return (
+                    <button
+                      key={sample.id}
+                      type="button"
+                      aria-pressed={selected}
+                      aria-label={`${sample.label} — ${sample.text}`}
+                      onClick={() => setMailPreviewStyle(sample.id)}
+                      className={cn(
+                        "focus-ring mt-1.5 flex w-full items-baseline gap-1.5 rounded-xl border px-2.5 py-2 text-left transition-colors",
+                        selected
+                          ? "border-transparent bg-accent-soft ring-1 ring-accent-ring/60"
+                          : "border-line bg-surface",
+                      )}
+                    >
+                      <span className="shrink-0 rounded-full bg-surface-2 px-1.5 py-0.5 text-[10px] font-bold text-ink-soft">
+                        {sample.label}
+                      </span>
+                      <Sparkles className="size-3 shrink-0 text-accent-ink" strokeWidth={2.4} />
+                      <span className="min-w-0 text-[12.5px] leading-snug font-medium text-accent-ink">
+                        {sample.text}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </OptionChoiceCard>
           ) : null}
         </>
       ) : null}
@@ -1313,7 +1173,7 @@ export function SettingsScreen({
                   max={PRELOAD_BODY_MAX}
                   value={decision.preloadBodyCount}
                   onChange={(event) =>
-                    updateDecision({
+                    ai.patchDecision({
                       preloadBodyCount: clampPreloadBodyCount(Number(event.target.value)),
                     })
                   }
@@ -1329,7 +1189,7 @@ export function SettingsScreen({
             </Card>
           </BlurFade>
 
-          <CalendarsSettings />
+          <CalendarSettings variant="mobile" />
 
           <SectionTitle hint={notifications.enabled ? "actives" : "coupées"}>Notifications</SectionTitle>
           <BlurFade delay={0.12}>
@@ -1498,880 +1358,24 @@ export function SettingsScreen({
             Modèle de décision · Système 1
           </SectionTitle>
           <BlurFade delay={0.05}>
-            <Card className="mx-5 space-y-3 p-3.5">
-              <p className="text-[12px] leading-relaxed font-medium text-ink-muted">
-                Triage ultra-rapide, catégories, détection TOTP, sécurité anti-phishing et filtrage avant
-                LLM. Sans modèle de décision, les modes intelligents automatiques sont désactivés ; seules
-                la réécriture, la correction et l'analyse manuelle LLM restent actives.
-              </p>
-              <ToggleRow
-                icon={<Sparkles className="size-4" />}
-                label="Activer le modèle de décision"
-                hint={
-                  decisionReady(decision)
-                    ? `${decision.model} · triage et filtres actifs`
-                    : "Configure un endpoint (ex. NeuralWatt mammoth-1)"
-                }
-                checked={decision.enabled}
-                onChange={(value) => updateDecision({ enabled: value })}
-              />
-              <div role="group" aria-label="Fournisseur du modèle de décision" className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-                {DECISION_PROVIDERS.map((entry) => (
-                  <button
-                    key={entry.id}
-                    type="button"
-                    aria-pressed={decision.provider === entry.id}
-                    onClick={() => pickDecisionProvider(entry.id)}
-                    className={cn(
-                      "focus-ring min-h-11 rounded-xl border px-2 text-[12px] font-semibold wrap-anywhere transition-colors",
-                      decision.provider === entry.id
-                        ? "border-accent bg-accent-soft text-accent-ink"
-                        : "border-line bg-surface text-ink-soft",
-                    )}
-                  >
-                    {entry.label}
-                  </button>
-                ))}
-              </div>
-              <label className="block">
-                <span className="text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
-                  {decision.provider === "vertex" ? "Endpoint décision (optionnel)" : "Endpoint décision"}
-                </span>
-                <input
-                  aria-label="Endpoint du modèle de décision"
-                  type="text"
-                  autoComplete="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  placeholder={
-                    decision.provider === "vertex"
-                      ? "Auto (Express Mode ou projet / région)"
-                      : "https://api.neuralwatt.com/v1/systemone"
-                  }
-                  value={decision.endpoint}
-                  onChange={(event) => updateDecision({ endpoint: event.target.value })}
-                  className="focus-ring mt-1.5 h-11 w-full rounded-xl border border-line bg-surface px-3 text-[13px] font-medium text-ink placeholder:font-medium placeholder:text-ink-muted"
-                />
-              </label>
-              {decision.provider === "vertex" ? (
-                <div className="grid grid-cols-2 gap-2">
-                  <label className="block">
-                    <span className="text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
-                      Projet (optionnel)
-                    </span>
-                    <input
-                      aria-label="Projet Google Cloud Vertex (décision)"
-                      type="text"
-                      autoComplete="off"
-                      autoCapitalize="none"
-                      spellCheck={false}
-                      placeholder="Express Mode"
-                      value={decision.vertexProject ?? ""}
-                      onChange={(event) => updateDecision({ vertexProject: event.target.value })}
-                      className="focus-ring mt-1.5 h-11 w-full rounded-xl border border-line bg-surface px-3 text-[13px] font-medium text-ink placeholder:font-medium placeholder:text-ink-muted"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
-                      Région
-                    </span>
-                    <input
-                      aria-label="Région Vertex (décision)"
-                      type="text"
-                      list="vertex-locations"
-                      autoComplete="off"
-                      autoCapitalize="none"
-                      spellCheck={false}
-                      placeholder="global"
-                      value={decision.vertexLocation ?? ""}
-                      onChange={(event) => updateDecision({ vertexLocation: event.target.value })}
-                      className="focus-ring mt-1.5 h-11 w-full rounded-xl border border-line bg-surface px-3 text-[13px] font-medium text-ink placeholder:font-medium placeholder:text-ink-muted"
-                    />
-                  </label>
-                </div>
-              ) : null}
-              <label className="block">
-                <span className="text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
-                  Modèle décision
-                </span>
-                <input
-                  aria-label="Nom du modèle de décision"
-                  type="text"
-                  list="decision-models"
-                  autoComplete="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  placeholder="mammoth-1"
-                  value={decision.model}
-                  onChange={(event) => updateDecision({ model: event.target.value })}
-                  className="focus-ring mt-1.5 h-11 w-full rounded-xl border border-line bg-surface px-3 text-[13px] font-medium text-ink placeholder:font-medium placeholder:text-ink-muted"
-                />
-                <datalist id="decision-models">
-                  {decisionPreset.models.map((model) => (
-                    <option key={model} value={model} />
-                  ))}
-                </datalist>
-              </label>
-              {decision.provider === "custom" ? (
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <span className="text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
-                      Protocole
-                    </span>
-                    <div className="mt-1.5 flex gap-1">
-                      {(["systemone", "jev", "google"] as DecisionProtocol[]).map((proto) => (
-                        <button
-                          key={proto}
-                          type="button"
-                          aria-pressed={decision.protocol === proto}
-                          onClick={() => updateDecision({ protocol: proto })}
-                          className={cn(
-                            "focus-ring min-h-11 flex-1 rounded-xl border px-2 text-[11.5px] font-bold",
-                            decision.protocol === proto
-                              ? "border-accent bg-accent-soft text-accent-ink"
-                              : "border-line bg-surface text-ink-soft",
-                          )}
-                        >
-                          {proto === "systemone" ? "SystemOne" : proto === "jev" ? "Jev" : "Google"}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <div>
-                    <span className="text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
-                      En-tête Auth
-                    </span>
-                    <div className="mt-1.5 flex gap-1">
-                      {(
-                        [
-                          { id: "bearer", label: "Bearer" },
-                          { id: "api_key", label: "Api-Key" },
-                          { id: "x_goog_api_key", label: "x-goog" },
-                          { id: "none", label: "Aucune" },
-                        ] as { id: DecisionAuthHeader; label: string }[]
-                      ).map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          aria-pressed={decision.authHeader === opt.id}
-                          onClick={() => updateDecision({ authHeader: opt.id })}
-                          className={cn(
-                            "focus-ring min-h-11 flex-1 rounded-xl border px-1.5 text-[11px] font-bold",
-                            decision.authHeader === opt.id
-                              ? "border-accent bg-accent-soft text-accent-ink"
-                              : "border-line bg-surface text-ink-soft",
-                          )}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              ) : null}
-              {decision.authHeader !== "none" ? (
-                <div className="block">
-                  <span className="text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
-                    {decision.provider === "vertex"
-                      ? decision.daemonHasKey
-                        ? "Clé API ou compte de service JSON (enregistré)"
-                        : "Clé API ou compte de service JSON"
-                      : decision.daemonHasKey
-                        ? ai.webmail
-                          ? "Clé API décision (enregistrée sur le serveur)"
-                          : "Clé API décision (enregistrée au trousseau)"
-                        : "Clé API décision"}
-                  </span>
-                  <div className="mt-1.5 flex items-center gap-2">
-                    <input
-                      aria-label="Clé API du modèle de décision"
-                      type="password"
-                      autoComplete="off"
-                      autoCapitalize="none"
-                      spellCheck={false}
-                      placeholder={
-                        decision.daemonHasKey
-                          ? "•••••••• (remplacer)"
-                          : decision.provider === "vertex"
-                            ? "AQ.… ou JSON de compte de service"
-                            : "nw-…"
-                      }
-                      value={decision.apiKey}
-                      onChange={(event) => updateDecision({ apiKey: event.target.value })}
-                      className="focus-ring h-11 min-w-0 flex-1 rounded-xl border border-line bg-surface px-3 text-[13px] font-medium text-ink placeholder:font-medium placeholder:text-ink-muted"
-                    />
-                    {decision.provider === "vertex" ? (
-                      <label className="focus-ring inline-flex min-h-11 shrink-0 cursor-pointer items-center rounded-xl border border-line bg-surface px-3 text-[12px] font-bold text-ink-soft">
-                        JSON
-                        <input
-                          type="file"
-                          accept=".json,application/json"
-                          className="sr-only"
-                          onChange={(event) => {
-                            const file = event.target.files?.[0];
-                            event.target.value = "";
-                            if (!file) return;
-                            void file.text().then((content) => updateDecision({ apiKey: content.trim() }));
-                          }}
-                        />
-                      </label>
-                    ) : null}
-                  </div>
-                </div>
-              ) : null}
-              <button
-                type="button"
-                disabled={!decisionReady({ ...decision, enabled: true }) || decisionProbing}
-                onClick={() => void runDecisionProbe()}
-                className="focus-ring min-h-11 w-full rounded-full bg-accent px-4 text-[12.5px] font-bold text-accent-contrast transition-opacity disabled:opacity-40"
-              >
-                {decisionProbing ? "Test en cours…" : "Tester le modèle de décision"}
-              </button>
-              {decisionProbeState ? (
-                <p
-                  className={cn(
-                    "rounded-2xl px-3 py-2 text-[12px] leading-relaxed font-semibold break-words",
-                    decisionProbeState.ok
-                      ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                      : "bg-rose-500/10 text-rose-600 dark:text-rose-300",
-                  )}
-                >
-                  {decisionProbeState.ok
-                    ? `Modèle de décision · ${decisionProbeState.text}`
-                    : `Échec décision · ${decisionProbeState.text}`}
-                </p>
-              ) : null}
-              <div className="space-y-2 border-t border-line/70 pt-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
-                    Seuils de confiance
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setThresholdsOpen((open) => !open)}
-                    className="focus-ring rounded-full border border-line px-2.5 py-1 text-[11px] font-bold text-ink-soft"
-                  >
-                    {thresholdsOpen ? "Masquer le détail" : "Ajuster"}
-                  </button>
-                </div>
-                <div role="group" aria-label="Profil de seuils de décision" className="flex flex-wrap gap-1.5">
-                  {(["prudent", "balanced", "strict"] as ThresholdPresetId[]).map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      aria-pressed={activeThresholdPreset === preset}
-                      onClick={() => applyThresholdPreset(preset)}
-                      className={cn(
-                        "focus-ring min-h-11 rounded-full border px-3 text-[12px] font-bold transition-colors",
-                        activeThresholdPreset === preset
-                          ? "border-accent bg-accent-soft text-accent-ink"
-                          : "border-line bg-surface text-ink-soft",
-                      )}
-                    >
-                      {THRESHOLD_PRESETS[preset].label}
-                    </button>
-                  ))}
-                  {activeThresholdPreset === "custom" ? (
-                    <span className="inline-flex min-h-11 items-center rounded-full border border-accent/40 bg-accent-soft/50 px-3 text-[11.5px] font-bold text-accent-ink">
-                      Personnalisé
-                    </span>
-                  ) : null}
-                </div>
-                {thresholdsOpen ? (
-                  <div className="space-y-2.5 rounded-2xl bg-surface-2/60 p-3">
-                    {(
-                      [
-                        { key: "llmEscalate", label: "Escalade vers le LLM", min: 0.2, max: 0.9 },
-                        { key: "category", label: "Catégories & badges", min: 0.3, max: 0.95 },
-                        { key: "security", label: "Bouclier sécurité", min: 0.5, max: 0.98 },
-                        { key: "folder", label: "Suggestion de dossier", min: 0.5, max: 0.98 },
-                      ] as const
-                    ).map((slider) => (
-                      <label key={slider.key} className="block space-y-1">
-                        <div className="flex items-center justify-between text-[11.5px] font-semibold text-ink-soft">
-                          <span>{slider.label}</span>
-                          <span className="font-mono text-ink">
-                            {`${Math.round(decision.thresholds[slider.key] * 100)} %`}
-                          </span>
-                        </div>
-                        <input
-                          aria-label={slider.label}
-                          type="range"
-                          min={slider.min}
-                          max={slider.max}
-                          step={0.05}
-                          value={decision.thresholds[slider.key]}
-                          onChange={(event) =>
-                            updateDecision({
-                              thresholds: {
-                                ...decision.thresholds,
-                                [slider.key]: Number(event.target.value),
-                              },
-                            })
-                          }
-                          className="w-full accent-[var(--accent)]"
-                        />
-                      </label>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-              <div className="space-y-1.5 border-t border-line/70 pt-3">
-                <span className="text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
-                  Vue par défaut de la boîte
-                </span>
-                <div role="group" aria-label="Vue par défaut de la boîte" className="flex flex-wrap gap-1.5">
-                  {[
-                    ...INBOX_VIEWS,
-                    ...decision.customCategories.map((cat) => ({
-                      id: `custom:${cat.id}`,
-                      label: cat.name,
-                    })),
-                  ].map((view) => (
-                    <button
-                      key={view.id}
-                      type="button"
-                      aria-pressed={decision.defaultInboxFilter === view.id}
-                      onClick={() => updateDecision({ defaultInboxFilter: view.id })}
-                      className={cn(
-                        "focus-ring min-h-11 rounded-full border px-3 text-[12px] font-bold transition-colors",
-                        decision.defaultInboxFilter === view.id
-                          ? "border-accent bg-accent-soft text-accent-ink"
-                          : "border-line bg-surface text-ink-soft",
-                      )}
-                    >
-                      {view.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="space-y-1.5 border-t border-line/70 pt-3">
-                <span className="text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
-                  Filtrage des notifications
-                </span>
-                <div role="group" aria-label="Filtrage des notifications" className="flex flex-wrap gap-1.5">
-                  {(
-                    [
-                      { id: "all", label: "Toutes" },
-                      { id: "smart", label: "Intelligentes" },
-                      { id: "urgent_only", label: "Urgentes & TOTP" },
-                    ] as { id: NotifFilterMode; label: string }[]
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      aria-pressed={decision.notifMode === opt.id}
-                      onClick={() => updateDecision({ notifMode: opt.id })}
-                      className={cn(
-                        "focus-ring min-h-11 rounded-full border px-3 text-[12px] font-bold transition-colors",
-                        decision.notifMode === opt.id
-                          ? "border-accent bg-accent-soft text-accent-ink"
-                          : "border-line bg-surface text-ink-soft",
-                      )}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="space-y-1.5 border-t border-line/70 pt-3">
-                <span className={MOBILE_LABEL}>Notifications par catégorie</span>
-                <div className="divide-y divide-line/70 overflow-hidden rounded-2xl border border-line">
-                  {NOTIFIABLE_TAGS.map((tag) => (
-                    <ToggleRow
-                      key={tag}
-                      icon={<Bell className="size-4" />}
-                      label={TAG_LABELS[tag]}
-                      hint=""
-                      checked={decision.notifTags[tag] ?? tagNotificationDefault(tag, decision.notifMode)}
-                      onChange={(value) =>
-                        updateDecision({ notifTags: { ...decision.notifTags, [tag]: value } })
-                      }
-                    />
-                  ))}
-                </div>
-                <p className="text-[12px] leading-relaxed font-medium text-ink-muted">
-                  Un réglage explicite l'emporte sur le mode ; sinon le mode et l'urgence décident.
-                  Codes TOTP toujours notifiés, spam jamais.
-                </p>
-              </div>
-              <div className="space-y-1.5 border-t border-line/70 pt-3">
-                <label className="grid gap-1">
-                  <span className={MOBILE_LABEL}>Mails récents analysés</span>
-                  <input
-                    aria-label="Nombre de mails récents analysés par le modèle de décision"
-                    type="number"
-                    min={RECENT_MAILS_MIN}
-                    max={RECENT_MAILS_MAX}
-                    value={decision.recentMailCount}
-                    onChange={(event) =>
-                      updateDecision({
-                        recentMailCount: clampRecentMailCount(Number(event.target.value)),
-                      })
-                    }
-                    className={MOBILE_FIELD}
-                  />
-                </label>
-                <p className="text-[12px] leading-relaxed font-medium text-ink-muted">
-                  Les {decision.recentMailCount} mails les plus récents passés au modèle de décision
-                  (10–200)
-                </p>
-              </div>
-              <div className="divide-y divide-line/70 overflow-hidden rounded-2xl border border-line">
-                <ToggleRow
-                  icon={<KeyRound className="size-4" />}
-                  label="Popup TOTP instantané"
-                  hint="Affiche les codes de vérification dès réception pour les copier"
-                  checked={decision.totpPopup}
-                  onChange={(value) => updateDecision({ totpPopup: value })}
-                />
-                <ToggleRow
-                  icon={<Lock className="size-4" />}
-                  label="Garde-fou avant envoi (Pre-send Guard)"
-                  hint="Vérifie pièce jointe oubliée, question sans réponse et secrets en clair"
-                  checked={decision.preSendGuard}
-                  onChange={(value) => updateDecision({ preSendGuard: value })}
-                />
-              </div>
-              <div className="space-y-2 border-t border-line/70 pt-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
-                    Catégories personnalisées
-                  </span>
-                  <span className="text-[11px] font-semibold text-ink-muted">
-                    {decision.customCategories.length} / 8
-                  </span>
-                </div>
-                {decision.customCategories.length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5">
-                    {decision.customCategories.map((cat) => {
-                      const style = categoryColorStyle(cat.color);
-                      return (
-                        <span
-                          key={cat.id}
-                          className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold", style.pill)}
-                        >
-                          <span className={cn("size-2 rounded-full", style.dot)} />
-                          {cat.name}
-                        </span>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <p className="text-[11.5px] font-medium text-ink-muted">
-                    Aucune catégorie personnalisée · ajoute Factures, Colis, Banque…
-                  </p>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setCategoriesOpen(true)}
-                  className="focus-ring min-h-10 w-full rounded-full border border-line bg-surface px-4 text-[12px] font-bold text-ink-soft transition-colors hover:border-accent-ring hover:text-accent-ink"
-                >
-                  Gérer les catégories personnalisées
-                </button>
-              </div>
-              <TrustedWhitelistSection
-                trustedSenders={decision.trustedSenders}
-                trustedDomains={decision.trustedDomains}
-                onUpdate={updateDecision}
-              />
-              <ImagesAllowedSection readOnly={readOnly} />
-            </Card>
+            <DecisionSettingsCard
+              ai={ai}
+              daemon={mode === "api"}
+              readOnly={readOnly}
+              variant="mobile"
+              onOpenCategories={() => setCategoriesOpen(true)}
+            />
           </BlurFade>
 
           <SectionTitle hint={isLlmReady ? "modèle configuré" : "local"}>
             Intelligence artificielle
           </SectionTitle>
           <BlurFade delay={0.08}>
-            <Card className="mx-5 space-y-3 p-3.5">
-              <p className="text-[12px] leading-relaxed font-medium text-ink-muted">
-                {copilotProvider
-                  ? "GitHub Copilot répond par le démon, qui garde les jetons : connecte ton compte GitHub, puis choisis un modèle."
-                  : vertexProvider
-                    ? "Google Cloud Vertex AI répond par le démon (clé API Express Mode ou compte de service JSON avec jeton OAuth2 auto-renouvelé)."
-                    : "Branche un modèle compatible OpenAI pour les suggestions de réponse, la réécriture et les résumés. Sans configuration, Lavande propose des réponses locales."}
-              </p>
-              <div role="group" aria-label="Fournisseur du modèle IA" className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-                {LLM_PROVIDERS.map((entry) => (
-                  <button
-                    key={entry.id}
-                    type="button"
-                    aria-pressed={providerOf(llm) === entry.id}
-                    onClick={() => pickProvider(entry.id)}
-                    className={cn(
-                      "focus-ring min-h-11 rounded-xl border px-2 text-[12px] font-semibold wrap-anywhere transition-colors",
-                      providerOf(llm) === entry.id
-                        ? "border-accent bg-accent-soft text-accent-ink"
-                        : "border-line bg-surface text-ink-soft",
-                    )}
-                  >
-                    {entry.label}
-                  </button>
-                ))}
-              </div>
-              {copilotProvider ? (
-                <div className="space-y-3">
-                  <div className="rounded-2xl border border-line bg-surface-2/60 p-3">
-                    {copilot.connected ? (
-                      <div className="space-y-2">
-                        <p className="text-[12.5px] font-semibold text-ink">
-                          {`Connecté · ${copilot.login ?? "GitHub"}`}
-                        </p>
-                        <button
-                          type="button"
-                          disabled={copilot.busy}
-                          onClick={() => copilot.disconnect()}
-                          className="focus-ring min-h-11 w-full rounded-full border border-line bg-surface px-4 text-[12.5px] font-bold text-ink-soft disabled:opacity-40"
-                        >
-                          Se déconnecter
-                        </button>
-                      </div>
-                    ) : copilot.userCode ? (
-                      <div className="space-y-2">
-                        <p className="text-[12px] font-semibold text-ink-soft">
-                          Recopie ce code sur la page GitHub ouverte :
-                        </p>
-                        <p className="text-center font-mono text-[22px] font-bold tracking-[0.18em] text-ink">
-                          {copilot.userCode}
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => copilot.verificationUri && openExternal(copilot.verificationUri)}
-                          className="focus-ring min-h-11 w-full rounded-full border border-line bg-surface px-4 text-[12.5px] font-bold text-ink-soft"
-                        >
-                          Ouvrir la page GitHub
-                        </button>
-                        <p className="text-center text-[11.5px] font-semibold text-ink-muted">
-                          en attente de validation…
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="space-y-2">
-                        <p className="text-[12px] font-semibold text-ink-soft">
-                          Aucun compte GitHub connecté.
-                        </p>
-                        <button
-                          type="button"
-                          disabled={copilot.busy}
-                          onClick={() => copilot.connect()}
-                          className="focus-ring min-h-11 w-full rounded-full bg-accent px-4 text-[12.5px] font-bold text-accent-contrast disabled:opacity-40"
-                        >
-                          {copilot.busy ? "Connexion…" : "Se connecter à GitHub"}
-                        </button>
-                      </div>
-                    )}
-                    {copilot.error ? (
-                      <p className="mt-2 rounded-2xl bg-rose-500/10 px-3 py-2 text-[12px] leading-relaxed font-semibold break-words text-rose-600 dark:text-rose-300">
-                        {copilot.error}
-                      </p>
-                    ) : null}
-                  </div>
-                  <label className="block">
-                    <span className="text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
-                      Modèle
-                    </span>
-                    <input
-                      aria-label="Nom du modèle"
-                      list="copilot-models"
-                      autoComplete="off"
-                      autoCapitalize="none"
-                      spellCheck={false}
-                      placeholder="gpt-4o"
-                      value={llm.model}
-                      onChange={(event) => updateLlm("model", event.target.value)}
-                      className="focus-ring mt-1.5 h-11 w-full rounded-xl border border-line bg-surface px-3 text-[13px] font-medium text-ink placeholder:font-medium placeholder:text-ink-muted"
-                    />
-                    <datalist id="copilot-models">
-                      {(models.length > 0 ? models : copilotModels()).map((model) => (
-                        <option key={model} value={model} />
-                      ))}
-                    </datalist>
-                  </label>
-                  <label className="block">
-                    <span className="text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
-                      Client ID GitHub Copilot
-                    </span>
-                    <input
-                      aria-label="Client ID GitHub Copilot"
-                      autoComplete="off"
-                      autoCapitalize="none"
-                      spellCheck={false}
-                      placeholder={DEFAULT_COPILOT_CLIENT_ID}
-                      value={llm.copilotClientId ?? ""}
-                      onChange={(event) => updateLlm("copilotClientId", event.target.value)}
-                      className="focus-ring mt-1.5 h-11 w-full rounded-xl border border-line bg-surface px-3 text-[13px] font-medium text-ink placeholder:font-medium placeholder:text-ink-muted"
-                    />
-                    <span className="mt-1 block text-[11px] font-medium text-ink-muted">
-                      Vide · l'application Copilot par défaut est utilisée.
-                    </span>
-                  </label>
-                </div>
-              ) : (
-                <>
-                  {vertexProvider ? (
-                    <div className="grid grid-cols-2 gap-2">
-                      <label className="block">
-                        <span className="text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
-                          Projet (optionnel)
-                        </span>
-                        <input
-                          aria-label="Projet Google Cloud Vertex"
-                          type="text"
-                          autoComplete="off"
-                          autoCapitalize="none"
-                          spellCheck={false}
-                          placeholder="Express Mode"
-                          value={llm.vertexProject ?? ""}
-                          onChange={(event) => updateLlm("vertexProject", event.target.value)}
-                          className="focus-ring mt-1.5 h-11 w-full rounded-xl border border-line bg-surface px-3 text-[13px] font-medium text-ink placeholder:font-medium placeholder:text-ink-muted"
-                        />
-                      </label>
-                      <label className="block">
-                        <span className="text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
-                          Région
-                        </span>
-                        <input
-                          aria-label="Région Vertex"
-                          type="text"
-                          list="vertex-locations"
-                          autoComplete="off"
-                          autoCapitalize="none"
-                          spellCheck={false}
-                          placeholder="global"
-                          value={llm.vertexLocation ?? ""}
-                          onChange={(event) => updateLlm("vertexLocation", event.target.value)}
-                          className="focus-ring mt-1.5 h-11 w-full rounded-xl border border-line bg-surface px-3 text-[13px] font-medium text-ink placeholder:font-medium placeholder:text-ink-muted"
-                        />
-                      </label>
-                    </div>
-                  ) : null}
-                  {LLM_FIELDS.map((field) => (
-                    <div key={field.key} className="block">
-                      <span className="text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
-                        {vertexProvider && field.key === "endpoint"
-                          ? "Endpoint personnalisé (optionnel)"
-                          : vertexProvider && field.key === "apiKey"
-                            ? "Clé API ou compte de service JSON"
-                            : field.label}
-                      </span>
-                      <div className="mt-1.5 flex items-center gap-2">
-                        <input
-                          aria-label={field.aria}
-                          type={field.password ? "password" : "text"}
-                          list={field.key === "model" ? "llm-models" : undefined}
-                          autoComplete="off"
-                          autoCapitalize="none"
-                          spellCheck={false}
-                          placeholder={
-                            field.key === "apiKey" && ai.llmHasKey
-                              ? vertexProvider
-                                ? "•••••••• (remplacer)"
-                                : "•••••••• (remplacer la clé)"
-                              : vertexProvider && field.key === "endpoint"
-                                ? "Auto (Express Mode ou projet / région)"
-                                : vertexProvider && field.key === "model"
-                                  ? VERTEX_MODELS[0]
-                                  : vertexProvider && field.key === "apiKey"
-                                    ? "AQ.… ou JSON de compte de service"
-                                    : field.placeholder
-                          }
-                          value={llm[field.key]}
-                          onChange={(event) => updateLlm(field.key, event.target.value)}
-                          className="focus-ring h-11 min-w-0 flex-1 rounded-xl border border-line bg-surface px-3 text-[13px] font-medium text-ink placeholder:font-medium placeholder:text-ink-muted"
-                        />
-                        {vertexProvider && field.key === "apiKey" ? (
-                          <label className="focus-ring inline-flex min-h-11 shrink-0 cursor-pointer items-center rounded-xl border border-line bg-surface px-3 text-[12px] font-bold text-ink-soft">
-                            JSON
-                            <input
-                              type="file"
-                              accept=".json,application/json"
-                              className="sr-only"
-                              onChange={(event) => {
-                                const file = event.target.files?.[0];
-                                event.target.value = "";
-                                if (!file) return;
-                                void file.text().then((content) => updateLlm("apiKey", content.trim()));
-                              }}
-                            />
-                          </label>
-                        ) : null}
-                      </div>
-                    </div>
-                  ))}
-                  {ai.webmail || vertexProvider ? (
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[11px] font-medium text-ink-muted">
-                        {ai.llmHasKey
-                          ? ai.webmail
-                            ? "Clé enregistrée sur le serveur"
-                            : "Identifiant enregistré au trousseau"
-                          : ai.webmail
-                            ? "Aucune clé enregistrée sur le serveur"
-                            : "Aucun identifiant enregistré au trousseau"}
-                      </span>
-                      {ai.llmHasKey ? (
-                        <button
-                          type="button"
-                          onClick={() => ai.clearLlmKey()}
-                          className="focus-ring min-h-11 rounded-full border border-line bg-surface px-3 text-[12px] font-bold text-ink-soft"
-                        >
-                          Effacer la clé
-                        </button>
-                      ) : null}
-                    </div>
-                  ) : null}
-                  <datalist id="llm-models">
-                    {(vertexProvider && models.length === 0 ? [...VERTEX_MODELS] : models).map((model) => (
-                      <option key={model} value={model} />
-                    ))}
-                  </datalist>
-                  <datalist id="vertex-locations">
-                    {VERTEX_LOCATIONS.map((loc) => (
-                      <option key={loc} value={loc} />
-                    ))}
-                  </datalist>
-                </>
-              )}
-              <button
-                type="button"
-                disabled={!isLlmReady || probing}
-                onClick={() => void runProbe()}
-                className="focus-ring min-h-11 w-full rounded-full bg-accent px-4 text-[12.5px] font-bold text-accent-contrast transition-opacity disabled:opacity-40"
-              >
-                {probing ? "Test en cours…" : "Tester la connexion"}
-              </button>
-              {copilotProvider || vertexProvider ? null : (
-                <button
-                  type="button"
-                  disabled={!llm.endpoint.trim() || (!llm.apiKey.trim() && !ai.llmHasKey) || loadingModels}
-                  onClick={() => void loadModels()}
-                  className="focus-ring min-h-11 w-full rounded-full border border-line bg-surface px-4 text-[12.5px] font-bold text-ink-soft transition-colors disabled:opacity-40"
-                >
-                  {loadingModels ? "Chargement…" : "Charger les modèles"}
-                </button>
-              )}
-              {modelsError ? (
-                <p className="rounded-2xl bg-rose-500/10 px-3 py-2 text-[12px] leading-relaxed font-semibold break-words text-rose-600 dark:text-rose-300">
-                  {`Liste indisponible · ${modelsError}`}
-                </p>
-              ) : null}
-              {probe ? (
-                <p
-                  className={cn(
-                    "rounded-2xl px-3 py-2 text-[12px] leading-relaxed font-semibold break-words",
-                    probe.ok
-                      ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                      : "bg-rose-500/10 text-rose-600 dark:text-rose-300",
-                  )}
-                >
-                  {probe.ok
-                    ? copilotProvider
-                      ? probe.text
-                      : `Réponse du modèle · ${probe.text}`
-                    : `Échec · ${probe.text}`}
-                </p>
-              ) : null}
-              <p className="text-[11.5px] leading-relaxed font-medium text-ink-muted">
-                {isLlmReady
-                  ? "IA active · les propositions utilisent le modèle configuré."
-                  : "IA inactive · propositions locales uniquement."}
-              </p>
-            </Card>
+            <LlmSettingsCard ai={ai} ctrl={llmCtrl} variant="mobile" />
           </BlurFade>
 
           <BlurFade delay={0.1}>
-            <Card className="mx-5 mt-3 space-y-3 p-3.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase">
-                  Consommation
-                </span>
-                <span className="rounded-md bg-surface-2 px-1.5 py-0.5 text-[10px] font-bold text-ink-muted">
-                  {aiUsage.devices > 1 ? `tous appareils · ${aiUsage.devices}` : "cet appareil"}
-                </span>
-              </div>
-              <dl className="grid grid-cols-3 gap-2 text-center">
-                <div className="rounded-xl bg-surface-2 px-2 py-2">
-                  <dt className="text-[10px] font-bold tracking-[0.1em] text-ink-muted uppercase">Appels LLM</dt>
-                  <dd className="text-[15px] font-extrabold text-ink">{formatTokens(aiUsage.combined.total.calls)}</dd>
-                </div>
-                <div className="rounded-xl bg-surface-2 px-2 py-2">
-                  <dt className="text-[10px] font-bold tracking-[0.1em] text-ink-muted uppercase">Entrée</dt>
-                  <dd className="text-[15px] font-extrabold text-ink">{formatTokens(aiUsage.combined.total.prompt)}</dd>
-                </div>
-                <div className="rounded-xl bg-surface-2 px-2 py-2">
-                  <dt className="text-[10px] font-bold tracking-[0.1em] text-ink-muted uppercase">Sortie</dt>
-                  <dd className="text-[15px] font-extrabold text-ink">
-                    {formatTokens(aiUsage.combined.total.completion)}
-                  </dd>
-                </div>
-              </dl>
-              <dl className="grid grid-cols-3 gap-2 text-center">
-                <div className="rounded-xl bg-accent-soft/45 px-2 py-2">
-                  <dt className="text-[10px] font-bold tracking-[0.1em] text-accent-ink uppercase">Décisions</dt>
-                  <dd className="text-[15px] font-extrabold text-ink">
-                    {formatTokens(aiUsage.combined.decision.calls)}
-                  </dd>
-                </div>
-                <div className="rounded-xl bg-accent-soft/45 px-2 py-2">
-                  <dt className="text-[10px] font-bold tracking-[0.1em] text-accent-ink uppercase">LLM évités</dt>
-                  <dd className="text-[15px] font-extrabold text-ink">
-                    {formatTokens(aiUsage.combined.decision.llmSaved)}
-                  </dd>
-                </div>
-                <div className="rounded-xl bg-accent-soft/45 px-2 py-2">
-                  <dt className="text-[10px] font-bold tracking-[0.1em] text-accent-ink uppercase">
-                    {aiUsage.combined.decision.energyJoules > 0 ? "Énergie" : "Latence"}
-                  </dt>
-                  <dd className="text-[15px] font-extrabold text-ink">
-                    {aiUsage.combined.decision.energyJoules > 0
-                      ? `${aiUsage.combined.decision.energyJoules.toFixed(0)} J`
-                      : `${decisionAvgLatency} ms`}
-                  </dd>
-                </div>
-              </dl>
-              {aiModels.length > 0 ? (
-                <ul className="space-y-1">
-                  {aiModels.map((entry) => (
-                    <li
-                      key={entry.model}
-                      className="flex items-center justify-between gap-2 text-[12px] font-semibold text-ink-soft"
-                    >
-                      <span className="truncate">{entry.model}</span>
-                      <span className="shrink-0 text-ink-muted">
-                        {`${formatTokens(entry.usage.calls)} appel(s) · ${formatTokens(entry.usage.prompt + entry.usage.completion)} tokens`}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-[12px] leading-relaxed font-medium text-ink-muted">
-                  Aucun appel enregistré · les tokens sont comptés à chaque réponse du modèle.
-                </p>
-              )}
-              <div className="flex items-end justify-between gap-1.5">
-                {aiDays.map((entry) => (
-                  <div key={entry.day} className="flex flex-1 flex-col items-center gap-1">
-                    <div
-                      className="w-full rounded-t-md bg-accent/70"
-                      style={{ height: `${Math.max(3, (entry.usage.calls / aiPeak) * 40)}px` }}
-                      title={`${entry.day} · ${entry.usage.calls} appel(s)`}
-                    />
-                    <span className="text-[9.5px] font-bold text-ink-muted">{entry.day.slice(8)}</span>
-                  </div>
-                ))}
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold text-ink-muted">7 derniers jours · 90 jours conservés</span>
-                <button
-                  type="button"
-                  aria-label="Réinitialiser la consommation"
-                  onClick={() => resetAiStats()}
-                  className="focus-ring rounded-full border border-line px-3 py-1.5 text-[11.5px] font-bold text-ink-soft"
-                >
-                  Réinitialiser
-                </button>
-              </div>
-            </Card>
+            <AiUsageCard variant="mobile" />
           </BlurFade>
 
           <BlurFade delay={0.12}>
@@ -2662,7 +1666,7 @@ export function SettingsScreen({
                       type="button"
                       disabled={updater.busy}
                       onClick={() => void updater.check()}
-                      className={SOURCE_ACTION}
+                      className="focus-ring inline-flex min-h-10 items-center gap-1 rounded-full border border-line bg-surface px-2.5 text-[11.5px] font-bold text-ink-soft transition-colors hover:border-accent-ring hover:text-accent-ink disabled:pointer-events-none disabled:opacity-45"
                     >
                       <RefreshCw
                         className={cn("size-3.5", updater.phase.kind === "checking" && "animate-spin")}
@@ -2827,581 +1831,6 @@ const UPDATE_TONES: Record<UpdateTone, string> = {
   amber: "bg-amber-500/14 text-amber-700 dark:text-amber-300",
   rose: "bg-rose-500/12 text-rose-700 dark:text-rose-300",
 };
-
-const SOURCE_ACTION =
-  "focus-ring inline-flex min-h-10 items-center gap-1 rounded-full border border-line bg-surface px-2.5 text-[11.5px] font-bold text-ink-soft transition-colors hover:border-accent-ring hover:text-accent-ink disabled:pointer-events-none disabled:opacity-45";
-
-const ADD_TABS = [
-  { id: "ics", label: "ICS" },
-  { id: "caldav", label: "CalDAV" },
-  { id: "google", label: "Google" },
-] as const;
-
-type AddTab = (typeof ADD_TABS)[number]["id"];
-
-function ToneDots({ label, value, onPick }: { label: string; value: number; onPick: (tone: number) => void }) {
-  return (
-    <div role="group" aria-label={label} className="flex items-center gap-0.5">
-      {TONE_DOT.map((dot, index) => (
-        <button
-          key={dot}
-          type="button"
-          aria-label={`${label} · ton ${index + 1}`}
-          aria-pressed={value === index}
-          onClick={() => onPick(index)}
-          className={cn(
-            "focus-ring grid size-10 place-items-center rounded-full transition-opacity",
-            value === index ? "ring-2 ring-accent-ring" : "opacity-55 hover:opacity-100",
-          )}
-        >
-          <span className={cn("size-4 rounded-full", dot)} />
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function CalendarsSettings() {
-  const { notify, readOnly, openConnect } = useMailStore();
-  const sources = useCalendarSources(notify);
-  const {
-    draftName, setDraftName, draftTone, setDraftTone, draftUrl, setDraftUrl,
-    caldav, setCaldav, caldavHref, setCaldavHref, caldavAccount, setCaldavAccount, accountHref, setAccountHref,
-    addCalendar, addIcsFromUrl, addIcsFromFile, addCaldav, addAccountCalendar, addGoogleCalendar,
-  } = useCalendarDraft(sources);
-  const [collectionEditing, setCollectionEditing] = useState<string | null>(null);
-  const [tab, setTab] = useState<AddTab>("ics");
-  const [renaming, setRenaming] = useState<string | null>(null);
-  const [renameValue, setRenameValue] = useState("");
-  const [removing, setRemoving] = useState<string | null>(null);
-  const fileInput = useRef<HTMLInputElement>(null);
-  const count = sources.calendars.length;
-
-  const commitRename = (id: string) => {
-    if (sources.rename(id, renameValue)) setRenaming(null);
-  };
-
-  const removeSource = async (id: string) => {
-    if (await sources.remove(id)) setRemoving(null);
-  };
-
-  return (
-    <>
-      <SectionTitle hint={`${count} source${count > 1 ? "s" : ""}`}>Calendriers</SectionTitle>
-      <BlurFade delay={0.1}>
-        <Card className="mx-5 overflow-hidden">
-          <div className="grid gap-2.5 p-3.5">
-            <label className="block">
-              <span className={MOBILE_LABEL}>Nom</span>
-              <input
-                aria-label="Nom du nouveau calendrier"
-                placeholder="Associatif"
-                value={draftName}
-                onChange={(event) => setDraftName(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") addCalendar();
-                }}
-                className={cn(MOBILE_FIELD, "mt-1.5")}
-              />
-            </label>
-            <div className="flex items-center justify-between gap-2">
-              <span className={MOBILE_LABEL}>Ton</span>
-              <ToneDots label="Ton du nouveau calendrier" value={draftTone} onPick={setDraftTone} />
-            </div>
-            <button
-              type="button"
-              onClick={addCalendar}
-              className="focus-ring min-h-11 rounded-full bg-accent px-4 text-[12.5px] font-bold text-accent-contrast"
-            >
-              Créer un calendrier local
-            </button>
-
-            <div className="mt-1 flex gap-1.5" role="group" aria-label="Type de source">
-              {ADD_TABS.map((entry) => (
-                <button
-                  key={entry.id}
-                  type="button"
-                  aria-pressed={tab === entry.id}
-                  onClick={() => setTab(entry.id)}
-                  className={cn(
-                    "focus-ring min-h-10 flex-1 rounded-full text-[11.5px] font-bold transition-colors",
-                    tab === entry.id
-                      ? "bg-accent-soft text-accent-ink ring-1 ring-accent-ring/60"
-                      : "border border-line bg-surface text-ink-soft",
-                  )}
-                >
-                  {entry.label}
-                </button>
-              ))}
-            </div>
-
-            {tab === "ics" ? (
-              <div className="grid gap-2">
-                <label className="block">
-                  <span className={MOBILE_LABEL}>Abonnement iCalendar · URL</span>
-                  <input
-                    aria-label="URL du calendrier ICS"
-                    placeholder="https://exemple.tld/calendrier.ics"
-                    value={draftUrl}
-                    onChange={(event) => setDraftUrl(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") void addIcsFromUrl();
-                    }}
-                    className={cn(MOBILE_FIELD, "mt-1.5")}
-                  />
-                </label>
-                <div className="flex gap-1.5">
-                  <button
-                    type="button"
-                    disabled={sources.busy}
-                    onClick={() => void addIcsFromUrl()}
-                    className="focus-ring inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-full bg-accent text-[12.5px] font-bold text-accent-contrast disabled:opacity-45"
-                  >
-                    <Link2 className="size-4" />
-                    Abonner
-                  </button>
-                  <button
-                    type="button"
-                    disabled={sources.busy}
-                    onClick={() => fileInput.current?.click()}
-                    className={cn(SOURCE_ACTION, "min-h-11 flex-1 justify-center")}
-                  >
-                    <Upload className="size-4" />
-                    Fichier .ics
-                  </button>
-                </div>
-                <input
-                  ref={fileInput}
-                  type="file"
-                  accept=".ics,text/calendar"
-                  hidden
-                  data-testid="ics-file-input"
-                  aria-label="Fichier iCalendar"
-                  onChange={(event) => {
-                    const file = event.target.files?.[0];
-                    event.target.value = "";
-                    if (file) void addIcsFromFile(file);
-                  }}
-                />
-              </div>
-            ) : null}
-
-            {tab === "caldav" ? (
-              <div className="grid gap-2">
-                {sources.accounts.length > 0 ? (
-                  <div className="grid gap-2 rounded-2xl bg-surface-2/60 p-2.5">
-                    <span className={MOBILE_LABEL}>Agenda d'un compte mail · Zimbra</span>
-                    <select
-                      aria-label="Compte mail pour l'agenda"
-                      value={caldavAccount}
-                      onChange={(event) => setCaldavAccount(event.target.value)}
-                      className={MOBILE_FIELD}
-                    >
-                      <option value="">Choisir un compte…</option>
-                      {sources.accounts.map((account) => (
-                        <option key={account.id} value={account.id}>
-                          {account.label} — {account.email}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      aria-label="Connecter l'agenda du compte sélectionné"
-                      disabled={sources.busy || !caldavAccount}
-                      onClick={() => void addAccountCalendar()}
-                      className="focus-ring inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full bg-accent text-[12.5px] font-bold text-accent-contrast disabled:opacity-45"
-                    >
-                      <PlugZap className="size-4" />
-                      Connecter l'agenda
-                    </button>
-                    <CaldavCollectionPicker
-                      load={() =>
-                        caldavAccount ? sources.accountCollections(caldavAccount) : Promise.resolve(null)
-                      }
-                      href={accountHref}
-                      onChoose={setAccountHref}
-                      label="Choisir le calendrier du compte"
-                      pathLabel="Chemin du calendrier du compte"
-                      disabled={sources.busy || !caldavAccount}
-                      readOnly={readOnly}
-                    />
-                  </div>
-                ) : null}
-                <label className="block">
-                  <span className={MOBILE_LABEL}>Serveur CalDAV · URL</span>
-                  <input
-                    aria-label="URL du serveur CalDAV"
-                    placeholder="https://caldav.exemple.tld/"
-                    value={caldav.url}
-                    onChange={(event) => setCaldav((current) => ({ ...current, url: event.target.value }))}
-                    className={cn(MOBILE_FIELD, "mt-1.5")}
-                  />
-                </label>
-                <label className="block">
-                  <span className={MOBILE_LABEL}>Identifiant</span>
-                  <input
-                    aria-label="Identifiant CalDAV"
-                    autoComplete="username"
-                    autoCapitalize="none"
-                    value={caldav.username}
-                    onChange={(event) => setCaldav((current) => ({ ...current, username: event.target.value }))}
-                    className={cn(MOBILE_FIELD, "mt-1.5")}
-                  />
-                </label>
-                <label className="block">
-                  <span className={MOBILE_LABEL}>Mot de passe</span>
-                  <input
-                    type="password"
-                    aria-label="Mot de passe CalDAV"
-                    autoComplete="new-password"
-                    value={caldav.password}
-                    onChange={(event) => setCaldav((current) => ({ ...current, password: event.target.value }))}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") void addCaldav();
-                    }}
-                    className={cn(MOBILE_FIELD, "mt-1.5")}
-                  />
-                </label>
-                <button
-                  type="button"
-                  disabled={sources.busy}
-                  onClick={() => void addCaldav()}
-                  className="focus-ring inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full bg-accent text-[12.5px] font-bold text-accent-contrast disabled:opacity-45"
-                >
-                  <PlugZap className="size-4" />
-                  Connecter
-                </button>
-                <CaldavCollectionPicker
-                  load={() => sources.discoverCollections(caldav)}
-                  href={caldavHref}
-                  onChoose={setCaldavHref}
-                  disabled={sources.busy}
-                  readOnly={readOnly}
-                />
-                <p className="text-[11px] leading-relaxed font-medium text-ink-muted">
-                  Facultatif : un calendrier du serveur, ou le chemin de celui d'un collègue. Sans choix, le démon lit
-                  tous les calendriers découverts.
-                </p>
-              </div>
-            ) : null}
-
-            {tab === "google" ? (
-              <div className="grid gap-2">
-                {sources.googleConnected.length === 0 ? (
-                  <>
-                    <p className="text-[12px] leading-relaxed font-medium text-ink-muted">
-                      Aucun compte Google connecté : le consentement OAuth du compte ouvre aussi l'agenda.
-                    </p>
-                    {readOnly ? null : (
-                      <button
-                        type="button"
-                        onClick={openConnect}
-                        className={cn(SOURCE_ACTION, "min-h-11 justify-center")}
-                      >
-                        <PlugZap className="size-4" />
-                        Connecter un compte Google
-                      </button>
-                    )}
-                  </>
-                ) : (
-                  sources.googleConnected.map((account) => {
-                    const list = sources.googleCalendars[account.id] ?? [];
-                    const error = sources.googleErrors[account.id];
-                    const busy = sources.googleBusy[account.id] === true;
-                    return (
-                      <div key={account.id} className="grid gap-1.5 rounded-2xl bg-surface-2/60 p-2.5">
-                        <div className="flex items-center gap-2">
-                          <span className="truncate text-[11.5px] font-bold text-ink">
-                            {account.label} · {account.email}
-                          </span>
-                          <button
-                            type="button"
-                            aria-label={`Actualiser les calendriers Google de ${account.email}`}
-                            disabled={busy}
-                            onClick={() => void sources.loadGoogleCalendars(account.id)}
-                            className={cn(SOURCE_ACTION, "ml-auto")}
-                          >
-                            <RefreshCw className={cn("size-3.5", busy && "animate-spin")} />
-                            Relire
-                          </button>
-                        </div>
-                        {error ? (
-                          <p role="alert" className="text-[11px] font-bold text-rose-700 dark:text-rose-300">
-                            {error}
-                          </p>
-                        ) : null}
-                        {!error && list.length === 0 ? (
-                          <p className="text-[11px] font-medium text-ink-muted">
-                            {busy ? "Lecture des calendriers…" : "Aucun calendrier sur ce compte."}
-                          </p>
-                        ) : null}
-                        {list.map((calendar) => (
-                          <div key={calendar.id} className="flex items-center gap-2">
-                            <span className="min-w-0 flex-1 truncate text-[11.5px] font-semibold text-ink">
-                              {calendar.summary || calendar.id}
-                            </span>
-                            {sources.googleAttached(account.id, calendar.id) ? (
-                              <span className="text-[10.5px] font-semibold text-ink-muted">Dans l'agenda</span>
-                            ) : (
-                              <button
-                                type="button"
-                                aria-label={`Ajouter le calendrier Google ${calendar.summary || calendar.id}`}
-                                onClick={() => void addGoogleCalendar(account, calendar)}
-                                className={SOURCE_ACTION}
-                              >
-                                <Plus className="size-3.5" strokeWidth={3} />
-                                Ajouter
-                              </button>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            ) : null}
-
-            {sources.error ? (
-              <p
-                role="alert"
-                className="rounded-2xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11.5px] font-bold text-rose-700 dark:text-rose-300"
-              >
-                {sources.error}
-              </p>
-            ) : null}
-            <p className="text-[11.5px] leading-relaxed font-medium text-ink-muted">
-              Aucun compte mail n'est requis. Les identifiants CalDAV partent au démon, qui les garde dans son
-              coffre ; ils ne sont jamais rangés ici. L'agenda d'un compte mail{sources.accounts.length > 0 ? " (Zimbra)" : ""} se lit avec le mot de passe
-              du compte, sans le ressaisir.
-            </p>
-          </div>
-        </Card>
-      </BlurFade>
-
-      <SectionTitle hint="relire, renommer, supprimer">Sources</SectionTitle>
-      <BlurFade delay={0.12}>
-        <Card className="mx-5 divide-y divide-line/80 overflow-hidden">
-          {sources.calendars.map((entry) => (
-            <CalendarRow
-              key={entry.id}
-              entry={entry}
-              count={sources.countOf(entry.id)}
-              detail={sources.detailOf(entry)}
-              paused={sources.paused(entry)}
-              refreshing={sources.refreshing === entry.id}
-              renaming={renaming === entry.id}
-              removing={removing === entry.id}
-              renameValue={renameValue}
-              onRenameValue={setRenameValue}
-              onStartRename={() => {
-                setRemoving(null);
-                setRenameValue(entry.name);
-                setRenaming(entry.id);
-              }}
-              onCommitRename={() => commitRename(entry.id)}
-              onCancelRename={() => setRenaming(null)}
-              onTone={(tone) => sources.setTone(entry.id, tone)}
-              onRefresh={() => void sources.refresh(entry)}
-              onAskRemove={() => setRemoving(entry.id)}
-              onCancelRemove={() => setRemoving(null)}
-              onRemove={() => void removeSource(entry.id)}
-              collectionsOpen={collectionEditing === entry.id}
-              onToggleCollections={
-                isCaldavCalendar(entry)
-                  ? () =>
-                      setCollectionEditing((current) => (current === entry.id ? null : entry.id))
-                  : undefined
-              }
-              picker={
-                collectionEditing === entry.id ? (
-                  <CaldavCollectionPicker
-                    load={() => sources.sourceCollections(entry)}
-                    href={sources.collectionOf(entry) ?? ""}
-                    onChoose={(href) => void sources.setCollection(entry, href.trim() || null)}
-                    label={`Calendrier de ${entry.name}`}
-                    pathLabel={`Chemin du calendrier de ${entry.name}`}
-                    disabled={sources.busy}
-                    readOnly={readOnly}
-                  />
-                ) : null
-              }
-            />
-          ))}
-          {count === 0 ? (
-            <p className="px-3.5 py-3 text-[12px] font-medium text-ink-muted">
-              Aucun calendrier : les événements gardent leur propre ton.
-            </p>
-          ) : null}
-        </Card>
-        <p className="mt-2 px-5 text-[12px] leading-relaxed font-medium text-ink-muted">
-          Supprimer une source ICS, CalDAV ou Google retire ses événements de l'agenda ; une source CalDAV part aussi
-          du démon.
-        </p>
-      </BlurFade>
-    </>
-  );
-}
-
-function CalendarRow({
-  entry,
-  count,
-  detail,
-  paused,
-  refreshing,
-  renaming,
-  removing,
-  renameValue,
-  onRenameValue,
-  onStartRename,
-  onCommitRename,
-  onCancelRename,
-  onTone,
-  onRefresh,
-  onAskRemove,
-  onCancelRemove,
-  onRemove,
-  collectionsOpen = false,
-  onToggleCollections,
-  picker,
-}: {
-  entry: CalendarDef;
-  count: number;
-  detail: string | undefined;
-  paused: boolean;
-  refreshing: boolean;
-  renaming: boolean;
-  removing: boolean;
-  renameValue: string;
-  onRenameValue: (value: string) => void;
-  onStartRename: () => void;
-  onCommitRename: () => void;
-  onCancelRename: () => void;
-  onTone: (tone: number) => void;
-  onRefresh: () => void;
-  onAskRemove: () => void;
-  onCancelRemove: () => void;
-  onRemove: () => void;
-  collectionsOpen?: boolean;
-  onToggleCollections?: () => void;
-  picker?: React.ReactNode;
-}) {
-  const external = isExternalCalendar(entry);
-  const reloadable = external && (!isIcsCalendar(entry) || Boolean(icsUrlOf(entry)));
-  return (
-    <div className="px-3.5 py-2.5" data-testid={`calendar-source-${entry.id}`}>
-      <div className="flex items-center gap-2">
-        <span className={cn("size-2 shrink-0 rounded-full", TONE_DOT[entry.tone % TONE_DOT.length])} />
-        <span className="min-w-0 flex-1 truncate text-[12.5px] font-bold text-ink">{entry.name}</span>
-        <span className="shrink-0 rounded-md bg-surface-2 px-1.5 py-0.5 text-[10px] font-bold text-ink-muted">
-          {calendarSourceKind(entry)}
-        </span>
-        {paused ? (
-          <span className="shrink-0 rounded-md bg-amber-500/14 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
-            En pause
-          </span>
-        ) : null}
-      </div>
-      {external ? (
-        <p className="mt-0.5 truncate text-[11px] font-medium text-ink-muted">
-          {detail ?? "URL inconnue"}
-          <span className="tabular-nums">
-            {" "}
-            · {count} événement{count > 1 ? "s" : ""}
-          </span>
-          {paused ? " · agenda du compte coupé" : ""}
-        </p>
-      ) : null}
-      {renaming ? (
-        <div className="mt-1.5 flex items-center gap-1.5">
-          <input
-            aria-label={`Nouveau nom pour ${entry.name}`}
-            value={renameValue}
-            autoFocus
-            onChange={(event) => onRenameValue(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") onCommitRename();
-              if (event.key === "Escape") onCancelRename();
-            }}
-            className={cn(MOBILE_FIELD, "h-10")}
-          />
-          <button type="button" aria-label="Valider" onClick={onCommitRename} className={SOURCE_ACTION}>
-            <Check className="size-3.5" strokeWidth={3} />
-            Valider
-          </button>
-          <button type="button" aria-label="Annuler" onClick={onCancelRename} className={SOURCE_ACTION}>
-            Annuler
-          </button>
-        </div>
-      ) : (
-        <div className="mt-1 flex flex-wrap items-center gap-1.5">
-          <ToneDots label={`Ton de ${entry.name}`} value={entry.tone % TONE_DOT.length} onPick={onTone} />
-          {reloadable ? (
-            <button
-              type="button"
-              aria-label={`Actualiser le calendrier ${entry.name}`}
-              disabled={refreshing}
-              onClick={onRefresh}
-              className={SOURCE_ACTION}
-            >
-              <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
-              Actualiser
-            </button>
-          ) : null}
-          {onToggleCollections ? (
-            <button
-              type="button"
-              aria-label={`Changer de calendrier pour ${entry.name}`}
-              aria-expanded={collectionsOpen}
-              onClick={onToggleCollections}
-              className={SOURCE_ACTION}
-            >
-              <CalendarDays className="size-3.5" />
-              Calendrier
-            </button>
-          ) : null}
-          <button
-            type="button"
-            aria-label={`Renommer le calendrier ${entry.name}`}
-            onClick={onStartRename}
-            className={SOURCE_ACTION}
-          >
-            <PenLine className="size-3.5" />
-            Renommer
-          </button>
-          {removing ? (
-            <>
-              <span className="text-[10.5px] font-semibold text-ink-muted">Supprimer ?</span>
-              <button
-                type="button"
-                aria-label="Confirmer"
-                onClick={onRemove}
-                className="focus-ring inline-flex min-h-10 items-center gap-1 rounded-full bg-rose-500/12 px-2.5 text-[11.5px] font-bold text-rose-700 dark:text-rose-300"
-              >
-                <Trash2 className="size-3.5" />
-                Confirmer
-              </button>
-              <button type="button" aria-label="Annuler" onClick={onCancelRemove} className={SOURCE_ACTION}>
-                Annuler
-              </button>
-            </>
-          ) : (
-            <button
-              type="button"
-              aria-label={`Supprimer le calendrier ${entry.name}`}
-              onClick={onAskRemove}
-              className="focus-ring inline-flex min-h-10 items-center gap-1 rounded-full border border-line bg-surface px-2.5 text-[11.5px] font-bold text-rose-700 transition-colors hover:border-rose-500/40 dark:text-rose-300"
-            >
-              <Trash2 className="size-3.5" />
-              Supprimer
-            </button>
-          )}
-        </div>
-      )}
-      {picker}
-    </div>
-  );
-}
 
 function Row({
   icon,

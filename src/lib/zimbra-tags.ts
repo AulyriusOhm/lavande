@@ -30,11 +30,6 @@ export function tagColorLabel(color: number): string {
   return ZIMBRA_TAG_COLORS.find((entry) => entry.value === color)?.label ?? `couleur ${color}`;
 }
 
-/** Vrai quand l'étiquette a une couleur de la palette affichable. */
-export function tagColored(color: number): boolean {
-  return ZIMBRA_TAG_COLORS.some((entry) => entry.value === color);
-}
-
 /** Les étiquettes d'un message, triées par nom, sans doublon d'identifiant. */
 export function sortedTags(tags: ZimbraTag[]): ZimbraTag[] {
   const seen = new Set<string>();

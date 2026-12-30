@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, Pencil, Plus, RefreshCw, Tag as TagIcon, Trash2 } from "lucide-react";
-import { useZimbraAccount } from "@/components/zimbra-account";
-import { Badge, DButton, DChip, SectionLabel, Surface, TextInput } from "@/desktop/ui";
+import { AlertTriangle, Pencil, Plus, Tag as TagIcon, Trash2 } from "lucide-react";
+import { useZimbraAccount, ZimbraAccountHeader, ZimbraStatusNotices } from "@/components/zimbra-account";
+import { Badge, DButton, SectionLabel, Surface, TextInput } from "@/desktop/ui";
 import { errorText, mailApi, type ZimbraTag } from "@/lib/api";
 import { demoReadOnly, mailMode } from "@/lib/demo-mode";
 import { ZIMBRA_TAG_COLORS, sortedTags, tagColorLabel, tagDot } from "@/lib/zimbra-tags";
@@ -162,38 +162,19 @@ export function ZimbraTagsPanel({
 
   return (
     <div className="grid gap-3" data-testid="zimbra-tags">
-      <Surface className="p-3.5">
-        <div className="flex items-center gap-2">
-          <SectionLabel>Étiquettes</SectionLabel>
-          <DButton
-            size="sm"
-            variant="plain"
-            className="ml-auto"
-            aria-label="Relire les étiquettes du serveur"
-            disabled={loading || !accountId}
-            onClick={() => accountId && void load(accountId)}
-          >
-            <RefreshCw className={cn("size-3.5", loading && "animate-spin")} strokeWidth={2.4} />
-            {loading ? "Lecture…" : "Relire"}
-          </DButton>
-        </div>
-        <div className="mt-2 flex flex-wrap gap-1.5">
-          {zimbraAccounts.map((entry) => (
-            <DChip
-              key={entry.id}
-              active={entry.id === accountId}
-              onClick={() => select(entry.id)}
-              aria-label={`Étiquettes de ${entry.label}`}
-            >
-              <TagIcon className="size-3" />
-              {entry.label}
-            </DChip>
-          ))}
-        </div>
-        <p className={cn("mt-2 font-medium text-ink-muted", hint)}>
-          {account?.email} · une étiquette posée ici est celle du serveur, visible dans tous les clients.
-        </p>
-      </Surface>
+      <ZimbraAccountHeader
+        title="Étiquettes"
+        reloadLabel="Relire les étiquettes du serveur"
+        chipPrefix="Étiquettes de"
+        icon={<TagIcon className="size-3" />}
+        zimbraAccounts={zimbraAccounts}
+        account={account}
+        loading={loading}
+        hintClass={hint}
+        hintText="une étiquette posée ici est celle du serveur, visible dans tous les clients."
+        onReload={(id) => void load(id)}
+        onSelect={select}
+      />
 
       <Surface className="overflow-hidden">
         <div className="flex items-center gap-2 border-b border-line px-3.5 py-2">
@@ -330,21 +311,7 @@ export function ZimbraTagsPanel({
         </div>
       </Surface>
 
-      {readFailed ? (
-        <p role="status" aria-live="polite" className="text-[11.5px] font-semibold text-red-700 dark:text-red-300">
-          {readFailed}
-        </p>
-      ) : null}
-      {writeFailed ? (
-        <p role="alert" className="text-[11.5px] font-semibold text-red-700 dark:text-red-300">
-          {writeFailed}
-        </p>
-      ) : null}
-      {notice ? (
-        <p role="status" aria-live="polite" className="text-[11.5px] font-semibold text-ink-muted">
-          {notice}
-        </p>
-      ) : null}
+      <ZimbraStatusNotices readFailed={readFailed} writeFailed={writeFailed} notice={notice} />
     </div>
   );
 }

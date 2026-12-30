@@ -437,82 +437,10 @@ impl Store {
     ) -> Result<(), MailError> {
         let conn = self.conn()?;
         let tx = conn.unchecked_transaction()?;
-        tx.execute(
-            "INSERT INTO messages (account_id, folder_path, uid, uidvalidity, \
-             thread_id, message_id, in_reply_to, references_json, from_json, to_json, cc_json, \
-             subject, date, unread, starred, answered, size, pgp, preview, body_text, body_html, \
-             pgp_detail, has_attachment) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, \
-             ?17, ?18, ?19, ?20, ?21, ?22, ?23) \
-             ON CONFLICT(account_id, folder_path, uid) DO UPDATE SET \
-             forwarded_alias = NULL, \
-             uidvalidity = excluded.uidvalidity, thread_id = excluded.thread_id, \
-             message_id = excluded.message_id, in_reply_to = excluded.in_reply_to, \
-             references_json = excluded.references_json, from_json = excluded.from_json, \
-             to_json = excluded.to_json, cc_json = excluded.cc_json, \
-             subject = excluded.subject, date = excluded.date, unread = excluded.unread, \
-             starred = excluded.starred, answered = excluded.answered, \
-             size = excluded.size, pgp = excluded.pgp, \
-             has_attachment = MAX(messages.has_attachment, excluded.has_attachment)",
-            params![
-                message.account_id,
-                message.folder_path,
-                message.uid,
-                message.uidvalidity,
-                message.thread_id,
-                message.message_id,
-                message.in_reply_to,
-                to_json(&message.references)?,
-                to_json(&message.from)?,
-                to_json(&message.to)?,
-                to_json(&message.cc)?,
-                message.subject,
-                message.date.map(format_date),
-                message.flags.unread,
-                message.flags.starred,
-                message.flags.answered,
-                message.size,
-                message.pgp.as_str(),
-                message.preview,
-                message.body_text,
-                message.body_html,
-                to_json_option(&message.pgp_detail)?,
-                has_attachment,
-            ],
-        )?;
-        if !message.attachments.is_empty() {
-            tx.execute(
-                "DELETE FROM attachments WHERE account_id = ?1 AND folder_path = ?2 AND uid = ?3",
-                params![message.account_id, message.folder_path, message.uid],
-            )?;
-            insert_attachments(
-                &tx,
-                &message.account_id,
-                &message.folder_path,
-                message.uid,
-                &message.attachments,
-            )?;
+        {
+            let mut stmt = prepare_upsert_message_stmt(&tx)?;
+            upsert_message_on(&tx, &mut stmt, message, has_attachment, None)?;
         }
-        sync_message_references(
-            &tx,
-            &message.account_id,
-            &message.folder_path,
-            message.uid,
-            &message.references,
-        )?;
-        index_message(
-            &tx,
-            rowid_of(&tx, &message.account_id, &message.folder_path, message.uid)?,
-        )?;
-        collect_contacts(
-            &tx,
-            &message.account_id,
-            &message.folder_path,
-            &message.from,
-            &message.to,
-            &message.cc,
-            message.date.map(format_date).as_deref(),
-        )?;
         tx.commit()?;
         Ok(())
     }
@@ -525,83 +453,14 @@ impl Store {
         let conn = self.conn()?;
         let tx = conn.unchecked_transaction()?;
         {
-            let mut stmt = tx.prepare_cached(
-                "INSERT INTO messages (account_id, folder_path, uid, uidvalidity, \
-                 thread_id, message_id, in_reply_to, references_json, from_json, to_json, cc_json, \
-                 subject, date, unread, starred, answered, size, pgp, preview, body_text, body_html, \
-                 pgp_detail, has_attachment, forwarded_alias) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, \
-                 ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24) \
-                 ON CONFLICT(account_id, folder_path, uid) DO UPDATE SET \
-                 forwarded_alias = excluded.forwarded_alias, \
-                 uidvalidity = excluded.uidvalidity, thread_id = excluded.thread_id, \
-                 message_id = excluded.message_id, in_reply_to = excluded.in_reply_to, \
-                 references_json = excluded.references_json, from_json = excluded.from_json, \
-                 to_json = excluded.to_json, cc_json = excluded.cc_json, \
-                 subject = excluded.subject, date = excluded.date, unread = excluded.unread, \
-                 starred = excluded.starred, answered = excluded.answered, \
-                 size = excluded.size, pgp = excluded.pgp, \
-                 has_attachment = MAX(messages.has_attachment, excluded.has_attachment)",
-            )?;
+            let mut stmt = prepare_upsert_message_stmt(&tx)?;
             for (message, has_attachment) in items {
-                stmt.execute(params![
-                    message.account_id,
-                    message.folder_path,
-                    message.uid,
-                    message.uidvalidity,
-                    message.thread_id,
-                    message.message_id,
-                    message.in_reply_to,
-                    to_json(&message.references)?,
-                    to_json(&message.from)?,
-                    to_json(&message.to)?,
-                    to_json(&message.cc)?,
-                    message.subject,
-                    message.date.map(format_date),
-                    message.flags.unread,
-                    message.flags.starred,
-                    message.flags.answered,
-                    message.size,
-                    message.pgp.as_str(),
-                    message.preview,
-                    message.body_text,
-                    message.body_html,
-                    to_json_option(&message.pgp_detail)?,
-                    has_attachment,
-                    to_json_option(&message.umbra)?,
-                ])?;
-                if !message.attachments.is_empty() {
-                    tx.execute(
-                        "DELETE FROM attachments WHERE account_id = ?1 AND folder_path = ?2 AND uid = ?3",
-                        params![message.account_id, message.folder_path, message.uid],
-                    )?;
-                    insert_attachments(
-                        &tx,
-                        &message.account_id,
-                        &message.folder_path,
-                        message.uid,
-                        &message.attachments,
-                    )?;
-                }
-                sync_message_references(
+                upsert_message_on(
                     &tx,
-                    &message.account_id,
-                    &message.folder_path,
-                    message.uid,
-                    &message.references,
-                )?;
-                index_message(
-                    &tx,
-                    rowid_of(&tx, &message.account_id, &message.folder_path, message.uid)?,
-                )?;
-                collect_contacts(
-                    &tx,
-                    &message.account_id,
-                    &message.folder_path,
-                    &message.from,
-                    &message.to,
-                    &message.cc,
-                    message.date.map(format_date).as_deref(),
+                    &mut stmt,
+                    &message.message,
+                    *has_attachment,
+                    message.umbra.as_ref(),
                 )?;
                 let thread_id = match message.in_reply_to.as_deref() {
                     Some(in_reply_to) => {
@@ -1167,27 +1026,7 @@ impl Store {
     pub fn delete_folder(&self, account_id: &str, folder_path: &str) -> Result<usize, MailError> {
         let conn = self.conn()?;
         let tx = conn.unchecked_transaction()?;
-        drop_search_index(
-            &tx,
-            "account_id = ?1 AND folder_path = ?2",
-            params![account_id, folder_path],
-        )?;
-        let deleted = tx.execute(
-            "DELETE FROM messages WHERE account_id = ?1 AND folder_path = ?2",
-            params![account_id, folder_path],
-        )?;
-        tx.execute(
-            "DELETE FROM attachments WHERE account_id = ?1 AND folder_path = ?2",
-            params![account_id, folder_path],
-        )?;
-        tx.execute(
-            "DELETE FROM message_references WHERE account_id = ?1 AND folder_path = ?2",
-            params![account_id, folder_path],
-        )?;
-        tx.execute(
-            "DELETE FROM mail_decisions WHERE account_id = ?1 AND folder_path = ?2",
-            params![account_id, folder_path],
-        )?;
+        let deleted = Self::clear_folder_on(&tx, account_id, folder_path)?;
         tx.execute(
             "DELETE FROM folders WHERE account_id = ?1 AND path = ?2",
             params![account_id, folder_path],
@@ -1369,21 +1208,7 @@ impl Store {
         for row in rows {
             messages.push(row?.into_dto()?);
         }
-        let folders: HashSet<String> = messages
-            .iter()
-            .map(|message| message.folder_path.clone())
-            .collect();
-        for folder in folders {
-            let uids: Vec<u32> = messages
-                .iter()
-                .filter(|m| m.folder_path == folder)
-                .map(|m| m.uid)
-                .collect();
-            let mut attachments = attachments_of_on(&conn, account_id, &folder, Some(&uids))?;
-            for message in messages.iter_mut().filter(|m| m.folder_path == folder) {
-                message.message.attachments = attachments.remove(&message.uid).unwrap_or_default();
-            }
-        }
+        attach_dto_attachments(&conn, account_id, &mut messages)?;
         Ok(messages)
     }
 
@@ -1535,21 +1360,7 @@ impl Store {
         if messages.is_empty() {
             return Ok(None);
         }
-        let folders: HashSet<String> = messages
-            .iter()
-            .map(|message| message.folder_path.clone())
-            .collect();
-        for folder in folders {
-            let uids: Vec<u32> = messages
-                .iter()
-                .filter(|m| m.folder_path == folder)
-                .map(|m| m.uid)
-                .collect();
-            let mut attachments = attachments_of_on(&conn, account_id, &folder, Some(&uids))?;
-            for message in messages.iter_mut().filter(|m| m.folder_path == folder) {
-                message.message.attachments = attachments.remove(&message.uid).unwrap_or_default();
-            }
-        }
+        attach_dto_attachments(&conn, account_id, &mut messages)?;
         let labels = folder_labels_for_thread_full_on(&conn, account_id, thread_id)?;
         let mut thread = build_thread(account_id, thread_id.to_string(), messages, false);
         if let Some(ref mut built) = thread {
@@ -2019,6 +1830,121 @@ fn messages_in_folder_on(
         message.attachments = attachments.remove(&message.uid).unwrap_or_default();
     }
     Ok(messages)
+}
+
+fn prepare_upsert_message_stmt<'a>(
+    tx: &'a rusqlite::Transaction<'_>,
+) -> Result<rusqlite::CachedStatement<'a>, MailError> {
+    Ok(tx.prepare_cached(
+        "INSERT INTO messages (account_id, folder_path, uid, uidvalidity, \
+         thread_id, message_id, in_reply_to, references_json, from_json, to_json, cc_json, \
+         subject, date, unread, starred, answered, size, pgp, preview, body_text, body_html, \
+         pgp_detail, has_attachment, forwarded_alias) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, \
+         ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24) \
+         ON CONFLICT(account_id, folder_path, uid) DO UPDATE SET \
+         forwarded_alias = excluded.forwarded_alias, \
+         uidvalidity = excluded.uidvalidity, thread_id = excluded.thread_id, \
+         message_id = excluded.message_id, in_reply_to = excluded.in_reply_to, \
+         references_json = excluded.references_json, from_json = excluded.from_json, \
+         to_json = excluded.to_json, cc_json = excluded.cc_json, \
+         subject = excluded.subject, date = excluded.date, unread = excluded.unread, \
+         starred = excluded.starred, answered = excluded.answered, \
+         size = excluded.size, pgp = excluded.pgp, \
+         has_attachment = MAX(messages.has_attachment, excluded.has_attachment)",
+    )?)
+}
+
+fn upsert_message_on(
+    tx: &rusqlite::Transaction<'_>,
+    stmt: &mut rusqlite::CachedStatement<'_>,
+    message: &Message,
+    has_attachment: bool,
+    umbra: Option<&crate::model::ForwardedAlias>,
+) -> Result<(), MailError> {
+    stmt.execute(params![
+        message.account_id,
+        message.folder_path,
+        message.uid,
+        message.uidvalidity,
+        message.thread_id,
+        message.message_id,
+        message.in_reply_to,
+        to_json(&message.references)?,
+        to_json(&message.from)?,
+        to_json(&message.to)?,
+        to_json(&message.cc)?,
+        message.subject,
+        message.date.map(format_date),
+        message.flags.unread,
+        message.flags.starred,
+        message.flags.answered,
+        message.size,
+        message.pgp.as_str(),
+        message.preview,
+        message.body_text,
+        message.body_html,
+        to_json_option(&message.pgp_detail)?,
+        has_attachment,
+        to_json_option(&umbra)?,
+    ])?;
+    if !message.attachments.is_empty() {
+        tx.execute(
+            "DELETE FROM attachments WHERE account_id = ?1 AND folder_path = ?2 AND uid = ?3",
+            params![message.account_id, message.folder_path, message.uid],
+        )?;
+        insert_attachments(
+            tx,
+            &message.account_id,
+            &message.folder_path,
+            message.uid,
+            &message.attachments,
+        )?;
+    }
+    sync_message_references(
+        tx,
+        &message.account_id,
+        &message.folder_path,
+        message.uid,
+        &message.references,
+    )?;
+    index_message(
+        tx,
+        rowid_of(tx, &message.account_id, &message.folder_path, message.uid)?,
+    )?;
+    collect_contacts(
+        tx,
+        &message.account_id,
+        &message.folder_path,
+        &message.from,
+        &message.to,
+        &message.cc,
+        message.date.map(format_date).as_deref(),
+    )?;
+    Ok(())
+}
+
+fn attach_dto_attachments(
+    conn: &Connection,
+    account_id: &str,
+    messages: &mut [MessageDto],
+) -> Result<(), MailError> {
+    let folders: HashSet<String> = messages
+        .iter()
+        .map(|message| message.folder_path.clone())
+        .collect();
+    for folder in folders {
+        let uids: Vec<u32> = messages
+            .iter()
+            .filter(|m| m.folder_path == folder)
+            .map(|m| m.uid)
+            .collect();
+        let mut attachments = attachments_of_on(conn, account_id, &folder, Some(&uids))?;
+        for message in messages.iter_mut().filter(|m| m.folder_path == folder) {
+            message.message.attachments = attachments.remove(&message.uid).unwrap_or_default();
+        }
+    }
+    Ok(())
 }
 
 fn insert_attachments(

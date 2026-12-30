@@ -1133,25 +1133,15 @@ export function ConnectScreen({
                     autoComplete="off"
                   />
                 </div>
-                {oauthProviders.length > 0 && !gmailAppPasswordMode && (
-                  <div className="mt-2 border-t border-line pt-4 sm:col-span-2">
-                    <p className={LABEL}>Connexion sans mot de passe</p>
-                    {manualProviders.length > 0 && (
-                      <p className="mt-1 text-[12px] leading-relaxed text-ink-muted">
-                        Identifiant d’application requis pour{" "}
-                        {manualProviders.map((entry) => entry.label).join(" et ")}.
-                      </p>
-                    )}
-                    {manualProviders.map((entry) => (
+                {(() => {
+                  const renderManualOAuthInputs = (firstTight?: boolean) =>
+                    manualProviders.map((entry) => (
                       <div key={entry.value}>
                         <input
-                          className={cn(FIELD, "mt-2 h-9 text-[12px]")}
+                          className={cn(FIELD, !firstTight && "mt-2", "h-9 text-[12px]")}
                           value={manualClientIds[entry.value]}
                           onChange={(event) =>
-                            setManualClientIds((current) => ({
-                              ...current,
-                              [entry.value]: event.target.value,
-                            }))
+                            setManualClientIds((current) => ({ ...current, [entry.value]: event.target.value }))
                           }
                           placeholder="Application (client) ID"
                           autoComplete="off"
@@ -1161,10 +1151,7 @@ export function ConnectScreen({
                           className={cn(FIELD, "mt-2 h-9 text-[12px]")}
                           value={manualClientSecrets[entry.value]}
                           onChange={(event) =>
-                            setManualClientSecrets((current) => ({
-                              ...current,
-                              [entry.value]: event.target.value,
-                            }))
+                            setManualClientSecrets((current) => ({ ...current, [entry.value]: event.target.value }))
                           }
                           placeholder={
                             entry.value === "google" && !loopbackRedirect
@@ -1186,38 +1173,46 @@ export function ConnectScreen({
                           </label>
                         ) : null}
                       </div>
-                    ))}
+                    ));
+                  return (
+                    <>
+                {oauthProviders.length > 0 && !gmailAppPasswordMode && (
+                  <div className="mt-2 border-t border-line pt-4 sm:col-span-2">
+                    <p className={LABEL}>Connexion sans mot de passe</p>
+                    {manualProviders.length > 0 && (
+                      <p className="mt-1 text-[12px] leading-relaxed text-ink-muted">
+                        Identifiant d’application requis pour{" "}
+                        {manualProviders.map((entry) => entry.label).join(" et ")}.
+                      </p>
+                    )}
+                    {renderManualOAuthInputs()}
                     {manualProviders.some((entry) => entry.value !== "microsoft") ? (
                       <OAuthGuide redirectUri={redirectUri} />
                     ) : null}
                     <div className="mt-2 flex flex-wrap gap-2">
-                      {oauthProviders.map((entry) => {
-                        return (
-                          <button
-                            key={entry.value}
-                            type="button"
-                            onClick={() => {
-                              void (entry.value === "microsoft"
-                                ? startDeviceOAuth()
-                                : startOAuth(entry.value));
-                            }}
-                            disabled={oauthBusy !== null || discovering}
-                            className={cn(
-                              "focus-ring inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl border px-3 text-[13px] font-semibold transition-colors disabled:opacity-60",
-                              prefersOAuth
-                                ? "border-accent bg-accent text-accent-contrast"
-                                : "border-line bg-surface text-ink hover:border-accent-ring",
-                            )}
-                          >
-                            {oauthBusy === entry.value ? (
-                              <Loader2 className="size-3.5 animate-spin" />
-                            ) : (
-                              <ExternalLink className="size-3.5 shrink-0" />
-                            )}
-                            {entry.label}
-                          </button>
-                        );
-                      })}
+                      {oauthProviders.map((entry) => (
+                        <button
+                          key={entry.value}
+                          type="button"
+                          onClick={() => {
+                            void (entry.value === "microsoft" ? startDeviceOAuth() : startOAuth(entry.value));
+                          }}
+                          disabled={oauthBusy !== null || discovering}
+                          className={cn(
+                            "focus-ring inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl border px-3 text-[13px] font-semibold transition-colors disabled:opacity-60",
+                            prefersOAuth
+                              ? "border-accent bg-accent text-accent-contrast"
+                              : "border-line bg-surface text-ink hover:border-accent-ring",
+                          )}
+                        >
+                          {oauthBusy === entry.value ? (
+                            <Loader2 className="size-3.5 animate-spin" />
+                          ) : (
+                            <ExternalLink className="size-3.5 shrink-0" />
+                          )}
+                          {entry.label}
+                        </button>
+                      ))}
                       {oauthBusy && !device && (
                         <span role="status" className="self-center text-[12px] font-semibold text-ink-muted">
                           En attente de confirmation…
@@ -1350,51 +1345,7 @@ export function ConnectScreen({
                       Connexion OAuth2 avancée (Google Cloud — agenda & couleurs de libellés)
                     </summary>
                     <div className="mt-3 space-y-2">
-                      {manualProviders.map((entry) => (
-                        <div key={entry.value}>
-                          <input
-                            className={cn(FIELD, "h-9 text-[12px]")}
-                            value={manualClientIds[entry.value]}
-                            onChange={(event) =>
-                              setManualClientIds((current) => ({
-                                ...current,
-                                [entry.value]: event.target.value,
-                              }))
-                            }
-                            placeholder="Application (client) ID"
-                            autoComplete="off"
-                            aria-label={`Identifiant d'application ${entry.label} (client_id)`}
-                          />
-                          <input
-                            className={cn(FIELD, "mt-2 h-9 text-[12px]")}
-                            value={manualClientSecrets[entry.value]}
-                            onChange={(event) =>
-                              setManualClientSecrets((current) => ({
-                                ...current,
-                                [entry.value]: event.target.value,
-                              }))
-                            }
-                            placeholder={
-                              !loopbackRedirect
-                                ? "Client secret (obligatoire pour Application Web)"
-                                : "Client secret (si requis)"
-                            }
-                            autoComplete="off"
-                            aria-label={`Secret d'application ${entry.label} (client_secret)`}
-                          />
-                          {!loopbackRedirect ? (
-                            <label className="mt-2 flex cursor-pointer items-center gap-2 text-[11.5px] font-medium text-ink-soft">
-                              <input
-                                type="checkbox"
-                                checked={saveServerOAuth}
-                                onChange={(event) => setSaveServerOAuth(event.target.checked)}
-                                className="size-3.5 accent-accent"
-                              />
-                              Mémoriser ces identifiants sur le serveur pour les prochains comptes
-                            </label>
-                          ) : null}
-                        </div>
-                      ))}
+                      {renderManualOAuthInputs(true)}
                       <OAuthGuide redirectUri={redirectUri} />
                       <div className="flex flex-wrap gap-2 pt-1">
                         <button
@@ -1419,6 +1370,9 @@ export function ConnectScreen({
                     </div>
                   </details>
                 )}
+                    </>
+                  );
+                })()}
               </div>
             </BlurFade>
 
@@ -1448,151 +1402,111 @@ export function ConnectScreen({
                       </div>
                     ) : null}
                     <div className={serversCollapsed ? "hidden" : "grid gap-3 sm:grid-cols-2"}>
-                      <BlurFade delay={0.08}>
-                        <div
-                          role="group"
-                          aria-labelledby="connect-imap-heading"
-                          className="rounded-2xl border border-line bg-surface p-4"
-                        >
-                          <p
-                            id="connect-imap-heading"
-                            className="mb-3 flex items-center gap-1.5 text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase"
+                      {(
+                        [
+                          {
+                            key: "imap",
+                            delay: 0.08,
+                            heading: "Réception IMAP",
+                            icon: <Server className="size-3.5" />,
+                            hostLabel: "Hôte IMAP",
+                            placeholder: "imap.domaine.fr",
+                            host: imapHost,
+                            setHost: setImapHost,
+                            port: imapPort,
+                            setPort: setImapPort,
+                            encryption: imapEncryption,
+                            changeEncryption: changeImapEncryption,
+                          },
+                          {
+                            key: "smtp",
+                            delay: 0.12,
+                            heading: "Envoi SMTP",
+                            icon: <PlugZap className="size-3.5" />,
+                            hostLabel: "Hôte SMTP",
+                            placeholder: "smtp.domaine.fr",
+                            host: smtpHost,
+                            setHost: setSmtpHost,
+                            port: smtpPort,
+                            setPort: setSmtpPort,
+                            encryption: smtpEncryption,
+                            changeEncryption: changeSmtpEncryption,
+                          },
+                        ] as const
+                      ).map((srv) => (
+                        <BlurFade key={srv.key} delay={srv.delay}>
+                          <div
+                            role="group"
+                            aria-labelledby={`connect-${srv.key}-heading`}
+                            className="rounded-2xl border border-line bg-surface p-4"
                           >
-                            <Server className="size-3.5" />
-                            Réception IMAP
-                          </p>
-                          <div className="space-y-3">
-                            <div>
-                              <label htmlFor="connect-imap-host" className={LABEL}>
-                                Hôte IMAP
-                              </label>
-                              <input
-                                id="connect-imap-host"
-                                className={cn(FIELD, "mt-1.5")}
-                                value={imapHost}
-                                onChange={(event) => {
-                                  resetFormError();
-                                  setImapHost(event.target.value);
-                                }}
-                                placeholder="imap.domaine.fr"
-                                autoComplete="off"
-                                required
-                              />
-                            </div>
-                            <div className="flex gap-2.5">
-                              <div className="w-[100px] shrink-0">
-                                <label htmlFor="connect-imap-port" className={LABEL}>
-                                  Port
+                            <p
+                              id={`connect-${srv.key}-heading`}
+                              className="mb-3 flex items-center gap-1.5 text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase"
+                            >
+                              {srv.icon}
+                              {srv.heading}
+                            </p>
+                            <div className="space-y-3">
+                              <div>
+                                <label htmlFor={`connect-${srv.key}-host`} className={LABEL}>
+                                  {srv.hostLabel}
                                 </label>
                                 <input
-                                  id="connect-imap-port"
-                                  type="number"
-                                  inputMode="numeric"
-                                  min={1}
-                                  max={65535}
-                                  className={cn(FIELD, "mt-1.5 tabular-nums")}
-                                  value={imapPort}
+                                  id={`connect-${srv.key}-host`}
+                                  className={cn(FIELD, "mt-1.5")}
+                                  value={srv.host}
                                   onChange={(event) => {
                                     resetFormError();
-                                    setImapPort(event.target.value);
+                                    srv.setHost(event.target.value);
                                   }}
+                                  placeholder={srv.placeholder}
+                                  autoComplete="off"
                                   required
                                 />
                               </div>
-                              <div className="min-w-0 flex-1">
-                                <label htmlFor="connect-imap-encryption" className={LABEL}>
-                                  Chiffrement
-                                </label>
-                                <select
-                                  id="connect-imap-encryption"
-                                  className={cn(FIELD, "mt-1.5 cursor-pointer bg-surface")}
-                                  value={imapEncryption}
-                                  onChange={(event) => changeImapEncryption(event.target.value as Encryption)}
-                                >
-                                  {ENCRYPTIONS.map((entry) => (
-                                    <option key={entry.value} value={entry.value}>
-                                      {entry.label}
-                                    </option>
-                                  ))}
-                                </select>
+                              <div className="flex gap-2.5">
+                                <div className="w-[100px] shrink-0">
+                                  <label htmlFor={`connect-${srv.key}-port`} className={LABEL}>
+                                    Port
+                                  </label>
+                                  <input
+                                    id={`connect-${srv.key}-port`}
+                                    type="number"
+                                    inputMode="numeric"
+                                    min={1}
+                                    max={65535}
+                                    className={cn(FIELD, "mt-1.5 tabular-nums")}
+                                    value={srv.port}
+                                    onChange={(event) => {
+                                      resetFormError();
+                                      srv.setPort(event.target.value);
+                                    }}
+                                    required
+                                  />
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <label htmlFor={`connect-${srv.key}-encryption`} className={LABEL}>
+                                    Chiffrement
+                                  </label>
+                                  <select
+                                    id={`connect-${srv.key}-encryption`}
+                                    className={cn(FIELD, "mt-1.5 cursor-pointer bg-surface")}
+                                    value={srv.encryption}
+                                    onChange={(event) => srv.changeEncryption(event.target.value as Encryption)}
+                                  >
+                                    {ENCRYPTIONS.map((entry) => (
+                                      <option key={entry.value} value={entry.value}>
+                                        {entry.label}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
                               </div>
                             </div>
                           </div>
-                        </div>
-                      </BlurFade>
-
-                      <BlurFade delay={0.12}>
-                        <div
-                          role="group"
-                          aria-labelledby="connect-smtp-heading"
-                          className="rounded-2xl border border-line bg-surface p-4"
-                        >
-                          <p
-                            id="connect-smtp-heading"
-                            className="mb-3 flex items-center gap-1.5 text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase"
-                          >
-                            <PlugZap className="size-3.5" />
-                            Envoi SMTP
-                          </p>
-                          <div className="space-y-3">
-                            <div>
-                              <label htmlFor="connect-smtp-host" className={LABEL}>
-                                Hôte SMTP
-                              </label>
-                              <input
-                                id="connect-smtp-host"
-                                className={cn(FIELD, "mt-1.5")}
-                                value={smtpHost}
-                                onChange={(event) => {
-                                  resetFormError();
-                                  setSmtpHost(event.target.value);
-                                }}
-                                placeholder="smtp.domaine.fr"
-                                autoComplete="off"
-                                required
-                              />
-                            </div>
-                            <div className="flex gap-2.5">
-                              <div className="w-[100px] shrink-0">
-                                <label htmlFor="connect-smtp-port" className={LABEL}>
-                                  Port
-                                </label>
-                                <input
-                                  id="connect-smtp-port"
-                                  type="number"
-                                  inputMode="numeric"
-                                  min={1}
-                                  max={65535}
-                                  className={cn(FIELD, "mt-1.5 tabular-nums")}
-                                  value={smtpPort}
-                                  onChange={(event) => {
-                                    resetFormError();
-                                    setSmtpPort(event.target.value);
-                                  }}
-                                  required
-                                />
-                              </div>
-                              <div className="min-w-0 flex-1">
-                                <label htmlFor="connect-smtp-encryption" className={LABEL}>
-                                  Chiffrement
-                                </label>
-                                <select
-                                  id="connect-smtp-encryption"
-                                  className={cn(FIELD, "mt-1.5 cursor-pointer bg-surface")}
-                                  value={smtpEncryption}
-                                  onChange={(event) => changeSmtpEncryption(event.target.value as Encryption)}
-                                >
-                                  {ENCRYPTIONS.map((entry) => (
-                                    <option key={entry.value} value={entry.value}>
-                                      {entry.label}
-                                    </option>
-                                  ))}
-                                </select>
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      </BlurFade>
+                        </BlurFade>
+                      ))}
                     </div>
                   </div>
                 );

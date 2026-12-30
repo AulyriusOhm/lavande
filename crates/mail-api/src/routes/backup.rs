@@ -120,6 +120,44 @@ async fn inventory(State(state): State<Arc<AppState>>) -> Result<Json<Value>, Ap
     })?))
 }
 
+pub async fn encrypt_archive_response(
+    bundle: LavandeBundle,
+    passphrase: String,
+) -> Result<Response, ApiError> {
+    let encrypted =
+        tokio::task::spawn_blocking(move || backup::encrypt_bundle(&bundle, &passphrase))
+            .await
+            .map_err(|error| {
+                ApiError::internal("backup", format!("tâche interrompue : {error}"))
+            })??;
+    let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S");
+    let filename = format!("lavande-backup-{stamp}{}", backup::ARCHIVE_EXTENSION);
+    Ok((
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "application/octet-stream".to_string()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{filename}\""),
+            ),
+        ],
+        encrypted,
+    )
+        .into_response())
+}
+
+pub async fn decrypt_archive_request(
+    state: &AppState,
+    archive_base64: Option<&str>,
+    filename: Option<&str>,
+    passphrase: String,
+) -> Result<LavandeBundle, ApiError> {
+    let bytes = load_archive_bytes(state, archive_base64, filename)?;
+    tokio::task::spawn_blocking(move || backup::decrypt_bundle(&bytes, &passphrase))
+        .await
+        .map_err(|error| ApiError::internal("backup", format!("tâche interrompue : {error}")))?
+}
+
 async fn export_archive(
     State(state): State<Arc<AppState>>,
     ApiJson(req): ApiJson<ExportRequest>,
@@ -136,28 +174,7 @@ async fn export_archive(
         stored_snapshot.as_ref(),
     )
     .await?;
-    let passphrase = req.passphrase;
-    let encrypted =
-        tokio::task::spawn_blocking(move || backup::encrypt_bundle(&bundle, &passphrase))
-            .await
-            .map_err(|error| {
-                ApiError::internal("backup", format!("tâche interrompue : {error}"))
-            })??;
-
-    let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S");
-    let filename = format!("lavande-backup-{stamp}{}", backup::ARCHIVE_EXTENSION);
-    Ok((
-        StatusCode::OK,
-        [
-            (header::CONTENT_TYPE, "application/octet-stream".to_string()),
-            (
-                header::CONTENT_DISPOSITION,
-                format!("attachment; filename=\"{filename}\""),
-            ),
-        ],
-        encrypted,
-    )
-        .into_response())
+    encrypt_archive_response(bundle, req.passphrase).await
 }
 
 async fn export_bundle(
@@ -212,15 +229,13 @@ async fn inspect_archive(
     State(state): State<Arc<AppState>>,
     ApiJson(req): ApiJson<InspectRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    let bytes = load_archive_bytes(
+    let bundle = decrypt_archive_request(
         &state,
         req.archive_base64.as_deref(),
         req.filename.as_deref(),
-    )?;
-    let passphrase = req.passphrase;
-    let bundle = tokio::task::spawn_blocking(move || backup::decrypt_bundle(&bytes, &passphrase))
-        .await
-        .map_err(|error| ApiError::internal("backup", format!("tâche interrompue : {error}")))??;
+        req.passphrase,
+    )
+    .await?;
     let inspection = backup::inspect_bundle(&state, &bundle)?;
     Ok(Json(serde_json::to_value(inspection).map_err(|error| {
         ApiError::internal("backup", format!("sérialisation inspection : {error}"))
@@ -231,15 +246,13 @@ async fn import_archive(
     State(state): State<Arc<AppState>>,
     ApiJson(req): ApiJson<ImportRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    let bytes = load_archive_bytes(
+    let bundle = decrypt_archive_request(
         &state,
         req.archive_base64.as_deref(),
         req.filename.as_deref(),
-    )?;
-    let passphrase = req.passphrase;
-    let bundle = tokio::task::spawn_blocking(move || backup::decrypt_bundle(&bytes, &passphrase))
-        .await
-        .map_err(|error| ApiError::internal("backup", format!("tâche interrompue : {error}")))??;
+        req.passphrase,
+    )
+    .await?;
     apply_local_import(&state, &bundle, &req.scope, req.strategy).await
 }
 

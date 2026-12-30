@@ -11,24 +11,14 @@ const SHAPES = {
   mobile: "px-2.5 py-2 text-[12.5px]",
 } as const;
 
-/** `null` = réception (INBOX + dossiers perso), `[]` = aucun. */
-export function AiFoldersPicker({
-  account,
-  variant = "desktop",
-}: {
-  account: Account;
-  variant?: "desktop" | "mobile";
-}) {
-  const { mode, notify, applyAiFolders } = useMailStore();
+export function useAccountFolders(accountId: string, mode: string) {
   const [folders, setFolders] = useState<ApiFolder[] | null>(null);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
   useEffect(() => {
     if (mode !== "api") return;
     let cancelled = false;
     mailApi
-      .folders(account.id)
+      .folders(accountId)
       .then((found) => {
         if (!cancelled) setFolders(found);
       })
@@ -38,7 +28,64 @@ export function AiFoldersPicker({
     return () => {
       cancelled = true;
     };
-  }, [account.id, mode]);
+  }, [accountId, mode]);
+  return { folders, error, setError };
+}
+
+export function FolderCheckboxList({
+  folders,
+  checked,
+  variant,
+  disabled,
+  className,
+  ariaLabel,
+  onToggle,
+}: {
+  folders: ApiFolder[];
+  checked: string[];
+  variant: "desktop" | "mobile";
+  disabled?: boolean;
+  className?: string;
+  ariaLabel: (folder: ApiFolder) => string;
+  onToggle: (path: string) => void;
+}) {
+  return (
+    <div className={cn("max-h-44 overflow-y-auto", className)}>
+      {folders.map((folder) => (
+        <label
+          key={folder.path}
+          className={cn(
+            "flex cursor-pointer items-center gap-2 rounded-xl font-semibold text-ink-soft hover:bg-surface-2",
+            SHAPES[variant],
+          )}
+        >
+          <input
+            type="checkbox"
+            aria-label={ariaLabel(folder)}
+            className="size-3.5 shrink-0 accent-[var(--accent)]"
+            checked={checked.includes(folder.path)}
+            disabled={disabled}
+            onChange={() => onToggle(folder.path)}
+          />
+          <span className="truncate">{folder.name}</span>
+          <span className="ml-auto truncate text-[12px] font-medium text-ink-muted">{folder.path}</span>
+        </label>
+      ))}
+    </div>
+  );
+}
+
+/** `null` = réception (INBOX + dossiers perso), `[]` = aucun. */
+export function AiFoldersPicker({
+  account,
+  variant = "desktop",
+}: {
+  account: Account;
+  variant?: "desktop" | "mobile";
+}) {
+  const { mode, notify, applyAiFolders } = useMailStore();
+  const { folders, error, setError } = useAccountFolders(account.id, mode);
+  const [saving, setSaving] = useState(false);
 
   if (mode !== "api") return null;
 
@@ -52,7 +99,8 @@ export function AiFoldersPicker({
         ? "Réception (INBOX + dossiers perso)"
         : `${checked.length} dossier${checked.length > 1 ? "s" : ""} analysé${checked.length > 1 ? "s" : ""}`;
 
-  const save = (next: string[]) => {
+  const togglePath = (path: string) => {
+    const next = checked.includes(path) ? checked.filter((entry) => entry !== path) : [...checked, path];
     setSaving(true);
     setError(null);
     mailApi
@@ -65,13 +113,6 @@ export function AiFoldersPicker({
       .finally(() => setSaving(false));
   };
 
-  const togglePath = (path: string) => {
-    const next = checked.includes(path)
-      ? checked.filter((entry) => entry !== path)
-      : [...checked, path];
-    save(next);
-  };
-
   return (
     <div className="pb-1.5">
       <div className="flex items-center gap-2 px-3.5 pt-1.5 pb-1">
@@ -82,30 +123,15 @@ export function AiFoldersPicker({
       {folders === null ? (
         <p className="px-3.5 py-1.5 text-[11px] font-semibold text-ink-muted">Dossiers…</p>
       ) : (
-        <div className="mt-1 max-h-44 overflow-y-auto px-2">
-          {list.map((folder) => (
-            <label
-              key={folder.path}
-              className={cn(
-                "flex cursor-pointer items-center gap-2 rounded-xl font-semibold text-ink-soft hover:bg-surface-2",
-                SHAPES[variant],
-              )}
-            >
-              <input
-                type="checkbox"
-                aria-label={`Analyser ${folder.name}`}
-                className="size-3.5 shrink-0 accent-[var(--accent)]"
-                checked={checked.includes(folder.path)}
-                disabled={saving}
-                onChange={() => togglePath(folder.path)}
-              />
-              <span className="truncate">{folder.name}</span>
-              <span className="ml-auto truncate text-[12px] font-medium text-ink-muted">
-                {folder.path}
-              </span>
-            </label>
-          ))}
-        </div>
+        <FolderCheckboxList
+          folders={list}
+          checked={checked}
+          variant={variant}
+          disabled={saving}
+          className="mt-1 px-2"
+          ariaLabel={(folder) => `Analyser ${folder.name}`}
+          onToggle={togglePath}
+        />
       )}
       {error ? (
         <p className="px-3.5 pt-1 text-[11.5px] font-semibold text-rose-700 dark:text-rose-300">{error}</p>

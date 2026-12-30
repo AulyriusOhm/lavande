@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, Mail, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { AlertTriangle, Mail, Plus, Trash2 } from "lucide-react";
 import { ToggleRow } from "@/components/ui/primitives";
-import { useZimbraAccount } from "@/components/zimbra-account";
+import { useZimbraAccount, ZimbraAccountHeader, ZimbraStatusNotices } from "@/components/zimbra-account";
 import { Badge, DButton, DChip, SectionLabel, Surface, TextArea, TextInput } from "@/desktop/ui";
 import {
   errorText,
@@ -284,38 +284,19 @@ export function ZimbraFiltersPanel({
 
   return (
     <div className="grid gap-3" data-testid="zimbra-filters">
-      <Surface className="p-3.5">
-        <div className="flex items-center gap-2">
-          <SectionLabel>Compte</SectionLabel>
-          <DButton
-            size="sm"
-            variant="plain"
-            className="ml-auto"
-            aria-label="Relire les filtres du serveur"
-            disabled={loading || !accountId}
-            onClick={() => accountId && void load(accountId)}
-          >
-            <RefreshCw className={cn("size-3.5", loading && "animate-spin")} strokeWidth={2.4} />
-            {loading ? "Lecture…" : "Relire"}
-          </DButton>
-        </div>
-        <div className="mt-2 flex flex-wrap gap-1.5">
-          {zimbraAccounts.map((entry) => (
-            <DChip
-              key={entry.id}
-              active={entry.id === accountId}
-              onClick={() => setSelected(entry.id)}
-              aria-label={`Filtres de ${entry.label}`}
-            >
-              <Mail className="size-3" />
-              {entry.label}
-            </DChip>
-          ))}
-        </div>
-        <p className={cn("mt-2 font-medium text-ink-muted", hint)}>
-          {account?.email} · les filtres vivent sur le serveur Zimbra, rien n'est gardé ici.
-        </p>
-      </Surface>
+      <ZimbraAccountHeader
+        title="Compte"
+        reloadLabel="Relire les filtres du serveur"
+        chipPrefix="Filtres de"
+        icon={<Mail className="size-3" />}
+        zimbraAccounts={zimbraAccounts}
+        account={account}
+        loading={loading}
+        hintClass={hint}
+        hintText="les filtres vivent sur le serveur Zimbra, rien n'est gardé ici."
+        onReload={(id) => void load(id)}
+        onSelect={setSelected}
+      />
 
       <Surface className="overflow-hidden">
         <div className="flex items-center gap-2 border-b border-line px-3.5 py-2">
@@ -788,21 +769,7 @@ export function ZimbraFiltersPanel({
         )}
       </Surface>
 
-      {readFailed ? (
-        <p role="status" aria-live="polite" className="text-[11.5px] font-semibold text-red-700 dark:text-red-300">
-          {readFailed}
-        </p>
-      ) : null}
-      {writeFailed ? (
-        <p role="alert" className="text-[11.5px] font-semibold text-red-700 dark:text-red-300">
-          {writeFailed}
-        </p>
-      ) : null}
-      {notice ? (
-        <p role="status" aria-live="polite" className="text-[11.5px] font-semibold text-ink-muted">
-          {notice}
-        </p>
-      ) : null}
+      <ZimbraStatusNotices readFailed={readFailed} writeFailed={writeFailed} notice={notice} />
     </div>
   );
 }

@@ -243,58 +243,32 @@ async function llmFetch(url: string, init: RequestInit): Promise<Response> {
   return fetch(url, init);
 }
 
-export async function llmChat(
+async function sendLlmChat(
   config: LlmConfig,
   system: string,
   user: string,
-  signal?: AbortSignal,
-): Promise<string> {
+  options: { temperature: number; tools?: LlmToolDefinition[]; toolChoice?: LlmToolChoice; signal?: AbortSignal },
+): Promise<AiChatReply> {
   if (demoReadOnly) throw new Error(READ_ONLY_NOTICE);
+  const { temperature, tools, toolChoice, signal } = options;
+  const toolFields = tools ? { tools, tool_choice: toolChoice } : {};
+  const mapAuth = (failure: unknown): never => {
+    if (failure instanceof ApiError && failure.status === 409) throw new Error(NOT_CONNECTED);
+    throw failure;
+  };
   if (aiServerMode()) {
     // Tous les fournisseurs passent par le serveur : c'est lui qui détient la
     // configuration (`llm.json` : fournisseur, modèle, endpoint) et les jetons.
-    // Ne pas relayer `prefs.llm` (souvent vide = provider "custom" en webmail),
-    // sinon le serveur ignore son propre fournisseur (ex. GitHub Copilot).
-    const reply = await mailApi
-      .aiChat(
-        {
-          system,
-          user,
-          temperature: 0.6,
-        },
-        signal,
-      )
-      .catch((failure: unknown) => {
-        if (failure instanceof ApiError && failure.status === 409) throw new Error(NOT_CONNECTED);
-        throw failure;
-      });
-    publishUsage(reply.usage);
-    const content = reply.choices?.[0]?.message?.content;
-    if (typeof content !== "string" || !content.trim()) throw new Error("Réponse du modèle vide");
-    return content.trim();
+    return mailApi.aiChat({ system, user, temperature, ...toolFields }, signal).catch(mapAuth);
   }
+  const messages = [
+    { role: "system" as const, content: system },
+    { role: "user" as const, content: user },
+  ];
   if (providerOf(config) === "copilot" || providerOf(config) === "vertex") {
-    const reply = await mailApi
-      .aiChat(
-        {
-          model: config.model.trim(),
-          provider: providerOf(config),
-          messages: [
-            { role: "system", content: system },
-            { role: "user", content: user },
-          ],
-          temperature: 0.6,
-        },
-        signal,
-      )
-      .catch((failure: unknown) => {
-        if (failure instanceof ApiError && failure.status === 409) throw new Error(NOT_CONNECTED);
-        throw failure;
-      });
-    publishUsage(reply.usage);
-    const content = reply.choices?.[0]?.message?.content;
-    if (typeof content !== "string" || !content.trim()) throw new Error("Réponse du modèle vide");
-    return content.trim();
+    return mailApi
+      .aiChat({ model: config.model.trim(), provider: providerOf(config), messages, temperature, ...toolFields }, signal)
+      .catch(mapAuth);
   }
   const base = config.endpoint.trim().replace(/\/+$/, "");
   const response = await llmFetch(`${base}/chat/completions`, {
@@ -304,14 +278,7 @@ export async function llmChat(
       authorization: `Bearer ${config.apiKey.trim()}`,
       "x-opencode-session": opencodeSession(),
     },
-    body: JSON.stringify({
-      model: config.model.trim(),
-      messages: [
-        { role: "system", content: system },
-        { role: "user", content: user },
-      ],
-      temperature: 0.6,
-    }),
+    body: JSON.stringify({ model: config.model.trim(), messages, temperature, ...toolFields }),
     signal,
   });
   if (!response.ok) {
@@ -320,12 +287,18 @@ export async function llmChat(
       `Le modèle a répondu ${response.status}${detail.trim() ? ` · ${detail.trim().slice(0, 200)}` : ""}`,
     );
   }
-  const data = (await response.json()) as {
-    choices?: { message?: { content?: string } }[];
-    usage?: unknown;
-  };
-  publishUsage(data.usage);
-  const content = data.choices?.[0]?.message?.content;
+  return (await response.json()) as AiChatReply;
+}
+
+export async function llmChat(
+  config: LlmConfig,
+  system: string,
+  user: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const reply = await sendLlmChat(config, system, user, { temperature: 0.6, signal });
+  publishUsage(reply.usage);
+  const content = reply.choices?.[0]?.message?.content;
   if (typeof content !== "string" || !content.trim()) throw new Error("Réponse du modèle vide");
   return content.trim();
 }
@@ -400,79 +373,13 @@ export async function llmChatWithTools(
   tools: LlmToolDefinition[],
   options?: { toolChoice?: LlmToolChoice; temperature?: number; signal?: AbortSignal },
 ): Promise<LlmToolChatResult> {
-  if (demoReadOnly) throw new Error(READ_ONLY_NOTICE);
-  const temperature = options?.temperature ?? 0.2;
-  const toolChoice = options?.toolChoice ?? "auto";
-  const signal = options?.signal;
-
-  if (aiServerMode()) {
-    const reply = await mailApi
-      .aiChat(
-        {
-          system,
-          user,
-          temperature,
-          tools,
-          tool_choice: toolChoice,
-        },
-        signal,
-      )
-      .catch((failure: unknown) => {
-        if (failure instanceof ApiError && failure.status === 409) throw new Error(NOT_CONNECTED);
-        throw failure;
-      });
-    return extractToolReply(reply);
-  }
-  if (providerOf(config) === "copilot" || providerOf(config) === "vertex") {
-    const reply = await mailApi
-      .aiChat(
-        {
-          model: config.model.trim(),
-          provider: providerOf(config),
-          messages: [
-            { role: "system", content: system },
-            { role: "user", content: user },
-          ],
-          temperature,
-          tools,
-          tool_choice: toolChoice,
-        },
-        signal,
-      )
-      .catch((failure: unknown) => {
-        if (failure instanceof ApiError && failure.status === 409) throw new Error(NOT_CONNECTED);
-        throw failure;
-      });
-    return extractToolReply(reply);
-  }
-  const base = config.endpoint.trim().replace(/\/+$/, "");
-  const response = await llmFetch(`${base}/chat/completions`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      authorization: `Bearer ${config.apiKey.trim()}`,
-      "x-opencode-session": opencodeSession(),
-    },
-    body: JSON.stringify({
-      model: config.model.trim(),
-      messages: [
-        { role: "system", content: system },
-        { role: "user", content: user },
-      ],
-      temperature,
-      tools,
-      tool_choice: toolChoice,
-    }),
-    signal,
+  const reply = await sendLlmChat(config, system, user, {
+    temperature: options?.temperature ?? 0.2,
+    tools,
+    toolChoice: options?.toolChoice ?? "auto",
+    signal: options?.signal,
   });
-  if (!response.ok) {
-    const detail = await response.text().catch(() => "");
-    throw new Error(
-      `Le modèle a répondu ${response.status}${detail.trim() ? ` · ${detail.trim().slice(0, 200)}` : ""}`,
-    );
-  }
-  const data = (await response.json()) as AiChatReply;
-  return extractToolReply(data);
+  return extractToolReply(reply);
 }
 
 /** Modèles proposés par l'endpoint (`GET {base}/models`), triés ; la saisie libre reste possible. */

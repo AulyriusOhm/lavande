@@ -2,17 +2,13 @@
 //! `<base>/<email>/Contacts` Zimbra fallback, vCard 3.0/4.0 `FN`/`EMAIL` parsing.
 //! Credentials travel in Basic auth headers only (`CarddavClient` has no `Debug`).
 
-use std::time::Duration;
-
 use quick_xml::escape::partial_escape;
-use reqwest::{Method, StatusCode, Url};
+use reqwest::{StatusCode, Url};
 
-use crate::dav::{self, address, DavKind, DavResponse};
+use crate::dav::{
+    self, address, method, DavAnswer, DavCall, DavClient, DavKind, DavResponse, PRINCIPAL_QUERY,
+};
 use crate::error::MailError;
-
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
-const MAX_REDIRECTS: usize = 3;
 
 /// Largest DAV answer read, in bytes: an address book of a company directory is
 /// far bigger than a calendar.
@@ -26,12 +22,6 @@ pub const MAX_CARDS: usize = 5000;
 
 /// Member URLs asked at most in one `addressbook-multiget` report.
 const MAX_MULTIGET_HREFS: usize = 200;
-
-/// Address books of the principal, relative to the URL the client was given.
-const PRINCIPAL_QUERY: &str = concat!(
-    r#"<?xml version="1.0" encoding="utf-8"?>"#,
-    r#"<d:propfind xmlns:d="DAV:"><d:prop><d:current-user-principal/></d:prop></d:propfind>"#
-);
 
 const HOME_QUERY: &str = concat!(
     r#"<?xml version="1.0" encoding="utf-8"?>"#,
@@ -79,39 +69,13 @@ pub struct Directory {
 /// CardDAV client. Holds the password for the lifetime of the calls and never
 /// prints it: no `Debug`, no secret in an error message.
 pub struct CarddavClient {
-    base: Url,
-    username: String,
-    password: String,
-    http: reqwest::Client,
+    dav: DavClient,
 }
 
 impl CarddavClient {
     pub fn new(base: &str, username: &str, password: &str) -> Result<Self, MailError> {
-        let base = endpoint(base)?;
-        let username = username.trim();
-        if username.is_empty() {
-            return Err(MailError::Config(
-                "CardDAV : nom d'utilisateur vide".to_string(),
-            ));
-        }
-        if password.is_empty() {
-            return Err(MailError::Config("CardDAV : mot de passe vide".to_string()));
-        }
-        let http = reqwest::Client::builder()
-            .connect_timeout(CONNECT_TIMEOUT)
-            .timeout(REQUEST_TIMEOUT)
-            // [`CarddavClient::send`] suit lui-même les redirections : suivies
-            // par le client HTTP, une 301 rejouerait la requête en GET et le
-            // corps DAV serait perdu.
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("Lavande/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .map_err(|error| MailError::Carddav(format!("client HTTP CardDAV : {error}")))?;
         Ok(Self {
-            base,
-            username: username.to_string(),
-            password: password.to_string(),
-            http,
+            dav: DavClient::new(KIND, base, username, password, MAX_DAV_BYTES)?,
         })
     }
 
@@ -152,19 +116,19 @@ impl CarddavClient {
             Err(error @ (MailError::Auth(_) | MailError::Config(_))) => return Err(error),
             Err(error) => tracing::debug!(%error, "découverte CardDAV impossible, repli Zimbra"),
         }
-        Ok(vec![zimbra_addressbook(&self.base, email)?])
+        Ok(vec![zimbra_addressbook(self.dav.base(), email)?])
     }
 
     async fn discover(&self) -> Result<Vec<Url>, MailError> {
         if let Some(books) = self.discover_well_known().await? {
             return Ok(books);
         }
-        let answer = self.propfind(&self.base, "0", PRINCIPAL_QUERY).await?;
-        ensure_authorized(&answer, &self.base)?;
+        let answer = self.propfind(self.dav.base(), "0", PRINCIPAL_QUERY).await?;
+        ensure_authorized(&answer, self.dav.base())?;
         if !answer.status.is_success() {
             return Ok(Vec::new());
         }
-        let Some(principal) = principal_of(&answer, &self.base)? else {
+        let Some(principal) = principal_of(&answer, self.dav.base())? else {
             return Ok(Vec::new());
         };
         self.collections_from_principal(&principal).await
@@ -174,7 +138,7 @@ impl CarddavClient {
     /// suivie, puis sa découverte habituelle. `None` quand le serveur n'annonce
     /// rien : la base connue du compte reste à essayer.
     async fn discover_well_known(&self) -> Result<Option<Vec<Url>>, MailError> {
-        let root = well_known(&self.base);
+        let root = well_known(self.dav.base());
         let answer = match self.propfind(&root, "0", PRINCIPAL_QUERY).await {
             Ok(answer) => answer,
             Err(error) => {
@@ -282,68 +246,21 @@ impl CarddavClient {
         url: &Url,
         depth: &'static str,
         body: &str,
-    ) -> Result<Answer, MailError> {
-        self.send(("PROPFIND", body), url.clone(), Some(depth))
-            .await
+    ) -> Result<DavAnswer, MailError> {
+        self.dav.propfind(url, depth, body).await
     }
 
     async fn send(
         &self,
-        (method, body): (&'static str, &str),
+        (verb, body): (&'static str, &str),
         url: Url,
         depth: Option<&'static str>,
-    ) -> Result<Answer, MailError> {
-        let method = Method::from_bytes(method.as_bytes()).expect("méthode WebDAV connue");
-        let mut target = url.clone();
-        for _ in 0..=MAX_REDIRECTS {
-            let mut request = self
-                .http
-                .request(method.clone(), target.clone())
-                .header("Content-Type", "application/xml; charset=utf-8")
-                .body(body.to_string());
-            if dav::same_host(&self.base, &target) {
-                request = request.basic_auth(&self.username, Some(&self.password));
-            }
-            if let Some(depth) = depth {
-                request = request.header("Depth", depth);
-            }
-            let response = request.send().await.map_err(|error| {
-                MailError::Carddav(format!("{} injoignable : {error}", address(&target)))
-            })?;
-            let status = response.status();
-            if matches!(
-                status,
-                StatusCode::MOVED_PERMANENTLY
-                    | StatusCode::FOUND
-                    | StatusCode::TEMPORARY_REDIRECT
-                    | StatusCode::PERMANENT_REDIRECT
-            ) {
-                let location = response
-                    .headers()
-                    .get(reqwest::header::LOCATION)
-                    .and_then(|value| value.to_str().ok())
-                    .map(str::to_string)
-                    .ok_or_else(|| {
-                        MailError::Carddav(format!(
-                            "{} redirige sans adresse ({})",
-                            address(&target),
-                            status.as_u16()
-                        ))
-                    })?;
-                target = resolve(&target, &location)?;
-                continue;
-            }
-            let body = answer_body(response, MAX_DAV_BYTES).await?;
-            return Ok(Answer {
-                status,
-                body,
-                url: target,
-            });
+    ) -> Result<DavAnswer, MailError> {
+        let mut call = DavCall::new(method(verb), url).xml(body);
+        if let Some(depth) = depth {
+            call = call.depth(depth);
         }
-        Err(MailError::Carddav(format!(
-            "trop de redirections pour {}",
-            address(&url)
-        )))
+        self.dav.send(call).await
     }
 }
 
@@ -389,7 +306,7 @@ fn well_known(base: &Url) -> Url {
 
 /// `current-user-principal` d'une réponse, résolu contre `base` — l'adresse
 /// depuis laquelle la requête est partie.
-fn principal_of(answer: &Answer, base: &Url) -> Result<Option<Url>, MailError> {
+fn principal_of(answer: &DavAnswer, base: &Url) -> Result<Option<Url>, MailError> {
     parse_multistatus(&answer.body)?
         .iter()
         .find_map(|response| response.nested_href("current-user-principal"))
@@ -525,50 +442,16 @@ fn is_quoted_printable(line: &str) -> bool {
     line.to_ascii_uppercase().contains("QUOTED-PRINTABLE")
 }
 
-/// Raw body of a DAV answer, refused past `limit` bytes.
-async fn answer_body(response: reqwest::Response, limit: usize) -> Result<String, MailError> {
-    let mut buffer = Vec::new();
-    let mut stream = response;
-    while let Some(chunk) = stream
-        .chunk()
-        .await
-        .map_err(|error| MailError::Carddav(format!("réponse interrompue : {error}")))?
-    {
-        if buffer.len() + chunk.len() > limit {
-            return Err(MailError::Carddav(format!(
-                "réponse CardDAV trop volumineuse (maximum {limit} octets)"
-            )));
-        }
-        buffer.extend_from_slice(&chunk);
-    }
-    String::from_utf8(buffer)
-        .map_err(|_| MailError::Carddav("réponse CardDAV non UTF-8".to_string()))
-}
-
 /// The error of a DAV answer the client cannot use.
 fn status_error(url: &Url, status: StatusCode) -> MailError {
     MailError::Carddav(format!("{} répond {}", address(url), status.as_u16()))
 }
 
-fn ensure_authorized(answer: &Answer, url: &Url) -> Result<(), MailError> {
-    match answer.status {
-        StatusCode::UNAUTHORIZED => Err(MailError::Auth(format!(
-            "identifiants CardDAV refusés par {} (401)",
-            address(url)
-        ))),
-        StatusCode::FORBIDDEN => Err(MailError::Auth(format!(
-            "accès CardDAV interdit par {} (403)",
-            address(url)
-        ))),
-        _ => Ok(()),
-    }
+fn ensure_authorized(answer: &DavAnswer, url: &Url) -> Result<(), MailError> {
+    dav::ensure_authorized(KIND, answer.status, url)
 }
 
 const KIND: DavKind = DavKind::Carddav;
-
-fn endpoint(raw: &str) -> Result<Url, MailError> {
-    dav::endpoint(KIND, raw)
-}
 
 fn resolve(base: &Url, reference: &str) -> Result<Url, MailError> {
     dav::resolve(KIND, base, reference)
@@ -576,14 +459,6 @@ fn resolve(base: &Url, reference: &str) -> Result<Url, MailError> {
 
 fn parse_multistatus(body: &str) -> Result<Vec<DavResponse>, MailError> {
     dav::parse_multistatus(KIND, body)
-}
-
-struct Answer {
-    status: StatusCode,
-    body: String,
-    /// Adresse finale, redirections suivies : les `<href>` de la réponse s'y
-    /// résolvent.
-    url: Url,
 }
 
 #[cfg(test)]
@@ -853,86 +728,11 @@ END:VCARD
         .await
     }
 
+    use crate::dav::serve_status;
+
     /// Racine DAV d'un faux serveur : la route vise `<hôte>/dav/`.
     fn dav_base(root: &Url) -> String {
         root.join("dav/").expect("URL").to_string()
-    }
-
-    /// Same server, with the status each answer carries.
-    async fn serve_status(
-        answers: Vec<(&'static str, &'static str, u16, Option<&'static str>)>,
-    ) -> Url {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("écoute");
-        let address = listener.local_addr().expect("adresse locale");
-        tokio::spawn(async move {
-            while let Ok((mut socket, _)) = listener.accept().await {
-                let answers = answers.clone();
-                tokio::spawn(async move {
-                    let mut buffer = Vec::new();
-                    let mut chunk = [0u8; 4096];
-                    let mut length = 0usize;
-                    let mut head = None;
-                    while let Ok(read) = socket.read(&mut chunk).await {
-                        if read == 0 {
-                            break;
-                        }
-                        buffer.extend_from_slice(&chunk[..read]);
-                        let text = String::from_utf8_lossy(&buffer).to_string();
-                        if head.is_none() {
-                            if let Some(end) = text.find("\r\n\r\n") {
-                                length = text[..end]
-                                    .lines()
-                                    .find_map(|line| {
-                                        let (name, value) = line.split_once(':')?;
-                                        name.eq_ignore_ascii_case("content-length")
-                                            .then(|| value.trim().parse::<usize>().ok())?
-                                    })
-                                    .unwrap_or(0);
-                                head = Some(end + 4);
-                            }
-                        }
-                        if let Some(start) = head {
-                            if buffer.len() >= start + length {
-                                break;
-                            }
-                        }
-                    }
-                    let request = String::from_utf8_lossy(&buffer).to_string();
-                    let mut parts = request
-                        .lines()
-                        .next()
-                        .unwrap_or_default()
-                        .split_whitespace();
-                    let method = parts.next().unwrap_or_default();
-                    let path = parts.next().unwrap_or_default();
-                    let key = format!("{method} {path}");
-                    let response = match answers.iter().find(|(route, _, _, _)| *route == key) {
-                        Some((_, body, status, location)) => {
-                            let location = match location {
-                                Some(location) => format!("Location: {location}\r\n"),
-                                None => String::new(),
-                            };
-                            format!(
-                                "HTTP/1.1 {status} Status\r\n\
-                                 Content-Type: application/xml; charset=utf-8\r\n\
-                                 {location}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                                body.len()
-                            )
-                        }
-                        None => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\
-                                 Connection: close\r\n\r\n"
-                            .to_string(),
-                    };
-                    let _ = socket.write_all(response.as_bytes()).await;
-                    let _ = socket.shutdown().await;
-                });
-            }
-        });
-        Url::parse(&format!("http://{address}/")).expect("URL")
     }
 
     /// Même serveur, avec des redirections : `moves` associe « METHODE chemin »
@@ -1166,7 +966,7 @@ END:VCARD
         .await;
         let client = CarddavClient::new(&dav_base(&root), "roman", "secret").expect("client");
         let answer = client
-            .propfind(&well_known(&client.base), "0", PRINCIPAL_QUERY)
+            .propfind(&well_known(client.dav.base()), "0", PRINCIPAL_QUERY)
             .await
             .expect("réponse");
 
@@ -1219,7 +1019,7 @@ END:VCARD
         .await;
         let client = CarddavClient::new(&dav_base(&root), "roman", "secret").expect("client");
         let answer = client
-            .propfind(&well_known(&client.base), "0", PRINCIPAL_QUERY)
+            .propfind(&well_known(client.dav.base()), "0", PRINCIPAL_QUERY)
             .await
             .expect("réponse");
 

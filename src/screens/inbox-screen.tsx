@@ -1,11 +1,9 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { Archive, Check, ChevronDown, ChevronRight, ChevronUp, Copy, CornerUpLeft, ExternalLink, Folder, FolderInput, Inbox, KeyRound, Layers, Loader2, Menu, PenLine, Plus, RefreshCw, RotateCcw, Search, Send, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, Tag, Trash2, WandSparkles, X, type LucideIcon } from "lucide-react";
+import { Archive, ChevronDown, ChevronRight, ChevronUp, Folder, Inbox, Layers, Loader2, Menu, PenLine, Plus, RefreshCw, RotateCcw, Search, Send, ShieldAlert, SlidersHorizontal, Sparkles, Tag, Trash2, WandSparkles, X, type LucideIcon } from "lucide-react";
 import { OutboxBadge } from "@/components/outbox-badge";
 import type { FolderId, Mail } from "@/lib/mail";
 import { folderLabel } from "@/lib/mail";
-import { ISO_DAY } from "@/lib/summary";
-import { dueToneFor, formatDueDate } from "@/lib/tasks";
 import { threadsInFolder, type Thread } from "@/lib/threads";
 import { decisionMailKey } from "@/lib/decision-db";
 import { ALL_ACCOUNTS, type Account } from "@/lib/accounts";
@@ -22,23 +20,19 @@ import { decisionDb, type CleanupReview } from "@/lib/decision-db";
 import {
   applyTrustRules,
   eventDraftFromMail,
-  INBOX_FILTER_TAGS,
   inboxChipEntries,
   inboxGroup,
   inboxGroupForFilter,
   inboxSmartCounts,
   inboxTagLabel,
   indexDecisions,
-  summaryDecisionMeta,
   taskDraftFromMail,
   triageDecisionFor,
 } from "@/lib/triage";
-import { openExternal } from "@/lib/open-external";
 import { useBackLayer } from "@/lib/back";
 import type { NewEventDraft } from "@/screens/new-event-sheet";
 import type { NewTaskDraft } from "@/screens/new-task-sheet";
-import { formatTotpCode } from "@/components/totp-popup";
-import { InboxSummaryCard, SummaryFold, SummaryGroupTitle, SummarySubject, useSummaryRows, type SummaryRow } from "@/components/inbox-summary";
+import { MorningSummary, resolveDefaultFilter, type InboxFilter as Filter } from "@/components/inbox-summary";
 import { usePrefs, type MailDensity, type MailPreview, type MailPreviewStyle } from "@/lib/prefs";
 import { useInboxPaging } from "@/lib/use-inbox-paging";
 import { InboxPromptButton } from "@/components/inbox-prompt";
@@ -46,14 +40,13 @@ import { useMailStore } from "@/lib/store";
 import type { MailNavigation } from "@/lib/app-shortcuts";
 import { accentContrast, useOptionalTheme } from "@/lib/theme";
 import { BrandMark } from "@/components/brand-mark";
-import { clockOf, cn, initials } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import { ThreadRow } from "@/components/thread-row";
 import { EmptyTrashButton } from "@/components/empty-trash";
 import { HiddenFoldersRail } from "@/components/folder-row";
 import { useFolderTree } from "@/components/folder-tree";
 import {
   CategoryManagerSheet,
-  categoryColorStyle,
   isCategoriesOnboarded,
   markCategoriesOnboarded,
 } from "@/components/category-manager-sheet";
@@ -61,62 +54,10 @@ import { moveFolderPath } from "@/lib/folder-tree";
 import { threadReplyStatus } from "@/lib/reply-status";
 import { teamContextOf } from "@/lib/team";
 
-type Filter =
-  | "all"
-  | "unread"
-  | "starred"
-  | "attachments"
-  | "encrypted"
-  | "priority"
-  | "needs_reply"
-  | `group:${string}`
-  | `tag:${string}`
-  | `custom:${string}`;
-
-function resolveDefaultFilter(
-  configured: string,
-  smartActive: boolean,
-  customCategories: readonly CustomCategory[],
-): Filter {
-  if (!configured || configured === "all") return "all";
-  if (!smartActive) return "all";
-  if (configured === "priority" || configured === "needs_reply") return configured;
-  if (configured.startsWith("group:")) {
-    return inboxGroup(configured.slice("group:".length)) ? (configured as Filter) : "all";
-  }
-  // Vues héritées enregistrées avant les groupes : un tag nu devient un filtre fin.
-  const tag = configured.startsWith("tag:") ? configured.slice("tag:".length) : configured;
-  if (INBOX_FILTER_TAGS.has(tag)) return `tag:${tag}`;
-  if (configured.startsWith("custom:")) {
-    const id = configured.slice("custom:".length);
-    if (customCategories.some((cat) => cat.id === id)) {
-      return `custom:${id}`;
-    }
-  }
-  return "all";
-}
-
 type FilterItem = { id: Filter; label: string; count?: number };
 
 const QUICK_FILTERS = ["group:activite", "group:lecture", "tag:calendar_invite"];
 const FILTER_BUTTON = "focus-ring inline-flex min-h-[33px] max-w-full shrink-0 items-center gap-[5px] rounded-[9px] border border-line bg-surface-2 px-[11px] text-[11.5px] font-[650] text-ink-soft aria-pressed:border-accent aria-pressed:bg-accent-soft aria-pressed:text-accent-ink";
-
-const SUMMARY_CHIP =
-  "focus-ring relative inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-line bg-surface px-2.5 text-[10.5px] font-bold text-ink-soft transition-colors duration-200 before:absolute before:-inset-y-2 before:inset-x-0 before:rounded-full before:content-['']";
-const SUMMARY_CHIP_FILLED =
-  "focus-ring relative inline-flex h-7 shrink-0 items-center gap-1 rounded-full bg-accent px-2.5 text-[10.5px] font-bold text-accent-contrast transition-colors duration-200 before:absolute before:-inset-y-2 before:inset-x-0 before:rounded-full before:content-['']";
-const SUMMARY_CHIP_DONE =
-  "inline-flex h-7 shrink-0 cursor-default items-center gap-1 rounded-full border border-accent-ring/60 bg-accent-soft px-2.5 text-[10.5px] font-bold text-accent-ink";
-const SUMMARY_DUE_TONE: Record<ReturnType<typeof dueToneFor>, string> = {
-  late: "bg-rose-500/12 text-rose-700 dark:text-rose-300",
-  soon: "bg-amber-500/14 text-amber-700 dark:text-amber-300",
-  soft: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300",
-  none: "bg-surface-2 text-ink-muted",
-};
-
-function summaryClock(mail: Mail) {
-  return typeof mail.timestamp === "number" ? clockOf(mail.timestamp) : mail.time;
-}
 
 type InboxThreadRowProps = {
   thread: Thread;
@@ -310,55 +251,6 @@ export function InboxScreen({
   const [scrolled, setScrolled] = useState(false);
   const [openCatFolder, setOpenCatFolder] = useState<string | null>(null);
   const [cursor, setCursor] = useState<number | null>(null);
-  const [proposed, setProposed] = useState<Record<string, "added" | "existing">>({});
-  const [proposedEvents, setProposedEvents] = useState<Record<string, "added" | "existing">>({});
-  const [copiedCodes, setCopiedCodes] = useState<Record<string, boolean>>({});
-  const copyTimers = useRef<Record<string, number>>({});
-  useEffect(
-    () => () => {
-      for (const timer of Object.values(copyTimers.current)) window.clearTimeout(timer);
-    },
-    [],
-  );
-  const copyTotp = (mailId: string, code: string) => {
-    try {
-      void Promise.resolve(navigator.clipboard?.writeText(code)).catch(() => {});
-    } catch {
-      // presse-papiers indisponible
-    }
-    setCopiedCodes((current) => ({ ...current, [mailId]: true }));
-    if (copyTimers.current[mailId]) window.clearTimeout(copyTimers.current[mailId]);
-    copyTimers.current[mailId] = window.setTimeout(() => {
-      setCopiedCodes((current) => {
-        const next = { ...current };
-        delete next[mailId];
-        return next;
-      });
-      delete copyTimers.current[mailId];
-    }, 2000);
-  };
-  const totpChip = (mailId: string, code: string, copied: boolean) => (
-    <>
-      <span
-        data-testid="summary-totp-code-mobile"
-        className="inline-flex h-6 items-center rounded-lg border border-accent-ring/50 bg-accent-soft px-2 font-mono text-[12.5px] font-extrabold tracking-[0.14em] text-ink tabular-nums select-all"
-      >
-        {formatTotpCode(code)}
-      </span>
-      <button
-        type="button"
-        onClick={() => copyTotp(mailId, code)}
-        className={copied ? SUMMARY_CHIP_DONE : SUMMARY_CHIP_FILLED}
-      >
-        {copied ? (
-          <Check className="size-3" strokeWidth={2.8} />
-        ) : (
-          <Copy className="size-3" strokeWidth={2.4} />
-        )}
-        {copied ? "Copié !" : "Copier"}
-      </button>
-    </>
-  );
   const scrollRef = useRef<HTMLDivElement>(null);
   useInboxPaging(scrollRef, mode === "api" && hasMore && !threadsLoading, loadMore);
   const rowsRef = useRef<HTMLDivElement>(null);
@@ -607,97 +499,12 @@ export function InboxScreen({
     [smartActive, mails, account, decisions, cleanupReviews, cleanupProtected, decisionPrefs.thresholds, decisionPrefs.customCategories],
   );
   const showSummary = reception && summaryConfig.enabled;
-  const summaryRows = useSummaryRows(showSummary ? summary : null, summaryMails);
-  const summaryMetaFor = (mail: Mail) => {
-    const rawDec = triageDecisionFor(mail, decisionIndex.byKey, decisionIndex.byMessageId);
-    const dec = rawDec ? applyTrustRules(rawDec, mail.email, decisionPrefs) : undefined;
-    return summaryDecisionMeta(
-      mail,
-      dec,
-      decisionPrefs.thresholds,
-      decisionPrefs.customCategories,
-    );
-  };
-  const authRows: SummaryRow[] = [];
-  const actionRows: SummaryRow[] = [];
-  for (const row of summaryRows.actions) {
-    const meta = summaryMetaFor(row.mail);
-    if (!meta.suspect && (meta.totpCode || meta.authLink)) {
-      authRows.push(row);
-    } else {
-      actionRows.push(row);
-    }
-  }
   const moveSummaryMail = (targetMail: Mail, target: string) => {
     const accId = targetMail.source?.accountId ?? targetMail.account;
     const match = folderRecords.find(
       (record) => record.accountId === accId && (record.path === target || record.name === target),
     );
     moveToFolder(targetMail, match?.path ?? target);
-  };
-  const summaryRow = ({ ref, mail }: SummaryRow) => {
-    const meta = summaryMetaFor(mail);
-    return (
-      <div key={ref.mailId} className="flex min-h-11 flex-wrap items-center gap-1.5 px-2 py-1">
-        <span className="grid size-5 shrink-0 place-items-center rounded-[6px] bg-surface-2 text-[8.5px] font-bold text-ink-soft">
-          {initials(mail.name)}
-        </span>
-        <button
-          type="button"
-          onClick={() => onOpen(mail)}
-          className="focus-ring min-w-0 flex-[1_0_7rem] truncate text-left text-[12.5px] font-semibold text-ink"
-        >
-          {mail.subject}
-        </button>
-        {meta.customCategory ? (
-          <span
-            className={cn(
-              "shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-bold",
-              categoryColorStyle(meta.customCategory.color).pill,
-            )}
-          >
-            {meta.customCategory.name}
-          </span>
-        ) : meta.noiseTag ? (
-          <span className="shrink-0 rounded-full bg-surface-2 px-1.5 py-0.5 text-[9px] font-bold text-ink-muted">
-            {meta.noiseTag}
-          </span>
-        ) : null}
-        {!readOnly && meta.folderSuggestion ? (
-          <button
-            type="button"
-            onClick={() => moveSummaryMail(mail, meta.folderSuggestion!.path)}
-            className="focus-ring inline-flex h-5 shrink-0 items-center gap-0.5 rounded-full border border-accent-ring/60 bg-surface px-1.5 text-[9.5px] font-bold text-accent-ink"
-          >
-            <FolderInput className="size-2.5" />
-            Ranger dans {meta.folderSuggestion.label}
-          </button>
-        ) : null}
-        {!readOnly ? (
-          <>
-            <button
-              type="button"
-              aria-label="Archiver"
-              onClick={() => onMailAction("archive", mail)}
-              className="focus-ring relative grid size-6 shrink-0 place-items-center rounded-full text-ink-muted transition-colors before:absolute before:-inset-2.5 before:rounded-full before:content-[''] hover:bg-surface-2 hover:text-ink"
-            >
-              <Archive className="size-3" />
-            </button>
-            <button
-              type="button"
-              aria-label="Supprimer"
-              onClick={() => onMailAction("delete", mail)}
-              className="focus-ring relative grid size-6 shrink-0 place-items-center rounded-full text-ink-muted transition-colors before:absolute before:-inset-2.5 before:rounded-full before:content-[''] hover:bg-rose-500/10 hover:text-rose-700 dark:hover:text-rose-300"
-            >
-              <Trash2 className="size-3" />
-            </button>
-          </>
-        ) : null}
-        <span className="shrink-0 text-[9.5px] font-semibold text-ink-muted tabular-nums">
-          {summaryClock(mail)}
-        </span>
-      </div>
-    );
   };
 
   const current = accountById(account);
@@ -1004,325 +811,41 @@ export function InboxScreen({
           )}
         </div>
         {showSummary && (
-          <InboxSummaryCard
+          <MorningSummary
             mobile
             open={summaryOpen}
             loading={summaryLoading}
             summary={summary}
+            mails={summaryMails}
             unread={unreadCount}
             attachments={attachmentCount}
             encrypted={encryptedCount}
-            actionCount={actionRows.length}
-            rows={summaryRows}
+            decisions={decisionIndex}
+            decisionThresholds={decisionPrefs.thresholds}
+            customCategories={decisionPrefs.customCategories}
+            trustedSenders={decisionPrefs.trustedSenders}
+            trustedDomains={decisionPrefs.trustedDomains}
             onToggle={() => setSummaryOpen(!summaryOpen)}
+            onOpen={(_, mail) => onOpen(mail)}
             onRefresh={() => void refreshSummary(true)}
-          >
-            {summaryOpen && (
-              <>
-                  {authRows.length > 0 ? (
-                    <section>
-                      <SummaryGroupTitle label="Vérification & accès" count={authRows.length} />
-                      <div className="space-y-1">
-                        {authRows.map(({ ref, mail }) => {
-                          const meta = summaryMetaFor(mail);
-                          const copied = Boolean(copiedCodes[ref.mailId]);
-                          return (
-                            <article
-                              key={ref.mailId}
-                              className="flex flex-col gap-1.5 rounded-[12px] border border-accent-ring/55 bg-surface px-2.5 py-1.5"
-                            >
-                              <div className="flex min-w-0 items-center gap-2">
-                                <span className="grid size-[22px] shrink-0 place-items-center rounded-[7px] border border-accent-ring bg-accent-soft text-accent-ink">
-                                  <KeyRound className="size-3" strokeWidth={2.4} />
-                                </span>
-                                <div className="min-w-0 flex-1">
-                                  <div className="flex items-center gap-1.5">
-                                    <span className="min-w-0 truncate text-[11px] font-bold text-ink">
-                                      {mail.name}
-                                    </span>
-                                    <span className="inline-flex h-4 shrink-0 items-center rounded-full bg-accent-soft px-1.5 text-[9.5px] font-bold text-accent-ink">
-                                      {meta.totpCode
-                                        ? meta.totpService
-                                          ? `Code · ${meta.totpService}`
-                                          : "Code"
-                                        : meta.totpService
-                                          ? `Accès · ${meta.totpService}`
-                                          : "Vérification"}
-                                    </span>
-                                    <span className="ml-auto shrink-0 text-[10px] font-semibold text-ink-muted tabular-nums">
-                                      {summaryClock(mail)}
-                                    </span>
-                                  </div>
-                                  <SummarySubject subject={mail.subject} onOpen={() => onOpen(mail)} />
-                                </div>
-                              </div>
-                              <div className="flex flex-wrap items-center gap-1.5 pl-[30px]">
-                                {meta.totpCode ? (
-                                  totpChip(ref.mailId, meta.totpCode, copied)
-                                ) : meta.authLink ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => openExternal(meta.authLink!)}
-                                    className={SUMMARY_CHIP_FILLED}
-                                  >
-                                    <ExternalLink className="size-3" strokeWidth={2.4} />
-                                    Ouvrir le lien
-                                  </button>
-                                ) : null}
-                                {!readOnly ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => onMailAction("delete", mail)}
-                                    className={SUMMARY_CHIP}
-                                  >
-                                    <Trash2 className="size-3" strokeWidth={2.4} />
-                                    Supprimer
-                                  </button>
-                                ) : null}
-                              </div>
-                            </article>
-                          );
-                        })}
-                      </div>
-                    </section>
-                  ) : null}
-                  {actionRows.length > 0 ? (
-                    <section>
-                      <SummaryGroupTitle label="À traiter" count={actionRows.length} />
-                      <div className="space-y-1">
-                        {actionRows.map(({ ref, mail }) => {
-                          const due = ref.due && ISO_DAY.test(ref.due) ? ref.due : null;
-                          const meta = summaryMetaFor(mail);
-
-                          if (meta.suspect) {
-                            const suspectReason =
-                              ref.reason ||
-                              (meta.phishing
-                                ? "Hameçonnage détecté · Ne cliquez sur aucun lien"
-                                : "Alerte sécurité · injection détectée");
-                            return (
-                              <article
-                                key={ref.mailId}
-                                className={cn(
-                                  "flex flex-col gap-1.5 rounded-[12px] border bg-surface px-2.5 py-1.5",
-                                  meta.phishing ? "border-rose-500/35" : "border-amber-500/35",
-                                )}
-                              >
-                                <div className="flex min-w-0 items-center gap-2">
-                                  <span
-                                    className={cn(
-                                      "grid size-[22px] shrink-0 place-items-center rounded-[7px]",
-                                      meta.phishing
-                                        ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
-                                        : "bg-amber-500/15 text-amber-700 dark:text-amber-300",
-                                    )}
-                                  >
-                                    <ShieldAlert className="size-3.5" strokeWidth={2.4} />
-                                  </span>
-                                  <div className="min-w-0 flex-1">
-                                    <div className="flex items-center gap-1.5">
-                                      <span className="min-w-0 truncate text-[11px] font-bold text-ink">
-                                        {mail.name}
-                                      </span>
-                                      <span
-                                        className={cn(
-                                          "inline-flex h-4 shrink-0 items-center rounded-full px-1.5 text-[9.5px] font-bold",
-                                          meta.phishing
-                                            ? "bg-rose-500/12 text-rose-700 dark:text-rose-300"
-                                            : "bg-amber-500/14 text-amber-700 dark:text-amber-300",
-                                        )}
-                                      >
-                                        {meta.phishing ? "Suspect · Phishing" : "Injection IA"}
-                                      </span>
-                                      <span className="ml-auto shrink-0 text-[10px] font-semibold text-ink-muted tabular-nums">
-                                        {summaryClock(mail)}
-                                      </span>
-                                    </div>
-                                    <SummarySubject subject={mail.subject} reason={suspectReason} onOpen={() => onOpen(mail)} />
-                                  </div>
-                                </div>
-                                {!readOnly ? (
-                                  <div className="flex flex-wrap items-center gap-1.5 pl-[30px]">
-                                    <button
-                                      type="button"
-                                      onClick={() => onMailAction("delete", mail)}
-                                      className="focus-ring inline-flex h-6 shrink-0 items-center gap-1 rounded-full bg-rose-600 px-2 text-[10px] font-bold text-white"
-                                    >
-                                      <Trash2 className="size-3" strokeWidth={2.4} />
-                                      Supprimer
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => trustSender(mail.email)}
-                                      className={SUMMARY_CHIP}
-                                    >
-                                      <ShieldCheck className="size-3" strokeWidth={2.4} />
-                                      Pas suspect
-                                    </button>
-                                  </div>
-                                ) : null}
-                              </article>
-                            );
-                          }
-
-                          return (
-                            <article
-                              key={ref.mailId}
-                              className="flex flex-col gap-2 rounded-xl border border-line bg-surface px-2.5 py-2"
-                            >
-                              <div className="flex min-w-0 items-center gap-2">
-                                <span className="grid size-[22px] shrink-0 place-items-center rounded-[7px] bg-accent/15 text-[9.5px] font-bold text-accent-ink">
-                                  {initials(mail.name)}
-                                </span>
-                                <div className="min-w-0 flex-1">
-                                  <div className="flex items-center gap-1.5">
-                                    <span className="min-w-0 truncate text-[11px] font-bold text-ink">
-                                      {mail.name}
-                                    </span>
-                                    {meta.urgent ? (
-                                      <span className="inline-flex h-4 shrink-0 items-center rounded-full bg-rose-500/12 px-1.5 text-[9.5px] font-bold text-rose-700 dark:text-rose-300">
-                                        Urgent
-                                      </span>
-                                    ) : null}
-                                    {meta.customCategory ? (
-                                      <span
-                                        className={cn(
-                                          "inline-flex h-4 shrink-0 items-center rounded-full px-1.5 text-[9.5px] font-bold",
-                                          categoryColorStyle(meta.customCategory.color).pill,
-                                        )}
-                                      >
-                                        {meta.customCategory.name}
-                                      </span>
-                                    ) : null}
-                                    {due ? (
-                                      <span
-                                        className={cn(
-                                          "inline-flex h-4 shrink-0 items-center rounded-md px-1.5 text-[9.5px] font-bold",
-                                          SUMMARY_DUE_TONE[dueToneFor(due)],
-                                        )}
-                                      >
-                                        {formatDueDate(due)}
-                                      </span>
-                                    ) : null}
-                                    <span className="ml-auto shrink-0 text-[10px] font-semibold text-ink-muted tabular-nums">
-                                      {summaryClock(mail)}
-                                    </span>
-                                  </div>
-                                  <SummarySubject subject={mail.subject} reason={ref.reason} onOpen={() => onOpen(mail)} />
-                                </div>
-                              </div>
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                {!onPlanMail && proposed[ref.mailId] ? (
-                                  <button type="button" disabled className={SUMMARY_CHIP_DONE}>
-                                    <Check className="size-3 shrink-0" strokeWidth={2.8} />
-                                    {proposed[ref.mailId] === "added" ? "Ajouté" : "Déjà proposé"}
-                                  </button>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      if (onPlanMail) {
-                                        const rawDec = triageDecisionFor(
-                                          mail,
-                                          decisionIndex.byKey,
-                                          decisionIndex.byMessageId,
-                                        );
-                                        const dec = rawDec
-                                          ? applyTrustRules(rawDec, mail.email, decisionPrefs)
-                                          : undefined;
-                                        onPlanMail(taskDraftFromMail(mail, ref, dec));
-                                        return;
-                                      }
-                                      const outcome = proposeSummaryAction(ref);
-                                      setProposed((current) => ({ ...current, [ref.mailId]: outcome }));
-                                    }}
-                                    className={SUMMARY_CHIP_FILLED}
-                                  >
-                                    <Plus className="size-3" strokeWidth={2.8} />
-                                    Planification
-                                  </button>
-                                )}
-                                {meta.hasEvent ? (
-                                  !onScheduleMail && proposedEvents[ref.mailId] ? (
-                                    <button type="button" disabled className={SUMMARY_CHIP_DONE}>
-                                      <Check className="size-3 shrink-0" strokeWidth={2.8} />
-                                      {proposedEvents[ref.mailId] === "added" ? "Ajouté" : "Déjà proposé"}
-                                    </button>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        if (onScheduleMail) {
-                                          onScheduleMail(eventDraftFromMail(mail, ref));
-                                          return;
-                                        }
-                                        const outcome = proposeSummaryEvent(ref);
-                                        setProposedEvents((current) => ({
-                                          ...current,
-                                          [ref.mailId]: outcome,
-                                        }));
-                                      }}
-                                      className={SUMMARY_CHIP}
-                                    >
-                                      + Agenda
-                                    </button>
-                                  )
-                                ) : null}
-                                <button
-                                  type="button"
-                                  onClick={() => onReply(mail)}
-                                  className={SUMMARY_CHIP}
-                                >
-                                  {meta.needsReply ? (
-                                    <Sparkles className="size-3 text-accent-ink" strokeWidth={2.4} />
-                                  ) : (
-                                    <CornerUpLeft className="size-3" strokeWidth={2.4} />
-                                  )}
-                                  Répondre
-                                </button>
-                                {!readOnly && meta.folderSuggestion ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => moveSummaryMail(mail, meta.folderSuggestion!.path)}
-                                    className={SUMMARY_CHIP}
-                                  >
-                                    <FolderInput className="size-3" strokeWidth={2.4} />
-                                    Ranger dans {meta.folderSuggestion.label}
-                                  </button>
-                                ) : null}
-                                {!readOnly ? (
-                                  <div className="ml-auto flex items-center gap-0.5">
-                                    <button
-                                      type="button"
-                                      aria-label="Archiver"
-                                      onClick={() => onMailAction("archive", mail)}
-                                      className="focus-ring relative grid size-6 shrink-0 place-items-center rounded-full text-ink-muted transition-colors before:absolute before:-inset-2.5 before:rounded-full before:content-[''] hover:bg-surface-2 hover:text-ink"
-                                    >
-                                      <Archive className="size-3" />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      aria-label="Supprimer"
-                                      onClick={() => onMailAction("delete", mail)}
-                                      className="focus-ring relative grid size-6 shrink-0 place-items-center rounded-full text-ink-muted transition-colors before:absolute before:-inset-2.5 before:rounded-full before:content-[''] hover:bg-rose-500/10 hover:text-rose-700 dark:hover:text-rose-300"
-                                    >
-                                      <Trash2 className="size-3" />
-                                    </button>
-                                  </div>
-                                ) : null}
-                              </div>
-                            </article>
-                          );
-                        })}
-                      </div>
-                    </section>
-                  ) : null}
-
-                <SummaryFold label="Pour info" rows={summaryRows.infos} renderRow={summaryRow} />
-                <SummaryFold label="Notifications & listes" rows={summaryRows.notifications} renderRow={summaryRow} />
-              </>
-            )}
-          </InboxSummaryCard>
+            onReply={onReply}
+            onPropose={proposeSummaryAction}
+            onProposeEvent={proposeSummaryEvent}
+            onPlanMail={
+              onPlanMail
+                ? (ref, mail) => {
+                    const rawDec = triageDecisionFor(mail, decisionIndex.byKey, decisionIndex.byMessageId);
+                    const dec = rawDec ? applyTrustRules(rawDec, mail.email, decisionPrefs) : undefined;
+                    onPlanMail(taskDraftFromMail(mail, ref, dec));
+                  }
+                : undefined
+            }
+            onScheduleMail={onScheduleMail ? (ref, mail) => onScheduleMail(eventDraftFromMail(mail, ref)) : undefined}
+            onTrustSender={!readOnly ? (mail) => trustSender(mail.email) : undefined}
+            onArchive={!readOnly ? (mail) => onMailAction("archive", mail) : undefined}
+            onDelete={!readOnly ? (mail) => onMailAction("delete", mail) : undefined}
+            onMoveToFolder={!readOnly ? moveSummaryMail : undefined}
+          />
         )}
 
         <div

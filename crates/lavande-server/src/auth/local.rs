@@ -170,6 +170,52 @@ struct LocalLoginBody {
     totp_code: Option<String>,
 }
 
+fn is_device_request(request: &Request) -> bool {
+    matches!(
+        request.extensions().get::<AuthContext>(),
+        Some(AuthContext::Device { .. })
+    )
+}
+
+fn require_local_auth(
+    state: &ServerState,
+    missing_message: &'static str,
+) -> Result<crate::db::LocalAuthRow, ApiError> {
+    match state.db.local_auth() {
+        Ok(Some(row)) => Ok(row),
+        Ok(None) => Err(ApiError::new(
+            StatusCode::NOT_FOUND,
+            "auth",
+            missing_message,
+        )),
+        Err(error) => Err(ApiError::internal(
+            "store",
+            format!("lecture auth locale : {error}"),
+        )),
+    }
+}
+
+async fn check_local_password(
+    state: &ServerState,
+    ip: &str,
+    password: String,
+    hash: String,
+    wrong_message: &'static str,
+) -> Result<(), ApiError> {
+    let valid = verify_password(password, hash).await.map_err(|error| {
+        ApiError::internal("auth", format!("vérification du mot de passe : {error}"))
+    })?;
+    if !valid {
+        record_login_failure(state, ip);
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "auth",
+            wrong_message,
+        ));
+    }
+    Ok(())
+}
+
 /// Connexion locale : mot de passe Argon2id + code TOTP si la 2FA est activée.
 async fn local_login(
     State(state): State<Arc<ServerState>>,
@@ -183,33 +229,23 @@ async fn local_login(
         return ApiError::new(StatusCode::BAD_REQUEST, "config", "mot de passe requis")
             .into_response();
     };
-    let row = match state.db.local_auth() {
-        Ok(Some(row)) => row,
-        Ok(None) => {
-            return ApiError::new(
-                StatusCode::NOT_FOUND,
-                "auth",
-                "authentification locale non configurée sur ce serveur",
-            )
-            .into_response();
-        }
-        Err(error) => {
-            return ApiError::internal("store", format!("lecture auth locale : {error}"))
-                .into_response();
-        }
+    let row = match require_local_auth(
+        &state,
+        "authentification locale non configurée sur ce serveur",
+    ) {
+        Ok(row) => row,
+        Err(err) => return err.into_response(),
     };
-
-    let valid = match verify_password(password, row.password_hash.clone()).await {
-        Ok(valid) => valid,
-        Err(error) => {
-            return ApiError::internal("auth", format!("vérification du mot de passe : {error}"))
-                .into_response();
-        }
-    };
-    if !valid {
-        record_login_failure(&state, &ip);
-        return ApiError::new(StatusCode::UNAUTHORIZED, "auth", "mot de passe incorrect")
-            .into_response();
+    if let Err(err) = check_local_password(
+        &state,
+        &ip,
+        password,
+        row.password_hash.clone(),
+        "mot de passe incorrect",
+    )
+    .await
+    {
+        return err.into_response();
     }
 
     if row.totp_enabled {
@@ -246,7 +282,7 @@ async fn local_login(
 
 /// Infos du compte local pour l'écran Réglages → Sécurité.
 async fn local_info(State(state): State<Arc<ServerState>>, request: Request) -> Response {
-    if let Some(AuthContext::Device { .. }) = request.extensions().get::<AuthContext>() {
+    if is_device_request(&request) {
         return reserved();
     }
     match state.db.local_auth() {
@@ -278,7 +314,7 @@ async fn change_password(
     headers: HeaderMap,
     request: Request,
 ) -> Response {
-    if let Some(AuthContext::Device { .. }) = request.extensions().get::<AuthContext>() {
+    if is_device_request(&request) {
         return reserved();
     }
     let ip = client_ip(&headers, request.extensions());
@@ -301,36 +337,20 @@ async fn change_password(
         Ok(p) => p,
         Err(msg) => return ApiError::new(StatusCode::BAD_REQUEST, "config", msg).into_response(),
     };
-    let row = match state.db.local_auth() {
-        Ok(Some(row)) => row,
-        Ok(None) => {
-            return ApiError::new(
-                StatusCode::NOT_FOUND,
-                "auth",
-                "authentification locale non configurée",
-            )
-            .into_response();
-        }
-        Err(error) => {
-            return ApiError::internal("store", format!("lecture auth locale : {error}"))
-                .into_response();
-        }
+    let row = match require_local_auth(&state, "authentification locale non configurée") {
+        Ok(row) => row,
+        Err(err) => return err.into_response(),
     };
-    let valid = match verify_password(current, row.password_hash).await {
-        Ok(v) => v,
-        Err(error) => {
-            return ApiError::internal("auth", format!("vérification du mot de passe : {error}"))
-                .into_response();
-        }
-    };
-    if !valid {
-        record_login_failure(&state, &ip);
-        return ApiError::new(
-            StatusCode::UNAUTHORIZED,
-            "auth",
-            "mot de passe actuel incorrect",
-        )
-        .into_response();
+    if let Err(err) = check_local_password(
+        &state,
+        &ip,
+        current,
+        row.password_hash,
+        "mot de passe actuel incorrect",
+    )
+    .await
+    {
+        return err.into_response();
     }
     let hash = match hash_password(new_password).await {
         Ok(h) => h,
@@ -354,23 +374,12 @@ async fn change_password(
 /// Génère un secret TOTP en attente de confirmation (la 2FA ne s'active qu'après
 /// validation d'un premier code à 6 chiffres via `/api/server/auth/totp/enable`).
 async fn totp_setup(State(state): State<Arc<ServerState>>, request: Request) -> Response {
-    if let Some(AuthContext::Device { .. }) = request.extensions().get::<AuthContext>() {
+    if is_device_request(&request) {
         return reserved();
     }
-    let row = match state.db.local_auth() {
-        Ok(Some(row)) => row,
-        Ok(None) => {
-            return ApiError::new(
-                StatusCode::NOT_FOUND,
-                "auth",
-                "authentification locale non configurée",
-            )
-            .into_response();
-        }
-        Err(error) => {
-            return ApiError::internal("store", format!("lecture auth locale : {error}"))
-                .into_response();
-        }
+    let row = match require_local_auth(&state, "authentification locale non configurée") {
+        Ok(row) => row,
+        Err(err) => return err.into_response(),
     };
     if row.totp_enabled {
         return ApiError::new(
@@ -386,11 +395,7 @@ async fn totp_setup(State(state): State<Arc<ServerState>>, request: Request) -> 
         return ApiError::internal("store", format!("enregistrement secret TOTP : {error}"))
             .into_response();
     }
-    Json(json!({
-        "secret": secret,
-        "otpauth_uri": uri,
-    }))
-    .into_response()
+    Json(json!({ "secret": secret, "otpauth_uri": uri })).into_response()
 }
 
 #[derive(Deserialize)]
@@ -399,7 +404,7 @@ struct TotpEnableBody {
 }
 
 async fn totp_enable(State(state): State<Arc<ServerState>>, request: Request) -> Response {
-    if let Some(AuthContext::Device { .. }) = request.extensions().get::<AuthContext>() {
+    if is_device_request(&request) {
         return reserved();
     }
     let body: TotpEnableBody = match extract_json(request).await {
@@ -415,20 +420,9 @@ async fn totp_enable(State(state): State<Arc<ServerState>>, request: Request) ->
         )
         .into_response();
     }
-    let row = match state.db.local_auth() {
-        Ok(Some(row)) => row,
-        Ok(None) => {
-            return ApiError::new(
-                StatusCode::NOT_FOUND,
-                "auth",
-                "authentification locale non configurée",
-            )
-            .into_response();
-        }
-        Err(error) => {
-            return ApiError::internal("store", format!("lecture auth locale : {error}"))
-                .into_response();
-        }
+    let row = match require_local_auth(&state, "authentification locale non configurée") {
+        Ok(row) => row,
+        Err(err) => return err.into_response(),
     };
     let Some(secret) = row.totp_secret.as_deref() else {
         return ApiError::new(
@@ -460,7 +454,7 @@ struct TotpDisableBody {
 }
 
 async fn totp_disable(State(state): State<Arc<ServerState>>, request: Request) -> Response {
-    if let Some(AuthContext::Device { .. }) = request.extensions().get::<AuthContext>() {
+    if is_device_request(&request) {
         return reserved();
     }
     let ip = client_ip(request.headers(), request.extensions());
@@ -479,32 +473,20 @@ async fn totp_disable(State(state): State<Arc<ServerState>>, request: Request) -
         )
         .into_response();
     };
-    let row = match state.db.local_auth() {
-        Ok(Some(row)) => row,
-        Ok(None) => {
-            return ApiError::new(
-                StatusCode::NOT_FOUND,
-                "auth",
-                "authentification locale non configurée",
-            )
-            .into_response();
-        }
-        Err(error) => {
-            return ApiError::internal("store", format!("lecture auth locale : {error}"))
-                .into_response();
-        }
+    let row = match require_local_auth(&state, "authentification locale non configurée") {
+        Ok(row) => row,
+        Err(err) => return err.into_response(),
     };
-    let valid = match verify_password(password, row.password_hash).await {
-        Ok(v) => v,
-        Err(error) => {
-            return ApiError::internal("auth", format!("vérification du mot de passe : {error}"))
-                .into_response();
-        }
-    };
-    if !valid {
-        record_login_failure(&state, &ip);
-        return ApiError::new(StatusCode::UNAUTHORIZED, "auth", "mot de passe incorrect")
-            .into_response();
+    if let Err(err) = check_local_password(
+        &state,
+        &ip,
+        password,
+        row.password_hash,
+        "mot de passe incorrect",
+    )
+    .await
+    {
+        return err.into_response();
     }
     if let Err(error) = state.db.disable_local_totp(now_seconds()) {
         return ApiError::internal("store", format!("désactivation TOTP : {error}"))

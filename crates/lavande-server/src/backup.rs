@@ -10,8 +10,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::{DefaultBodyLimit, Path, State};
-use axum::http::{header, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::http::StatusCode;
+use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::Utc;
@@ -25,9 +25,9 @@ use lavande_mail_api::dto::ApiJson;
 use lavande_mail_api::error::ApiError;
 use lavande_mail_api::events::Event;
 use lavande_mail_api::routes::backup::{
-    delete_file_for, download_file_for, get_schedule_for, list_files_for, load_archive_bytes,
-    put_schedule_for, BundleRequest, ExportRequest, ImportBundleRequest, ImportRequest,
-    InspectRequest, UpdateScheduleRequest, BACKUP_BODY_LIMIT,
+    delete_file_for, download_file_for, get_schedule_for, list_files_for, put_schedule_for,
+    BundleRequest, ExportRequest, ImportBundleRequest, ImportRequest, InspectRequest,
+    UpdateScheduleRequest, BACKUP_BODY_LIMIT,
 };
 
 use crate::db::{now_millis, now_seconds, store_error};
@@ -495,28 +495,7 @@ async fn export_archive(
             }
         }
     }
-    let passphrase = req.passphrase;
-    let encrypted =
-        tokio::task::spawn_blocking(move || backup::encrypt_bundle(&bundle, &passphrase))
-            .await
-            .map_err(|error| {
-                ApiError::internal("backup", format!("tâche interrompue : {error}"))
-            })??;
-
-    let stamp = Utc::now().format("%Y%m%d-%H%M%S");
-    let filename = format!("lavande-backup-{stamp}{}", backup::ARCHIVE_EXTENSION);
-    Ok((
-        StatusCode::OK,
-        [
-            (header::CONTENT_TYPE, "application/octet-stream".to_string()),
-            (
-                header::CONTENT_DISPOSITION,
-                format!("attachment; filename=\"{filename}\""),
-            ),
-        ],
-        encrypted,
-    )
-        .into_response())
+    lavande_mail_api::routes::backup::encrypt_archive_response(bundle, req.passphrase).await
 }
 
 async fn export_bundle(
@@ -531,15 +510,13 @@ async fn inspect_archive(
     State(state): State<Arc<ServerState>>,
     ApiJson(req): ApiJson<InspectRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    let bytes = load_archive_bytes(
+    let bundle = lavande_mail_api::routes::backup::decrypt_archive_request(
         &state.mail,
         req.archive_base64.as_deref(),
         req.filename.as_deref(),
-    )?;
-    let passphrase = req.passphrase;
-    let bundle = tokio::task::spawn_blocking(move || backup::decrypt_bundle(&bytes, &passphrase))
-        .await
-        .map_err(|error| ApiError::internal("backup", format!("tâche interrompue : {error}")))??;
+        req.passphrase,
+    )
+    .await?;
     let inspection = backup::inspect_bundle(&state.mail, &bundle)?;
     Ok(Json(serde_json::to_value(inspection).map_err(|error| {
         ApiError::internal("backup", format!("sérialisation inspection : {error}"))
@@ -550,15 +527,13 @@ async fn import_archive(
     State(state): State<Arc<ServerState>>,
     ApiJson(req): ApiJson<ImportRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    let bytes = load_archive_bytes(
+    let bundle = lavande_mail_api::routes::backup::decrypt_archive_request(
         &state.mail,
         req.archive_base64.as_deref(),
         req.filename.as_deref(),
-    )?;
-    let passphrase = req.passphrase;
-    let bundle = tokio::task::spawn_blocking(move || backup::decrypt_bundle(&bytes, &passphrase))
-        .await
-        .map_err(|error| ApiError::internal("backup", format!("tâche interrompue : {error}")))??;
+        req.passphrase,
+    )
+    .await?;
     let report = apply_server_bundle(&state, &bundle, &req.scope, req.strategy).await?;
     Ok(Json(serde_json::to_value(report).map_err(|error| {
         ApiError::internal("backup", format!("sérialisation rapport : {error}"))

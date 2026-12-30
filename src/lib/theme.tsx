@@ -119,10 +119,6 @@ export function accentContrast(accent: string) {
   return black > light ? CONTRAST_FALLBACK : CONTRAST_LIGHT;
 }
 
-export function accountTint(colour: string) {
-  return `color-mix(in oklab, ${colour} ${Math.round(TAG_TINT * 100)}%, transparent)`;
-}
-
 export function accountLabelInk(colour: string, dark: boolean) {
   const backgrounds = TAG_SURFACES[dark ? "dark" : "light"].map((surface) => tinted(colour, TAG_TINT, surface));
   const worst = (ink: string) => Math.min(...backgrounds.map((background) => contrastRatio(ink, background)));
