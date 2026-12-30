@@ -865,27 +865,16 @@ fn build_header(
     ))
 }
 
-/// Imports `BODY.PEEK[HEADER]` metadata for `uids` (skips UIDs missing headers).
-async fn import_metadata(
-    session: &mut ImapSession,
+async fn persist_header_batch(
     store: &Store,
-    target: &Target<'_>,
-    uids: &[u32],
-    server: &HashMap<u32, (Flags, u32)>,
+    account_id: &str,
+    folder_path: &str,
+    uidvalidity: u32,
+    items: Vec<(Fetch, u32, Flags, u32)>,
 ) -> Result<usize, MailError> {
-    let fetches = fetch_headers(session, uids).await?;
-    let items: Vec<(Fetch, u32, Flags, u32)> = fetches
-        .into_iter()
-        .filter_map(|fetch| {
-            let uid = fetch.uid?;
-            let (flags, size) = *server.get(&uid)?;
-            Some((fetch, uid, flags, size))
-        })
-        .collect();
     let store = store.clone();
-    let account_id = target.account_id.to_string();
-    let folder_path = target.folder_path.to_string();
-    let uidvalidity = target.uidvalidity;
+    let account_id = account_id.to_string();
+    let folder_path = folder_path.to_string();
     tokio::task::spawn_blocking(move || {
         let owned_target = Target {
             account_id: &account_id,
@@ -904,7 +893,34 @@ async fn import_metadata(
         store.upsert_headers_batch(&batch)
     })
     .await
-    .map_err(|error| MailError::Lock(format!("tâche d'import interrompue : {error}")))?
+    .map_err(|error| MailError::Lock(format!("tâche d'import d'en-têtes interrompue : {error}")))?
+}
+
+/// Imports `BODY.PEEK[HEADER]` metadata for `uids` (skips UIDs missing headers).
+async fn import_metadata(
+    session: &mut ImapSession,
+    store: &Store,
+    target: &Target<'_>,
+    uids: &[u32],
+    server: &HashMap<u32, (Flags, u32)>,
+) -> Result<usize, MailError> {
+    let fetches = fetch_headers(session, uids).await?;
+    let items: Vec<(Fetch, u32, Flags, u32)> = fetches
+        .into_iter()
+        .filter_map(|fetch| {
+            let uid = fetch.uid?;
+            let (flags, size) = *server.get(&uid)?;
+            Some((fetch, uid, flags, size))
+        })
+        .collect();
+    persist_header_batch(
+        store,
+        target.account_id,
+        target.folder_path,
+        target.uidvalidity,
+        items,
+    )
+    .await
 }
 
 /// The `uid1,uid2,…` set a `UID FETCH` selector takes.
@@ -947,31 +963,16 @@ pub async fn import_headers(
         .try_collect()
         .await
         .map_err(imap_error)?;
-    let store = store.clone();
-    let account_id = account_id.to_string();
-    let folder_path = folder_path.to_string();
-    tokio::task::spawn_blocking(move || {
-        let owned_target = Target {
-            account_id: &account_id,
-            folder_path: &folder_path,
-            uidvalidity,
-        };
-        let mut batch = Vec::with_capacity(fetches.len());
-        for fetch in &fetches {
-            let (Some(uid), Some(raw)) = (fetch.uid, fetch.header()) else {
-                continue;
-            };
+    let items: Vec<(Fetch, u32, Flags, u32)> = fetches
+        .into_iter()
+        .filter_map(|fetch| {
+            let uid = fetch.uid?;
+            let flags = flags_of(&fetch);
             let size = fetch.size.unwrap_or_default();
-            if let Some(entry) =
-                build_header(&store, &owned_target, uid, flags_of(fetch), size, raw)
-            {
-                batch.push(entry);
-            }
-        }
-        store.upsert_headers_batch(&batch)
-    })
-    .await
-    .map_err(|error| MailError::Lock(format!("tâche d'import d'en-têtes interrompue : {error}")))?
+            Some((fetch, uid, flags, size))
+        })
+        .collect();
+    persist_header_batch(store, account_id, folder_path, uidvalidity, items).await
 }
 
 /// RFC 3501 server-side `SEARCH` criteria (`ALL` when empty).

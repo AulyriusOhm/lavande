@@ -76,7 +76,8 @@ import {
 import { CalendarSettings } from "@/components/calendar-settings";
 import { DecisionSettingsCard } from "@/components/decision-settings";
 import { AiUsageCard, LlmSettingsCard } from "@/components/llm-settings";
-import { OptionChoiceCard } from "@/components/option-choice-card";
+import { OptionChoiceCard, PreloadBodyCard, PreviewStyleExamples } from "@/components/option-choice-card";
+import { UpdateSettingsCard } from "@/components/update-settings";
 import {
   accountPgp,
   activeSignature,
@@ -86,21 +87,16 @@ import {
   MAIL_PREVIEWS,
   MAIL_PREVIEW_STYLES,
   mergeFlags,
-  UPDATE_INTERVALS,
-  updateIntervalLabel,
   perimeterOf,
   THREAD_VIEWS,
   usePrefs,
-  type MailPreviewStyle,
 } from "@/lib/prefs";
 import { TEAM_MEMBERS_MAX } from "@/lib/team";
 import { useAccountPassword, useTeamSettings } from "@/components/account-settings-controls";
 import { requestNotifications } from "@/lib/notify";
-import { APP_VERSION, phaseLabel, useUpdater } from "@/lib/updater";
-import { parseStructuredReleaseNotes } from "@/lib/changelog";
-import { ReleaseHistory, ReleaseNotesGroups } from "@/components/release-notes";
+import { APP_VERSION, useUpdater } from "@/lib/updater";
 import { useLlmSettings } from "@/components/ai-settings-controls";
-import { PRELOAD_BODY_MAX, clampPreloadBodyCount, decisionReady } from "@/lib/decision";
+import { decisionReady } from "@/lib/decision";
 import { useAiSettingsSource } from "@/components/ai-settings-source";
 import { CategoryManagerSheet } from "@/components/category-manager-sheet";
 import { AiFoldersPicker } from "@/components/ai-folders-picker";
@@ -109,7 +105,6 @@ import { ContactsSyncRow } from "@/components/contacts-sync-row";
 import { ZimbraFiltersPanel } from "@/components/zimbra-filters";
 import { ZimbraTagsPanel } from "@/components/zimbra-tags";
 import { hasZimbraAccount } from "@/lib/zimbra";
-import { OfflineReadingSettings } from "@/components/offline-reading-settings";
 import { SUMMARY_MODES, type SummaryConfig } from "@/lib/summary";
 import { ACCENT_PRESETS, accentContrast, useTheme, type ThemeMode } from "@/lib/theme";
 import { useMailStore } from "@/lib/store";
@@ -299,15 +294,6 @@ const sectionMatches = (section: SectionEntry, needle: string) => {
   const keywords = "keywords" in section ? section.keywords : SECTION_KEYWORDS[section.id];
   return needle === "" || normalize(`${section.label} ${keywords}`).includes(needle);
 };
-
-const PREVIEW_EXAMPLES: readonly {
-  id: MailPreviewStyle;
-  tag: string;
-  text: string;
-}[] = [
-  { id: "signaux", tag: "Signaux", text: "Réponse attendue · Tâche détectée" },
-  { id: "phrase", tag: "Description rapide", text: "Avenant signé : confirmer le lancement de la phase 2 lundi." },
-];
 
 const anchor = (id: SectionId) => `reglages-${id}`;
 
@@ -507,7 +493,6 @@ function usePgpKeys() {
 
 export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: (options: PgpPanelOptions) => void }) {
   const updater = useUpdater();
-  const updateState = phaseLabel(updater.phase);
   const installedVersion = updater.current ?? APP_VERSION;
   const { accent, amoled, mode: themeMode, brand, setAccent, setAmoled, setMode: setThemeMode, reset } = useTheme();
   const {
@@ -1455,35 +1440,11 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: (options: PgpPanelO
                     value={mailPreviewStyle}
                     onChange={setMailPreviewStyle}
                   >
-                    <SectionLabel className="mt-3">Exemple — mail de Marc Delaunay</SectionLabel>
-                    <p className="mt-1 text-[13px] font-semibold text-ink">
-                      Devis signé — retour de ma part
-                    </p>
-                    {PREVIEW_EXAMPLES.map((example) => {
-                      const active = mailPreviewStyle === example.id;
-                      return (
-                        <button
-                          key={example.id}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() => setMailPreviewStyle(example.id)}
-                          className={cn(
-                            "mt-1.5 flex w-full items-baseline gap-1.5 rounded-[12px] border px-2.5 py-2 text-left transition-colors duration-200",
-                            active
-                              ? "border-transparent bg-accent-soft ring-1 ring-accent-ring/60"
-                              : "border-line bg-surface hover:border-accent-ring",
-                          )}
-                        >
-                          <span className="shrink-0 rounded-full bg-surface-2 px-1.5 py-0.5 text-[9.5px] font-extrabold text-ink-muted">
-                            {example.tag}
-                          </span>
-                          <Sparkles className="size-3 shrink-0 text-accent-ink" strokeWidth={2.4} />
-                          <span className="text-[12.5px] font-medium text-accent-ink">
-                            {example.text}
-                          </span>
-                        </button>
-                      );
-                    })}
+                    <PreviewStyleExamples
+                      variant="desktop"
+                      value={mailPreviewStyle}
+                      onChange={setMailPreviewStyle}
+                    />
                   </OptionChoiceCard>
                 ) : null}
               </Block>
@@ -1522,31 +1483,12 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: (options: PgpPanelO
                 }
               >
                 <SyncSettings variant="desktop" />
-                <Surface className="mt-3 p-4">
-                  <label className="grid gap-1">
-                    <span className="text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase">
-                      Corps des mails récents
-                    </span>
-                    <TextInput
-                      aria-label="Nombre de mails récents dont le corps est préchargé"
-                      type="number"
-                      min={0}
-                      max={PRELOAD_BODY_MAX}
-                      value={decision.preloadBodyCount}
-                      onChange={(event) =>
-                        ai.patchDecision({
-                          preloadBodyCount: clampPreloadBodyCount(Number(event.target.value)),
-                        })
-                      }
-                    />
-                  </label>
-                  <p className="mt-1.5 text-[10.5px] font-semibold text-ink-muted">
-                    {decision.preloadBodyCount === 0
-                      ? "Préchargement coupé : le corps est relu à l'ouverture."
-                      : `Le corps des ${decision.preloadBodyCount} mails les plus récents est chargé après la synchro : ouverture instantanée (0–${PRELOAD_BODY_MAX}).`}
-                  </p>
-                  {!readOnly && <OfflineReadingSettings />}
-                </Surface>
+                <PreloadBodyCard
+                  variant="desktop"
+                  count={decision.preloadBodyCount}
+                  onChange={(preloadBodyCount) => ai.patchDecision({ preloadBodyCount })}
+                  readOnly={readOnly}
+                />
               </Block>
 
               <Block id="calendriers" label="Calendriers">
@@ -2403,114 +2345,13 @@ export function DesktopSettings({ onOpenPgp }: { onOpenPgp?: (options: PgpPanelO
                 label="Mise à jour"
                 hint={`v${installedVersion}`}
               >
-                <Surface className="p-4">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="leading-tight">
-                      <SectionLabel>Version installée</SectionLabel>
-                      <p className="mt-1 text-[15px] font-extrabold tracking-[-0.02em] text-ink tabular-nums">
-                        v{installedVersion}
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <DButton
-                        variant="soft"
-                        size="sm"
-                        disabled={!updater.supported || updater.busy}
-                        onClick={() => void updater.check()}
-                      >
-                        <RefreshCw
-                          className={cn("size-3.5", updater.phase.kind === "checking" && "animate-spin")}
-                        />
-                        Vérifier les mises à jour
-                      </DButton>
-                      {updater.canInstall ? (
-                        <DButton
-                          variant="primary"
-                          size="sm"
-                          disabled={updater.busy}
-                          onClick={() => void updater.install()}
-                        >
-                          <Download className="size-3.5" />
-                          Installer et redémarrer
-                        </DButton>
-                      ) : null}
-                    </div>
-                  </div>
-
-                  {updater.phase.kind === "available" && updater.phase.installNotice ? (
-                    <p className="mt-2 text-[12px] text-ink-soft">{updater.phase.installNotice}</p>
-                  ) : null}
-                  <div className="mt-3 flex flex-wrap items-center gap-2">
-                    <Badge tone={updateState.tone}>{updateState.label}</Badge>
-                    {updater.phase.kind === "current" ? (
-                      <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-ink-muted">
-                        <Check className="size-3" strokeWidth={3} />
-                        Aucune version plus récente sur le serveur.
-                      </span>
-                    ) : null}
-                  </div>
-
-                  {updater.phase.kind === "downloading" ? (
-                    <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-surface-2">
-                      <div
-                        className={cn(
-                          "h-full rounded-full bg-accent transition-[width] duration-300",
-                          updater.phase.percent === null && "animate-pulse",
-                        )}
-                        style={{ width: `${updater.phase.percent ?? 35}%` }}
-                      />
-                    </div>
-                  ) : null}
-
-                  {updater.phase.kind === "available" && updater.phase.notes ? (
-                    <div className="mt-3 max-h-64 overflow-y-auto pr-1">
-                      <ReleaseNotesGroups {...parseStructuredReleaseNotes(updater.phase.notes)} />
-                    </div>
-                  ) : null}
-
-                  {updater.phase.kind === "error" ? (
-                    <p className="mt-2.5 flex items-start gap-1.5 rounded-xl bg-rose-500/10 px-2.5 py-2 text-[10.5px] font-semibold text-rose-600 dark:text-rose-300">
-                      <AlertTriangle className="mt-px size-3.5 shrink-0" />
-                      {updater.phase.message}
-                    </p>
-                  ) : null}
-
-                  <div className="mt-3 border-t border-line/70 pt-2">
-                    <ToggleRow
-                      icon={<RefreshCw className="size-4" />}
-                      label="Vérification automatique"
-                      hint="Fréquence de vérification ci-dessous"
-                      checked={updates.autoCheck}
-                      onChange={(value) => setUpdates({ autoCheck: value })}
-                    />
-                    {updates.autoCheck ? (
-                      <div className="px-3.5 pt-2">
-                        <SectionLabel>Fréquence de vérification</SectionLabel>
-                        <div className="mt-1.5 flex flex-wrap gap-1.5">
-                          {UPDATE_INTERVALS.map((hours) => (
-                            <DChip
-                              key={hours}
-                              active={updates.intervalHours === hours}
-                              onClick={() => setUpdates({ intervalHours: hours })}
-                            >
-                              {updateIntervalLabel(hours)}
-                            </DChip>
-                          ))}
-                        </div>
-                      </div>
-                    ) : null}
-                  </div>
-
-                  <p className="mt-3 text-[10.5px] leading-relaxed font-semibold text-ink-muted">
-                    {updater.supported
-                      ? "Le paquet est signé et vérifié avant installation ; l'application redémarre ensuite sur la nouvelle version."
-                      : "La mise à jour automatique n'existe que dans l'application installée (bureau ou Android), pas dans le navigateur."}
-                  </p>
-                </Surface>
-
-                <Surface className="mt-3 p-4">
-                  <ReleaseHistory installedVersion={installedVersion} variant="desktop" />
-                </Surface>
+                <UpdateSettingsCard
+                  variant="desktop"
+                  installedVersion={installedVersion}
+                  updater={updater}
+                  updates={updates}
+                  setUpdates={setUpdates}
+                />
               </Block>
 
               <Block id="sauvegarde" label="Sauvegarde" hint="chiffrée & automatique">

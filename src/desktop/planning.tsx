@@ -28,7 +28,6 @@ import {
   TASK_STATES,
   dueToneFor,
   formatDueDate,
-  isoToday,
   sortTasks,
   stateMeta,
   taskFromSuggestion,
@@ -61,6 +60,7 @@ import { AssigneePicker } from "@/components/assignee-picker";
 import { BlurFade } from "@/components/ui/blur-fade";
 import { Avatar } from "@/components/ui/primitives";
 import { createTask } from "@/screens/new-task-sheet";
+import { NewTaskFormFields, useNewTaskForm } from "@/components/new-task-form";
 
 type Tone = "rose" | "amber" | "neutral";
 
@@ -1529,8 +1529,6 @@ function SuggestionDetail({
   );
 }
 
-const ISO_DAY = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
-
 export function NewTaskDialog({
   open,
   draft,
@@ -1568,49 +1566,10 @@ function NewTaskForm({
   onCreate: (task: Task) => void;
   onClose: () => void;
 }) {
-  const prefs = usePrefs();
-  const { environments, resolvedEnvironment, kanban } = prefs;
-  const initialDue = draft
-    ? draft.dueDate && ISO_DAY.test(draft.dueDate)
-      ? draft.dueDate
-      : isoToday(0)
-    : isoToday(1);
-  const initialEnv =
-    draft?.environment ??
-    (environments.enabled && resolvedEnvironment.id !== ALL_ENVIRONMENTS
-      ? resolvedEnvironment.id
-      : "");
-  const initialAssignee =
-    draft?.assignee ?? (kanban.defaultAssignee === "me" ? (primaryMyName(prefs) ?? "") : "");
-  const [title, setTitle] = useState(draft?.title ?? "");
-  const [description, setDescription] = useState(draft?.description ?? "");
-  const [state, setState] = useState<TaskState>(kanban.defaultState);
-  const [dueDate, setDueDate] = useState(initialDue);
-  const [assignee, setAssignee] = useState(initialAssignee);
-  const [environment, setEnvironment] = useState(initialEnv);
-
+  const form = useNewTaskForm({ variant: "desktop", draft, onCreate });
   const dialogRef = useRef<HTMLDivElement>(null);
   useEscapeLayer(true, onClose);
   useFocusTrap(dialogRef, true);
-
-  const valid = title.trim().length > 0;
-
-  const submit = () => {
-    if (!valid) return;
-    onCreate({
-      id: `t-${Date.now()}`,
-      title: title.trim(),
-      meta: draft?.mailFrom ? `mail · ${draft.mailFrom}` : "manuel",
-      state,
-      due: dueDate ? formatDueDate(dueDate) : "sans échéance",
-      dueTone: dueDate ? dueToneFor(dueDate) : "none",
-      dueDate: dueDate || undefined,
-      description: description.trim() || undefined,
-      assignee: assignee.trim() || undefined,
-      ...(environments.enabled && environment ? { environment } : {}),
-      ...(draft?.mailId ? { mailId: draft.mailId } : {}),
-    });
-  };
 
   return (
     <div className="absolute inset-0 z-40 grid grid-cols-1 grid-rows-1 place-items-center p-3">
@@ -1639,147 +1598,13 @@ function NewTaskForm({
           </DIconButton>
         </div>
 
-        {draft?.mailId ? (
-          <div className="mt-3 flex items-start gap-2.5 rounded-[16px] border border-accent-ring/50 bg-accent-soft/45 px-3 py-2">
-            <Mail className="mt-0.5 size-3.5 shrink-0 text-accent-ink" strokeWidth={2.4} />
-            <div className="min-w-0 flex-1 leading-tight">
-              <p className="text-[10px] font-bold tracking-[0.14em] text-accent-ink uppercase">
-                Mail lié
-              </p>
-              {draft.mailFrom ? (
-                <p className="mt-0.5 truncate text-[12px] font-bold text-ink">{draft.mailFrom}</p>
-              ) : null}
-              {draft.mailSubject ? (
-                <p className="truncate text-[11.5px] font-medium text-ink-soft">{draft.mailSubject}</p>
-              ) : null}
-            </div>
-          </div>
-        ) : null}
-
-        <label className={cn(LABEL, "mt-3")} htmlFor="new-task-title">
-          Intitulé
-        </label>
-        <TextInput
-          id="new-task-title"
-          data-initial-focus
-          className={FIELD}
-          value={title}
-          placeholder="Relancer Marc pour les accès serveur"
-          onChange={(event) => setTitle(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
-            // Ne pas activer aussi la carte qui reçoit le focus après la création.
-            event.preventDefault();
-            submit();
-          }}
-        />
-
-        <label className={cn(LABEL, "mt-4")} htmlFor="new-task-due">
-          Échéance
-        </label>
-        <div className={cn(FIELD, "flex items-center gap-2")}>
-          <TextInput
-            id="new-task-due"
-            type="date"
-            className="min-w-0 flex-1"
-            value={dueDate}
-            onChange={(event) => setDueDate(event.target.value)}
-          />
-          <span className="shrink-0 rounded-full bg-surface-2 px-2.5 py-1 text-[10.5px] font-bold text-ink-soft">
-            {dueDate ? formatDueDate(dueDate) : "sans échéance"}
-          </span>
-        </div>
-
-        <div className="mt-1.5 flex flex-wrap gap-1.5">
-          {[
-            { label: "Aujourd'hui", value: isoToday() },
-            { label: "Demain", value: isoToday(1) },
-            { label: "Sans échéance", value: "" },
-          ].map((shortcut) => (
-            <DChip
-              key={shortcut.label}
-              active={dueDate === shortcut.value}
-              onClick={() => setDueDate(shortcut.value)}
-            >
-              {shortcut.label}
-            </DChip>
-          ))}
-        </div>
-
-        <label className={cn(LABEL, "mt-4")} htmlFor="new-task-assignee">
-          Assignée à
-        </label>
-        <AssigneePicker
-          id="new-task-assignee"
-          listId="new-task-team-members"
-          variant="desktop"
-          value={assignee}
-          onChange={setAssignee}
-          inputClassName={cn(DESKTOP_INPUT_CLASS, FIELD)}
-        />
-
-        <p className={cn(LABEL, "mt-4")}>État</p>
-        <div className="mt-1.5 flex flex-wrap gap-1 max-sm:max-w-[320px] sm:gap-1.5">
-          {visibleKanbanStates(kanban).map((entry) => {
-            const active = entry.id === state;
-            return (
-              <DChip
-                key={entry.id}
-                active={active}
-                className="max-w-full max-sm:h-7 max-sm:px-2"
-                onClick={() => setState(entry.id)}
-              >
-                <span
-                  className={cn("size-1.5 rounded-full", active ? "bg-accent-contrast/80" : entry.dot)}
-                />
-                <span className="truncate">{columnLabelFor(kanban, entry.id)}</span>
-              </DChip>
-            );
-          })}
-        </div>
-
-        {environments.enabled ? (
-          <>
-            <p className={cn(LABEL, "mt-4")}>Environnement</p>
-            <div className="mt-1.5 flex flex-wrap gap-1.5">
-              <DChip active={!environment} onClick={() => setEnvironment("")}>
-                Commun
-              </DChip>
-              {environments.items.map((env) => {
-                const active = environment === env.id;
-                const style = environmentToneStyle(env.tone);
-                return (
-                  <DChip key={env.id} active={active} className="max-w-full" onClick={() => setEnvironment(env.id)}>
-                    <span
-                      className={cn(
-                        "size-1.5 rounded-full",
-                        active ? "bg-accent-contrast/80" : style.dot,
-                      )}
-                    />
-                    <span className="truncate">{env.name}</span>
-                  </DChip>
-                );
-              })}
-            </div>
-          </>
-        ) : null}
-
-        <label className={cn(LABEL, "mt-4")} htmlFor="new-task-description">
-          Description
-        </label>
-        <TextArea
-          id="new-task-description"
-          className={cn(FIELD, "block h-[58px] sm:h-20")}
-          value={description}
-          placeholder="Contexte, liens, pièces jointes…"
-          onChange={(event) => setDescription(event.target.value)}
-        />
+        <NewTaskFormFields variant="desktop" draft={draft} form={form} />
 
         <div className="mt-4 flex items-center justify-end gap-2">
           <DButton variant="plain" onClick={onClose}>
             Annuler
           </DButton>
-          <DButton variant="primary" onClick={submit} disabled={!valid}>
+          <DButton variant="primary" onClick={form.submit} disabled={!form.valid}>
             <Check className="size-4" strokeWidth={3} />
             Créer la tâche
           </DButton>

@@ -244,6 +244,26 @@ pub async fn start(state: &AppState, request: StartRequest) -> Result<StartRespo
     Ok(response)
 }
 
+async fn start_device_flow(
+    state: &AppState,
+    provider: Provider,
+    config: AccountConfig,
+    endpoint: &str,
+    reauth: bool,
+) -> Result<DeviceStartResponse, ApiError> {
+    let device = request_device_code(&provider, endpoint).await?;
+    let session = device_session(provider, config, &device, reauth);
+    let id = state.sessions().insert(session);
+    tracing::info!(session = %id, reauth, "code d'appareil OAuth2 demandé");
+    Ok(DeviceStartResponse {
+        session: id,
+        user_code: device.user_code,
+        verification_uri: device.verification_uri,
+        expires_in: device.expires_in,
+        interval: device.interval,
+    })
+}
+
 /// Flux appareil : le fournisseur rend un code court que l'utilisateur saisit
 /// dans le navigateur ; le serveur interroge ensuite le point de jeton, sans
 /// redirect URI ni retour sur la boucle locale — le client ID partagé suffit,
@@ -261,21 +281,14 @@ pub async fn device_start(
     let saved = load_saved_provider_credentials(state, &request.provider).await?;
     let provider = provider_of(&request, state.public_url(), saved)?;
     let config = account_config(&request, &provider);
-    let device = request_device_code(
-        &provider,
+    start_device_flow(
+        state,
+        provider,
+        config,
         device_endpoint_url(request.device_endpoint.as_deref()),
+        false,
     )
-    .await?;
-    let session = device_session(provider, config, &device, false);
-    let id = state.sessions().insert(session);
-    tracing::info!(session = %id, "code d'appareil OAuth2 demandé");
-    Ok(DeviceStartResponse {
-        session: id,
-        user_code: device.user_code,
-        verification_uri: device.verification_uri,
-        expires_in: device.expires_in,
-        interval: device.interval,
-    })
+    .await
 }
 
 /// Interroge le point de jeton pour une session en attente de code. Avant
@@ -397,20 +410,7 @@ async fn request_device_code(provider: &Provider, endpoint: &str) -> Result<Devi
                 format!("demande du code d'appareil impossible : {error}"),
             )
         })?;
-    let status = response.status();
-    let body = response.text().await.unwrap_or_default();
-    if !status.is_success() {
-        return Err(ApiError::gateway(
-            "oauth",
-            refusal_message(status.as_u16(), &body),
-        ));
-    }
-    let payload: serde_json::Value = serde_json::from_str(&body).map_err(|error| {
-        ApiError::gateway(
-            "oauth",
-            format!("réponse du fournisseur illisible : {error}"),
-        )
-    })?;
+    let payload = parse_oauth_json(response).await?;
     let required = |name: &str| {
         text_field(&payload, name)
             .ok_or_else(|| ApiError::gateway("oauth", format!("réponse sans « {name} »")))
@@ -635,17 +635,7 @@ pub async fn device_reconnect(
             "la reconnexion par flux appareil n'est disponible que pour Microsoft",
         ));
     }
-    let device = request_device_code(&provider, endpoint).await?;
-    let session = device_session(provider, config, &device, true);
-    let id = state.sessions().insert(session);
-    tracing::info!(session = %id, account = %account_id, "reconnexion OAuth2 par code d'appareil demandée");
-    Ok(DeviceStartResponse {
-        session: id,
-        user_code: device.user_code,
-        verification_uri: device.verification_uri,
-        expires_in: device.expires_in,
-        interval: device.interval,
-    })
+    start_device_flow(state, provider, config, endpoint, true).await
 }
 
 /// Point `devicecode` réellement appelé : la surcharge n'est acceptée que sur
@@ -1064,20 +1054,7 @@ async fn exchange(
             }
             ApiError::transport("oauth", format!("échange du code impossible : {message}"))
         })?;
-    let status = response.status();
-    let body = response.text().await.unwrap_or_default();
-    if !status.is_success() {
-        return Err(ApiError::gateway(
-            "oauth",
-            refusal_message(status.as_u16(), &body),
-        ));
-    }
-    let payload: serde_json::Value = serde_json::from_str(&body).map_err(|error| {
-        ApiError::gateway(
-            "oauth",
-            format!("réponse du fournisseur illisible : {error}"),
-        )
-    })?;
+    let payload = parse_oauth_json(response).await?;
     let refresh_token = text_field(&payload, "refresh_token").ok_or_else(|| {
         ApiError::gateway(
             "oauth",
@@ -1088,6 +1065,23 @@ async fn exchange(
         refresh_token,
         access_token: text_field(&payload, "access_token"),
         id_token: text_field(&payload, "id_token"),
+    })
+}
+
+async fn parse_oauth_json(response: reqwest::Response) -> Result<serde_json::Value, ApiError> {
+    let status = response.status();
+    let body = response.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(ApiError::gateway(
+            "oauth",
+            refusal_message(status.as_u16(), &body),
+        ));
+    }
+    serde_json::from_str(&body).map_err(|error| {
+        ApiError::gateway(
+            "oauth",
+            format!("réponse du fournisseur illisible : {error}"),
+        )
     })
 }
 

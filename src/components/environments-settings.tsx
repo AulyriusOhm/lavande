@@ -18,6 +18,81 @@ import { useMailStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { Switch } from "@/components/ui/primitives";
 
+function EnvChip({
+  env,
+  active,
+  onClick,
+}: {
+  env: { id: string; name: string; tone: EnvironmentTone };
+  active: boolean;
+  onClick: () => void;
+}) {
+  const style = environmentToneStyle(env.tone);
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      className={cn(
+        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold transition-colors",
+        active ? style.chip : "border-line bg-surface text-ink-soft hover:border-accent-ring",
+      )}
+    >
+      <span aria-hidden className={cn("size-1.5 rounded-full", style.dot)} />
+      {env.name}
+    </button>
+  );
+}
+
+function AssignmentRow({
+  title,
+  subtitle,
+  defaultLabel,
+  assigned,
+  items,
+  onToggle,
+}: {
+  title: string;
+  subtitle?: string;
+  defaultLabel: string;
+  assigned: readonly string[];
+  items: readonly { id: string; name: string; tone: EnvironmentTone }[];
+  onToggle: (envId: string | null) => void;
+}) {
+  const isDefault = assigned.length === 0;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-line bg-surface-2/40 px-3 py-2.5">
+      <div className="min-w-0">
+        <p className="truncate text-[12.5px] font-bold text-ink">{title}</p>
+        {subtitle ? <p className="truncate text-[11px] font-medium text-ink-muted">{subtitle}</p> : null}
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          aria-pressed={isDefault}
+          onClick={() => onToggle(null)}
+          className={cn(
+            "rounded-full border px-2.5 py-1 text-[11px] font-bold transition-colors",
+            isDefault
+              ? "border-accent-ring bg-accent-soft text-accent-ink"
+              : "border-line bg-surface text-ink-soft hover:border-accent-ring",
+          )}
+        >
+          {defaultLabel}
+        </button>
+        {items.map((env) => (
+          <EnvChip
+            key={env.id}
+            env={env}
+            active={assigned.includes(env.id)}
+            onClick={() => onToggle(env.id)}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function EnvironmentsSettings() {
   const {
     environments,
@@ -327,57 +402,17 @@ export function EnvironmentsSettings() {
               <p className="mt-3 text-[12px] font-medium text-ink-muted">Aucun compte connecté.</p>
             ) : (
               <div className="mt-3 space-y-2">
-                {accounts.map((account) => {
-                  const assigned = environments.accounts[account.id] ?? [];
-                  const isShared = assigned.length === 0;
-                  return (
-                    <div
-                      key={account.id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-line bg-surface-2/40 px-3 py-2.5"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate text-[12.5px] font-bold text-ink">{account.label}</p>
-                        <p className="truncate text-[11px] font-medium text-ink-muted">{account.email}</p>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          aria-pressed={isShared}
-                          onClick={() => toggleAssignment("accounts", account.id, null)}
-                          className={cn(
-                            "rounded-full border px-2.5 py-1 text-[11px] font-bold transition-colors",
-                            isShared
-                              ? "border-accent-ring bg-accent-soft text-accent-ink"
-                              : "border-line bg-surface text-ink-soft hover:border-accent-ring",
-                          )}
-                        >
-                          Commun
-                        </button>
-                        {environments.items.map((env) => {
-                          const on = assigned.includes(env.id);
-                          const style = environmentToneStyle(env.tone);
-                          return (
-                            <button
-                              key={env.id}
-                              type="button"
-                              aria-pressed={on}
-                              onClick={() => toggleAssignment("accounts", account.id, env.id)}
-                              className={cn(
-                                "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold transition-colors",
-                                on
-                                  ? style.chip
-                                  : "border-line bg-surface text-ink-soft hover:border-accent-ring",
-                              )}
-                            >
-                              <span aria-hidden className={cn("size-1.5 rounded-full", style.dot)} />
-                              {env.name}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })}
+                {accounts.map((account) => (
+                  <AssignmentRow
+                    key={account.id}
+                    title={account.label}
+                    subtitle={account.email}
+                    defaultLabel="Commun"
+                    assigned={environments.accounts[account.id] ?? []}
+                    items={environments.items}
+                    onToggle={(envId) => toggleAssignment("accounts", account.id, envId)}
+                  />
+                ))}
               </div>
             )}
           </div>
@@ -396,65 +431,21 @@ export function EnvironmentsSettings() {
             ) : (
               <div className="mt-3 space-y-2">
                 {calendars.map((cal) => {
-                  const assigned = environments.calendars[cal.id] ?? [];
                   const linkedId = calendarAccountId(cal);
                   const linkedAccount = linkedId ? accounts.find((a) => a.id === linkedId) : undefined;
                   const inherited = linkedId ? (environments.accounts[linkedId] ?? []) : [];
-                  const isDefault = assigned.length === 0;
-                  const defaultLabel =
-                    linkedAccount && inherited.length > 0
-                      ? `Suit ${linkedAccount.label}`
-                      : "Commun";
                   return (
-                    <div
+                    <AssignmentRow
                       key={cal.id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-line bg-surface-2/40 px-3 py-2.5"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate text-[12.5px] font-bold text-ink">{cal.name}</p>
-                        {linkedAccount ? (
-                          <p className="truncate text-[11px] font-medium text-ink-muted">
-                            Lié à {linkedAccount.label}
-                          </p>
-                        ) : null}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          aria-pressed={isDefault}
-                          onClick={() => toggleAssignment("calendars", cal.id, null)}
-                          className={cn(
-                            "rounded-full border px-2.5 py-1 text-[11px] font-bold transition-colors",
-                            isDefault
-                              ? "border-accent-ring bg-accent-soft text-accent-ink"
-                              : "border-line bg-surface text-ink-soft hover:border-accent-ring",
-                          )}
-                        >
-                          {defaultLabel}
-                        </button>
-                        {environments.items.map((env) => {
-                          const on = assigned.includes(env.id);
-                          const style = environmentToneStyle(env.tone);
-                          return (
-                            <button
-                              key={env.id}
-                              type="button"
-                              aria-pressed={on}
-                              onClick={() => toggleAssignment("calendars", cal.id, env.id)}
-                              className={cn(
-                                "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold transition-colors",
-                                on
-                                  ? style.chip
-                                  : "border-line bg-surface text-ink-soft hover:border-accent-ring",
-                              )}
-                            >
-                              <span aria-hidden className={cn("size-1.5 rounded-full", style.dot)} />
-                              {env.name}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
+                      title={cal.name}
+                      subtitle={linkedAccount ? `Lié à ${linkedAccount.label}` : undefined}
+                      defaultLabel={
+                        linkedAccount && inherited.length > 0 ? `Suit ${linkedAccount.label}` : "Commun"
+                      }
+                      assigned={environments.calendars[cal.id] ?? []}
+                      items={environments.items}
+                      onToggle={(envId) => toggleAssignment("calendars", cal.id, envId)}
+                    />
                   );
                 })}
               </div>
@@ -509,32 +500,19 @@ export function EnvironmentsSettings() {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[12px] font-bold text-ink">En dehors des plages</span>
                   <div className="flex flex-wrap gap-1.5">
-                    {environments.items.map((env) => {
-                      const active = environments.schedule.fallbackId === env.id;
-                      const style = environmentToneStyle(env.tone);
-                      return (
-                        <button
-                          key={env.id}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() =>
-                            setEnvironments((current) => ({
-                              ...current,
-                              schedule: { ...current.schedule, fallbackId: env.id },
-                            }))
-                          }
-                          className={cn(
-                            "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold transition-colors",
-                            active
-                              ? style.chip
-                              : "border-line bg-surface text-ink-soft hover:border-accent-ring",
-                          )}
-                        >
-                          <span aria-hidden className={cn("size-1.5 rounded-full", style.dot)} />
-                          {env.name}
-                        </button>
-                      );
-                    })}
+                    {environments.items.map((env) => (
+                      <EnvChip
+                        key={env.id}
+                        env={env}
+                        active={environments.schedule.fallbackId === env.id}
+                        onClick={() =>
+                          setEnvironments((current) => ({
+                            ...current,
+                            schedule: { ...current.schedule, fallbackId: env.id },
+                          }))
+                        }
+                      />
+                    ))}
                   </div>
                 </div>
 

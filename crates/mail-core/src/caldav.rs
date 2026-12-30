@@ -186,6 +186,32 @@ impl CaldavClient {
         Ok(events)
     }
 
+    async fn put_ics(
+        &self,
+        url: &Url,
+        ics: String,
+        etag: Option<&str>,
+        report_conflict: bool,
+    ) -> Result<Option<String>, MailError> {
+        let put = Call::new(method("PUT"), url.clone()).payload(ICS_TYPE, ics);
+        let put = match condition(etag) {
+            Some(etag) => put.header("If-Match", etag),
+            None => put.header("If-None-Match", "*"),
+        };
+        let answer = self.send(put).await?;
+        ensure_authorized(&answer, url)?;
+        match answer.status {
+            status if status.is_success() => Ok(answer.etag),
+            StatusCode::PRECONDITION_FAILED => Err(changed(url)),
+            StatusCode::CONFLICT if report_conflict => Err(MailError::Caldav(format!(
+                "{} refuse l'écriture : le calendrier n'existe pas (409)",
+                address(url)
+            ))),
+            StatusCode::NOT_FOUND => Err(missing(url)),
+            status => Err(refused(url, status)),
+        }
+    }
+
     /// Writes `<collection>/<uid>.ics` (`If-None-Match: *` on create, `If-Match` on update); returns new ETag.
     pub async fn put_event(
         &self,
@@ -199,23 +225,7 @@ impl CaldavClient {
             .ok_or_else(|| MailError::Calendar("événement sans UID".to_string()))?;
         let url = self.event_url(collection_href, uid)?;
         let ics = event_ics(event)?;
-        let put = Call::new(method("PUT"), url.clone()).payload(ICS_TYPE, ics);
-        let put = match condition(etag) {
-            Some(etag) => put.header("If-Match", etag),
-            None => put.header("If-None-Match", "*"),
-        };
-        let answer = self.send(put).await?;
-        ensure_authorized(&answer, &url)?;
-        match answer.status {
-            status if status.is_success() => Ok(answer.etag),
-            StatusCode::PRECONDITION_FAILED => Err(changed(&url)),
-            StatusCode::CONFLICT => Err(MailError::Caldav(format!(
-                "{} refuse l'écriture : le calendrier n'existe pas (409)",
-                address(&url)
-            ))),
-            StatusCode::NOT_FOUND => Err(missing(&url)),
-            status => Err(refused(&url, status)),
-        }
+        self.put_ics(&url, ics, etag, true).await
     }
 
     /// Fetches raw `<collection>/<uid>.ics` and its ETag (used to preserve unmodeled properties on iTIP replies).
@@ -252,19 +262,7 @@ impl CaldavClient {
             )));
         }
         let url = self.event_url(collection_href, uid)?;
-        let put = Call::new(method("PUT"), url.clone()).payload(ICS_TYPE, ics.to_string());
-        let put = match condition(etag) {
-            Some(etag) => put.header("If-Match", etag),
-            None => put.header("If-None-Match", "*"),
-        };
-        let answer = self.send(put).await?;
-        ensure_authorized(&answer, &url)?;
-        match answer.status {
-            status if status.is_success() => Ok(answer.etag),
-            StatusCode::PRECONDITION_FAILED => Err(changed(&url)),
-            StatusCode::NOT_FOUND => Err(missing(&url)),
-            status => Err(refused(&url, status)),
-        }
+        self.put_ics(&url, ics.to_string(), etag, false).await
     }
 
     /// Deletes `<collection>/<uid>.ics`, conditional on `etag` when given.
@@ -782,7 +780,7 @@ mod tests {
         etag: &'static str,
         status: &'static str,
     ) -> (Url, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::io::AsyncWriteExt;
 
         let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let trace = seen.clone();
@@ -792,36 +790,7 @@ mod tests {
         let address = listener.local_addr().expect("adresse locale");
         tokio::spawn(async move {
             while let Ok((mut socket, _)) = listener.accept().await {
-                let mut buffer = Vec::new();
-                let mut chunk = [0u8; 4096];
-                let mut length = 0usize;
-                let mut head = None;
-                while let Ok(read) = socket.read(&mut chunk).await {
-                    if read == 0 {
-                        break;
-                    }
-                    buffer.extend_from_slice(&chunk[..read]);
-                    let text = String::from_utf8_lossy(&buffer).to_string();
-                    if head.is_none() {
-                        if let Some(end) = text.find("\r\n\r\n") {
-                            length = text[..end]
-                                .lines()
-                                .find_map(|line| {
-                                    let (name, value) = line.split_once(':')?;
-                                    name.eq_ignore_ascii_case("content-length")
-                                        .then(|| value.trim().parse::<usize>().ok())?
-                                })
-                                .unwrap_or(0);
-                            head = Some(end + 4);
-                        }
-                    }
-                    if let Some(start) = head {
-                        if buffer.len() >= start + length {
-                            break;
-                        }
-                    }
-                }
-                let request = String::from_utf8_lossy(&buffer).to_string();
+                let request = crate::dav::read_http_request(&mut socket).await;
                 let method = request
                     .lines()
                     .next()

@@ -1196,16 +1196,29 @@ fn build_extraction_update(
     entry
 }
 
-/// Extraction de tâches : même isolation que le résumé, et un mailId hors
-/// fenêtre est supprimé pour qu'une suggestion ne pointe pas un mail absent.
-pub async fn suggest_tasks(
+type ExtractionPostProcess<T> = fn(Vec<T>, &[SummaryMailInput], Option<&DecisionIndex>) -> Vec<T>;
+
+struct ExtractionSpec<T> {
+    kind: LlmKind,
+    is_reusable: fn(&LlmExtraction, &str) -> bool,
+    cached_items: fn(&LlmExtraction) -> Option<&[T]>,
+    with_mail_id: fn(T, Option<String>) -> T,
+    mail_id_of: fn(&T) -> Option<&str>,
+    build_prompt: fn(&[SummaryMailInput], &str) -> Prompt,
+    parse: fn(&str, &[SummaryMailInput]) -> Result<Vec<T>, ()>,
+    store: fn(&mut LlmExtraction, Vec<T>),
+    post_process: ExtractionPostProcess<T>,
+}
+
+async fn run_cached_extraction<T: Clone>(
     state: &AppState,
     config: &AiTasksConfig,
     mails: &[SummaryMailInput],
     now: DateTime<Local>,
     context: &str,
     options: Option<&SummaryHybridOptions<'_>>,
-) -> Option<Vec<SummaryTask>> {
+    spec: ExtractionSpec<T>,
+) -> Option<Vec<T>> {
     let recent = recent_mails(mails, config.window_hours, now.timestamp_millis());
     if recent.is_empty() {
         return Some(Vec::new());
@@ -1213,20 +1226,19 @@ pub async fn suggest_tasks(
 
     let mut target = recent;
     let mut decision_index: Option<DecisionIndex> = None;
-    if options.is_some_and(|options| options.hybrid) {
-        let options = options.expect("options hybrides présentes");
-        let index = DecisionIndex::from_decisions(options.decisions.iter().cloned());
-        if !options.decision_ready && index.is_empty() {
+    if let Some(opts) = options.filter(|o| o.hybrid) {
+        let index = DecisionIndex::from_decisions(opts.decisions.iter().cloned());
+        if !opts.decision_ready && index.is_empty() {
             return Some(Vec::new());
         }
         let filtered = filter_mails_for_llm(
             &target,
             &index,
-            &options.thresholds,
-            LlmKind::Tasks,
-            options.custom_categories,
-            options.trusted_senders,
-            options.trusted_domains,
+            &opts.thresholds,
+            spec.kind,
+            opts.custom_categories,
+            opts.trusted_senders,
+            opts.trusted_domains,
         );
         if filtered.kept.is_empty() {
             return Some(Vec::new());
@@ -1239,9 +1251,8 @@ pub async fn suggest_tasks(
         return Some(Vec::new());
     }
 
-    let (llm_cache, force) =
-        options.map_or((None, false), |options| (options.llm_cache, options.force));
-    let mut cached_tasks: Vec<SummaryTask> = Vec::new();
+    let (llm_cache, force) = options.map_or((None, false), |opts| (opts.llm_cache, opts.force));
+    let mut cached_items: Vec<T> = Vec::new();
     let mut existing_by_key: HashMap<String, LlmExtraction> = HashMap::new();
     let mut uncached = target.clone();
 
@@ -1254,16 +1265,16 @@ pub async fn suggest_tasks(
             if let Some(entry) = &entry {
                 existing_by_key.insert(key, entry.clone());
             }
-            let reusable = entry.as_ref().is_some_and(|entry| {
-                entry.tasks_processed == Some(true) && entry.content_hash == hash
-            });
+            let reusable = entry
+                .as_ref()
+                .is_some_and(|entry| (spec.is_reusable)(entry, &hash));
             if !force && reusable {
-                if let Some(tasks) = entry.as_ref().and_then(|entry| entry.tasks.as_ref()) {
-                    for task in tasks {
-                        cached_tasks.push(SummaryTask {
-                            mail_id: Some(task.mail_id.clone().unwrap_or_else(|| mail.id.clone())),
-                            ..task.clone()
-                        });
+                if let Some(items) = entry.as_ref().and_then(spec.cached_items) {
+                    for item in items {
+                        let resolved_id = (spec.mail_id_of)(item)
+                            .map(str::to_string)
+                            .unwrap_or_else(|| mail.id.clone());
+                        cached_items.push((spec.with_mail_id)(item.clone(), Some(resolved_id)));
                     }
                 }
             } else {
@@ -1271,68 +1282,96 @@ pub async fn suggest_tasks(
             }
         }
         if uncached.is_empty() {
-            return Some(match &decision_index {
-                Some(index) => enrich_task_assignees(cached_tasks, &target, index),
-                None => cached_tasks,
-            });
+            return Some((spec.post_process)(
+                cached_items,
+                &target,
+                decision_index.as_ref(),
+            ));
         }
     }
 
-    let prompt = build_task_prompt(&uncached, context);
-    let raw = match chat_text(state, &prompt.system, &prompt.user).await {
-        Ok(raw) => raw,
-        Err(_) => return None,
-    };
+    let prompt = (spec.build_prompt)(&uncached, context);
+    let raw = chat_text(state, &prompt.system, &prompt.user).await.ok()?;
     let known: HashSet<&str> = uncached.iter().map(|mail| mail.id.as_str()).collect();
-    let parsed = match parse_summary_output(&raw, &uncached) {
-        Ok(parsed) => parsed,
-        Err(_) => return None,
-    };
-    let parsed: Vec<SummaryTask> = parsed
-        .tasks
+    let parsed: Vec<T> = (spec.parse)(&raw, &uncached)
+        .ok()?
         .into_iter()
-        .map(|task| match task.mail_id.as_deref() {
-            Some(mail_id) if !known.contains(mail_id) => SummaryTask {
-                mail_id: None,
-                ..task
-            },
-            _ => task,
+        .map(|item| match (spec.mail_id_of)(&item) {
+            Some(mail_id) if !known.contains(mail_id) => (spec.with_mail_id)(item, None),
+            _ => item,
         })
         .collect();
-    let fresh_tasks = match &decision_index {
-        Some(index) => enrich_task_assignees(parsed, &uncached, index),
-        None => parsed,
-    };
+    let fresh = (spec.post_process)(parsed, &uncached, decision_index.as_ref());
 
     if let Some(cache) = llm_cache {
         let now_ts = now_ms();
         let entries: Vec<LlmExtraction> = uncached
             .iter()
             .map(|mail| {
-                let tasks: Vec<SummaryTask> = fresh_tasks
+                let items: Vec<T> = fresh
                     .iter()
-                    .filter(|task| task.mail_id.as_deref() == Some(mail.id.as_str()))
+                    .filter(|item| (spec.mail_id_of)(item) == Some(mail.id.as_str()))
                     .cloned()
                     .collect();
                 build_extraction_update(
                     existing_by_key.get(&mail_extraction_key(mail)),
                     mail,
                     now_ts,
-                    |entry| {
-                        entry.tasks = Some(tasks);
-                        entry.tasks_processed = Some(true);
-                    },
+                    |entry| (spec.store)(entry, items),
                 )
             })
             .collect();
         cache.put_all(&entries);
     }
 
-    let merged: Vec<SummaryTask> = cached_tasks.into_iter().chain(fresh_tasks).collect();
-    Some(match &decision_index {
-        Some(index) => enrich_task_assignees(merged, &target, index),
-        None => merged,
-    })
+    let merged: Vec<T> = cached_items.into_iter().chain(fresh).collect();
+    Some((spec.post_process)(
+        merged,
+        &target,
+        decision_index.as_ref(),
+    ))
+}
+
+/// Extraction de tâches : même isolation que le résumé, et un mailId hors
+/// fenêtre est supprimé pour qu'une suggestion ne pointe pas un mail absent.
+pub async fn suggest_tasks(
+    state: &AppState,
+    config: &AiTasksConfig,
+    mails: &[SummaryMailInput],
+    now: DateTime<Local>,
+    context: &str,
+    options: Option<&SummaryHybridOptions<'_>>,
+) -> Option<Vec<SummaryTask>> {
+    run_cached_extraction(
+        state,
+        config,
+        mails,
+        now,
+        context,
+        options,
+        ExtractionSpec {
+            kind: LlmKind::Tasks,
+            is_reusable: |e, hash| e.tasks_processed == Some(true) && e.content_hash == hash,
+            cached_items: |e| e.tasks.as_deref(),
+            with_mail_id: |task, mail_id| SummaryTask { mail_id, ..task },
+            mail_id_of: |task| task.mail_id.as_deref(),
+            build_prompt: build_task_prompt,
+            parse: |raw, mails| {
+                parse_summary_output(raw, mails)
+                    .map(|p| p.tasks)
+                    .map_err(|_| ())
+            },
+            store: |entry, tasks| {
+                entry.tasks = Some(tasks);
+                entry.tasks_processed = Some(true);
+            },
+            post_process: |items, scope, index| match index {
+                Some(index) => enrich_task_assignees(items, scope, index),
+                None => items,
+            },
+        },
+    )
+    .await
 }
 
 /// Extraction de rendez-vous : même isolation que les tâches, et un mailId hors
@@ -1345,118 +1384,29 @@ pub async fn suggest_events(
     context: &str,
     options: Option<&SummaryHybridOptions<'_>>,
 ) -> Option<Vec<SummaryEvent>> {
-    let recent = recent_mails(mails, config.window_hours, now.timestamp_millis());
-    if recent.is_empty() {
-        return Some(Vec::new());
-    }
-
-    let mut target = recent;
-    if options.is_some_and(|options| options.hybrid) {
-        let options = options.expect("options hybrides présentes");
-        let index = DecisionIndex::from_decisions(options.decisions.iter().cloned());
-        if !options.decision_ready && index.is_empty() {
-            return Some(Vec::new());
-        }
-        let filtered = filter_mails_for_llm(
-            &target,
-            &index,
-            &options.thresholds,
-            LlmKind::Events,
-            options.custom_categories,
-            options.trusted_senders,
-            options.trusted_domains,
-        );
-        if filtered.kept.is_empty() {
-            return Some(Vec::new());
-        }
-        target = filtered.kept;
-    }
-
-    if !llm_ready(state).await {
-        return Some(Vec::new());
-    }
-
-    let (llm_cache, force) =
-        options.map_or((None, false), |options| (options.llm_cache, options.force));
-    let mut cached_events: Vec<SummaryEvent> = Vec::new();
-    let mut existing_by_key: HashMap<String, LlmExtraction> = HashMap::new();
-    let mut uncached = target.clone();
-
-    if let Some(cache) = llm_cache {
-        uncached = Vec::new();
-        for mail in &target {
-            let key = mail_extraction_key(mail);
-            let hash = mail_content_hash(mail);
-            let entry = cache.get(&key);
-            if let Some(entry) = &entry {
-                existing_by_key.insert(key, entry.clone());
-            }
-            let reusable = entry.as_ref().is_some_and(|entry| {
-                entry.events_processed == Some(true) && entry.content_hash == hash
-            });
-            if !force && reusable {
-                if let Some(events) = entry.as_ref().and_then(|entry| entry.events.as_ref()) {
-                    for event in events {
-                        cached_events.push(SummaryEvent {
-                            mail_id: Some(event.mail_id.clone().unwrap_or_else(|| mail.id.clone())),
-                            ..event.clone()
-                        });
-                    }
-                }
-            } else {
-                uncached.push(mail.clone());
-            }
-        }
-        if uncached.is_empty() {
-            return Some(cached_events);
-        }
-    }
-
-    let prompt = build_event_prompt(&uncached, context);
-    let raw = match chat_text(state, &prompt.system, &prompt.user).await {
-        Ok(raw) => raw,
-        Err(_) => return None,
-    };
-    let known: HashSet<&str> = uncached.iter().map(|mail| mail.id.as_str()).collect();
-    let fresh_events: Vec<SummaryEvent> = match parse_event_output(&raw) {
-        Ok(events) => events
-            .into_iter()
-            .map(|event| match event.mail_id.as_deref() {
-                Some(mail_id) if !known.contains(mail_id) => SummaryEvent {
-                    mail_id: None,
-                    ..event
-                },
-                _ => event,
-            })
-            .collect(),
-        Err(_) => return None,
-    };
-
-    if let Some(cache) = llm_cache {
-        let now_ts = now_ms();
-        let entries: Vec<LlmExtraction> = uncached
-            .iter()
-            .map(|mail| {
-                let events: Vec<SummaryEvent> = fresh_events
-                    .iter()
-                    .filter(|event| event.mail_id.as_deref() == Some(mail.id.as_str()))
-                    .cloned()
-                    .collect();
-                build_extraction_update(
-                    existing_by_key.get(&mail_extraction_key(mail)),
-                    mail,
-                    now_ts,
-                    |entry| {
-                        entry.events = Some(events);
-                        entry.events_processed = Some(true);
-                    },
-                )
-            })
-            .collect();
-        cache.put_all(&entries);
-    }
-
-    Some(cached_events.into_iter().chain(fresh_events).collect())
+    run_cached_extraction(
+        state,
+        config,
+        mails,
+        now,
+        context,
+        options,
+        ExtractionSpec {
+            kind: LlmKind::Events,
+            is_reusable: |e, hash| e.events_processed == Some(true) && e.content_hash == hash,
+            cached_items: |e| e.events.as_deref(),
+            with_mail_id: |event, mail_id| SummaryEvent { mail_id, ..event },
+            mail_id_of: |event| event.mail_id.as_deref(),
+            build_prompt: build_event_prompt,
+            parse: |raw, _| parse_event_output(raw).map_err(|_| ()),
+            store: |entry, events| {
+                entry.events = Some(events);
+                entry.events_processed = Some(true);
+            },
+            post_process: |items, _, _| items,
+        },
+    )
+    .await
 }
 
 /// Décision Système 1 d'un mail, règles de confiance appliquées.

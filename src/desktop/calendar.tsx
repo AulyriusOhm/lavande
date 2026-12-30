@@ -44,6 +44,7 @@ import {
 } from "@/lib/ics";
 import { errorText, mailApi, type CaldavCollection } from "@/lib/api";
 import { Switch } from "@/components/ui/primitives";
+import { LinkedMailBanner } from "@/components/new-task-form";
 import { useFocusTrap } from "@/components/ui/modal-dialog";
 
 import {
@@ -2135,20 +2136,11 @@ function NewEventForm({
 
         <div className="flex min-h-0 flex-col gap-2.5 overflow-y-auto px-4 py-3 sm:gap-3 sm:px-5 sm:py-4">
           {!editing && draft?.mailId ? (
-            <div className="flex items-start gap-2.5 rounded-[16px] border border-accent-ring/50 bg-accent-soft/45 px-3 py-2">
-              <Mail className="mt-0.5 size-3.5 shrink-0 text-accent-ink" strokeWidth={2.4} />
-              <div className="min-w-0 flex-1 leading-tight">
-                <p className="text-[10px] font-bold tracking-[0.14em] text-accent-ink uppercase">
-                  Mail lié
-                </p>
-                {draft.mailFrom ? (
-                  <p className="mt-0.5 truncate text-[12px] font-bold text-ink">{draft.mailFrom}</p>
-                ) : null}
-                {draft.mailSubject ? (
-                  <p className="truncate text-[11.5px] font-medium text-ink-soft">{draft.mailSubject}</p>
-                ) : null}
-              </div>
-            </div>
+            <LinkedMailBanner
+              variant="desktop"
+              mailFrom={draft.mailFrom}
+              mailSubject={draft.mailSubject}
+            />
           ) : null}
           {saveWithFollowUp && (
             <FollowUpOption checked={withFollowUp} disabled={saving} onChange={setWithFollowUp} />

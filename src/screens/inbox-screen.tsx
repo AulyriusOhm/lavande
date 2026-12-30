@@ -3,36 +3,26 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Archive, ChevronDown, ChevronRight, ChevronUp, Folder, Inbox, Layers, Loader2, Menu, PenLine, Plus, RefreshCw, RotateCcw, Search, Send, ShieldAlert, SlidersHorizontal, Sparkles, Tag, Trash2, WandSparkles, X, type LucideIcon } from "lucide-react";
 import { OutboxBadge } from "@/components/outbox-badge";
 import type { FolderId, Mail } from "@/lib/mail";
-import { folderLabel } from "@/lib/mail";
-import { threadsInFolder, type Thread } from "@/lib/threads";
-import { decisionMailKey } from "@/lib/decision-db";
+import type { Thread } from "@/lib/threads";
 import { ALL_ACCOUNTS, type Account } from "@/lib/accounts";
-import {
-  decisionReady,
-  isExcludedFromPriority,
-  matchesCustomCategory,
-  type CustomCategory,
-  type DecisionThresholds,
-  type MailDecision,
-} from "@/lib/decision";
-import { cleanupScope, countCleanupByFilter } from "@/lib/cleanup";
-import { decisionDb, type CleanupReview } from "@/lib/decision-db";
+import type { CustomCategory, DecisionThresholds, MailDecision } from "@/lib/decision";
 import {
   applyTrustRules,
   eventDraftFromMail,
   inboxChipEntries,
-  inboxGroup,
-  inboxGroupForFilter,
-  inboxSmartCounts,
   inboxTagLabel,
-  indexDecisions,
   taskDraftFromMail,
   triageDecisionFor,
 } from "@/lib/triage";
+import {
+  focusMailRow,
+  resolveSummaryFolderPath,
+  useInboxView,
+} from "@/lib/mail/use-inbox-view";
 import { useBackLayer } from "@/lib/back";
 import type { NewEventDraft } from "@/screens/new-event-sheet";
 import type { NewTaskDraft } from "@/screens/new-task-sheet";
-import { MorningSummary, resolveDefaultFilter, type InboxFilter as Filter } from "@/components/inbox-summary";
+import { MorningSummary, type InboxFilter as Filter } from "@/components/inbox-summary";
 import { usePrefs, type MailDensity, type MailPreview, type MailPreviewStyle } from "@/lib/prefs";
 import { useInboxPaging } from "@/lib/use-inbox-paging";
 import { InboxPromptButton } from "@/components/inbox-prompt";
@@ -51,8 +41,6 @@ import {
   markCategoriesOnboarded,
 } from "@/components/category-manager-sheet";
 import { moveFolderPath } from "@/lib/folder-tree";
-import { threadReplyStatus } from "@/lib/reply-status";
-import { teamContextOf } from "@/lib/team";
 
 type FilterItem = { id: Filter; label: string; count?: number };
 
@@ -226,19 +214,6 @@ export function InboxScreen({
     trustSender,
   } = useMailStore();
 
-  const smartActive = decisionReady(decisionPrefs) || Object.keys(decisions).length > 0;
-  const reception = folder === "inbox" || folder === "unified" || folder === "merged";
-
-  const [filter, setFilter] = useState<Filter>(() =>
-    reception
-      ? resolveDefaultFilter(
-          decisionPrefs.defaultInboxFilter,
-          smartActive,
-          decisionPrefs.customCategories,
-        )
-      : "all",
-  );
-  const userPickedFilter = useRef(false);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const [categoriesAutoSuggest, setCategoriesAutoSuggest] = useState(false);
   const [categoriesBannerDismissed, setCategoriesBannerDismissed] = useState(() =>
@@ -250,11 +225,57 @@ export function InboxScreen({
   useBackLayer(balMenuOpen, () => setBalMenuOpen(false));
   const [scrolled, setScrolled] = useState(false);
   const [openCatFolder, setOpenCatFolder] = useState<string | null>(null);
-  const [cursor, setCursor] = useState<number | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   useInboxPaging(scrollRef, mode === "api" && hasMore && !threadsLoading, loadMore);
   const rowsRef = useRef<HTMLDivElement>(null);
   const wasOpen = useRef(false);
+
+  const {
+    smartActive,
+    reception,
+    filter,
+    selectFilter: selectViewFilter,
+    cursor,
+    setCursor,
+    threads,
+    heading,
+    counts: {
+      unread: unreadCount,
+      starred: starredCount,
+      attachments: attachmentCount,
+      encrypted: encryptedCount,
+    },
+    decisionIndex,
+    decisionForThread,
+    decisionPendingFor,
+    smartCounts,
+    activeGroup,
+    cleanupCount,
+    visible,
+    currentIndex,
+    selectedThreadId,
+  } = useInboxView({
+    mails,
+    account,
+    folder,
+    folderPath,
+    folderOptions,
+    accountById,
+    decisions,
+    decisionPrefs,
+    teamContext,
+    isDecisionReady,
+    triagePendingKeys,
+    openMail,
+    cleanupEnabled: active,
+    cleanupRefreshKey: active,
+    onFolderChange: () => {
+      setFiltersOpen(false);
+      setOpenCatFolder(null);
+      setSummaryOpen(false);
+      scrollRef.current?.scrollTo(0, 0);
+    },
+  });
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -267,106 +288,13 @@ export function InboxScreen({
     return () => el.removeEventListener("scroll", onScroll);
   }, []);
 
-  const focusRow = useCallback((id: string | null) => {
-    if (!id || !rowsRef.current) return;
-    const row = Array.from(rowsRef.current.querySelectorAll<HTMLElement>("[data-mail-row]")).find(
-      (element) => element.dataset.mailRow === id,
-    );
-    if (!row) return;
-    row.focus({ preventScroll: true });
-    row.scrollIntoView?.({ block: "nearest" });
-  }, []);
-
-  useEffect(() => {
-    userPickedFilter.current = false;
-    setFiltersOpen(false);
-    setOpenCatFolder(null);
-    setSummaryOpen(false);
-    scrollRef.current?.scrollTo(0, 0);
-    setFilter(
-      reception
-        ? resolveDefaultFilter(
-            decisionPrefs.defaultInboxFilter,
-            smartActive,
-            decisionPrefs.customCategories,
-          )
-        : "all",
-    );
-  }, [folder, folderPath, account]);
-
-  useEffect(() => {
-    if (userPickedFilter.current) return;
-    setFilter(
-      reception
-        ? resolveDefaultFilter(
-            decisionPrefs.defaultInboxFilter,
-            smartActive,
-            decisionPrefs.customCategories,
-          )
-        : "all",
-    );
-  }, [
-    reception,
-    smartActive,
-    decisionPrefs.defaultInboxFilter,
-    decisionPrefs.customCategories,
-  ]);
+  const focusRow = useCallback((id: string | null) => focusMailRow(rowsRef.current, id), []);
 
   function selectFilter(next: Filter) {
-    userPickedFilter.current = true;
-    setFilter(next);
+    selectViewFilter(next);
     if (!next.startsWith("custom:")) setOpenCatFolder(null);
     scrollRef.current?.scrollTo(0, 0);
   }
-
-  const threads = useMemo(() => threadsInFolder(mails, folder, account), [mails, folder, account]);
-  const heading =
-    folderOptions.find(
-      (entry) => entry.id === folder && (entry.id !== "other" || entry.path === folderPath),
-    )?.label ?? folderLabel(folder);
-  const { unreadCount, starredCount, attachmentCount, encryptedCount } = useMemo(() => {
-    let unread = 0;
-    let starred = 0;
-    let attachments = 0;
-    let encrypted = 0;
-    for (const thread of threads) {
-      if (thread.unread > 0) unread += 1;
-      if (thread.starred) starred += 1;
-      if (thread.attachments > 0) attachments += 1;
-      if (thread.encrypted > 0) encrypted += 1;
-    }
-    return { unreadCount: unread, starredCount: starred, attachmentCount: attachments, encryptedCount: encrypted };
-  }, [threads]);
-
-  const decisionIndex = useMemo(() => indexDecisions(decisions), [decisions]);
-  const decisionForThread = useCallback(
-    (thread: Thread): MailDecision | undefined => {
-      const primary = triageDecisionFor(
-        thread.primary,
-        decisionIndex.byKey,
-        decisionIndex.byMessageId,
-      );
-      if (primary) return applyTrustRules(primary, thread.primary.email, decisionPrefs);
-      for (const msg of thread.messages) {
-        const hit = triageDecisionFor(msg, decisionIndex.byKey, decisionIndex.byMessageId);
-        if (hit) return applyTrustRules(hit, msg.email, decisionPrefs);
-      }
-      return undefined;
-    },
-    [decisionIndex, decisionPrefs],
-  );
-
-  const decisionPendingFor = useCallback(
-    (thread: Thread) => {
-      const source = thread.primary.source;
-      if (!isDecisionReady || !source) return false;
-      if (triageDecisionFor(thread.primary, decisionIndex.byKey, decisionIndex.byMessageId)) return false;
-      return triagePendingKeys.has(
-        decisionMailKey(source.accountId, source.folderPath, source.uid),
-      );
-    },
-    [decisionIndex, isDecisionReady, triagePendingKeys],
-  );
 
   const decisionsByThread = useMemo(() => {
     const map = new Map<string, MailDecision | undefined>();
@@ -379,37 +307,6 @@ export function InboxScreen({
     for (const thread of threads) map.set(thread.id, decisionPendingFor(thread));
     return map;
   }, [threads, decisionPendingFor]);
-
-  const isThreadAnswered = useCallback(
-    (thread: Thread) => {
-      if (thread.primary.answered) return true;
-      if (folder === "sent" || folder === "drafts") return false;
-      const status = threadReplyStatus(thread, {
-        selfEmail: accountById(thread.primary.account)?.email,
-        team: teamContextOf({ teamContext }, thread.primary.account),
-      });
-      return status !== null;
-    },
-    [accountById, folder, teamContext],
-  );
-
-  const smartCounts = useMemo(
-    () =>
-      inboxSmartCounts(smartActive ? threads : [], decisionForThread, {
-        customCategories: decisionPrefs.customCategories,
-        thresholds: decisionPrefs.thresholds,
-        answered: isThreadAnswered,
-      }),
-    [
-      smartActive,
-      threads,
-      decisionForThread,
-      decisionPrefs.customCategories,
-      decisionPrefs.thresholds,
-      isThreadAnswered,
-    ],
-  );
-  const activeGroup = inboxGroupForFilter(filter);
   const starred: FilterItem = { id: "starred", label: "Étoilés", count: starredCount };
   const tabs: FilterItem[] = [
     { id: "all", label: "Tous" },
@@ -464,95 +361,14 @@ export function InboxScreen({
     );
   };
 
-  const [cleanupReviews, setCleanupReviews] = useState<CleanupReview[]>([]);
-  const [cleanupProtected, setCleanupProtected] = useState<string[]>([]);
-
-  useEffect(() => {
-    if (!smartActive || !active) return;
-    let cancelled = false;
-    const db = decisionDb();
-    Promise.all([db.listCleanupReviews(), db.listProtectedSenders()])
-      .then(([loadedReviews, loadedProtected]) => {
-        if (cancelled) return;
-        setCleanupReviews(loadedReviews);
-        setCleanupProtected(loadedProtected);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [smartActive, active]);
-
-  const cleanupCount = useMemo(
-    () =>
-      smartActive
-        ? countCleanupByFilter(
-            cleanupScope(mails, account),
-            decisions,
-            cleanupReviews,
-            cleanupProtected,
-            decisionPrefs.thresholds,
-            Date.now(),
-            decisionPrefs.customCategories,
-          ).all
-        : 0,
-    [smartActive, mails, account, decisions, cleanupReviews, cleanupProtected, decisionPrefs.thresholds, decisionPrefs.customCategories],
-  );
   const showSummary = reception && summaryConfig.enabled;
-  const moveSummaryMail = (targetMail: Mail, target: string) => {
-    const accId = targetMail.source?.accountId ?? targetMail.account;
-    const match = folderRecords.find(
-      (record) => record.accountId === accId && (record.path === target || record.name === target),
-    );
-    moveToFolder(targetMail, match?.path ?? target);
-  };
+  const moveSummaryMail = (targetMail: Mail, target: string) =>
+    moveToFolder(targetMail, resolveSummaryFolderPath(folderRecords, targetMail, target));
 
   const current = accountById(account);
 
-  const visible = useMemo(
-    () =>
-      threads.filter((thread) => {
-        if (filter === "unread") return thread.unread > 0;
-        if (filter === "starred") return thread.starred;
-        if (filter === "attachments") return thread.attachments > 0;
-        if (filter === "encrypted") return thread.encrypted > 0;
-        if (filter === "all") return true;
-        const dec = decisionsByThread.get(thread.id);
-        if (filter === "priority") {
-          return !isExcludedFromPriority(dec, decisionPrefs.customCategories);
-        }
-        if (!dec) return false;
-        if (filter === "needs_reply") {
-          return dec.needsReply >= decisionPrefs.thresholds.category && !isThreadAnswered(thread);
-        }
-        if (filter.startsWith("group:")) {
-          const group = inboxGroup(filter.slice("group:".length));
-          return Boolean(group?.tags.includes(dec.category));
-        }
-        if (filter.startsWith("tag:")) return dec.category === filter.slice("tag:".length);
-        if (filter.startsWith("custom:")) {
-          const id = filter.slice("custom:".length);
-          return matchesCustomCategory(dec.category, id);
-        }
-        return true;
-      }),
-    [threads, filter, decisionsByThread, decisionPrefs.customCategories, decisionPrefs.thresholds, isThreadAnswered],
-  );
-
-  const currentIndex = useMemo(() => {
-    if (openMail) {
-      const index = visible.findIndex((thread) => thread.messages.some((message) => message.id === openMail.id));
-      if (index >= 0) return index;
-    }
-    return cursor;
-  }, [openMail, visible, cursor]);
-  const selectedThreadId = currentIndex === null ? null : (visible[currentIndex]?.id ?? null);
   const navState = useRef({ visible, currentIndex, active, openMail });
   navState.current = { visible, currentIndex, active, openMail };
-
-  useEffect(() => {
-    setCursor(null);
-  }, [filter, folder, folderPath, account]);
 
   useEffect(() => {
     const available = () => {

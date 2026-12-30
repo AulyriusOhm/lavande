@@ -534,23 +534,9 @@ impl ServerDb {
         let tx = conn
             .transaction()
             .map_err(|error| format!("transaction du code d'appairage : {error}"))?;
-        let known = tx
-            .query_row(
-                "SELECT 1 FROM pairing_codes WHERE code_hash = ?1 AND expires_at > ?2",
-                rusqlite::params![code_hash, now],
-                |_| Ok(()),
-            )
-            .optional()
-            .map_err(|error| format!("code d'appairage illisible : {error}"))?
-            .is_some();
-        if !known {
+        if !Self::consume_pairing_code_on(&tx, code_hash, now)? {
             return Ok(false);
         }
-        tx.execute(
-            "DELETE FROM pairing_codes WHERE code_hash = ?1",
-            [code_hash],
-        )
-        .map_err(|error| format!("code d'appairage non consommé : {error}"))?;
         tx.execute(
             "INSERT INTO devices (id, name, kind, token_hash, created_at, last_seen_at) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
@@ -562,14 +548,11 @@ impl ServerDb {
         Ok(true)
     }
 
-    /// Lit **et** supprime le code en une transaction : deux échanges simultanés
-    /// du même code ne peuvent pas ouvrir deux appareils. Un code expiré est
-    /// traité comme inconnu, et sa ligne est laissée à la purge.
-    pub fn take_pairing_code(&self, code_hash: &str, now: i64) -> Result<bool, String> {
-        let mut conn = self.conn()?;
-        let tx = conn
-            .transaction()
-            .map_err(|error| format!("transaction du code d'appairage : {error}"))?;
+    fn consume_pairing_code_on(
+        tx: &rusqlite::Transaction<'_>,
+        code_hash: &str,
+        now: i64,
+    ) -> Result<bool, String> {
         let known = tx
             .query_row(
                 "SELECT 1 FROM pairing_codes WHERE code_hash = ?1 AND expires_at > ?2",
@@ -586,6 +569,18 @@ impl ServerDb {
             )
             .map_err(|error| format!("code d'appairage non consommé : {error}"))?;
         }
+        Ok(known)
+    }
+
+    /// Lit **et** supprime le code en une transaction : deux échanges simultanés
+    /// du même code ne peuvent pas ouvrir deux appareils. Un code expiré est
+    /// traité comme inconnu, et sa ligne est laissée à la purge.
+    pub fn take_pairing_code(&self, code_hash: &str, now: i64) -> Result<bool, String> {
+        let mut conn = self.conn()?;
+        let tx = conn
+            .transaction()
+            .map_err(|error| format!("transaction du code d'appairage : {error}"))?;
+        let known = Self::consume_pairing_code_on(&tx, code_hash, now)?;
         tx.commit()
             .map_err(|error| format!("consommation du code d'appairage : {error}"))?;
         Ok(known)

@@ -9,7 +9,6 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
-  Download,
   Eye,
   EyeOff,
   FolderTree,
@@ -32,11 +31,10 @@ import {
 } from "lucide-react";
 import { ACCENT_PRESETS, accentContrast, useTheme, type ThemeMode } from "@/lib/theme";
 import { useLlmSettings } from "@/components/ai-settings-controls";
-import { PRELOAD_BODY_MAX, clampPreloadBodyCount, decisionReady } from "@/lib/decision";
+import { decisionReady } from "@/lib/decision";
 import { useAiSettingsSource } from "@/components/ai-settings-source";
 import { CategoryManagerSheet } from "@/components/category-manager-sheet";
 import { ContactsSyncRow } from "@/components/contacts-sync-row";
-import { OfflineReadingSettings } from "@/components/offline-reading-settings";
 import { EnvironmentsSettings } from "@/components/environments-settings";
 import { OAuthProviderSettings } from "@/components/oauth-provider-settings";
 import { KanbanSettings } from "@/components/kanban-settings";
@@ -44,15 +42,13 @@ import { SignatureEditor } from "@/components/signature-editor";
 import { CalendarSettings } from "@/components/calendar-settings";
 import { DecisionSettingsCard } from "@/components/decision-settings";
 import { AiUsageCard, LlmSettingsCard } from "@/components/llm-settings";
-import { OptionChoiceCard } from "@/components/option-choice-card";
+import { OptionChoiceCard, PreloadBodyCard, PreviewStyleExamples } from "@/components/option-choice-card";
+import { UpdateSettingsCard } from "@/components/update-settings";
 import { isWebmail } from "@/lib/api";
 import { SUMMARY_MODES } from "@/lib/summary";
 import {
   SWIPE_ACTIONS,
   CALENDAR_LEAD_MINUTES,
-  UPDATE_INTERVALS,
-  updateIntervalLabel,
-
   THREAD_VIEWS,
   MAIL_DENSITIES,
   MAIL_PREVIEWS,
@@ -91,9 +87,7 @@ import { shortcutCatalog } from "@/lib/app-shortcuts";
 import { BlurFade } from "@/components/ui/blur-fade";
 import { CleanupSettings } from "@/components/cleanup-settings";
 import { AnimatedGradientText } from "@/components/ui/animated-text";
-import { APP_VERSION, phaseLabel, useUpdater, type UpdateTone } from "@/lib/updater";
-import { parseStructuredReleaseNotes } from "@/lib/changelog";
-import { ReleaseHistory, ReleaseNotesGroups } from "@/components/release-notes";
+import { APP_VERSION, useUpdater } from "@/lib/updater";
 import {
   backgroundSyncSupported,
   readBackgroundSync,
@@ -245,7 +239,6 @@ export function SettingsScreen({
   ];
   const canHideFolders = currentAccount !== ALL_ACCOUNTS;
   const updater = useUpdater();
-  const updateState = phaseLabel(updater.phase);
   const installedVersion = updater.current ?? APP_VERSION;
 
   const showGroup = (id: GroupId | null) => {
@@ -1103,45 +1096,11 @@ export function SettingsScreen({
               value={mailPreviewStyle}
               onChange={setMailPreviewStyle}
             >
-              <div className="mt-3 rounded-2xl border border-line bg-surface-2/60 p-2.5">
-                <p className="text-[10px] font-bold tracking-[0.12em] text-ink-muted uppercase">
-                  Exemple — mail de Marc Delaunay
-                </p>
-                <p className="mt-1 text-[12px] font-bold text-ink">Devis signé — retour de ma part</p>
-                {[
-                  { id: "signaux" as const, label: "Signaux", text: "Réponse attendue · Tâche détectée" },
-                  {
-                    id: "phrase" as const,
-                    label: "Description rapide",
-                    text: "Avenant signé : confirmer le lancement de la phase 2 lundi.",
-                  },
-                ].map((sample) => {
-                  const selected = mailPreviewStyle === sample.id;
-                  return (
-                    <button
-                      key={sample.id}
-                      type="button"
-                      aria-pressed={selected}
-                      aria-label={`${sample.label} — ${sample.text}`}
-                      onClick={() => setMailPreviewStyle(sample.id)}
-                      className={cn(
-                        "focus-ring mt-1.5 flex w-full items-baseline gap-1.5 rounded-xl border px-2.5 py-2 text-left transition-colors",
-                        selected
-                          ? "border-transparent bg-accent-soft ring-1 ring-accent-ring/60"
-                          : "border-line bg-surface",
-                      )}
-                    >
-                      <span className="shrink-0 rounded-full bg-surface-2 px-1.5 py-0.5 text-[10px] font-bold text-ink-soft">
-                        {sample.label}
-                      </span>
-                      <Sparkles className="size-3 shrink-0 text-accent-ink" strokeWidth={2.4} />
-                      <span className="min-w-0 text-[12.5px] leading-snug font-medium text-accent-ink">
-                        {sample.text}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+              <PreviewStyleExamples
+                variant="mobile"
+                value={mailPreviewStyle}
+                onChange={setMailPreviewStyle}
+              />
             </OptionChoiceCard>
           ) : null}
         </>
@@ -1163,30 +1122,12 @@ export function SettingsScreen({
           </BlurFade>
 
           <BlurFade delay={0.1}>
-            <Card className="mx-5 space-y-1.5 p-3.5">
-              <label className="grid gap-1">
-                <span className={MOBILE_LABEL}>Corps des mails récents</span>
-                <input
-                  aria-label="Nombre de mails récents dont le corps est préchargé"
-                  type="number"
-                  min={0}
-                  max={PRELOAD_BODY_MAX}
-                  value={decision.preloadBodyCount}
-                  onChange={(event) =>
-                    ai.patchDecision({
-                      preloadBodyCount: clampPreloadBodyCount(Number(event.target.value)),
-                    })
-                  }
-                  className={MOBILE_FIELD}
-                />
-              </label>
-              <p className="text-[12px] leading-relaxed font-medium text-ink-muted">
-                {decision.preloadBodyCount === 0
-                  ? "Préchargement coupé : le corps est relu à l'ouverture."
-                  : `Le corps des ${decision.preloadBodyCount} mails les plus récents est chargé après la synchro : ouverture instantanée (0–${PRELOAD_BODY_MAX}).`}
-              </p>
-              {!readOnly && <OfflineReadingSettings />}
-            </Card>
+            <PreloadBodyCard
+              variant="mobile"
+              count={decision.preloadBodyCount}
+              onChange={(preloadBodyCount) => ai.patchDecision({ preloadBodyCount })}
+              readOnly={readOnly}
+            />
           </BlurFade>
 
           <CalendarSettings variant="mobile" />
@@ -1639,128 +1580,13 @@ export function SettingsScreen({
 
           <SectionTitle hint={`v${installedVersion}`}>Mise à jour</SectionTitle>
           <BlurFade delay={0.14}>
-            <Card className="mx-5 space-y-3 p-3.5">
-              <div className="flex items-center justify-between gap-3">
-                <div className="leading-tight">
-                  <p className={MOBILE_LABEL}>Version installée</p>
-                  <p className="mt-1 text-[17px] font-extrabold tracking-[-0.02em] text-ink tabular-nums">
-                    v{installedVersion}
-                  </p>
-                </div>
-                {updater.supported ? (
-                  <span
-                    className={cn(
-                      "inline-flex shrink-0 items-center rounded-full px-2.5 py-1 text-[10.5px] font-bold",
-                      UPDATE_TONES[updateState.tone],
-                    )}
-                  >
-                    {updateState.label}
-                  </span>
-                ) : null}
-              </div>
-
-              {updater.supported ? (
-                <>
-                  <div className="flex flex-wrap gap-1.5">
-                    <button
-                      type="button"
-                      disabled={updater.busy}
-                      onClick={() => void updater.check()}
-                      className="focus-ring inline-flex min-h-10 items-center gap-1 rounded-full border border-line bg-surface px-2.5 text-[11.5px] font-bold text-ink-soft transition-colors hover:border-accent-ring hover:text-accent-ink disabled:pointer-events-none disabled:opacity-45"
-                    >
-                      <RefreshCw
-                        className={cn("size-3.5", updater.phase.kind === "checking" && "animate-spin")}
-                      />
-                      Vérifier les mises à jour
-                    </button>
-                    {updater.canInstall ? (
-                      <button
-                        type="button"
-                        disabled={updater.busy}
-                        onClick={() => void updater.install()}
-                        className="focus-ring inline-flex min-h-10 items-center gap-1 rounded-full bg-accent px-3 text-[11.5px] font-bold text-accent-contrast disabled:pointer-events-none disabled:opacity-45"
-                      >
-                        <Download className="size-3.5" />
-                        Installer
-                      </button>
-                    ) : null}
-                  </div>
-
-                  {updater.phase.kind === "available" && updater.phase.installNotice ? (
-                    <p className="text-[12px] text-ink-soft">{updater.phase.installNotice}</p>
-                  ) : null}
-                  {updater.phase.kind === "downloading" ? (
-                    <div className="h-1.5 overflow-hidden rounded-full bg-surface-2">
-                      <div
-                        className={cn(
-                          "h-full rounded-full bg-accent transition-[width] duration-300",
-                          updater.phase.percent === null && "animate-pulse",
-                        )}
-                        style={{ width: `${updater.phase.percent ?? 35}%` }}
-                      />
-                    </div>
-                  ) : null}
-
-                  {updater.phase.kind === "available" && updater.phase.notes ? (
-                    <div className="max-h-64 overflow-y-auto pr-1">
-                      <ReleaseNotesGroups {...parseStructuredReleaseNotes(updater.phase.notes)} />
-                    </div>
-                  ) : null}
-
-                  {updater.phase.kind === "error" ? (
-                    <p className="flex items-start gap-1.5 rounded-xl bg-rose-500/10 px-2.5 py-2 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
-                      <AlertTriangle className="mt-px size-3.5 shrink-0" />
-                      {updater.phase.message}
-                    </p>
-                  ) : null}
-
-                  <p className="text-[11px] leading-relaxed font-medium text-ink-muted">
-                    L'APK signé est vérifié avant installation, puis Android installe et relance
-                    Lavande sur la nouvelle version.
-                  </p>
-                </>
-              ) : null}
-
-              <div className="border-t border-line/70 pt-1">
-                <ToggleRow
-                  icon={<RefreshCw className="size-4" />}
-                  label="Vérification automatique"
-                  hint="Fréquence de vérification ci-dessous"
-                  checked={updates.autoCheck}
-                  onChange={(value) => setUpdates({ autoCheck: value })}
-                />
-                {updates.autoCheck ? (
-                  <div className="px-3.5 pt-1">
-                    <p className={MOBILE_LABEL}>Fréquence de vérification</p>
-                    <div className="mt-1.5 flex flex-wrap gap-1.5">
-                      {UPDATE_INTERVALS.map((hours) => {
-                        const selected = updates.intervalHours === hours;
-                        return (
-                          <button
-                            key={hours}
-                            type="button"
-                            aria-pressed={selected}
-                            onClick={() => setUpdates({ intervalHours: hours })}
-                            className={cn(
-                              "focus-ring min-h-10 rounded-full px-3 text-[11.5px] font-bold transition-colors",
-                              selected
-                                ? "bg-accent-soft text-accent-ink ring-1 ring-accent-ring/60"
-                                : "border border-line bg-surface text-ink-soft hover:border-accent-ring",
-                            )}
-                          >
-                            {updateIntervalLabel(hours)}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ) : null}
-              </div>
-            </Card>
-
-            <Card className="mx-5 mt-3 p-3.5">
-              <ReleaseHistory installedVersion={installedVersion} variant="mobile" />
-            </Card>
+            <UpdateSettingsCard
+              variant="mobile"
+              installedVersion={installedVersion}
+              updater={updater}
+              updates={updates}
+              setUpdates={setUpdates}
+            />
           </BlurFade>
 
           <SectionTitle hint="chiffrée & auto">Sauvegarde</SectionTitle>
@@ -1822,14 +1648,6 @@ const clampRollingDays = (value: string): number => {
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return 1;
   return Math.min(90, Math.max(1, Math.round(parsed)));
-};
-
-const UPDATE_TONES: Record<UpdateTone, string> = {
-  neutral: "bg-surface-2 text-ink-muted",
-  accent: "bg-accent-soft text-accent-ink",
-  green: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300",
-  amber: "bg-amber-500/14 text-amber-700 dark:text-amber-300",
-  rose: "bg-rose-500/12 text-rose-700 dark:text-rose-300",
 };
 
 function Row({

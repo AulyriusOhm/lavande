@@ -22,7 +22,12 @@ import { categoryColorStyle } from "@/components/category-manager-sheet";
 import { TrustedWhitelistSection } from "@/components/trusted-whitelist";
 import { ImagesAllowedSection } from "@/components/images-allowed";
 import { Card, ToggleRow } from "@/components/ui/primitives";
-import { Badge, DButton, SectionLabel, Surface, TextInput } from "@/desktop/ui";
+import { Badge, DButton, SectionLabel, Surface } from "@/desktop/ui";
+import {
+  SettingsTextInput,
+  VertexJsonImportButton,
+  VertexProjectRegionFields,
+} from "@/components/llm-settings";
 import { cn } from "@/lib/utils";
 
 const THRESHOLD_SLIDERS = [
@@ -44,9 +49,6 @@ const NOTIF_MODES: { id: NotifFilterMode; label: string }[] = [
   { id: "smart", label: "Intelligentes" },
   { id: "urgent_only", label: "Urgentes & TOTP" },
 ];
-
-const MOBILE_FIELD =
-  "focus-ring h-11 w-full rounded-xl border border-line bg-surface px-3 text-[13px] font-medium text-ink placeholder:font-medium placeholder:text-ink-muted";
 
 export function DecisionSettingsCard({
   ai,
@@ -86,18 +88,9 @@ export function DecisionSettingsCard({
         ? "border-accent bg-accent-soft text-accent-ink"
         : cn("border-line bg-surface text-ink-soft", desktop && "hover:bg-surface-2"),
     );
-  const renderInput = (props: React.InputHTMLAttributes<HTMLInputElement>) =>
-    desktop ? (
-      <TextInput {...props} />
-    ) : (
-      <input
-        autoComplete="off"
-        autoCapitalize="none"
-        spellCheck={false}
-        {...props}
-        className={cn(MOBILE_FIELD, props.className)}
-      />
-    );
+  const renderInput = (props: React.InputHTMLAttributes<HTMLInputElement>) => (
+    <SettingsTextInput desktop={desktop} {...props} />
+  );
 
   const toggleRow = (
     <ToggleRow
@@ -173,31 +166,15 @@ export function DecisionSettingsCard({
           })}
         </label>
         {decision.provider === "vertex" ? (
-          <div className={desktop ? "grid gap-2.5 md:grid-cols-2" : "grid grid-cols-2 gap-2"}>
-            <label className={desktop ? "grid gap-1" : "block"}>
-              <span className={labelCls}>{desktop ? "Projet Google Cloud (optionnel)" : "Projet (optionnel)"}</span>
-              {renderInput({
-                "aria-label": "Projet Google Cloud Vertex (décision)",
-                type: "text",
-                placeholder: desktop ? "Vide = Express Mode" : "Express Mode",
-                value: decision.vertexProject ?? "",
-                onChange: (event) => updateDecision({ vertexProject: event.target.value }),
-                className: desktop ? undefined : "mt-1.5",
-              })}
-            </label>
-            <label className={desktop ? "grid gap-1" : "block"}>
-              <span className={labelCls}>{desktop ? "Région Vertex" : "Région"}</span>
-              {renderInput({
-                "aria-label": "Région Vertex (décision)",
-                type: "text",
-                list: "vertex-locations",
-                placeholder: "global",
-                value: decision.vertexLocation ?? "",
-                onChange: (event) => updateDecision({ vertexLocation: event.target.value }),
-                className: desktop ? undefined : "mt-1.5",
-              })}
-            </label>
-          </div>
+          <VertexProjectRegionFields
+            desktop={desktop}
+            labelCls={labelCls}
+            project={decision.vertexProject ?? ""}
+            location={decision.vertexLocation ?? ""}
+            onProjectChange={(value) => updateDecision({ vertexProject: value })}
+            onLocationChange={(value) => updateDecision({ vertexLocation: value })}
+            ariaSuffix=" (décision)"
+          />
         ) : null}
         <label className={desktop ? "grid gap-1" : "block"}>
           <span className={labelCls}>Modèle décision</span>
@@ -291,25 +268,10 @@ export function DecisionSettingsCard({
                 className: desktop ? undefined : "min-w-0 flex-1 w-auto",
               })}
               {decision.provider === "vertex" ? (
-                <label
-                  className={cn(
-                    "focus-ring inline-flex shrink-0 cursor-pointer items-center rounded-xl border border-line bg-surface px-3 font-bold text-ink-soft",
-                    desktop ? "h-9 text-[11.5px] hover:bg-surface-2" : "min-h-11 text-[12px]",
-                  )}
-                >
-                  {desktop ? "Importer JSON" : "JSON"}
-                  <input
-                    type="file"
-                    accept=".json,application/json"
-                    className="sr-only"
-                    onChange={(event) => {
-                      const file = event.target.files?.[0];
-                      event.target.value = "";
-                      if (!file) return;
-                      void file.text().then((content) => updateDecision({ apiKey: content.trim() }));
-                    }}
-                  />
-                </label>
+                <VertexJsonImportButton
+                  desktop={desktop}
+                  onImport={(content) => updateDecision({ apiKey: content })}
+                />
               ) : null}
             </div>
           </div>

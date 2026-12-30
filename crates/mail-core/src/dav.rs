@@ -494,10 +494,46 @@ pub(crate) fn ensure_authorized(
 }
 
 #[cfg(test)]
+pub(crate) async fn read_http_request(socket: &mut tokio::net::TcpStream) -> String {
+    use tokio::io::AsyncReadExt;
+
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; 4096];
+    let mut length = 0usize;
+    let mut head = None;
+    while let Ok(read) = socket.read(&mut chunk).await {
+        if read == 0 {
+            break;
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+        let text = String::from_utf8_lossy(&buffer).to_string();
+        if head.is_none() {
+            if let Some(end) = text.find("\r\n\r\n") {
+                length = text[..end]
+                    .lines()
+                    .find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        name.eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse::<usize>().ok())?
+                    })
+                    .unwrap_or(0);
+                head = Some(end + 4);
+            }
+        }
+        if let Some(start) = head {
+            if buffer.len() >= start + length {
+                break;
+            }
+        }
+    }
+    String::from_utf8_lossy(&buffer).to_string()
+}
+
+#[cfg(test)]
 pub(crate) async fn serve_status(
     answers: Vec<(&'static str, &'static str, u16, Option<&'static str>)>,
 ) -> Url {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::io::AsyncWriteExt;
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -507,36 +543,7 @@ pub(crate) async fn serve_status(
         while let Ok((mut socket, _)) = listener.accept().await {
             let answers = answers.clone();
             tokio::spawn(async move {
-                let mut buffer = Vec::new();
-                let mut chunk = [0u8; 4096];
-                let mut length = 0usize;
-                let mut head = None;
-                while let Ok(read) = socket.read(&mut chunk).await {
-                    if read == 0 {
-                        break;
-                    }
-                    buffer.extend_from_slice(&chunk[..read]);
-                    let text = String::from_utf8_lossy(&buffer).to_string();
-                    if head.is_none() {
-                        if let Some(end) = text.find("\r\n\r\n") {
-                            length = text[..end]
-                                .lines()
-                                .find_map(|line| {
-                                    let (name, value) = line.split_once(':')?;
-                                    name.eq_ignore_ascii_case("content-length")
-                                        .then(|| value.trim().parse::<usize>().ok())?
-                                })
-                                .unwrap_or(0);
-                            head = Some(end + 4);
-                        }
-                    }
-                    if let Some(start) = head {
-                        if buffer.len() >= start + length {
-                            break;
-                        }
-                    }
-                }
-                let request = String::from_utf8_lossy(&buffer).to_string();
+                let request = read_http_request(&mut socket).await;
                 let mut parts = request
                     .lines()
                     .next()

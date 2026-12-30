@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { MorningSummary, resolveDefaultFilter, type InboxFilter as Filter } from "@/components/inbox-summary";
+import { MorningSummary, type InboxFilter as Filter } from "@/components/inbox-summary";
 export { MorningSummary } from "@/components/inbox-summary";
 import { ThreadSummary } from "@/components/thread-summary";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
@@ -46,36 +46,32 @@ import { canReplyAll, folderLabel, mailFolderLabel } from "@/lib/mail";
 import { TaskReplyCard, TaskStatusPill } from "@/components/task-reply-card";
 import { useTaskReplyUpdates } from "@/lib/use-task-reply-updates";
 import type { Thread } from "@/lib/threads";
-import { threadsInFolder } from "@/lib/threads";
 import { ALL_ACCOUNTS } from "@/lib/accounts";
 import type { FolderOption } from "@/lib/mail-backend";
 import {
   DEFAULT_DECISION_THRESHOLDS,
   decisionReady,
-  isExcludedFromPriority,
   isPhishing,
   isPromptInjection,
-  matchesCustomCategory,
   type CustomCategory,
   type DecisionThresholds,
   type MailDecision,
 } from "@/lib/decision";
-import { cleanupScope, countCleanupByFilter } from "@/lib/cleanup";
-import { decisionDb, type CleanupReview } from "@/lib/decision-db";
-import { decisionMailKey } from "@/lib/decision-db";
 import {
   applyTrustRules,
   eventDraftFromMail,
   inboxChipEntries,
-  inboxGroup,
-  inboxGroupForFilter,
-  inboxSmartCounts,
   inboxTagLabel,
-  indexDecisions,
   listDescription,
   taskDraftFromMail,
   triageDecisionFor,
 } from "@/lib/triage";
+import {
+  buildDecisionBadges,
+  focusMailRow,
+  resolveSummaryFolderPath,
+  useInboxView,
+} from "@/lib/mail/use-inbox-view";
 import type { NewEventInit } from "@/desktop/calendar";
 import type { NewTaskDraft } from "@/desktop/planning";
 import { suggestFolderForMail } from "@/lib/guards";
@@ -459,36 +455,13 @@ const ThreadRow = memo(function ThreadRow({
   const aiMode = preview === "ai";
   const suspect = Boolean(decision && isPhishing(decision, decisionThresholds));
 
-  const decisionBadges: { label: string; className: string }[] = [];
-  if (decision) {
-    if (isPhishing(decision, decisionThresholds)) {
-      decisionBadges.push({
-        label: "Suspect",
-        className: "bg-rose-500/12 text-rose-700 dark:text-rose-300",
-      });
-    }
-    if (decision.urgency >= 2.0) {
-      decisionBadges.push({
-        label: "Urgent",
-        className: "bg-amber-500/14 text-amber-700 dark:text-amber-300",
-      });
-    }
-    if (decision.needsReply >= decisionThresholds.category && !mail.answered && !replyStatus) {
-      decisionBadges.push({
-        label: "À répondre",
-        className: "bg-accent-soft text-accent-ink",
-      });
-    }
-    const customCat = customCategories.find(
-      (cat) => matchesCustomCategory(decision.category, cat.id),
-    );
-    if (customCat) {
-      decisionBadges.push({
-        label: customCat.name,
-        className: categoryColorStyle(customCat.color).pill,
-      });
-    }
-  }
+  const decisionBadges = buildDecisionBadges(
+    decision,
+    mail,
+    decisionThresholds,
+    customCategories,
+    replyStatus,
+  );
 
   const quick: QuickAction[] = [
     {
@@ -801,20 +774,6 @@ export function DesktopInbox({
   } = useMailStore();
   const prefs = usePrefs();
   const { decision: decisionPrefs } = prefs;
-  const smartActive = decisionReady(decisionPrefs) || Object.keys(decisions).length > 0;
-  const listPreview: MailPreview =
-    prefs.mailPreview === "ai" && !smartActive ? "excerpt" : prefs.mailPreview;
-  const reception = folder === "inbox" || folder === "unified" || folder === "merged";
-  const [filter, setFilter] = useState<Filter>(() =>
-    reception
-      ? resolveDefaultFilter(
-          decisionPrefs.defaultInboxFilter,
-          smartActive,
-          decisionPrefs.customCategories,
-        )
-      : "all",
-  );
-  const userPickedFilter = useRef(false);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const [categoriesAutoSuggest, setCategoriesAutoSuggest] = useState(false);
   const [categoriesBannerDismissed, setCategoriesBannerDismissed] = useState(() =>
@@ -835,7 +794,6 @@ export function DesktopInbox({
   const attachments = useAttachmentActions();
   const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
   const [downloadPath, setDownloadPath] = useState<string | null>(null);
-  const [cursor, setCursor] = useState<number | null>(null);
   const [menu, setMenu] = useState<{ mail: Mail; x: number; y: number } | null>(null);
   const [folderMenu, setFolderMenu] = useState<{ entry: FolderOption; x: number; y: number } | null>(
     null,
@@ -856,6 +814,43 @@ export function DesktopInbox({
   useInboxPaging(listRef, mode === "api" && hasMore && !threadsLoading, loadMore);
   const readerRef = useRef<HTMLElement>(null);
   const pendingFocus = useRef<"reader" | "list" | null>(null);
+
+  const {
+    smartActive,
+    reception,
+    filter,
+    selectFilter,
+    setCursor,
+    heading,
+    counts: threadCounts,
+    decisionIndex,
+    decisionForThread,
+    decisionPendingFor,
+    replyStatusFor,
+    smartCounts,
+    activeGroup,
+    cleanupMails,
+    cleanupCount,
+    visible,
+    currentIndex,
+    selectedThreadId,
+  } = useInboxView({
+    mails,
+    account,
+    folder,
+    folderPath,
+    folderOptions,
+    accountById,
+    decisions,
+    decisionPrefs,
+    teamContext: prefs.teamContext,
+    isDecisionReady,
+    triagePendingKeys,
+    openMail,
+    cleanupRefreshKey: cleanupOpen,
+  });
+  const listPreview: MailPreview =
+    prefs.mailPreview === "ai" && !smartActive ? "excerpt" : prefs.mailPreview;
 
   const setInboxPanes = prefs.setInboxPanes;
 
@@ -899,13 +894,7 @@ export function DesktopInbox({
   const smallReader = readerWidth < 680 || narrow;
 
   const focusRow = useCallback((id: string | null, scroll = true) => {
-    if (!id || !listRef.current) return;
-    const row = Array.from(listRef.current.querySelectorAll<HTMLElement>("[data-mail-row]")).find(
-      (element) => element.dataset.mailRow === id,
-    );
-    if (!row) return;
-    row.focus({ preventScroll: true });
-    if (scroll) row.scrollIntoView?.({ block: "nearest" });
+    focusMailRow(listRef.current, id, scroll);
   }, []);
 
   const listFocused = useCallback(() => {
@@ -953,7 +942,6 @@ export function DesktopInbox({
     }
   };
 
-  const threads = threadsInFolder(mails, folder, account);
   const folderRows = useFolderTree(folderOptions, folderOrder);
   const reorderable = mode === "api" && account !== ALL_ACCOUNTS && !readOnly;
   const [dragged, setDragged] = useState<{ path: string; depth: number; parentPath: string | null } | null>(null);
@@ -978,93 +966,7 @@ export function DesktopInbox({
     setDragged(null);
     setDropTarget(null);
   };
-  const heading =
-    folderOptions.find(
-      (entry) => entry.id === folder && (entry.id !== "other" || entry.path === folderPath),
-    )?.label ?? folderLabel(folder);
-  const decisionIndex = useMemo(() => indexDecisions(decisions), [decisions]);
-  const decisionForThread = useCallback(
-    (thread: Thread): MailDecision | undefined => {
-      const primary = triageDecisionFor(
-        thread.primary,
-        decisionIndex.byKey,
-        decisionIndex.byMessageId,
-      );
-      if (primary) return applyTrustRules(primary, thread.primary.email, decisionPrefs);
-      for (const msg of thread.messages) {
-        const hit = triageDecisionFor(msg, decisionIndex.byKey, decisionIndex.byMessageId);
-        if (hit) return applyTrustRules(hit, msg.email, decisionPrefs);
-      }
-      return undefined;
-    },
-    [decisionIndex, decisionPrefs],
-  );
-
-  const replyStatusFor = useCallback(
-    (thread: Thread): ThreadReplyStatus | null => {
-      if (folder === "sent" || folder === "drafts") return null;
-      return threadReplyStatus(thread, {
-        selfEmail: accountById(thread.primary.account)?.email,
-        team: teamContextOf(prefs, thread.primary.account),
-      });
-    },
-    [accountById, folder, prefs],
-  );
-
-  const smartCounts = useMemo(
-    () =>
-      inboxSmartCounts(smartActive ? threads : [], decisionForThread, {
-        customCategories: decisionPrefs.customCategories,
-        thresholds: decisionPrefs.thresholds,
-        answered: (thread) => Boolean(thread.primary.answered || replyStatusFor(thread)),
-      }),
-    [
-      smartActive,
-      threads,
-      decisionForThread,
-      decisionPrefs.customCategories,
-      decisionPrefs.thresholds,
-      replyStatusFor,
-    ],
-  );
   const chipEntries = inboxChipEntries(smartCounts);
-  const activeGroup = inboxGroupForFilter(filter);
-
-  const [cleanupReviews, setCleanupReviews] = useState<CleanupReview[]>([]);
-  const [cleanupProtected, setCleanupProtected] = useState<string[]>([]);
-
-  useEffect(() => {
-    if (!smartActive) return;
-    let cancelled = false;
-    const db = decisionDb();
-    Promise.all([db.listCleanupReviews(), db.listProtectedSenders()])
-      .then(([loadedReviews, loadedProtected]) => {
-        if (cancelled) return;
-        setCleanupReviews(loadedReviews);
-        setCleanupProtected(loadedProtected);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [smartActive, cleanupOpen]);
-
-  const cleanupMails = useMemo(() => cleanupScope(mails, account), [mails, account]);
-  const cleanupCount = useMemo(
-    () =>
-      smartActive
-        ? countCleanupByFilter(
-            cleanupMails,
-            decisions,
-            cleanupReviews,
-            cleanupProtected,
-            decisionPrefs.thresholds,
-            Date.now(),
-            decisionPrefs.customCategories,
-          ).all
-        : 0,
-    [smartActive, cleanupMails, decisions, cleanupReviews, cleanupProtected, decisionPrefs.thresholds, decisionPrefs.customCategories],
-  );
 
   const handleScanMoreCleanup = useCallback(async () => {
     if (cleanupScanning) return;
@@ -1084,35 +986,6 @@ export function DesktopInbox({
     }
   }, [cleanupScanning, decisionIndex, cleanupMails, triageMails]);
 
-  const visible = threads.filter((thread) => {
-    if (filter === "unread") return thread.unread > 0;
-    if (filter === "starred") return thread.starred;
-    if (filter === "encrypted") return thread.encrypted > 0;
-    if (filter === "attachments") return thread.attachments > 0;
-    if (filter === "all") return true;
-    const dec = decisionForThread(thread);
-    if (filter === "priority") {
-      return !isExcludedFromPriority(dec, decisionPrefs.customCategories);
-    }
-    if (!dec) return false;
-    if (filter === "needs_reply") {
-      return (
-        dec.needsReply >= decisionPrefs.thresholds.category &&
-        !thread.primary.answered &&
-        !replyStatusFor(thread)
-      );
-    }
-    if (filter.startsWith("group:")) {
-      const group = inboxGroup(filter.slice("group:".length));
-      return Boolean(group?.tags.includes(dec.category));
-    }
-    if (filter.startsWith("tag:")) return dec.category === filter.slice("tag:".length);
-    if (filter.startsWith("custom:")) {
-      const id = filter.slice("custom:".length);
-      return matchesCustomCategory(dec.category, id);
-    }
-    return true;
-  });
   const selectedMails = visible.filter((thread) => selectedIds.has(thread.id)).map((thread) => thread.primary);
   const selection = useRef({ ids: selectedIds, mails: selectedMails });
   selection.current = { ids: selectedIds, mails: selectedMails };
@@ -1314,45 +1187,9 @@ export function DesktopInbox({
     moveToInbox,
     setMenu,
   };
-  const unreadThreads = threads.filter((thread) => thread.unread > 0).length;
+  const unreadThreads = threadCounts.unread;
   const unreadLabel = `${unreadThreads} ${unreadThreads === 1 ? "fil non lu" : "fils non lus"}`;
   const showSmartFilters = smartActive && selectedMails.length === 0;
-
-  const selectFilter = useCallback((next: Filter) => {
-    userPickedFilter.current = true;
-    setFilter(next);
-  }, []);
-
-  useEffect(() => {
-    userPickedFilter.current = false;
-    setFilter(
-      reception
-        ? resolveDefaultFilter(
-            decisionPrefs.defaultInboxFilter,
-            smartActive,
-            decisionPrefs.customCategories,
-          )
-        : "all",
-    );
-  }, [folder, folderPath, account]);
-
-  useEffect(() => {
-    if (userPickedFilter.current) return;
-    setFilter(
-      reception
-        ? resolveDefaultFilter(
-            decisionPrefs.defaultInboxFilter,
-            smartActive,
-            decisionPrefs.customCategories,
-          )
-        : "all",
-    );
-  }, [
-    reception,
-    smartActive,
-    decisionPrefs.defaultInboxFilter,
-    decisionPrefs.customCategories,
-  ]);
 
   const openById = (id: string) => {
     const mail = mails.find((entry) => entry.id === id) ?? summaryMails.find((entry) => entry.id === id);
@@ -1496,19 +1333,10 @@ export function DesktopInbox({
     void runAnalyse(mail);
   };
 
-  const currentIndex = useMemo(() => {
-    if (mail) {
-      const index = visible.findIndex((thread) => thread.messages.some((message) => message.id === mail.id));
-      if (index >= 0) return index;
-    }
-    return cursor;
-  }, [mail, visible, cursor]);
-  const selectedThreadId = currentIndex === null ? null : (visible[currentIndex]?.id ?? null);
   const navState = useRef({ visible, currentIndex, mail });
   navState.current = { visible, currentIndex, mail };
 
   useEffect(() => {
-    setCursor(null);
     setSelectedIds(new Set());
     selectionAnchor.current = null;
   }, [filter, folder, folderPath, account]);
@@ -2628,8 +2456,8 @@ export function DesktopInbox({
                 <MorningSummary
                   open={summaryOpen}
                   unread={unreadThreads}
-                  attachments={threads.filter((thread) => thread.attachments > 0).length}
-                  encrypted={threads.filter((thread) => thread.encrypted > 0).length}
+                  attachments={threadCounts.attachments}
+                  encrypted={threadCounts.encrypted}
                   summary={summary}
                   mails={summaryMails}
                   loading={summaryLoading}
@@ -2670,15 +2498,8 @@ export function DesktopInbox({
                   onMoveToFolder={
                     readOnly
                       ? undefined
-                      : (entry, target) => {
-                          const accId = entry.source?.accountId ?? entry.account;
-                          const match = folderRecords.find(
-                            (record) =>
-                              record.accountId === accId &&
-                              (record.path === target || record.name === target),
-                          );
-                          moveToFolder(entry, match?.path ?? target);
-                        }
+                      : (entry, target) =>
+                          moveToFolder(entry, resolveSummaryFolderPath(folderRecords, entry, target))
                   }
                 />
               </div>
@@ -2691,15 +2512,7 @@ export function DesktopInbox({
               <AnimatePresence initial={false}>
                 {visible.map((thread, index) => {
                   const decision = decisionForThread(thread);
-                  const source = thread.primary.source;
-                  const decisionPending = Boolean(
-                    isDecisionReady &&
-                      source &&
-                      !decision &&
-                      triagePendingKeys.has(
-                        decisionMailKey(source.accountId, source.folderPath, source.uid),
-                      ),
-                  );
+                  const decisionPending = decisionPendingFor(thread);
                   return (
                     <motion.div
                       key={thread.id}

@@ -95,8 +95,8 @@ export function parseReleaseItem(line: string): ReleaseNoteItem | null {
 
   const withDesc = cleaned.match(/^\*\*(.+?)\*\*\s*(?:[—–]|(?:\s+-\s+)|:)\s*(.+)$/);
   if (withDesc) {
-    const title = withDesc[1].trim();
-    const description = withDesc[2].trim();
+    const title = withDesc[1]?.trim() ?? "";
+    const description = withDesc[2]?.trim() ?? "";
     if (title && description) {
       return { title, description, raw: `${title} — ${description}` };
     }
@@ -104,7 +104,7 @@ export function parseReleaseItem(line: string): ReleaseNoteItem | null {
 
   const boldOnly = cleaned.match(/^\*\*(.+?)\*\*$/);
   if (boldOnly) {
-    const title = boldOnly[1].trim();
+    const title = boldOnly[1]?.trim() ?? "";
     if (title) return { title, description: "", raw: title };
   }
 
@@ -126,7 +126,7 @@ export function parseStructuredReleaseNotes(notes: string): ParsedReleaseNotes {
   if (lines.length === 0) return { groups: [] };
 
   // Ignore un éventuel en-tête redondant `## [X.Y.Z] — YYYY-MM-DD...`
-  const startIndex = /^##\s+\[\d+\.\d+\.\d+\]/.test(lines[0]) ? 1 : 0;
+  const startIndex = /^##\s+\[\d+\.\d+\.\d+\]/.test(lines[0] ?? "") ? 1 : 0;
   const bodyLines = lines.slice(startIndex);
   if (bodyLines.length === 0) return { groups: [] };
 
@@ -193,12 +193,16 @@ export function parseChangelog(markdown: string): ReleaseEntry[] {
       .match(/^##\s+\[(\d+\.\d+\.\d+)\]\s*[—–-]\s*(\d{4}-\d{2}-\d{2})(?:\s*[—–-]\s*(.+))?$/);
     if (match) {
       flush();
+      const version = match[1] ?? "";
+      const date = match[2] ?? "";
       const title = match[3]?.trim();
-      currentHeader = {
-        version: match[1],
-        date: match[2],
-        ...(title ? { title } : {}),
-      };
+      if (version && date) {
+        currentHeader = {
+          version,
+          date,
+          ...(title ? { title } : {}),
+        };
+      }
       continue;
     }
     if (currentHeader) {
@@ -213,9 +217,9 @@ export function parseChangelog(markdown: string): ReleaseEntry[] {
 export function formatReleaseDate(isoDate: string): string {
   const match = isoDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!match) return isoDate;
-  const year = match[1];
-  const monthIndex = Number.parseInt(match[2], 10) - 1;
-  const day = Number.parseInt(match[3], 10);
+  const year = match[1] ?? "";
+  const monthIndex = Number.parseInt(match[2] ?? "", 10) - 1;
+  const day = Number.parseInt(match[3] ?? "", 10);
   const month = MONTHS_FR[monthIndex];
   if (!month || Number.isNaN(day)) return isoDate;
   return `${day} ${month} ${year}`;

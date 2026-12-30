@@ -29,6 +29,7 @@ import {
   type MailDecision,
 } from "@/lib/decision";
 import { inboxGroupForCategory, listDescription } from "@/lib/triage";
+import { buildDecisionBadges } from "@/lib/mail/use-inbox-view";
 import {
   replyBadgeLabel,
   replyPreviewLine,
@@ -137,36 +138,13 @@ function ThreadRowView({
   const excerpt = preview === "excerpt" || (preview === "ai" && (!aiActive || (!decision && !pending)));
   const previewClass = cn("leading-[1.5]", tight ? "text-[12px]" : "text-[13px]");
 
-  const decisionBadges: { label: string; className: string }[] = [];
-  if (decision) {
-    if (isPhishing(decision, decisionThresholds)) {
-      decisionBadges.push({
-        label: "Suspect",
-        className: "bg-rose-500/12 text-rose-700 dark:text-rose-300",
-      });
-    }
-    if (decision.urgency >= 2.0) {
-      decisionBadges.push({
-        label: "Urgent",
-        className: "bg-amber-500/14 text-amber-700 dark:text-amber-300",
-      });
-    }
-    if (decision.needsReply >= decisionThresholds.category && !mail.answered && !replyStatus) {
-      decisionBadges.push({
-        label: "À répondre",
-        className: "bg-accent-soft text-accent-ink",
-      });
-    }
-    const customCat = customCategories.find(
-      (cat) => decision.category === `custom:${cat.id}` || decision.category === cat.id,
-    );
-    if (customCat) {
-      decisionBadges.push({
-        label: customCat.name,
-        className: categoryColorStyle(customCat.color).pill,
-      });
-    }
-  }
+  const decisionBadges = buildDecisionBadges(
+    decision,
+    mail,
+    decisionThresholds,
+    customCategories,
+    replyStatus,
+  );
 
   const tag = decision ? tagBadge(decision.category) : null;
   const replyBadge =

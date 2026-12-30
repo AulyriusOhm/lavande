@@ -204,11 +204,10 @@ fn read_name(packet: &[u8], start: usize) -> Option<(String, usize)> {
     Some((labels.join("."), end_offset.unwrap_or(offset)))
 }
 
-pub fn parse_srv_response(packet: &[u8]) -> Vec<SrvRecord> {
+fn for_each_answer(packet: &[u8], mut visit: impl FnMut(u16, usize, usize)) {
     let Some((mut offset, ancount)) = skip_questions(packet) else {
-        return Vec::new();
+        return;
     };
-    let mut records = Vec::new();
     for _ in 0..ancount {
         let Some((_, next)) = read_name(packet, offset) else {
             break;
@@ -223,6 +222,14 @@ pub fn parse_srv_response(packet: &[u8]) -> Vec<SrvRecord> {
         if rdata_end > packet.len() {
             break;
         }
+        visit(rtype, rdata_start, rdlength);
+        offset = rdata_end;
+    }
+}
+
+pub fn parse_srv_response(packet: &[u8]) -> Vec<SrvRecord> {
+    let mut records = Vec::new();
+    for_each_answer(packet, |rtype, rdata_start, rdlength| {
         if rtype == QTYPE_SRV && rdlength >= 7 {
             let priority = u16::from_be_bytes([packet[rdata_start], packet[rdata_start + 1]]);
             let weight = u16::from_be_bytes([packet[rdata_start + 2], packet[rdata_start + 3]]);
@@ -238,8 +245,7 @@ pub fn parse_srv_response(packet: &[u8]) -> Vec<SrvRecord> {
                 }
             }
         }
-        offset = rdata_end;
-    }
+    });
     records.sort_by(|a, b| {
         a.priority
             .cmp(&b.priority)
@@ -249,24 +255,8 @@ pub fn parse_srv_response(packet: &[u8]) -> Vec<SrvRecord> {
 }
 
 pub fn parse_mx_response(packet: &[u8]) -> Vec<MxRecord> {
-    let Some((mut offset, ancount)) = skip_questions(packet) else {
-        return Vec::new();
-    };
     let mut records = Vec::new();
-    for _ in 0..ancount {
-        let Some((_, next)) = read_name(packet, offset) else {
-            break;
-        };
-        if next + 10 > packet.len() {
-            break;
-        }
-        let rtype = u16::from_be_bytes([packet[next], packet[next + 1]]);
-        let rdlength = u16::from_be_bytes([packet[next + 8], packet[next + 9]]) as usize;
-        let rdata_start = next + 10;
-        let rdata_end = rdata_start.saturating_add(rdlength);
-        if rdata_end > packet.len() {
-            break;
-        }
+    for_each_answer(packet, |rtype, rdata_start, rdlength| {
         if rtype == QTYPE_MX && rdlength >= 3 {
             let priority = u16::from_be_bytes([packet[rdata_start], packet[rdata_start + 1]]);
             if let Some((host, _)) = read_name(packet, rdata_start + 2) {
@@ -275,8 +265,7 @@ pub fn parse_mx_response(packet: &[u8]) -> Vec<MxRecord> {
                 }
             }
         }
-        offset = rdata_end;
-    }
+    });
     records.sort_by_key(|record| record.priority);
     records
 }

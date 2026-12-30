@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { AlertTriangle, CalendarPlus, Mail } from "lucide-react";
+import { AlertTriangle, CalendarPlus } from "lucide-react";
+import { LinkedMailBanner } from "@/components/new-task-form";
 import type { CalendarEvent } from "@/lib/calendar";
 import { TODAY_ISO, isoInDays, overlappingEvents } from "@/lib/calendar";
 import { guestEmails } from "@/lib/mail";
@@ -194,20 +195,12 @@ export function NewEventSheet({
 
       <div className="flex-1 overflow-y-auto no-scrollbar px-4 pb-4">
         {draft?.mailId ? (
-          <div className="mb-3 flex items-start gap-2 rounded-2xl border border-accent-ring/50 bg-accent-soft/50 px-3 py-2">
-            <Mail className="mt-0.5 size-3.5 shrink-0 text-accent-ink" strokeWidth={2.4} />
-            <div className="min-w-0 flex-1 leading-tight">
-              <p className="text-[10px] font-bold tracking-[0.14em] text-accent-ink uppercase">
-                Mail lié
-              </p>
-              {draft.mailFrom ? (
-                <p className="mt-0.5 truncate text-[11.5px] font-bold text-ink">{draft.mailFrom}</p>
-              ) : null}
-              {draft.mailSubject ? (
-                <p className="truncate text-[11px] font-medium text-ink-soft">{draft.mailSubject}</p>
-              ) : null}
-            </div>
-          </div>
+          <LinkedMailBanner
+            variant="mobile"
+            mailFrom={draft.mailFrom}
+            mailSubject={draft.mailSubject}
+            className="mb-3"
+          />
         ) : null}
         {saveWithFollowUp && (
           <FollowUpOption checked={withFollowUp} disabled={saving} onChange={setWithFollowUp} />

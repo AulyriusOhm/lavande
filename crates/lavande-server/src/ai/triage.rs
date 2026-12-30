@@ -317,15 +317,9 @@ pub fn filter_mails_for_llm(
     let mut qualified: Vec<(SummaryMailInput, f64, usize)> = Vec::new();
     let mut skipped_count = 0;
     for (order, mail) in mails.iter().enumerate() {
-        let decision = triage_decision_for(mail, index).map(|decision| {
-            apply_trust_rules(
-                decision,
-                mail.email.as_deref(),
-                trusted_senders,
-                trusted_domains,
-            )
-        });
-        let Some(decision) = decision else {
+        let Some(decision) =
+            super::summary::trusted_decision(mail, index, trusted_senders, trusted_domains)
+        else {
             skipped_count += 1;
             continue;
         };
@@ -454,14 +448,8 @@ pub fn summary_groups_from_decisions(
         .iter()
         .enumerate()
         .map(|(order, mail)| {
-            let decision = triage_decision_for(mail, index).map(|decision| {
-                apply_trust_rules(
-                    decision,
-                    mail.email.as_deref(),
-                    trusted_senders,
-                    trusted_domains,
-                )
-            });
+            let decision =
+                super::summary::trusted_decision(mail, index, trusted_senders, trusted_domains);
             (order, mail, decision)
         })
         .collect();

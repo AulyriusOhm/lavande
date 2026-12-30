@@ -24,6 +24,104 @@ const LLM_FIELDS: {
 const MOBILE_FIELD =
   "focus-ring h-11 w-full rounded-xl border border-line bg-surface px-3 text-[13px] font-medium text-ink placeholder:font-medium placeholder:text-ink-muted";
 
+export function SettingsTextInput({
+  desktop,
+  className,
+  ...props
+}: React.InputHTMLAttributes<HTMLInputElement> & { desktop: boolean }) {
+  return desktop ? (
+    <TextInput {...props} className={className} />
+  ) : (
+    <input
+      autoComplete="off"
+      autoCapitalize="none"
+      spellCheck={false}
+      {...props}
+      className={cn(MOBILE_FIELD, className)}
+    />
+  );
+}
+
+export function VertexProjectRegionFields({
+  desktop,
+  labelCls,
+  project,
+  location,
+  onProjectChange,
+  onLocationChange,
+  ariaSuffix = "",
+}: {
+  desktop: boolean;
+  labelCls: string;
+  project: string;
+  location: string;
+  onProjectChange: (value: string) => void;
+  onLocationChange: (value: string) => void;
+  ariaSuffix?: string;
+}) {
+  return (
+    <div className={desktop ? "grid gap-2.5 md:grid-cols-2" : "grid grid-cols-2 gap-2"}>
+      <label className={desktop ? "grid gap-1" : "block"}>
+        <span className={labelCls}>
+          {desktop ? "Projet Google Cloud (optionnel)" : "Projet (optionnel)"}
+        </span>
+        <SettingsTextInput
+          desktop={desktop}
+          aria-label={`Projet Google Cloud Vertex${ariaSuffix}`}
+          type="text"
+          placeholder={desktop ? "Vide = Express Mode" : "Express Mode"}
+          value={project}
+          onChange={(event) => onProjectChange(event.target.value)}
+          className={desktop ? undefined : "mt-1.5"}
+        />
+      </label>
+      <label className={desktop ? "grid gap-1" : "block"}>
+        <span className={labelCls}>{desktop ? "Région Vertex" : "Région"}</span>
+        <SettingsTextInput
+          desktop={desktop}
+          aria-label={`Région Vertex${ariaSuffix}`}
+          type="text"
+          list="vertex-locations"
+          placeholder="global"
+          value={location}
+          onChange={(event) => onLocationChange(event.target.value)}
+          className={desktop ? undefined : "mt-1.5"}
+        />
+      </label>
+    </div>
+  );
+}
+
+export function VertexJsonImportButton({
+  desktop,
+  onImport,
+}: {
+  desktop: boolean;
+  onImport: (text: string) => void;
+}) {
+  return (
+    <label
+      className={cn(
+        "focus-ring inline-flex shrink-0 cursor-pointer items-center rounded-xl border border-line bg-surface px-3 font-bold text-ink-soft",
+        desktop ? "h-9 text-[11.5px] hover:bg-surface-2" : "min-h-11 text-[12px]",
+      )}
+    >
+      {desktop ? "Importer JSON" : "JSON"}
+      <input
+        type="file"
+        accept=".json,application/json"
+        className="sr-only"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (!file) return;
+          void file.text().then((text) => onImport(text.trim()));
+        }}
+      />
+    </label>
+  );
+}
+
 export function LlmSettingsCard({
   ai,
   ctrl,
@@ -53,18 +151,9 @@ export function LlmSettingsCard({
   const labelCls = desktop
     ? "text-[10px] font-bold tracking-[0.14em] text-ink-muted uppercase"
     : "text-[10.5px] font-bold tracking-[0.16em] text-ink-muted uppercase";
-  const renderInput = (props: React.InputHTMLAttributes<HTMLInputElement>) =>
-    desktop ? (
-      <TextInput {...props} />
-    ) : (
-      <input
-        autoComplete="off"
-        autoCapitalize="none"
-        spellCheck={false}
-        {...props}
-        className={cn(MOBILE_FIELD, props.className)}
-      />
-    );
+  const renderInput = (props: React.InputHTMLAttributes<HTMLInputElement>) => (
+    <SettingsTextInput desktop={desktop} {...props} />
+  );
 
   const content = (
     <>
@@ -226,31 +315,14 @@ export function LlmSettingsCard({
       ) : (
         <div className={desktop ? "mt-3 grid gap-2.5" : "space-y-3"}>
           {vertexProvider ? (
-            <div className={desktop ? "grid gap-2.5 md:grid-cols-2" : "grid grid-cols-2 gap-2"}>
-              <label className={desktop ? "grid gap-1" : "block"}>
-                <span className={labelCls}>{desktop ? "Projet Google Cloud (optionnel)" : "Projet (optionnel)"}</span>
-                {renderInput({
-                  "aria-label": "Projet Google Cloud Vertex",
-                  type: "text",
-                  placeholder: desktop ? "Vide = Express Mode" : "Express Mode",
-                  value: llm.vertexProject ?? "",
-                  onChange: (event) => updateLlm("vertexProject", event.target.value),
-                  className: desktop ? undefined : "mt-1.5",
-                })}
-              </label>
-              <label className={desktop ? "grid gap-1" : "block"}>
-                <span className={labelCls}>{desktop ? "Région Vertex" : "Région"}</span>
-                {renderInput({
-                  "aria-label": "Région Vertex",
-                  type: "text",
-                  list: "vertex-locations",
-                  placeholder: "global",
-                  value: llm.vertexLocation ?? "",
-                  onChange: (event) => updateLlm("vertexLocation", event.target.value),
-                  className: desktop ? undefined : "mt-1.5",
-                })}
-              </label>
-            </div>
+            <VertexProjectRegionFields
+              desktop={desktop}
+              labelCls={labelCls}
+              project={llm.vertexProject ?? ""}
+              location={llm.vertexLocation ?? ""}
+              onProjectChange={(value) => updateLlm("vertexProject", value)}
+              onLocationChange={(value) => updateLlm("vertexLocation", value)}
+            />
           ) : null}
           {LLM_FIELDS.map((field) => (
             <div key={field.key} className={desktop ? "grid gap-1" : "block"}>
@@ -283,25 +355,10 @@ export function LlmSettingsCard({
                   className: desktop ? undefined : "min-w-0 flex-1 w-auto",
                 })}
                 {vertexProvider && field.key === "apiKey" ? (
-                  <label
-                    className={cn(
-                      "focus-ring inline-flex shrink-0 cursor-pointer items-center rounded-xl border border-line bg-surface px-3 font-bold text-ink-soft",
-                      desktop ? "h-9 text-[11.5px] hover:bg-surface-2" : "min-h-11 text-[12px]",
-                    )}
-                  >
-                    {desktop ? "Importer JSON" : "JSON"}
-                    <input
-                      type="file"
-                      accept=".json,application/json"
-                      className="sr-only"
-                      onChange={(event) => {
-                        const file = event.target.files?.[0];
-                        event.target.value = "";
-                        if (!file) return;
-                        void file.text().then((text) => updateLlm("apiKey", text.trim()));
-                      }}
-                    />
-                  </label>
+                  <VertexJsonImportButton
+                    desktop={desktop}
+                    onImport={(text) => updateLlm("apiKey", text)}
+                  />
                 ) : null}
               </div>
             </div>
