@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   AlertTriangle,
@@ -30,6 +30,7 @@ import {
   Sun,
   SunMoon,
   Trash2,
+  Eraser,
   Upload,
   Users,
 } from "lucide-react";
@@ -131,7 +132,6 @@ import { ReleaseHistory, ReleaseNotesGroups } from "@/components/release-notes";
 import {
   backgroundSyncSupported,
   readBackgroundSync,
-  useMutedAccountsSync,
   writeBackgroundSync,
 } from "@/lib/background-sync";
 import { useBackLayer } from "@/lib/back";
@@ -159,10 +159,10 @@ const GROUPS: { id: GroupId; label: string; hint: string; icon: typeof Sun }[] =
   { id: "comptes", label: "Comptes", hint: "Boîtes mail, environnements, signatures", icon: MailIcon },
   { id: "moi-equipe", label: "Moi et mon équipe", hint: "Identité, rôle, équipe par boîte", icon: Users },
   { id: "apparence", label: "Apparence", hint: "Thème, couleur d'accent, modules", icon: Palette },
-  { id: "synchronisation", label: "Synchronisation", hint: "Appareils, calendriers, notifications", icon: RefreshCw },
+  { id: "synchronisation", label: "Synchronisation", hint: "Notifications, appareils et calendriers", icon: RefreshCw },
   { id: "securite", label: "Sécurité & PGP", hint: "Clés et chiffrement de bout en bout", icon: KeyRound },
   { id: "ia", label: "IA", hint: "Modèle, résumés, suggestions de tâches", icon: Sparkles },
-  { id: "nettoyage", label: "Nettoyage intelligent", hint: "Catégories et expéditeurs protégés", icon: Sparkles },
+  { id: "nettoyage", label: "Nettoyage intelligent", hint: "Catégories et expéditeurs protégés", icon: Eraser },
   { id: "mcp", label: "MCP", hint: "Serveurs et outils de l'assistant", icon: Blocks },
   { id: "extensions", label: "Extensions", hint: "Intégrations et accès autorisés", icon: Blocks },
   { id: "application", label: "Application", hint: "Gestes, raccourcis clavier, version", icon: Keyboard },
@@ -271,7 +271,6 @@ export function SettingsScreen({
   const [backgroundSync, setBackgroundSync] = useState(false);
   const [backgroundSyncError, setBackgroundSyncError] = useState<string | null>(null);
   const backgroundSyncOn = backgroundSyncSupported();
-  useMutedAccountsSync(accounts, perimeters);
   const scrollRef = useRef<HTMLDivElement>(null);
   const extensions = useExtensionSettings();
   const groups = GROUPS.flatMap((entry) => {
@@ -296,10 +295,15 @@ export function SettingsScreen({
   const updateState = phaseLabel(updater.phase);
   const installedVersion = updater.current ?? APP_VERSION;
 
+  const menuScroll = useRef(0);
   const showGroup = (id: GroupId | null) => {
+    if (id) menuScroll.current = scrollRef.current?.scrollTop ?? 0;
     setOpenGroup(id);
-    if (scrollRef.current) scrollRef.current.scrollTop = 0;
   };
+
+  useLayoutEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = openGroup ? 0 : menuScroll.current;
+  }, [openGroup]);
 
   useBackLayer(active && openGroup !== null, () => showGroup(null));
 
@@ -339,9 +343,9 @@ export function SettingsScreen({
       <div className="h-2.5 shrink-0 bg-topbar-bg" aria-hidden="true" />
       <div ref={scrollRef} className="mobile-app-sheet perf-scroll relative min-h-0 flex-1 overflow-y-auto no-scrollbar bg-canvas pb-24">
 
-      <header className="relative px-5 pt-4">
+      <header className={cn("px-5", group ? "sticky top-0 z-10 flex min-h-14 items-center gap-2 border-b border-line bg-canvas" : "pt-4")}>
         {group ? (
-          <div className="flex items-center gap-1">
+          <div className="flex shrink-0">
             <button
               type="button"
               aria-label="Retour aux réglages"
@@ -350,34 +354,33 @@ export function SettingsScreen({
             >
               <ArrowLeft className="size-5" />
             </button>
-            <p className="text-[10.5px] font-bold tracking-[0.18em] text-ink-muted uppercase">Réglages</p>
           </div>
         ) : (
           <p className="text-[10.5px] font-bold tracking-[0.18em] text-ink-muted uppercase">{brand}</p>
         )}
-        <h1 className="mt-1.5 text-[27px] leading-none font-extrabold tracking-[-0.035em] text-ink">
+        <h1 className={cn("min-w-0 font-extrabold tracking-[-0.035em] text-ink", group ? "py-2 text-[18px] leading-tight" : "mt-1.5 text-[27px] leading-none")}>
           {group ? <bdi className="wrap-anywhere">{group.label}</bdi> : "Réglages"}
         </h1>
       </header>
 
       {group === null ? (
         <BlurFade delay={0.05}>
-          <Card className="mx-5 mt-5 divide-y divide-line/80 overflow-hidden">
-            {groups.map((entry) => {
-              const Icon = entry.icon;
-              return (
-                <Row
-                  key={entry.id}
-                  icon={<Icon className="size-4" />}
-                  label={entry.label}
-                  hint={entry.hint}
-                  onClick={() => showGroup(entry.id)}
-                >
-                  <ChevronRight className="size-4 text-ink-muted" />
-                </Row>
-              );
-            })}
-          </Card>
+          {[
+            { title: "Mon espace", ids: ["comptes", "moi-equipe", "apparence"] },
+            { title: "Réception et sécurité", ids: ["synchronisation", "securite", ...extensions.sections.map(({ id }) => id)] },
+            { title: "Outils et application", ids: ["ia", "nettoyage", "mcp", "extensions", "application"] },
+          ].map(({ title, ids }) => (
+            <section key={title} aria-label={title} className="mx-5 mt-5">
+              <h2 className="mb-2 px-1 text-[13px] font-bold text-ink-soft">{title}</h2>
+              <Card className="divide-y divide-line/80 overflow-hidden">
+                {groups.filter((entry) => ids.includes(entry.id)).map(({ id, icon: Icon, label, hint }) => (
+                  <Row key={id} icon={<Icon className="size-[18px]" />} label={label} hint={hint} onClick={() => showGroup(id)}>
+                    <ChevronRight className="size-4 text-ink-muted" />
+                  </Row>
+                ))}
+              </Card>
+            </section>
+          ))}
         </BlurFade>
       ) : null}
 
@@ -1337,12 +1340,19 @@ export function SettingsScreen({
               <ToggleRow
                 icon={<Bell className="size-4" />}
                 label="Notifications"
-                hint="Nouveaux mails et rappels, tant que l'app tourne"
+                hint="Nouveaux mails et rappels d’agenda"
                 checked={notifications.enabled}
                 onChange={(value) => {
                   setNotifications({ enabled: value });
                   if (value) void requestNotifications();
                 }}
+              />
+              <ToggleRow
+                icon={<Bell className="size-4" />}
+                label="Mails importants uniquement"
+                hint="Seuls les mails classés urgents, les alertes de connexion et les codes de vérification peuvent sonner. Les mails non classés restent silencieux."
+                checked={notifications.importantOnly === true}
+                onChange={(importantOnly) => setNotifications({ importantOnly })}
               />
             </Card>
 
@@ -1395,8 +1405,8 @@ export function SettingsScreen({
             </Card>
 
             <p className="mt-2 px-5 text-[12px] leading-relaxed font-medium text-ink-muted">
-              Un compte absent de la liste suit l'interrupteur général. App fermée, aucune notification n'est
-              envoyée.
+              Les spams identifiés restent silencieux. Sur Android, ces réglages s’appliquent aussi
+              aux mails reçus par la synchronisation en arrière-plan.
             </p>
           </BlurFade>
 
@@ -3422,9 +3432,9 @@ function Row({
       onClick={onClick}
       className="focus-row flex w-full items-center gap-3 px-3.5 py-3 transition-colors hover:bg-surface-2/70"
     >
-      <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-surface-2 text-ink-soft">{icon}</span>
-      <span className="min-w-0 flex-1 text-left leading-tight">
-        <bdi className="block text-[12.5px] font-bold wrap-anywhere text-ink">{label}</bdi>
+      <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent-ink">{icon}</span>
+      <span className="min-w-0 flex-1 space-y-0.5 text-left leading-snug">
+        <bdi className="block text-[14px] font-bold wrap-anywhere text-ink">{label}</bdi>
         <bdi className="block text-[12px] font-medium wrap-anywhere text-ink-muted">{hint}</bdi>
       </span>
       {children}

@@ -885,6 +885,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONException
+import org.json.JSONObject
 
 /**
  * Préférences de la synchro de fond : interrupteur, comptes muets et dernier
@@ -921,8 +922,27 @@ object LavandeBgPrefs {
     return muted
   }
 
-  fun setMuted(context: Context, ids: List<String>) {
-    open(context).edit().putString(KEY_MUTED, JSONArray(ids).toString()).apply()
+  fun setMuted(context: Context, args: MutedAccountsArgs) {
+    open(context).edit()
+      .putString(KEY_MUTED, JSONArray(args.ids).toString())
+      .putBoolean("mail_notifications", args.enabled)
+      .putBoolean("important_only", args.importantOnly)
+      .putStringSet("silent_accounts", args.silent.toSet())
+      .apply()
+  }
+
+  fun mailFilter(context: Context): (JSONObject) -> Boolean {
+    val prefs = open(context)
+    val enabled = prefs.getBoolean("mail_notifications", true)
+    val silent = prefs.getStringSet("silent_accounts", emptySet()).orEmpty()
+    val importantOnly = prefs.getBoolean("important_only", false)
+    return { mail ->
+      val category = mail.optString("category")
+      enabled && mail.optString("account") !in silent && category != "spam" &&
+        (!importantOnly || category == "auth_totp" || category == "login_alert" ||
+          mail.optDouble("urgency", 0.0) >= 2.0 ||
+          (!mail.isNull("totp_code") && mail.optString("totp_code").isNotBlank()))
+    }
   }
 
   fun summary(context: Context): String = open(context).getString(KEY_SUMMARY, "") ?: ""
@@ -1391,6 +1411,7 @@ class LavandeSyncWorker(context: Context, params: WorkerParameters) :
 
     val known = LavandeBgPrefs.notified(context).toMutableList()
     val seen = known.toMutableSet()
+    val allowed = LavandeBgPrefs.mailFilter(context)
     val fresh = mutableListOf<JSONObject>()
     for (index in 0 until mails.length()) {
       val mail = mails.optJSONObject(index) ?: continue
@@ -1398,6 +1419,8 @@ class LavandeSyncWorker(context: Context, params: WorkerParameters) :
       val key = keyOf(mail)
       if (!seen.add(key)) continue
       known.add(key)
+      // Mémoriser aussi les mails silencieux pour ne pas les rejouer à la réactivation.
+      if (!allowed(mail)) continue
       fresh.add(mail)
       val account = jsonText(mail, "account")
       manager.notify(
@@ -1502,7 +1525,12 @@ import app.tauri.plugin.Plugin
 class BackgroundSyncArgs { var enabled: Boolean = false }
 
 @InvokeArg
-class MutedAccountsArgs { var ids: List<String> = emptyList() }
+class MutedAccountsArgs {
+  var ids: List<String> = emptyList()
+  var enabled: Boolean = true
+  var importantOnly: Boolean = false
+  var silent: List<String> = emptyList()
+}
 
 @InvokeArg
 class AgendaSummaryArgs { var summary: String = "" }
@@ -1548,7 +1576,7 @@ class BackgroundSyncPlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun setMutedAccounts(invoke: Invoke) {
     val args = invoke.parseArgs(MutedAccountsArgs::class.java)
-    LavandeBgPrefs.setMuted(activity, args.ids)
+    LavandeBgPrefs.setMuted(activity, args)
     LavandeWidgetProvider.refresh(activity)
     invoke.resolve(JSObject())
   }

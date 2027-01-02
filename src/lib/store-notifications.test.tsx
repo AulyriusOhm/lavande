@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderHook, waitFor } from "@testing-library/react";
-import { mailApi, type ApiAccount, type ApiFolder, type ApiThread } from "@/lib/api";
+import { mailApi, type ApiAccount, type ApiFolder, type ApiThread, type LiveMail } from "@/lib/api";
 import { PlanningProvider } from "@/lib/planning-store";
 import { PrefsProvider } from "@/lib/prefs";
 import { MailStoreProvider, useMailStore } from "@/lib/store";
@@ -114,7 +114,7 @@ const notice = (
   message_id: `<m${uid}@x>`,
 });
 
-const arrivalWith = (accountId: string, notices: ReturnType<typeof notice>[], inserted = notices.length) => ({
+const arrivalWith = (accountId: string, notices: LiveMail[], inserted = notices.length) => ({
   ...arrival(accountId, inserted),
   new_mails: notices,
 });
@@ -250,6 +250,23 @@ describe("notifications de nouveaux mails · filtrage", () => {
 });
 
 describe("notifications de nouveaux mails · une par mail", () => {
+  it("en mode important, ignore spam, mails non classés et compteurs seuls", async () => {
+    storedPrefs({ importantOnly: true });
+    mount();
+    const source = await arrivalListener();
+    source.emit("mail", arrival(ALPHA));
+    source.emit("mail", arrivalWith(ALPHA, [
+      notice(ALPHA, 1, "Inconnu", "Offre"),
+      { ...notice(ALPHA, 2, "Spam", "Alerte"), category: "spam", urgency: 3 },
+      { ...notice(ALPHA, 3, "Pro", "Urgent"), urgency: 2 },
+      { ...notice(ALPHA, 4, "Banque", "Connexion"), category: "login_alert" },
+      { ...notice(ALPHA, 5, "Bloqué", "Urgent"), urgency: 3, should_notify: false },
+    ]));
+    await waitFor(() => expect(notifyNewMail).toHaveBeenCalledTimes(2));
+    expect(notifyNewMail).toHaveBeenCalledWith("Pro", "Urgent", expect.anything());
+    expect(notifyNewMail).toHaveBeenCalledWith("Banque", "Connexion", expect.anything());
+  });
+
   it("notifie chaque mail reçu, expéditeur en titre et sujet en texte", async () => {
     mount();
     const source = await arrivalListener();
@@ -349,6 +366,13 @@ describe("notifications de nouveaux mails · une par mail", () => {
       "Nouveau message · Perso",
       "2 nouveaux messages dans la boîte de réception.",
     );
+  });
+
+  it("ne remplace pas une liste filtrée vide par une alerte générique", async () => {
+    mount();
+    const source = await arrivalListener();
+    source.emit("mail", arrivalWith(ALPHA, [], 1));
+    expect(notifyNewMail).not.toHaveBeenCalled();
   });
 
   it("ne notifie rien sans message inséré ni mail poussé", async () => {

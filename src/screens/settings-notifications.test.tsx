@@ -50,6 +50,16 @@ describe("Réglages mobile · notifications", () => {
     expect(stored().notifications).toMatchObject({ enabled: false });
   });
 
+  it("conserve le mode important après réouverture", async () => {
+    const view = mount();
+    const filter = () => screen.getByRole("switch", { name: /^Mails importants uniquement/ });
+    fireEvent.click(filter());
+    await waitFor(() => expect(stored().notifications).toMatchObject({ importantOnly: true }));
+    view.unmount();
+    mount();
+    expect(filter().getAttribute("aria-checked")).toBe("true");
+  });
+
   it("règle le délai des rappels d'agenda", async () => {
     mount();
 

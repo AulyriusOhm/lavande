@@ -669,7 +669,7 @@ export function PhoneLayout({ native, desktopView, onDesktopViewChange, onDialog
   );
 
   const widgetEvents = useMemo(() => [...events, ...externalEvents], [events, externalEvents]);
-  useMutedAccountsSync(accounts, prefs.perimeters);
+  useMutedAccountsSync(accounts, prefs.perimeters, prefs.notifications);
   useWidgetAgendaSync(widgetEvents, calendars);
   // À froid, la planification et les calendriers externes peuvent arriver après l’intent.
   useEffect(() => {

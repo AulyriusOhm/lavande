@@ -65,7 +65,7 @@ describe("synchronisation de fond Android", () => {
 
     expect(invokeMock).toHaveBeenCalledTimes(1);
     expect(invokeMock).toHaveBeenCalledWith("plugin:lavandebgsync|set_muted_accounts", {
-      ids: ["gmail", "ovh"],
+      ids: ["gmail", "ovh"], enabled: true, importantOnly: false, silent: [],
     });
 
     await syncMutedAccounts(accounts, { ...perimeters, pro: perimeter(true) });
@@ -74,7 +74,7 @@ describe("synchronisation de fond Android", () => {
     await syncMutedAccounts(accounts, { ...perimeters, pro: perimeter(false) });
     expect(invokeMock).toHaveBeenCalledTimes(2);
     expect(invokeMock).toHaveBeenLastCalledWith("plugin:lavandebgsync|set_muted_accounts", {
-      ids: ["gmail", "pro", "ovh"],
+      ids: ["gmail", "pro", "ovh"], enabled: true, importantOnly: false, silent: [],
     });
   });
 
@@ -85,7 +85,7 @@ describe("synchronisation de fond Android", () => {
 
     expect(invokeMock).toHaveBeenCalledTimes(1);
     expect(invokeMock).toHaveBeenCalledWith("plugin:lavandebgsync|set_muted_accounts", {
-      ids: ["google"],
+      ids: ["google"], enabled: true, importantOnly: false, silent: [],
     });
   });
 
@@ -117,6 +117,17 @@ describe("synchronisation de fond Android", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("sépare les comptes silencieux du widget et retransmet le filtre", async () => {
+    const { syncMutedAccounts } = await load();
+    const prefs = { enabled: false, accounts: { pro: false }, calendar: true, calendarMinutes: 10 };
+    await syncMutedAccounts([{ id: "pro" }], {}, prefs);
+    await syncMutedAccounts([{ id: "pro" }], {}, { ...prefs, enabled: true, importantOnly: true });
+    expect(invokeMock).toHaveBeenCalledTimes(2);
+    expect(invokeMock).toHaveBeenLastCalledWith("plugin:lavandebgsync|set_muted_accounts", {
+      ids: [], enabled: true, importantOnly: true, silent: ["pro"],
+    });
   });
 
   it("repousse l'agenda du widget à chaque tranche de 5 minutes", async () => {

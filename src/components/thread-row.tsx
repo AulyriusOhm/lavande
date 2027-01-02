@@ -367,7 +367,7 @@ function ThreadRowView({
         </div>
         <div className={cn("min-w-0 flex-1 space-y-[3px] text-ink", unread ? "font-[760]" : "font-[650]")}>
           <div className="flex items-center gap-1">
-            <p className={cn("min-w-0 truncate", tight ? "text-[13.5px]" : "text-[14.5px]")}>
+            <p className={cn("min-w-0 truncate", tight ? "text-[13.5px]" : "text-[15px]")}>
               {senderName}
             </p>
             {badges.length > 0 && (
@@ -383,7 +383,7 @@ function ThreadRowView({
               </div>
             )}
             <FolderLabelPills labels={thread.labels} max={2} compact />
-            <span className={cn("ml-auto flex min-h-[21px] shrink-0 items-center gap-1.5 text-[11.5px]", unread ? "font-bold text-accent dark:text-accent-ink" : "font-[550] text-ink-muted")}>
+            <span className={cn("ml-auto flex min-h-[21px] shrink-0 items-center gap-1.5 text-[12px] tabular-nums", unread ? "font-bold text-accent dark:text-accent-ink" : "font-[550] text-ink-muted")}>
               {decision?.category === "calendar_invite" && <CalendarDays className="size-[13px]" />}
               {mail.pgp !== "none" ? (
                 <PgpBadge state={mail.pgp} detail={mail.pgp_detail} compact className="size-4" />
@@ -402,7 +402,7 @@ function ThreadRowView({
             </span>
           </div>
           <div className="relative">
-            <p className={cn("mr-12 truncate", tight ? "text-[12.5px]" : "text-[13.5px]", !unread && "font-[570]")}>
+            <p className={cn("mr-8 truncate", tight ? "text-[12.5px]" : "text-[14px]", unread ? "font-[680]" : "font-[550]")}>
               {thread.subject}
             </p>
             <button
@@ -425,7 +425,7 @@ function ThreadRowView({
           {(showAccount && account) || (showFolder && mail.folder !== "inbox") ? (
             <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
               {showAccount && account && (
-                <span data-account-chip={account.id} className="flex items-center gap-[5px] text-[11px] font-[650] text-ink-muted">
+                <span data-account-chip={account.id} className="flex min-w-0 max-w-full items-center gap-[5px] text-[11px] font-[650] text-ink-muted">
                   <span aria-hidden className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: account.color }} />
                   <span className="truncate" title={account.label}>{account.label}</span>
                 </span>

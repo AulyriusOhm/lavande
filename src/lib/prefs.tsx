@@ -140,6 +140,7 @@ export const PERIMETER_EVENT = "lavande:perimeter-changed";
 /** Notifications système : maître, un interrupteur par compte, rappels d'agenda. */
 export type NotificationPrefs = {
   enabled: boolean;
+  importantOnly?: boolean;
   /** Un compte absent est notifié : seul `false` coupe ses notifications. */
   accounts: Record<string, boolean>;
   calendar: boolean;
@@ -646,10 +647,11 @@ const asPanes = (value: unknown): InboxPanes => {
 
 export const asNotifications = (value: unknown): NotificationPrefs => {
   if (!value || typeof value !== "object") return { ...DEFAULT_NOTIFICATIONS, accounts: {} };
-  const { enabled, accounts, calendar, calendarMinutes } = value as Record<string, unknown>;
+  const { enabled, accounts, calendar, calendarMinutes, importantOnly } = value as Record<string, unknown>;
   return {
     enabled: asBoolean(enabled, DEFAULT_NOTIFICATIONS.enabled),
     accounts: asFlags(accounts),
+    ...(importantOnly === true ? { importantOnly: true } : {}),
     calendar: asBoolean(calendar, DEFAULT_NOTIFICATIONS.calendar),
     calendarMinutes:
       typeof calendarMinutes === "number" && Number.isFinite(calendarMinutes) && calendarMinutes >= 0

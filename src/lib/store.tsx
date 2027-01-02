@@ -814,7 +814,15 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
               )
             ) {
               for (const notice of notices) {
-                if (notice.should_notify === false) continue;
+                const category = notice.category ?? notice.decision_category;
+                if (!notice.unread || notice.should_notify === false || category === "spam") continue;
+                if (
+                  notifyPrefs.current.importantOnly &&
+                  !notice.totp_code?.trim() &&
+                  category !== "auth_totp" &&
+                  category !== "login_alert" &&
+                  (notice.urgency ?? notice.decision_urgency ?? 0) < 2
+                ) continue;
                 if (notice.totp_code && notice.totp_code.trim() !== "") {
                   void notifyTotpCode?.(
                     notice.totp_service || notice.from || "Vérification",
@@ -833,7 +841,8 @@ export function MailStoreProvider({ children }: { children: React.ReactNode }) {
               // pas `new_mails`, et l'arrivée resterait muette.
               if (
                 payload.folder_path.toUpperCase() === "INBOX" &&
-                notices.length === 0 &&
+                payload.new_mails == null &&
+                !notifyPrefs.current.importantOnly &&
                 inserted > 0
               ) {
                 const label = notifyAccounts.current.find(

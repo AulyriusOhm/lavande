@@ -99,7 +99,7 @@ function resolveDefaultFilter(
 type FilterItem = { id: Filter; label: string; count?: number };
 
 const QUICK_FILTERS = ["group:activite", "group:lecture", "tag:calendar_invite"];
-const FILTER_BUTTON = "focus-ring inline-flex min-h-[33px] max-w-full shrink-0 items-center gap-[5px] rounded-[9px] border border-line bg-surface-2 px-[11px] text-[11.5px] font-[650] text-ink-soft aria-pressed:border-accent aria-pressed:bg-accent-soft aria-pressed:text-accent-ink";
+const FILTER_BUTTON = "focus-ring inline-flex min-h-9 max-w-full shrink-0 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-[12px] transition-colors active:bg-accent-soft font-[650] text-ink-soft aria-pressed:border-accent aria-pressed:bg-accent-soft aria-pressed:text-accent-ink";
 
 const SUMMARY_CHIP =
   "focus-ring relative inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-line bg-surface px-2.5 text-[10.5px] font-bold text-ink-soft transition-colors duration-200 before:absolute before:-inset-y-2 before:inset-x-0 before:rounded-full before:content-['']";
@@ -900,13 +900,13 @@ export function InboxScreen({
                   aria-label="Filtres"
                   aria-expanded={balMenuOpen || filtersOpen}
                   onClick={() => setBalMenuOpen(true)}
-                  className="focus-ring grid size-9 shrink-0 place-items-center rounded-full text-ink-soft hover:bg-surface-2 aria-expanded:bg-accent-soft aria-expanded:text-accent-ink"
+                  className="focus-ring -my-1 -mr-1 grid size-11 shrink-0 place-items-center rounded-full text-ink-soft hover:bg-surface-2 active:bg-accent-soft aria-expanded:bg-accent-soft aria-expanded:text-accent-ink"
                 >
                   <SlidersHorizontal className="size-[18px]" strokeWidth={1.8} />
                 </button>
               </div>
-              <div className="flex h-[30px] items-center px-[18px]">
-                <button type="button" onClick={onOpenAccounts} aria-label="Changer de compte" className="focus-ring flex h-7 min-w-0 items-center gap-1.5 text-[12.5px] font-semibold text-ink-soft">
+              <div className="flex h-9 items-center px-[18px]">
+                <button type="button" onClick={onOpenAccounts} aria-label="Changer de compte" className="focus-ring -ml-2 flex h-10 min-w-0 items-center gap-1.5 rounded-xl px-2 text-[13px] font-semibold text-ink-soft active:bg-surface-2">
                   <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
                   <span className="truncate">{current?.label ?? "Tous les comptes"}</span>
                   <ChevronDown className="size-3.5 shrink-0" strokeWidth={1.7} />
@@ -923,14 +923,14 @@ export function InboxScreen({
                 aria-pressed={filter === id}
                 onClick={() => selectFilter(id)}
                 className={cn(
-                  "focus-row relative flex shrink-0 items-center gap-1.5 pb-0.5 text-[13px] font-semibold text-ink-muted last:text-[12px] aria-pressed:text-accent dark:aria-pressed:text-accent-ink aria-pressed:after:absolute aria-pressed:after:inset-x-0 aria-pressed:after:bottom-0 aria-pressed:after:h-0.5 aria-pressed:after:rounded-full aria-pressed:after:bg-accent",
+                  "focus-row group relative flex shrink-0 items-center gap-1.5 pb-0.5 text-[13px] font-semibold text-ink-muted aria-pressed:text-accent dark:aria-pressed:text-accent-ink aria-pressed:after:absolute aria-pressed:after:inset-x-0 aria-pressed:after:bottom-0 aria-pressed:after:h-0.5 aria-pressed:after:rounded-full aria-pressed:after:bg-accent",
                   "transition-[height] duration-200 ease-out",
-                  scrolled ? "h-9" : "h-[42px]",
+                  scrolled ? "h-10" : "h-11",
                 )}
               >
                 {label}
                 {count !== undefined && (
-                  <span className="rounded-[7px] bg-surface-2 px-1.5 py-px text-[11px] font-[730] text-ink-soft">
+                  <span className="rounded-full bg-surface-2 px-1.5 py-px text-[11px] font-[730] text-ink-soft tabular-nums group-aria-pressed:bg-accent-soft group-aria-pressed:text-accent-ink">
                     {count}
                   </span>
                 )}
@@ -939,7 +939,7 @@ export function InboxScreen({
           </div>
         </header>
         <div ref={scrollRef} className="perf-scroll min-h-0 flex-1 overflow-y-auto no-scrollbar pb-[84px]">
-        <div className="flex flex-wrap items-center gap-1.5 px-3 pt-3 pb-[3px]">
+        <div className="flex flex-wrap items-center gap-2 px-[18px] pt-3 pb-[3px]">
           {quickFilters.map(filterButton)}
           {smartActive && (
             <button
@@ -949,7 +949,7 @@ export function InboxScreen({
                 setCategoriesAutoSuggest(false);
                 setCategoriesOpen(true);
               }}
-              className={cn(FILTER_BUTTON, "w-[30px] justify-center border-dashed border-ink-muted bg-transparent px-0 text-ink-muted")}
+              className={cn(FILTER_BUTTON, "w-9 justify-center border-dashed border-ink-muted bg-transparent px-0 text-ink-muted")}
             >
               <Plus className="size-4" />
             </button>

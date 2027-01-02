@@ -20,6 +20,22 @@ Règles de rédaction (notamment pour les LLM lors d'une release) :
    - Pas de hashes de commit, pas de noms de fichiers/fonctions internes, pas de compteurs de tests, pas de notes d'infrastructure serveur.
 -->
 
+## [1.5.5] — 2027-01-02 — Des notifications plus discrètes sur mobile
+
+Choisis les mails qui peuvent te prévenir sur ton téléphone, même quand Lavande est fermée.
+
+### Nouveautés
+- **Mails importants uniquement** — Dans Réglages → Synchronisation → Notifications, active ce mode pour limiter les alertes aux mails classés urgents, aux alertes de connexion et aux codes de vérification. Les mails non classés restent silencieux.
+
+### Améliorations
+- **Boîte de réception** — Les filtres sont plus faciles à toucher et les objets des mails ont plus de place dans la liste.
+- **Lecture sur petit écran** — L’adresse du compte reste lisible quand les informations du fil passent sur plusieurs lignes. Le bouton Répondre se repère plus facilement.
+- **Réglages mobiles** — Les rubriques sont regroupées par thème. Le bouton de retour reste à portée de main et tu retrouves ta position dans la liste.
+
+### Correctifs
+- **Notifications en arrière-plan** — Android respecte désormais la désactivation des notifications pour tous les comptes ou pour une seule boîte, sans la masquer dans le widget.
+- **Alertes sans message** — Une arrivée de mails ne déclenche plus de notification générique quand tous les messages ont été filtrés.
+
 ## [1.5.4] — 2026-12-28 — La date du jour en grand dans le widget Agenda
 
 Sur Android, le widget Agenda garde la date du jour bien visible, même quand ton prochain rendez-vous est dans plusieurs semaines.

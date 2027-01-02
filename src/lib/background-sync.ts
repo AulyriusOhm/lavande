@@ -1,7 +1,7 @@
 /** Synchronisation de fond Android via le plugin natif `lavandebgsync`. */
 import { useEffect } from "react";
 import { isNativeShell } from "@/lib/native";
-import { perimeterOf, type AccountPerimeter } from "@/lib/prefs";
+import { DEFAULT_NOTIFICATIONS, perimeterOf, type AccountPerimeter, type NotificationPrefs } from "@/lib/prefs";
 import type { CalendarEvent } from "@/lib/calendar";
 import { toneOfEvent, type CalendarDef } from "@/lib/calendars";
 
@@ -36,6 +36,7 @@ let pushed: string | null = null;
 export async function syncMutedAccounts(
   accounts: { id: string }[],
   perimeters: Record<string, AccountPerimeter>,
+  notifications: NotificationPrefs = DEFAULT_NOTIFICATIONS,
 ): Promise<void> {
   if (!backgroundSyncSupported()) return;
   const ids = accounts
@@ -48,9 +49,15 @@ export async function syncMutedAccounts(
       seen.add(accountId);
     }
   }
-  const key = [...ids].sort().join("\n");
+  const args = {
+    ids,
+    enabled: notifications.enabled,
+    importantOnly: notifications.importantOnly === true,
+    silent: Object.keys(notifications.accounts).filter((id) => !notifications.accounts[id]),
+  };
+  const key = JSON.stringify(args);
   if (key === pushed) return;
-  await call("set_muted_accounts", { ids });
+  await call("set_muted_accounts", args);
   pushed = key;
 }
 
@@ -58,10 +65,13 @@ export async function syncMutedAccounts(
 export function useMutedAccountsSync(
   accounts: { id: string }[],
   perimeters: Record<string, AccountPerimeter>,
+  notifications: NotificationPrefs,
 ): void {
   useEffect(() => {
-    void syncMutedAccounts(accounts, perimeters).catch(() => undefined);
-  }, [accounts, perimeters]);
+    void syncMutedAccounts(accounts, perimeters, notifications).catch((error) =>
+      console.warn("Réglages de notification Android non transmis", error),
+    );
+  }, [accounts, perimeters, notifications]);
 }
 
 /** Dernier résumé agenda poussé : un même jeu n'est jamais renvoyé. */

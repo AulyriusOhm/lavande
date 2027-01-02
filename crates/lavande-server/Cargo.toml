@@ -1,6 +1,6 @@
 [package]
 name = "lavande-server"
-version = "1.5.4"
+version = "1.5.5"
 edition = "2021"
 description = "Headless single-user host for the Lavande mail client and webmail"
 

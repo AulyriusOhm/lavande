@@ -59,7 +59,7 @@ import { PgpNotice, PgpStatusBadge } from "@/components/ui/pgp-badge";
 import { InvitationBanner } from "@/components/invitation-banner";
 
 const toolbarIcon = "size-11 shrink-0 rounded-xl";
-const dockAction = "focus-row flex h-[68px] min-w-0 flex-1 flex-col items-center justify-center gap-[5px] text-[11px] leading-[15px] font-semibold text-ink-muted hover:text-ink-soft disabled:opacity-40 [&_svg]:size-[22px] [&_svg]:stroke-[1.8]";
+const dockAction = "focus-row flex h-[68px] min-w-0 flex-1 flex-col items-center justify-center gap-[5px] text-[11px] leading-[15px] font-semibold text-ink-muted transition-colors hover:text-ink-soft active:bg-surface-2 disabled:opacity-40 [&_svg]:size-[22px] [&_svg]:stroke-[1.8]";
 const letter =
   "space-y-[1.08em] text-[14.5px] leading-[1.63] font-[450] tracking-[-0.01em] text-ink [overflow-wrap:anywhere]";
 
@@ -570,7 +570,7 @@ export function MessageScreen({
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-3 pt-[13px] pb-[calc(12px+max(0px,env(safe-area-inset-bottom,0px)-var(--safe-bottom)))] max-[366px]:px-[9px] [@media(max-height:570px)]:pt-[5px]">
         <div className="mx-[5px] shrink-0">
           <div className="flex items-center justify-between gap-3.5">
-            <h1 className="line-clamp-2 text-[19px] leading-[1.28] font-[750] tracking-[-0.035em] text-pretty text-ink [overflow-wrap:anywhere] [@media(max-height:570px)]:text-[16px] [@media(max-height:520px)]:line-clamp-1">
+            <h1 className="line-clamp-3 min-w-0 text-[20px] leading-[1.3] font-[750] tracking-[-0.035em] text-pretty text-ink [overflow-wrap:anywhere] [@media(max-height:570px)]:text-[16px] [@media(max-height:520px)]:line-clamp-1">
               {thread.subject}
             </h1>
             {!readOnly && (
@@ -579,7 +579,7 @@ export function MessageScreen({
                 aria-pressed={mail.starred}
                 onClick={onToggleStar}
                 className={cn(
-                  "-mr-[7px] size-9 min-h-9 min-w-9 rounded-[10px]",
+                  "-mr-2 size-11 shrink-0 rounded-full active:bg-surface-2",
                   mail.starred && "text-amber-400",
                 )}
               >
@@ -587,9 +587,9 @@ export function MessageScreen({
               </IconButton>
             )}
           </div>
-          <div className="mt-[5px] flex flex-wrap items-center gap-2 text-[11px] font-[550] text-ink-muted">
+          <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] font-[550] text-ink-muted">
             {readOnly && <span>{mailFolderLabel(folderMail)}</span>}
-            {selfEmail && <span className="min-w-0 flex-1 truncate">{selfEmail}</span>}
+            {selfEmail && <span className="min-w-0 grow basis-28 truncate" title={selfEmail}>{selfEmail}</span>}
             {thread.count > 1 && <span>{thread.count} messages</span>}
             {replyStatus ? (
               <span
@@ -1044,7 +1044,7 @@ export function MessageScreen({
             type="button"
             onClick={() => (isDraft ? onResume?.(mail) : onReply(mail))}
             disabled={isDraft && !onResume}
-            className={cn(dockAction, "font-[750] text-accent hover:text-accent-ink dark:text-accent-ink [&_svg]:stroke-[2.2]")}
+            className={cn(dockAction, "my-1.5 mr-2 h-14 rounded-2xl bg-accent-soft font-[750] text-accent-ink hover:text-accent-ink active:bg-accent-ring/40 [&_svg]:stroke-[2.2]")}
           >
             {isDraft ? <PenLine /> : <Reply />}
             {isDraft ? "Reprendre le brouillon" : "Répondre"}

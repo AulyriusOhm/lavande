@@ -252,11 +252,16 @@ mod android_commands {
     pub async fn set_muted_accounts(
         sync: State<'_, SyncPluginHandle>,
         ids: Vec<String>,
+        enabled: bool,
+        important_only: bool,
+        silent: Vec<String>,
     ) -> Result<Value, String> {
         forward(
             &sync.0,
             "setMutedAccounts",
-            serde_json::json!({ "ids": ids }),
+            serde_json::json!({
+                "ids": ids, "enabled": enabled, "importantOnly": important_only, "silent": silent
+            }),
         )
         .await
     }
